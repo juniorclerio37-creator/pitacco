@@ -241,3 +241,27 @@ old='{stage(o)===\'ready\'&&delivery?.logistics_provider===\'marketplace\'&&<spa
 new='{stage(o)===\'ready\'&&o.source===\'ifood\'&&o.receipt?.ifood_status===\'CONFIRMED\'&&<span role="status">Aguardando confirmação de pronto pelo iFood</span>}{stage(o)===\'ready\'&&delivery?.logistics_provider===\'marketplace\'&&(o.source!==\'ifood\'||o.receipt?.ifood_status!==\'CONFIRMED\')&&<span role="status">Aguardando coleta pelo parceiro</span>}'
 assert s.count(old)==1, 'iFood ready badge anchor changed'
 p.write_text(s.replace(old,new),encoding='utf-8')
+
+
+# Cache low-frequency settings only, after all legacy overlays. The active
+# store effect owns the cache; order, delivery, payment and print polls are unchanged.
+p=pathlib.Path('web/Operations.jsx')
+s=p.read_text(encoding='utf-8')
+def low_consumption_replace(old,new):
+ global s
+ assert s.count(old)==1, f'Low-consumption anchor changed: {old[:120]} ({s.count(old)})'
+ s=s.replace(old,new,1)
+s="import {createOperationalReadCache} from './operationalReadCache.mjs';\n"+s
+low_consumption_replace(" const nativePrintScope=useRef(null);"," const nativePrintScope=useRef(null);\n const staticReadGeneration=useRef(0);")
+low_consumption_replace("  let acknowledgedPrintStates=new Map();","  let acknowledgedPrintStates=new Map();\n  const readStatic=createOperationalReadCache();")
+low_consumption_replace("     client.from('acceptance_settings').select('*').eq('store_id',storeId),","     readStatic('acceptance',staticReadGeneration.current,()=>client.from('acceptance_settings').select('*').eq('store_id',storeId)),")
+low_consumption_replace("     client.from('print_sectors').select('*').eq('store_id',storeId).order('sector'),","     readStatic('sectors',staticReadGeneration.current,()=>client.from('print_sectors').select('*').eq('store_id',storeId).order('sector')),")
+# All existing actions keep their behavior; invalidate before and after mutation,
+# even on failure. A previous in-flight fetch cannot populate a new generation.
+s,count=re.subn(r'async function act\(fn\)\{',r'async function act(fn){staticReadGeneration.current++;try{',s)
+assert count==1, 'Operations action wrapper changed'
+# The original action function has a simple finally clause. Scope the rewrite.
+start=s.index('async function act(fn){staticReadGeneration.current++')
+end=s.index('finally{setBusy(false)}}',start)+len('finally{setBusy(false)}}')
+s=s[:end]+'finally{staticReadGeneration.current++;}}'+s[end:]
+p.write_text(s,encoding='utf-8')
