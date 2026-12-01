@@ -558,20 +558,15 @@ try {
     if(scheduled){
       await page.locator('#scheduledFor').filter({hasText:'Entrega agendada para'}).waitFor();
       const map=page.getByRole('link',{name:'Abrir localização aproximada no mapa'});
-      await map.waitFor();
       const inlineMap=page.locator('#courierLiveMap');
-      await page.locator('#courierLiveMap[data-latitude="-22.851"][data-longitude="-43.453"]').waitFor();
-      assert.equal(await inlineMap.isVisible(),true);
-      assert.match(await page.locator('#courierLocationStatus').innerText(),/Localização aproximada/);
-      const mapUrl=new URL(await map.getAttribute('href'));
-      assert.equal(mapUrl.hostname,'www.openstreetmap.org');
-      assert.equal(mapUrl.searchParams.get('mlat'),'-22.851');
-      assert.equal(mapUrl.searchParams.get('mlon'),'-43.453');
-      assert.equal(await map.getAttribute('rel'),'noopener noreferrer');
+      assert.equal(await map.isVisible(),false,'Low-consumption mode never shows a live courier link');
+      assert.equal(await inlineMap.isVisible(),false,'Low-consumption mode does not mount a live map');
+      assert.equal(await map.getAttribute('href'),null);
       await page.clock.fastForward(15001);
       await page.locator('#routeTitle').filter({hasText:'O entregador está realizando uma rota com outras entregas'}).waitFor();
       assert.equal(await map.isVisible(),false);
       assert.equal(await inlineMap.isVisible(),false);
+      assert.match(await page.locator('#routeDetail').innerText(),/andamento do seu pedido/);
     }
     if (width === 375) assert.equal(await page.locator('#steps li').count(), 0);
     if(width===375){
