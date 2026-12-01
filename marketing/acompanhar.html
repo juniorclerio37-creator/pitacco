@@ -50,6 +50,7 @@ import{createClient}from'https://esm.sh/@supabase/supabase-js@2';
 const client=createClient('https://mdevzehqcpcgxspwbiyz.supabase.co','sb_publishable_JLIp1y5II26GrztrKDNIyQ_ryETrCuj');
 const $=id=>document.getElementById(id),token=new URLSearchParams(location.search).get('token')||'',money=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(n)||0);
 let previous=null,working=false;
+const LIVE_GPS_ENABLED=false;
 let publicMap=null,publicMapPromise=null,latestPublicPosition=null;
 function statusFor(d){const p=String(d.preparation_status||'').toLowerCase(),s=String(d.status||'').toLowerCase(),delivery=String(d.delivery_status||'').toLowerCase();if(['delivered','entregue','completed'].includes(delivery)||['delivered','entregue','completed'].includes(s))return 6;if(d.arrived_at)return 5;if(['out_for_delivery','delivering','em_entrega','in_transit','retirada'].includes(delivery)||['out_for_delivery','delivering','em_entrega'].includes(s))return 4;if(['pending','pendente','received','recebido'].includes(s))return 0;if(['ready','pronto'].includes(p))return 3;if(['preparing','em_preparo','in_preparation'].includes(p))return 2;if(['accepted','aceito'].includes(s))return 1;return 0}
 const scheduleFormat=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'});
@@ -80,6 +81,12 @@ function renderLocation(position){
  $('routeTitle').textContent=position?.another_arrived?'O entregador está finalizando outra entrega':'O entregador está realizando uma rota com outras entregas';
  $('routeDetail').textContent=position?.another_arrived?'Acompanhe a atualização do trajeto por aqui.':'A localização é aproximada e não revela as outras paradas.';
  const box=$('courierLocation'),status=$('courierLocationStatus'),link=$('courierMap');
+ if(!LIVE_GPS_ENABLED){
+  box.hidden=!group;
+  link.hidden=true;link.removeAttribute('href');
+  $('routeDetail').textContent='Acompanhe o andamento do seu pedido pelas etapas acima.';
+  status.textContent='';$('courierMapInfo').textContent='';showCourierMap(null);return;
+ }
  const latitude=position?.latitude,longitude=position?.longitude;
  const lastTime=Date.parse(position?.observed_at||'');
  const fresh=Number.isFinite(lastTime)&&Date.now()-lastTime<=90000&&lastTime-Date.now()<=30000;
