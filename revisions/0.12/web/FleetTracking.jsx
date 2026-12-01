@@ -5,6 +5,7 @@ import './fleet-tracking.css';
 
 const CLOSED = new Set(['entregue', 'cancelada', 'cancelado', 'completed', 'delivered']);
 const GPS_FRESH_MS = 120000;
+const LIVE_GPS_ENABLED = false;
 export function validPoint(row) {
   if (!row || row.latitude === null || row.longitude === null ||
       row.latitude === undefined || row.longitude === undefined) return false;
@@ -80,10 +81,10 @@ export default function FleetTracking({client, storeId, onBack}) {
         // Separate GPS RPC is checked against the SAME selected store on the
         // server. A shared courier can have a different primary store_id, and
         // raw courier_positions RLS must not be broadened globally.
-        const [positionsResult,motionResult] = await Promise.all([
+        const [positionsResult,motionResult] = LIVE_GPS_ENABLED ? await Promise.all([
           client.rpc('pitacco_store_courier_positions',{p_store:storeId}),
           client.rpc('pitacco_store_courier_motion',{p_store:storeId}),
-        ]);
+        ]) : [{data:[]},{data:[]}];
         if (positionsResult.error) throw positionsResult.error;
         // Motion is advisory. A sensor or permission issue must never hide the
         // actual courier GPS or break dispatch for the merchant.
@@ -172,23 +173,23 @@ export default function FleetTracking({client, storeId, onBack}) {
   useEffect(() => {mapInstance.current?.update(snapshot.current);}, [state, couriers, active, selectedCourier, selectedRoute]);
 
   const pending = active.filter(d => !d.courier_id).length;
-  const online = couriers.filter(c => c.signal === 'online').length;
+  const online = couriers.filter(c => c.active && c.available).length;
   return <section className="pitacco-fleet" aria-label="Roteirização e mapa das entregas">
     <div className="fleet-heading">
       <div><h3><Route size={20}/> Roteirização e mapa</h3>
-        <p>GPS dos entregadores e pontos de entrega da sua loja. Atualização automática a cada 10 segundos.</p></div>
+        <p>Localização da loja e pontos de entrega. Rastreamento dos entregadores desativado.</p></div>
       <div className="fleet-heading-actions">
         <button type="button" className="secondary" onClick={onBack}>Voltar às colunas</button>
       </div>
     </div>
     <div className="fleet-stats">
       <span><Store size={16}/> {state.store?.name || 'Sua loja'}</span>
-      <span><Bike size={16}/> {online} com GPS ativo / {couriers.length} motoboys</span>
+      <span><Bike size={16}/> {online} disponíveis / {couriers.length} motoboys</span>
       <span><MapPin size={16}/> {active.length} entregas ativas</span>
       <span>{pending} sem motoboy</span>
     </div>
     {error && <p className="fleet-error" role="alert">{error}</p>}
-    {loading && <p role="status">Carregando localização da loja e entregadores…</p>}
+    {loading && <p role="status">Carregando localização da loja e entregas…</p>}
     <div className="fleet-grid">
       <div className="fleet-map-column">
         {hasPoints ? <div ref={mapContainer} className="fleet-map" aria-label="Mapa interativo de entregadores e entregas"/> :
@@ -202,8 +203,8 @@ export default function FleetTracking({client, storeId, onBack}) {
           </div>}
         <div className="fleet-legend">
           <span><i className="fleet-dot" data-kind="store"/> Loja</span>
-          <span><i className="fleet-dot" data-kind="online"/> GPS atualizado</span>
-          <span><i className="fleet-dot" data-kind="stale"/> Sem sinal / offline</span>
+          {LIVE_GPS_ENABLED && <span><i className="fleet-dot" data-kind="online"/> GPS atualizado</span>}
+          {LIVE_GPS_ENABLED && <span><i className="fleet-dot" data-kind="stale"/> Sem sinal / offline</span>}
           <span><i className="fleet-dot" data-kind="delivery"/> Entrega</span>
         </div>
         <p className="fleet-hint">As linhas tracejadas representam agrupamentos, não trajetos pelas ruas. A navegação real abre no Google Maps.</p>
@@ -218,7 +219,7 @@ export default function FleetTracking({client, storeId, onBack}) {
           {couriers.map(c => <button key={c.id} type="button" className={'fleet-list-row' + (selectedCourier === c.id ? ' selected' : '')}
             onClick={() => {setSelectedCourier(selectedCourier === c.id ? '' : c.id); setSelectedRoute('');}}>
             <span><strong>{c.name}</strong><small>{c.jobCount ? c.phase + ' · ' + c.jobCount + ' pedido(s)' : c.phase}{c.signal==='online'&&c.motion!=='unknown' ? ' · '+(c.motion==='moving'?'Em movimento':'Parado') : ''}</small></span>
-            <span className={'fleet-signal ' + c.signal}>{c.signal === 'online' ? 'GPS ativo' : c.signal === 'offline' ? 'Offline' : 'Sem sinal'}<small>{ago(c.position?.observed_at)}</small></span>
+            <span className={'fleet-signal ' + c.signal}>{LIVE_GPS_ENABLED ? (c.signal === 'online' ? 'GPS ativo' : c.signal === 'offline' ? 'Offline' : 'Sem sinal') : (c.active && c.available ? 'Online' : 'Offline')}{LIVE_GPS_ENABLED && <small>{ago(c.position?.observed_at)}</small>}</span>
           </button>)}
           {!couriers.length && <p>Nenhum entregador cadastrado nesta loja.</p>}
         </div> : <div className="fleet-list">
@@ -243,6 +244,6 @@ export default function FleetTracking({client, storeId, onBack}) {
         {panel === 'routes' && selectedRoute && <button className="secondary" type="button" onClick={() => setSelectedRoute('')}>Mostrar todas as rotas</button>}
       </aside>
     </div>
-    <p className="fleet-hint"><WifiOff size={15}/> Motoboys sem sinal permanecem identificados, mas a última posição não é tratada como localização atual. A distribuição de pedidos continua obedecendo às regras existentes.</p>
+    <p className="fleet-hint"><WifiOff size={15}/> O mapa exibe a loja e os endereços das entregas, sem monitoramento contínuo dos motoboys.</p>
   </section>;
 }
