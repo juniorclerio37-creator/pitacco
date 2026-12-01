@@ -14,8 +14,14 @@ policy_hook=""" const [dispatchPolicy,setDispatchPolicy]=useState('manual');
    .then(({data,error})=>{
     if(active&&!error)setDispatchPolicy(data?.dispatch_mode||'manual');
    }).catch(()=>{});}
-  refreshDispatch();const timer=setInterval(refreshDispatch,5000);
-  return ()=>{active=false;clearInterval(timer);};
+  refreshDispatch();
+  // This is a UI policy hint only; backend dispatch authorization is unchanged.
+  // Refresh on visible/focus and retain a periodic fallback.
+  const onFocus=()=>{if(!document.hidden)refreshDispatch()};
+  const timer=setInterval(onFocus,30000);
+  window.addEventListener('focus',onFocus);
+  document.addEventListener('visibilitychange',onFocus);
+  return ()=>{active=false;clearInterval(timer);window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onFocus);};
  },[client,storeId]);
 """
 s=s.replace(policy_anchor,policy_hook+policy_anchor,1)
