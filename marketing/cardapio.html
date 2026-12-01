@@ -2482,9 +2482,9 @@ function renderOptionFields(optionGroups,item,container){
    });
    label.append(input);
    if(option?.image_url&&imageUrl(option.image_url)){
-    const thumb=el('img',undefined,'option-thumbnail');thumb.src=option.image_url;
+    const thumb=el('img',undefined,'option-thumbnail');
     thumb.alt='';thumb.loading='lazy';thumb.decoding='async';
-    thumb.addEventListener('error',()=>thumb.remove(),{once:true});label.append(thumb);
+    thumb.addEventListener('error',()=>thumb.remove(),{once:true});thumb.src=option.image_url;label.append(thumb);
    }
    label.append(el('span',option?.name??'Sem complemento'),el('span',Number(option?.price)>0?'+ '+money(option.price):option?'Incluído':'','option-price'));
    field.append(label);
@@ -2595,7 +2595,7 @@ function renderCart(){
    const matching=menu.products.find(p=>p.id===item.product_id);
    if(imageUrl(matching?.image_url)){
     const picture=el('img',undefined,'v2-cart-thumb');
-    setProductPhotoFit(picture);picture.src=matching.image_url;picture.loading='lazy';picture.alt='';
+    setProductPhotoFit(picture);picture.loading='lazy';picture.decoding='async';picture.alt='';picture.src=matching.image_url;
     line.append(picture);
    }
   }
@@ -3349,12 +3349,14 @@ async function refreshPublicStoreIdentity(){
   const {data,error}=await menuStartupRpc('pitacco_public_menu_identity',{p_slug:slug});
   if(error||typeof data?.name!=='string')return;
   // Never re-fetch the full catalogue just to update the identity.
-  for(const key of ['name','whatsapp','instagram_url','facebook_url','profile_logo_path','logo_url'])menu.store[key]=data[key];
+  const fields=['name','whatsapp','instagram_url','facebook_url','profile_logo_path','logo_url'];
+  if(fields.every(key=>menu.store[key]===data[key]))return;
+  for(const key of fields)menu.store[key]=data[key];
   rememberStartupBrand({...data,primary_color:menu.store.primary_color});
   renderPublicStoreIdentity();
  }catch{}finally{identityRefreshRunning=false}
 }
-setInterval(()=>void refreshPublicStoreIdentity(),30000);
+setInterval(()=>void refreshPublicStoreIdentity(),60000);
 window.addEventListener('focus',()=>void refreshPublicStoreIdentity());
 
 async function fetchPublicMenuWithRetry(){

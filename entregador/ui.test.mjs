@@ -619,6 +619,7 @@ test("native shift waits for precise GPS authorization and stops without a late 
   ({startNativeGpsTracking,stopNativeGpsTracking,
     grant(){nativeGpsPermission="granted"},
     requested(){return gpsStartRequested}})`,{
+  LIVE_GPS_ENABLED:true,
   courier:{id:"courier",available:true},window:{PitaccoGps:{postMessage:value=>messages.push(value)}},
   document:{hidden:false},navigator:{onLine:true},nativeGpsPermission:"denied",nativeGpsRunning:false,
   gpsStartRequested:false,gpsStartTask:null,gpsStartGeneration:0,
@@ -692,4 +693,24 @@ test("five tabs, a single current-stage action and merchant arrival sync",()=>{
  assert.match(source,/zIndexOffset:2000/);
  assert.match(fleet,/arrived_at,created_at/);
  assert.match(fleet,/Chegou ao cliente/);
+});
+
+
+test("low-consumption mode prevents native GPS and stops existing sharing only once",async()=>{
+ const page=read("./painel.html");
+ assert.match(page,/const LIVE_GPS_ENABLED=false;/);
+ const start=page.indexOf("function startNativeGpsTracking()");
+ const stop=page.indexOf("async function stopNativeGpsTracking()",start);
+ const sync=page.indexOf("function syncGpsSharing()");
+ const end=page.indexOf("function updateConnectionBanner()",sync);
+ let stops=0,clears=0;
+ const api=runInNewContext(page.slice(start,stop)+page.slice(sync,end)+";({startNativeGpsTracking,syncGpsSharing})",{
+  LIVE_GPS_ENABLED:false,gpsShutdownRequested:false,
+  stopGpsSharing(){clears++},stopNativeGpsTracking(){stops++;return Promise.resolve()},gpsStatus(){}
+ });
+ await api.startNativeGpsTracking();
+ api.syncGpsSharing();api.syncGpsSharing();
+ assert.equal(stops,1);assert.equal(clears,2);
+ assert.match(page,/LIVE_GPS_ENABLED\?sb\.from\('courier_positions'\)/);
+ assert.match(page,/navigator\.geolocation\.getCurrentPosition/);
 });

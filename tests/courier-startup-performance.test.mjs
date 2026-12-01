@@ -46,3 +46,21 @@ test('the first dispatch refresh reads authorized records concurrently and prese
  assert.match(panel,/if\(records\.length!==1\)/);
  assert.match(panel,/if\(labelsError\)/);
 });
+
+test('noncritical courier data is throttled, but operational polling and explicit refresh remain',()=>{
+ const panel=read('entregador/painel.html');
+ assert.match(panel,/forceFinancial\|\|lastFinancialCourier!==courier\.id\|\|Date\.now\(\)-lastFinancialRefresh>=60000/);
+ assert.match(panel,/force=refreshRequested/);
+ assert.match(panel,/await refreshSnapshot\(force\)/);
+ assert.match(panel,/lastControlNoticeStore===courier\.store_id&&Date\.now\(\)-lastControlNoticeAttempt<60000/);
+ assert.match(panel,/reportedNativeVersion===key/);
+ assert.match(panel,/if\(!document\.hidden&&!busy\)refresh\(\).*15000/);
+ assert.match(panel,/\$\("refresh"\)\.addEventListener\("click",\(\)=>refresh\(true\)/);
+});
+test('public tracking polls only visible non-terminal orders, and refreshes on return',()=>{
+ const page=read('marketing/acompanhar.html');
+ assert.match(page,/!trackingFinished&&document\.visibilityState==='visible'/);
+ assert.match(page,/trackingFinished=terminal\.includes/);
+ assert.match(page,/data\.fulfillment==='pickup'&&String\(data\.preparation_status/);
+ assert.match(page,/visibilitychange.*publicMap\?\.resize\(\);refresh\(\)/);
+});
