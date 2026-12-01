@@ -685,6 +685,7 @@ function switchView(view){
   if(btn.dataset.tab===next)btn.setAttribute("aria-current","page");else btn.removeAttribute("aria-current");
  }
  if(location.hash!=="#"+next)history.replaceState(null,"","#"+next);
+ if(next==="ganhos"&&courier)void loadEarnings();
  if(next==="rotas"){
   if(sharedCourierMap)requestAnimationFrame(()=>{sharedCourierMap.resize();sharedCourierMap.fitAll();});
   else mountCourierMapIfNeeded();
@@ -1415,6 +1416,7 @@ document.querySelectorAll("[data-order-bucket]").forEach(button=>button.addEvent
  if(!["coleta","andamento","concluidas"].includes(next))return;
  orderBucket=next;
  renderOrderBucket();
+ if(next==="concluidas"&&courier)void loadSafeHistory();
 }));
 $("homeBalanceLink").addEventListener("click",()=>switchView("ganhos"));
 
@@ -1463,21 +1465,29 @@ function refresh(afterMutation=false){
   return refreshTask;
  }
  refreshTask=(async()=>{
+  let force=afterMutation;
   do{
    refreshRequested=false;
-   await refreshSnapshot();
+   await refreshSnapshot(force);
+   force=refreshRequested;
   }while(refreshRequested);
  })().finally(()=>{refreshTask=null});
  return refreshTask;
 }
-let controlNativeVersion=null;
+let controlNativeVersion=null,reportedNativeVersion=null,versionReportRunning=false;
 async function reportControlNativeVersion(){
- if(!courier||!controlNativeVersion)return;
- try{await sb.rpc('pitacco_control_courier_version',{p_version:controlNativeVersion})}catch{}
+ if(!courier||!controlNativeVersion||versionReportRunning)return;
+ const key=courier.id+':'+controlNativeVersion;
+ if(reportedNativeVersion===key)return;
+ versionReportRunning=true;
+ try{const {error}=await sb.rpc('pitacco_control_courier_version',{p_version:controlNativeVersion});if(!error)reportedNativeVersion=key;}catch{}finally{versionReportRunning=false;}
 }
+let lastControlNoticeAttempt=0,lastControlNoticeStore=null;
 async function refreshControlNotices(){
  try{
   if(!courier)return;
+  if(lastControlNoticeStore===courier.store_id&&Date.now()-lastControlNoticeAttempt<60000)return;
+  lastControlNoticeStore=courier.store_id;lastControlNoticeAttempt=Date.now();
   const r=await sb.rpc('pitacco_control_notices',{p_store:courier.store_id||null});
   if(r.error||!Array.isArray(r.data?.rows))return;
   let root=document.getElementById('controlNotices');
@@ -1486,7 +1496,8 @@ async function refreshControlNotices(){
   for(const row of r.data.rows){const card=document.createElement('article');card.className='card';const title=document.createElement('strong');title.textContent=row.title;const body=document.createElement('p');body.textContent=row.body;body.style.whiteSpace='pre-wrap';card.append(title,body);root.append(card);}
  }catch{}
 }
-async function refreshSnapshot(){
+let lastFinancialRefresh=0,lastFinancialCourier=null;
+async function refreshSnapshot(forceFinancial=false){
  const records=await driver.myCourierRecords();
  if(records.length!==1){await driver.signOut().catch(()=>{});location.replace("./acesso.html");return;}
  courier=records[0];
@@ -1568,7 +1579,10 @@ async function refreshSnapshot(){
  if(!document.querySelector(".app-view[data-view=rotas]")?.hidden)mountCourierMapIfNeeded();
  renderRouteSuggestions(current);
  renderOrderBucket();
- await Promise.all([loadEarnings(),loadSafeHistory()]);
+ if(forceFinancial||lastFinancialCourier!==courier.id||Date.now()-lastFinancialRefresh>=60000){
+  lastFinancialCourier=courier.id;lastFinancialRefresh=Date.now();
+  await Promise.all([loadEarnings(),loadSafeHistory()]);
+ }
 }
 let nativeFirebaseUnavailable=false;
 let pushCheckRequestId=0;
@@ -1906,7 +1920,7 @@ $("online").addEventListener("click",async()=>{
  }catch(err){message(String(err?.message??"Falha ao mudar disponibilidade"));}
  finally{busy=false;$("online").disabled=navigator.onLine===false;}
 });
-$("refresh").addEventListener("click",()=>refresh().catch(e=>message(String(e.message))));
+$("refresh").addEventListener("click",()=>refresh(true).catch(e=>message(String(e.message))));
 $("testAssignmentSound").addEventListener("click",async()=>{
  // Resume browser audio during the user gesture. Older installed Android
  // versions may expose PitaccoPush while silently ignoring "test".
@@ -1931,7 +1945,7 @@ $("testAssignmentSound").addEventListener("click",async()=>{
  playWebSoundWhenNativeFails("Este aparelho não disponibiliza o teste nativo.");
 });
 mountCourierUpdateUI({client:sb,onOpenSettings:()=>switchView("config"),onVersion:version=>{controlNativeVersion=version;void reportControlNativeVersion()}});
-$("settingsRefresh").addEventListener("click",()=>{switchView("pedidos");refresh().catch(e=>message(String(e.message)));});
+$("settingsRefresh").addEventListener("click",()=>{switchView("pedidos");refresh(true).catch(e=>message(String(e.message)));});
 document.querySelectorAll(".bottom-nav [data-tab]").forEach(b=>
  b.addEventListener("click",()=>switchView(b.dataset.tab)));
 $("miniEarnings").addEventListener("click",()=>switchView("ganhos"));
