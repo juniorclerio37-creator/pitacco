@@ -239,12 +239,12 @@ a.btn{text-decoration:none}
  </section>
  <section class="panel-white pref-panel courier-tech-internal" aria-hidden="true" inert hidden>
   <span class="eyebrow">LOCALIZAÇÃO PARA ENTREGAS</span>
-  <p id="courierGpsStatus" role="status" aria-live="polite">Ative seu plantão para compartilhar sua posição com a loja.</p>
+  <p id="courierGpsStatus" role="status" aria-live="polite">Rastreamento contínuo desativado.</p>
   <p id="courierGpsPermissionDiagnostic" class="note-inline" role="status">Consultando permissões do Android e do navegador interno…</p>
   <button type="button" class="settings-row" id="verifyGpsUpload" hidden><span>Verificar envio real do GPS</span><span class="setting-arrow">↻</span></button>
   <p id="courierGpsServerStatus" class="note-inline" role="status" aria-live="polite"></p>
   <p id="courierMotionStatus" class="note-inline" role="status" aria-live="polite">Movimento: ainda não identificado. A atividade física é opcional e ajuda a complementar o GPS.</p>
-  <p class="note-inline">O rastreamento contínuo funciona enquanto você estiver online e a notificação persistente “GPS ativo” estiver visível. Ao ficar offline ou sair da conta, o serviço é encerrado. O Android pode interromper o serviço por bateria, falta de GPS ou encerramento forçado.</p>
+  <p class="note-inline">O rastreamento contínuo está desativado. A localização do aparelho pode ser consultada manualmente em Rotas, sem envio ao servidor.</p>
   <span class="eyebrow">AJUDA E SINCRONIZAÇÃO</span>
   <p id="nativePushStatus" role="status" aria-live="polite"></p>
   <button type="button" class="settings-row" id="checkNativePush"><span>Verificar recebimento de novas entregas</span><span class="setting-arrow">↻</span></button>
@@ -308,6 +308,9 @@ let courier=null, busy=false,routeOrigins=new Map(),lastCompletedBatchStops=new 
 let sharedCourierMap=null,mapLoadPromise=null,mapLastAttempt=0,mapLastGps=null;
 const arrivalSignals=new Map();
 let nearbyArrival=null;
+// Live GPS is disabled for the current low-consumption operating mode.
+const LIVE_GPS_ENABLED=false;
+let gpsShutdownRequested=false;
 let gpsWatchId=null, gpsCourierId=null, gpsLastAttemptAt=0, gpsInFlight=false;
 let nativeGpsRunning=false, nativeGpsPermission='unknown';
 let gpsStartRequested=false,gpsStartTask=null,gpsStartGeneration=0,gpsAutoChecked=false;
@@ -454,6 +457,7 @@ async function verifyGpsUploadOnServer(){
  }
 }
 function startNativeGpsTracking(){
+ if(!LIVE_GPS_ENABLED)return;
  if(!courier?.available){gpsStatus("Fique online antes de ativar o rastreamento contínuo.");return;}
  const bridge=window.PitaccoGps;
  if(!bridge?.postMessage){gpsStatus("Atualize o aplicativo Android para ativar GPS em segundo plano.");return;}
@@ -503,6 +507,15 @@ function stopGpsSharing(){
  gpsWatchId=null;gpsCourierId=null;
 }
 function syncGpsSharing(){
+ if(!LIVE_GPS_ENABLED){
+  stopGpsSharing();
+  if(!gpsShutdownRequested){
+   gpsShutdownRequested=true;
+   void stopNativeGpsTracking();
+  }
+  gpsStatus('Rastreamento contínuo desativado. Use Minha posição no mapa quando precisar.');
+  return;
+ }
  if(nativeGpsRunning){stopGpsSharing();return;}
  if(!courier?.available||navigator.onLine===false){
   stopGpsSharing();
@@ -1485,8 +1498,8 @@ async function refreshSnapshot(){
   driver.myDeliveries([courier.id]),
   sb.rpc("pitacco_driver_card_badges"),
   sb.rpc("pitacco_driver_route_origins"),
-  sb.from('courier_positions').select('latitude,longitude,accuracy_m,observed_at')
-   .eq('courier_id',courier.id).maybeSingle(),
+  LIVE_GPS_ENABLED?sb.from('courier_positions').select('latitude,longitude,accuracy_m,observed_at')
+   .eq('courier_id',courier.id).maybeSingle():Promise.resolve({data:null,error:null}),
   sb.rpc("pitacco_driver_payment_cards"),
   Promise.resolve(sb.from("pitacco_delivery_incidents").select("id,delivery_id,kind,state").eq("courier_id",courier.id).in("state",["open","acknowledged"])).catch(()=>({error:true})),
   Promise.resolve(sb.rpc("pitacco_incident_whatsapp_contacts")).catch(()=>({error:true}))
@@ -1511,7 +1524,7 @@ async function refreshSnapshot(){
  $("online").textContent=courier.available?"Online":"Offline";
  $("online").setAttribute("aria-label",courier.available?"Ficar offline":"Ficar online");
  $("online").disabled=navigator.onLine===false;
- if(!gpsAutoChecked&&window.PitaccoGps?.postMessage){
+ if(LIVE_GPS_ENABLED&&!gpsAutoChecked&&window.PitaccoGps?.postMessage){
   gpsAutoChecked=true;
   if(courier.available&&!nativeGpsRunning)void startNativeGpsTracking();
  }
@@ -1839,7 +1852,7 @@ async function boot(){
   switchView(location.hash.slice(1));
   await refresh();
   setInterval(()=>{if(!document.hidden&&!busy)refresh().catch(e=>message(String(e.message)))},15000);
-  setInterval(()=>{if(!document.hidden&&courier?.available)
+  if(LIVE_GPS_ENABLED)setInterval(()=>{if(!document.hidden&&courier?.available)
    window.PitaccoGps?.postMessage?.("motion_status")},15000);
   document.addEventListener("visibilitychange",()=>{
    if(!document.hidden&&!busy)refresh().catch(e=>message(String(e.message)));
@@ -1854,7 +1867,7 @@ $("courierMapAll").addEventListener("click",()=>{
   $('courierMapStatus').textContent='Ainda não há coordenadas confirmadas para centralizar o mapa.';
 });
 $("courierMapGps").addEventListener("click",()=>{
- if(sharedCourierMap?.focusGps())return;
+ if(LIVE_GPS_ENABLED&&sharedCourierMap?.focusGps())return;
  if(!navigator.geolocation){
   $('courierMapStatus').textContent='Localização do aparelho indisponível. Confira as permissões do Android.';
   return;
@@ -1887,7 +1900,7 @@ $("online").addEventListener("click",async()=>{
   const {error}=await sb.rpc("pitacco_driver_online",{p_online:nextOnline});
   if(error)throw new Error(error.message);
   courier={...courier,available:nextOnline};
-  if(nextOnline&&window.PitaccoGps?.postMessage)void startNativeGpsTracking();
+  if(LIVE_GPS_ENABLED&&nextOnline&&window.PitaccoGps?.postMessage)void startNativeGpsTracking();
   if(!nextOnline){await stopNativeGpsTracking();stopGpsSharing();}
   message("");await refresh(true);
  }catch(err){message(String(err?.message??"Falha ao mudar disponibilidade"));}
