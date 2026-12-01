@@ -19,7 +19,7 @@ test('pickup completed only after explicit collection',()=>{
 test('tracking refresh avoids overlapping requests and has a timer',()=>{
  assert.match(html,/if\(working\)return;working=true/);
  assert.match(html,/finally\{working=false\}/);
- assert.match(html,/setInterval\(refresh,15000\)/);
+ assert.match(html,/setInterval\(\(\)=>\{if\(!trackingFinished&&document\.visibilityState==='visible'\)refresh\(\)\},15000\)/);
 });
 test('notification feature is guarded by browser support',()=>{
  assert.match(html,/'Notification'in window/);
@@ -60,7 +60,7 @@ test('customer tracking exposes actual merchant-configured delivery PIN of 4 to 
  assert.match(html,/deliveryPinCard'\)\.hidden=!pinVisible/);
  assert.match(html,/deliveryPin'\)\.textContent=pinVisible\?pin:''/);
  assert.match(sql,/digits smallint not null default 6 check \(digits between 4 and 8\)/);
- assert.match(html,/setInterval\(refresh,15000\)/);
+ assert.match(html,/setInterval\(\(\)=>\{if\(!trackingFinished&&document\.visibilityState==='visible'\)refresh\(\)\},15000\)/);
 });
 
  test('pickup ready is displayed to the customer and only explicit completion finishes it',()=>{
