@@ -134,11 +134,12 @@ async function showAppDownload(){
   const url=String(data.url||'');
   const pattern=/^https:\/\/github[.]com\/juniorclerio37-creator\/pitacco\/releases\/download\/pitacco-entregador-v([0-9]+[.][0-9]+[.][0-9]+)-[a-f0-9]{12}\/Pitacco-Entregador-([0-9]+[.][0-9]+[.][0-9]+)[.]apk$/;
   const match=url.match(pattern);
-  if(compareCourierVersions(version,selectedVersion)<0)throw Error('Versão anterior');
+  const comparison=compareCourierVersions(version,selectedVersion);
+  if(comparison===null||comparison<0)throw Error('Versão inválida ou anterior');
   if(match&&verifiedCourierApk(data)){
    link.href=url;link.download=data.filename;
    $("androidVersion").textContent='Versão disponível '+version+' • Android 8 ou superior';
-  }else if(data.path&&compareCourierVersions(version,selectedVersion)>=0&&/^[0-9a-f]{64}$/i.test(data.sha256||'')&&data.filename==='Pitacco-Entregador-'+version+'.apk'){
+  }else if(data.path&&comparison>=0&&/^[0-9a-f]{64}$/i.test(data.sha256||'')&&data.filename==='Pitacco-Entregador-'+version+'.apk'){
    link.addEventListener('click',async event=>{
     event.preventDefault();
     $("downloadStatus").textContent='Preparando download seguro…';
@@ -153,7 +154,7 @@ async function showAppDownload(){
     }catch{$("downloadStatus").textContent='Não foi possível iniciar o download. Tente novamente.';}
    });
    $("androidVersion").textContent='Versão disponível '+version+' • Android 8 ou superior';
-  }
+  }else throw Error('Arquivo não validado');
  }catch{
   // Keep the known, signed APK download available as fallback, without claiming it is current.
   versionLabel.textContent='Versão disponível '+selectedVersion+' • atualização mais recente não confirmada';
