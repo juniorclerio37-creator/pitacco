@@ -4,7 +4,7 @@ export const controlGroups=[
  ['Gestão comercial',[['Estabelecimentos','stores'],['Usuários','users'],['Assinaturas','finance',true],['Financeiro do Pitacco','finance',true],['Custos e despesas','costs'],['Cobranças e inadimplência','finance']]],
  ['Operação global',[['Pedidos','operations',true],['Entregadores','operations',true],['Mapa de operações','operations']]],
  ['Tecnologia',[['Homologação','health',true],['Módulos do lojista','features',true],['Central de Aplicativos','health',true],['Saúde da plataforma','health'],['Auditoria','security']]],
- ['Central de comando',[['Pitacco Intelligence','health',true],['Central de Diagnósticos','health',true],['Suporte e incidentes','health',true],['Comunicados','communications']]],
+ ['Central de comando',[['Pitacco Intelligence','health',true],['Central de Diagnósticos','health',true],['Suporte e incidentes','health',true],['Solicitações de cardápio','assistance'],['Comunicados','communications']]],
  ['Administração',[['Configurações gerais','settings'],['Administradores e permissões','security']]]
 ];
 export const controlTitle=id=>controlLabels[id]||id;

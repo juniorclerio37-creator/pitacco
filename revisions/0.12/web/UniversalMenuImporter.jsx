@@ -1,3 +1,4 @@
+import AssistedMenu from './AssistedMenu.jsx';
 import React,{useEffect,useMemo,useState} from 'react';
 import Papa from 'papaparse';
 import JSZip from 'jszip';
@@ -256,6 +257,7 @@ export default function UniversalMenuImporter({client,storeId,onCompleted,onOpen
   </div>
   {phase&&<p role="status" className="mi-status">{phase}</p>}
   {error&&<p role="alert" className="mi-error">{error}</p>}
+  <AssistedMenu key={storeId} client={client} storeId={storeId}/>
   {notice&&<p role="status" className="mi-success">{notice}</p>}
   {items.length===0&&warnings.length>0&&<section className="mi-warning" role="status" aria-label="Diagnóstico do link do cardápio">
    <strong>{sourceInfo?.provider==='ifood'?'O acesso ao catálogo precisa de autorização oficial.':'Este endereço não disponibilizou produtos para importação.'}</strong>
