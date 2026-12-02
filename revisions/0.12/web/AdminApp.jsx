@@ -1,5 +1,4 @@
 import ProviderCandidates from './ProviderCandidates.jsx';
-import FirebaseSettings from './FirebaseSettings.jsx';
 import AssistedMenu from './AssistedMenu.jsx';
 import React,{useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -243,7 +242,7 @@ function AdminApp(){
    {page==='Pitacco Intelligence'&&<div className="cc-intelligence"><div className="cc-intelligence-intro"><span className="cc-kicker">Pitacco Intelligence</span><h1>Inteligência para enxergar além do alerta.</h1><p>Diagnósticos apoiados em evidências, contexto operacional e ações autorizadas.</p></div><PitaccoIntelligence client={client} stores={stores}/><ControlAlerts client={client} stores={stores} access={verified}/></div>}
    {page==='Solicitações de cardápio'&&<AssistedMenu client={client} admin access={verified}/>}
    {page==='Homologação'&&<>
-    {verified.owner&&<><FirebaseSettings client={client} access={verified}/><ProviderCandidates client={client} access={verified}/></>}
+    {verified.owner&&<ProviderCandidates client={client} access={verified}/>}
     {/* Roteiro de homologação iFood com evidências por loja. */}
     <OwnerIfood client={client} stores={stores}/>
     <Owner99Food client={client} stores={stores}/>
