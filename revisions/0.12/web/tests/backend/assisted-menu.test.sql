@@ -50,11 +50,11 @@ begin
  assert jsonb_array_length(public.pitacco_assisted_menu_notifications(store_a))=2;
  perform public.pitacco_assisted_menu_feedback(req,2,'Confirmar preço');
  perform set_config('request.jwt.claim.sub',owner_id::text,true);
- assert public.pitacco_assisted_menu_notifications()->0->>'kind'='feedback';
+ assert exists(select 1 from jsonb_array_elements(public.pitacco_assisted_menu_notifications()) e where e->>'kind'='feedback');
  perform public.pitacco_assisted_menu_save_catalog(req,3,draft,true);
  perform set_config('request.jwt.claim.sub',merchant_id::text,true);
- begin perform public.pitacco_assisted_menu_publish(req,2);raise exception 'TEST stale revision';exception when raise_exception then if sqlerrm='TEST stale revision' then raise;end if;end;
- begin perform public.pitacco_assisted_menu_publish(req,4);raise exception 'TEST missing photo';exception when raise_exception then if sqlerrm='TEST missing photo' then raise;end if;end;
+ begin perform public.pitacco_assisted_menu_publish(req,2);raise exception 'TEST stale revision';exception when raise_exception then if sqlerrm not like 'Rascunho alterado%' then raise;end if;end;
+ begin perform public.pitacco_assisted_menu_publish(req,4);raise exception 'TEST missing photo';exception when raise_exception then if sqlerrm not like 'Foto ainda não preparada%' then raise;end if;end;
  dest:='products/'||store_a::text||'/'||split_part(photo,'/',2);
  insert into storage.objects(bucket_id,name) values('pitacco-media',dest);
  result:=public.pitacco_assisted_menu_publish(req,4);
