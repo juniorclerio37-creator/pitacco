@@ -45,37 +45,45 @@ export async function downloadRelease(client, release) {
 // oficial mais recente por data de publicação, mesmo com muitas versões Android.
 const WINDOWS_PUBLIC_RELEASES = 'https://api.github.com/repos/juniorclerio37-creator/pitacco/releases?per_page=100';
 const WINDOWS_ASSET = 'Pitacco-Windows-Setup.exe';
+const WINDOWS_OFFICIAL_URL = /^https:\/\/github[.]com\/juniorclerio37-creator\/pitacco\/releases\/download\/pitacco-windows-[a-f0-9]{12}\/Pitacco-Windows-Setup[.]exe$/;
+const publishedTime = item => Date.parse(item?.published_at||'')||0;
+
+// Prefer the most recently published available installer, not the first database row.
+// A catalog entry remains useful as fallback when public release discovery is unavailable.
+export function selectWindowsDownload(rows, publicInstaller) {
+ const catalog=(Array.isArray(rows)?rows:[]).filter(row=>row.app==='windows'&&row.channel==='stable'&&row.published_at&&row.filename?.toLowerCase().endsWith('.exe'))
+  .sort((a,b)=>publishedTime(b)-publishedTime(a))[0]||null;
+ const official=publicInstaller&&WINDOWS_OFFICIAL_URL.test(publicInstaller.url||'')?publicInstaller:null;
+ if(official&&(!catalog||publishedTime(official)>=publishedTime(catalog)))return {row:null,publicInstaller:official};
+ return {row:catalog,publicInstaller:null};
+}
 
 // Secondary distribution via a public GitHub release when no Super Admin
 // release has been uploaded to the original private download bucket.
 export async function discoverPublicWindowsInstaller(request = fetch) {
-  const response = await request(WINDOWS_PUBLIC_RELEASES, {
-    headers:{Accept:'application/vnd.github+json'}
-  });
-  if(!response.ok)throw Error('Não foi possível consultar o instalador Windows.');
-  const entries = await response.json();
-  if(!Array.isArray(entries))throw Error('Resposta inesperada da central de versões.');
-  // GitHub's API order can differ from publication order (tags may predate
-  // the release). Never offer an older installed build as the newest update.
-  const byPublication=[...entries].sort((a,b)=>
-    (Date.parse(b.published_at||b.created_at)||0)-
-    (Date.parse(a.published_at||a.created_at)||0));
-  for(const release of byPublication) {
-    if(release.draft || release.prerelease || !/^pitacco-windows-[a-f0-9]{12}$/.test(release.tag_name||''))continue;
-    const asset = release.assets?.find(item=>item.name===WINDOWS_ASSET);
-    if(!asset?.browser_download_url || asset.size<=0)continue;
-    const url = asset.browser_download_url;
-    if(!url.startsWith('https://github.com/juniorclerio37-creator/pitacco/releases/download/')
-      || !url.endsWith('/'+WINDOWS_ASSET))continue;
-    return {url,version:null,published_at:release.published_at||release.created_at};
+  const candidates=[];
+  for(let page=1;page<=5;page++){
+   const response=await request(WINDOWS_PUBLIC_RELEASES+(page===1?'':'&page='+page),{
+    headers:{Accept:'application/vnd.github+json'},cache:'no-store',signal:AbortSignal.timeout(8000)
+   });
+   if(!response.ok)throw Error('Não foi possível consultar o instalador Windows.');
+   const entries=await response.json();
+   if(!Array.isArray(entries))throw Error('Resposta inesperada da central de versões.');
+   for(const release of entries){
+    if(release.draft||release.prerelease||!/^pitacco-windows-[a-f0-9]{12}$/.test(release.tag_name||'')||!release.published_at)continue;
+    const asset=release.assets?.find(item=>item.name===WINDOWS_ASSET&&item.size>0);
+    if(!asset||asset.browser_download_url!=='https://github.com/juniorclerio37-creator/pitacco/releases/download/'+release.tag_name+'/'+WINDOWS_ASSET||!WINDOWS_OFFICIAL_URL.test(asset.browser_download_url))continue;
+    candidates.push({url:asset.browser_download_url,version:null,published_at:release.published_at});
+   }
+   if(entries.length<100)break;
   }
-  return null;
+  candidates.sort((a,b)=>publishedTime(b)-publishedTime(a));
+  return candidates[0]||null;
 }
+
 export function downloadPublicWindowsInstaller(installer) {
   const url=installer?.url;
-  if(typeof url!=='string'
-    || !url.startsWith('https://github.com/juniorclerio37-creator/pitacco/releases/download/')
-    || !url.endsWith('/'+WINDOWS_ASSET)) {
+  if(typeof url!=='string'||!WINDOWS_OFFICIAL_URL.test(url)) {
     throw Error('Instalador Windows indisponível.');
   }
   const link=document.createElement('a');

@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {COURIER_APP_URL,downloadRelease,releaseDate,discoverPublicWindowsInstaller,downloadPublicWindowsInstaller} from './appReleases.mjs';
+import {COURIER_APP_URL,downloadRelease,releaseDate,discoverPublicWindowsInstaller,downloadPublicWindowsInstaller,selectWindowsDownload} from './appReleases.mjs';
 import './app-releases.css';
 
 export default function AppDownloads({client}){
@@ -19,7 +19,7 @@ export default function AppDownloads({client}){
  },[client,retry]);
  useEffect(()=>{
   let live=true;
-  setCheckingWindows(true);
+  setCheckingWindows(true);setPublicWindows(null);
   discoverPublicWindowsInstaller().then(installer=>{if(live)setPublicWindows(installer)})
    .catch(()=>{if(live)setPublicWindows(null)})
    .finally(()=>{if(live)setCheckingWindows(false)});
@@ -47,17 +47,21 @@ export default function AppDownloads({client}){
   {error&&<div className="panel"><p role="alert">{error}</p><button type="button" className="secondary" onClick={()=>setRetry(retry+1)}>Atualizar downloads</button></div>}
   {!releases&&<p role="status">Consultando versões oficiais…</p>}
   {[['windows','Pitacco Windows — Gestor de Pedidos','Baixar Pitacco Windows'],['android','Pitacco Entregador','Baixar para Android']].map(([app,title,action])=>{
-   const row=releases?.find(release=>release.app===app);
+   const windows=selectWindowsDownload(releases,publicWindows);
+   const row=app==='windows'?windows.row:releases?.filter(release=>release.app===app).sort((a,b)=>Date.parse(b.published_at)-Date.parse(a.published_at))[0];
+   const waiting=app==='windows'&&(!releases||checkingWindows);
+   const official=app==='windows'?windows.publicInstaller:null;
    return <section className="panel" key={app}><h3>{title}</h3>
-    {row&&<><p>Versão {row.version} · {releaseDate(row.published_at)}{row.recommended?' · Atualização recomendada':''}</p>
+    {waiting&&<p role="status">Verificando o instalador Windows mais recente…</p>}
+    {!waiting&&row&&<><p>Versão disponível {row.version} · {releaseDate(row.published_at)}{row.recommended?' · Atualização recomendada':''}</p>
      {row.notes&&<p className="release-notes">{row.notes}</p>}{row.requirements&&<p>Requisitos: {row.requirements}</p>}
      <details><summary>Verificar integridade do arquivo</summary><code>{row.sha256}</code></details>
      <button type="button" disabled={!!busy} onClick={()=>void download(row)}>{busy===row.id?'Preparando download…':action}</button></>}
-    {app==='windows'&&releases&&!row&&publicWindows&&<>
-     <p>Versão para Windows disponível para instalação · {releaseDate(publicWindows.published_at)}</p>
-     <button type="button" disabled={!!busy} onClick={()=>void downloadPublic(publicWindows)}>Baixar Pitacco Windows</button>
+    {app==='windows'&&!waiting&&official&&<>
+     <p>Instalador oficial disponível · {releaseDate(official.published_at)}</p>
+     <button type="button" disabled={!!busy} onClick={()=>void downloadPublic(official)}>Baixar Pitacco Windows</button>
     </>}
-    {app==='windows'&&releases&&!row&&!publicWindows&&!checkingWindows&&!error&&
+    {app==='windows'&&!waiting&&!row&&!official&&!error&&
      <p>Nenhum instalador Windows disponível no momento.</p>}
     {app==='android'&&releases&&!row&&!error&&<p>O aplicativo Android ainda não foi publicado no canal estável. Compartilhe o endereço abaixo com seus entregadores.</p>}
     {app==='android'&&<div className="release-detail">

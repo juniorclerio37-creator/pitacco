@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {discoverPublicWindowsInstaller,downloadPublicWindowsInstaller,officialCourierApkUrl,downloadRelease} from '../appReleases.mjs';
+import {discoverPublicWindowsInstaller,downloadPublicWindowsInstaller,officialCourierApkUrl,downloadRelease,selectWindowsDownload} from '../appReleases.mjs';
 
 const repo='https://github.com/juniorclerio37-creator/pitacco';
 const url=repo+'/releases/download/pitacco-windows-123abc456def/Pitacco-Windows-Setup.exe';
@@ -77,4 +77,19 @@ test('Super Admin links only verified official Android GitHub download format',a
   assert.equal(removed,1);
   await assert.rejects(()=>downloadRelease(null,{...release,external_download_url:'https://evil.example/asset.apk'}),/não corresponde/);
  }finally{delete globalThis.document;}
+});
+
+test('newer official Windows installer supersedes stale database catalog',()=>{
+ const stale={app:'windows',channel:'stable',filename:'Pitacco-Windows-Setup.exe',version:'0.12.35',published_at:'2026-11-17T12:00:00Z'};
+ const fresh={url,published_at:'2026-11-18T12:00:00Z'};
+ assert.equal(selectWindowsDownload([stale],fresh).publicInstaller,fresh);
+ assert.equal(selectWindowsDownload([stale],null).row,stale);
+ assert.equal(selectWindowsDownload([stale],{...fresh,url:'https://evil.example/Pitacco-Windows-Setup.exe'}).row,stale);
+ const newer={...stale,version:'0.12.36',published_at:'2026-11-19T12:00:00Z'};
+ assert.equal(selectWindowsDownload([stale,newer],fresh).row,newer);
+});
+test('Windows catalog searches beyond 100 other releases and rejects mismatched tags',async()=>{
+ let pages=0;
+ const found=await discoverPublicWindowsInstaller(async()=>({ok:true,json:async()=>++pages===1?Array.from({length:100},()=>({draft:true})):[{...release,tag_name:'pitacco-windows-aaaaaaaaaaaa'},release]}));
+ assert.equal(found.url,url);assert.equal(pages,2);
 });
