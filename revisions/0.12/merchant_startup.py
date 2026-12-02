@@ -7,10 +7,9 @@ def change(old,new):
  assert s.count(old)==1, f'Startup anchor {old[:100]}: {s.count(old)}'
  s=s.replace(old,new,1)
 s="import {startupRead} from './merchantStartup.mjs';\nimport './merchant-startup.css';\n"+s
-change("const currentStoreScope=React.useRef({storeId:selected,userId:session?.user?.id});","""const [startup,setStartup]=useState({userId:null,profile:'loading',stores:'loading'}),[startupRetry,setStartupRetry]=useState(0);
+change("""useEffect(()=>{if(!session){setProfile(null);setStores([]);setSelected('');return}let active=true;(async()=>{const{data,error}=await supabase.from('profiles').select('*').eq('id',session.user.id).single();if(active){setProfile(data);if(error)setMessage(error.message)}})();return()=>{active=false}},[session]);""","""const [startup,setStartup]=useState({userId:null,profile:'loading',stores:'loading'}),[startupRetry,setStartupRetry]=useState(0);
 const startupScope=React.useRef(null),storeRequest=React.useRef(null);
-const currentStoreScope=React.useRef({storeId:selected,userId:session?.user?.id});""")
-change("""useEffect(()=>{if(!session){setProfile(null);setStores([]);setSelected('');return}let active=true;(async()=>{const{data,error}=await supabase.from('profiles').select('*').eq('id',session.user.id).single();if(active){setProfile(data);if(error)setMessage(error.message)}})();return()=>{active=false}},[session]);""","""useEffect(()=>{
+useEffect(()=>{
  const userId=session?.user?.id;
  const scope={userId};startupScope.current=scope;
  if(!userId){setProfile(null);setStores([]);setSelected('');clearStoreData();setMyCourier(null);return}
@@ -62,7 +61,7 @@ change("""async function loadStores(){
 }""")
 change("""useEffect(()=>{if(profile&&session?.user?.id===profile.id){loadStores().catch(e=>{if(currentStoreScope.current.userId===session.user.id)setMessage(e.message||String(e))});loadCourier()}},[profile,session?.user?.id]);""","""useEffect(()=>{if(profile?.role==='entregador'&&session?.user?.id===profile.id)loadCourier()},[profile?.id,profile?.role,session?.user?.id]);""")
 # Preserve existing data loads, but token refresh alone no longer repeats delivery and identity reads.
-change("useEffect(()=>{if(session&&profile)loadDeliveries()},[session,profile,selected]);","useEffect(()=>{if(session?.user?.id===profile?.id&&profile&&selected||profile?.role==='entregador'&&session?.user?.id===profile.id)loadDeliveries()},[session?.user?.id,profile?.id,profile?.role,selected]);")
+change("useEffect(()=>{if(session&&profile)loadDeliveries()},[session,profile,selected]);","useEffect(()=>{if(profile&&session?.user?.id===profile.id&&(selected||profile.role==='entregador'))loadDeliveries()},[session?.user?.id,profile?.id,profile?.role,selected]);")
 change("if(!supabase)return <SetupConnection/>;","""if(!supabase)return <SetupConnection/>;
 if(session&&(startup.userId!==session.user.id||startup.profile!=='ready'||startup.stores!=='ready')){
  const failed=startup.userId===session.user.id&&(startup.profile==='error'||startup.stores==='error');
