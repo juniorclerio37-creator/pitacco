@@ -15,7 +15,7 @@ test('publishing is versioned, scoped and additive',()=>{
  assert.match(p,/pitacco_menu_import_allowed\(r\.store_id\)/);
  assert.match(p,/p_revision is distinct from r\.revision/);
  assert.match(p,/if r\.status='completed' then return r\.publish_summary/);
- assert.match(p,/pitacco_menu_import_apply\(r\.store_id,r\.catalog_draft,'add'/);
+ assert.match(p,/pitacco_menu_import_apply\(r\.store_id,items,'add'/);
  assert.match(ui,/Aprovar e publicar/);
 });
 test('administrative draft is gated and supports complements',()=>{
@@ -24,3 +24,21 @@ test('administrative draft is gated and supports complements',()=>{
  assert.match(editor,/revision!==row\.revision/);
 });
 // Static contract tests only; integration tests require a disposable Supabase database and two tenant accounts.
+test('SQL body delimiters remain paired and migration has a single commit',()=>{
+ assert.equal((sql.match(/\$\$/g)||[]).length,2*(sql.match(/^create function /gm)||[]).length);
+ assert.equal((sql.match(/^commit;/gm)||[]).length,1);
+ assert.doesNotMatch(sql,/ as \$$|^end \$;$/m);
+});
+test('product photos are private drafts and prepared only on approval',()=>{
+ assert.match(sql,/'pitacco-assisted-product-photos',false,2097152/);
+ assert.match(sql,/pitacco_assisted_photo_allowed\(name,true\)/);
+ assert.match(ui,/if\(name==='publish'\)/);
+ assert.match(ui,/await prepareApprovedPhotos/);
+ assert.match(editor,/uploadDraftPhoto/);
+});
+test('notifications are persisted with per-user reads and tenant checks',()=>{
+ assert.match(sql,/primary key\(event_id,user_id\)/);
+ assert.match(sql,/create trigger assisted_menu_status_event/);
+ assert.match(sql,/e\.audience=scope_audience and \(p_store is null or r\.store_id=p_store\)/);
+ assert.match(ui,/<AssistedMenuNotices/);
+});

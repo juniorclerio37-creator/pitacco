@@ -170,6 +170,7 @@ begin
  if r.status not in ('awaiting_review','needs_info') or p_revision is distinct from r.revision then raise exception 'Solicitação alterada. Atualize a página';end if;
  if length(btrim(coalesce(p_message,''))) not between 3 and 2000 then raise exception 'Informe a correção ou esclarecimento';end if;
  update pitacco_private.assisted_menu_requests set merchant_message=btrim(p_message),status='in_progress',revision=revision+1,updated_at=now() where id=p_id;
+ insert into pitacco_private.assisted_menu_events(request_id,audience,kind) values(p_id,'team','feedback');
 end $$;
 create function public.pitacco_assisted_menu_publish(p_id uuid,p_revision integer)
 returns jsonb language plpgsql security definer set search_path='' as $$
@@ -241,8 +242,7 @@ create function pitacco_private.assisted_menu_event_trigger()
 returns trigger language plpgsql set search_path='' as $$
 declare target text; event_kind text;
 begin
- if new.status='in_progress' and old.status in ('needs_info','awaiting_review') and new.merchant_message is distinct from old.merchant_message then target:='team';event_kind:='feedback';
- elsif new.status='received' and old.status='draft' then target:='team';event_kind:='received';
+ if new.status='received' and old.status='draft' then target:='team';event_kind:='received';
  elsif new.status='canceled' and old.status not in ('draft','canceled') then target:='team';event_kind:='canceled';
  elsif new.status='completed' and old.status<>'completed' then target:='merchant';event_kind:='completed';
  elsif new.status in ('awaiting_review','needs_info') and (new.status is distinct from old.status or new.revision is distinct from old.revision) then target:='merchant';event_kind:=new.status;
