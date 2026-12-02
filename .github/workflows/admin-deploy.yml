@@ -44,6 +44,7 @@ on:
       - 'wrangler.admin.jsonc'
       - 'revisions/0.12/web/super-admin.css'
       - 'scripts/build-admin-cloudflare.sh'
+      - 'scripts/configure-vps-release.mjs'
       - '.github/workflows/admin-deploy.yml'
 permissions:
   contents: read
@@ -59,6 +60,7 @@ jobs:
         env:
           PITACCO_ADMIN_CLOUDFLARE_API_TOKEN: ${{ secrets.PITACCO_ADMIN_CLOUDFLARE_API_TOKEN }}
           PITACCO_ADMIN_CLOUDFLARE_ACCOUNT_ID: ${{ vars.PITACCO_ADMIN_CLOUDFLARE_ACCOUNT_ID }}
+          PITACCO_VPS_ANON_KEY: ${{ vars.PITACCO_VPS_ANON_KEY }}
         run: |
           set -euo pipefail
           if [[ -z "$PITACCO_ADMIN_CLOUDFLARE_API_TOKEN" || -z "$PITACCO_ADMIN_CLOUDFLARE_ACCOUNT_ID" ]]; then
@@ -69,6 +71,9 @@ jobs:
               echo "O Admin em produção não será substituído até que a publicação seja autorizada."
             } >> "$GITHUB_STEP_SUMMARY"
             echo "::warning::Cloudflare Admin ainda não autorizado no GitHub Actions."
+          elif [[ -z "$PITACCO_VPS_ANON_KEY" ]]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Configure PITACCO_VPS_ANON_KEY before production deployment."
           elif [[ ! "$PITACCO_ADMIN_CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ ]]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "::warning::O Account ID do Pitacco Admin deve ter 32 caracteres hexadecimais."
@@ -150,5 +155,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.PITACCO_ADMIN_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.PITACCO_ADMIN_CLOUDFLARE_ACCOUNT_ID }}
+          PITACCO_VPS_ANON_KEY: ${{ vars.PITACCO_VPS_ANON_KEY }}
         run: |
+          node scripts/configure-vps-release.mjs admin
           npx --yes wrangler@4.162.0 deploy --config wrangler.admin.jsonc --keep-vars
