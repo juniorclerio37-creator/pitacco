@@ -6,7 +6,11 @@ create table pitacco_private.assisted_menu_requests (
  requested_by uuid not null references auth.users(id),
  source_link text not null default '' check(length(source_link)<=2048),
  notes text not null default '' check(length(notes)<=2000),
- status text not null default 'draft' check(status in ('draft','received','in_progress','needs_info','canceled')),
+ status text not null default 'draft' check(status in ('draft','received','in_progress','needs_info','awaiting_review','completed','canceled')),
+ catalog_draft jsonb not null default '[]'::jsonb,
+ revision integer not null default 0,
+ publish_summary jsonb,
+ merchant_message text not null default '' check(length(merchant_message)<=2000),
  team_message text not null default '' check(length(team_message)<=2000),
  assigned_to uuid references auth.users(id),
  created_at timestamptz not null default now(),
@@ -41,7 +45,7 @@ begin
  if length(v_link)>2048 or length(v_notes)>2000 or (v_link<>'' and v_link !~ '^https://[A-Za-z0-9.-]+(/[^[:space:]]*)?$') then raise exception 'Link HTTPS ou observações inválidos';end if;
  perform 1 from public.stores where id=p_store for update;
  if (select count(*) from pitacco_private.assisted_menu_requests where store_id=p_store and created_at>now()-interval '24 hours')>=10 then raise exception 'Limite diário de solicitações atingido';end if;
- if (select count(*) from pitacco_private.assisted_menu_requests where store_id=p_store and status in ('draft','received','in_progress','needs_info'))>=5 then raise exception 'Limite de solicitações abertas atingido';end if;
+ if (select count(*) from pitacco_private.assisted_menu_requests where store_id=p_store and status in ('draft','received','in_progress','needs_info','awaiting_review'))>=5 then raise exception 'Limite de solicitações abertas atingido';end if;
  insert into pitacco_private.assisted_menu_requests(store_id,requested_by,source_link,notes) values(p_store,auth.uid(),v_link,v_notes) returning id into v_id;
  return v_id;
 end $$;
@@ -62,7 +66,7 @@ declare r pitacco_private.assisted_menu_requests%rowtype;
 begin
  select * into r from pitacco_private.assisted_menu_requests where id=p_id for update;
  if not found or not coalesce(public.pitacco_menu_import_allowed(r.store_id),false) then raise exception 'Acesso negado' using errcode='42501';end if;
- if r.status not in ('draft','received','needs_info') then raise exception 'Solicitação em atendimento';end if;
+ if r.status not in ('draft','received','needs_info','awaiting_review') then raise exception 'Solicitação em atendimento';end if;
  update pitacco_private.assisted_menu_requests set status='canceled',updated_at=now() where id=p_id;
 end $$;
 create function public.pitacco_assisted_menu_list(p_store uuid default null,p_page integer default 0)
@@ -72,7 +76,7 @@ begin
  if p_store is null then perform pitacco_private.control_require('assistance',true);
  elsif not coalesce(public.pitacco_menu_import_allowed(p_store),false) then raise exception 'Acesso negado' using errcode='42501';end if;
  return (select coalesce(jsonb_agg(to_jsonb(x) order by x.created_at desc,x.id),'[]'::jsonb) from (
- select r.id,r.store_id,s.name as store_name,r.source_link,r.notes,r.status,r.team_message,r.created_at,r.updated_at,
+ select r.id,r.store_id,s.name as store_name,r.source_link,r.notes,r.status,r.team_message,r.merchant_message,r.revision,r.catalog_draft,r.publish_summary,r.created_at,r.updated_at,
  (select coalesce(jsonb_agg(o.name order by o.name),'[]'::jsonb) from storage.objects o where o.bucket_id='pitacco-assisted-menu' and split_part(o.name,'/',1)=r.id::text) as attachments
  from pitacco_private.assisted_menu_requests r join public.stores s on s.id=r.store_id
  where (p_store is not null and r.store_id=p_store) or (p_store is null and r.status not in ('draft','canceled'))
@@ -84,11 +88,85 @@ declare r pitacco_private.assisted_menu_requests%rowtype;
 begin
  perform pitacco_private.control_require('assistance',true);
  select * into r from pitacco_private.assisted_menu_requests where id=p_id for update;
- if not found or r.status not in ('received','in_progress','needs_info') or p_status is null or p_status not in ('in_progress','needs_info') then raise exception 'Transição inválida';end if;
+ if not found or r.status not in ('received','in_progress','needs_info','awaiting_review') or p_status is null or p_status not in ('in_progress','needs_info') then raise exception 'Transição inválida';end if;
  if p_status='needs_info' and length(btrim(coalesce(p_message,'')))<3 then raise exception 'Informe o esclarecimento necessário';end if;
- update pitacco_private.assisted_menu_requests set status=p_status,team_message=btrim(coalesce(p_message,'')),assigned_to=auth.uid(),updated_at=now() where id=p_id;
+ update pitacco_private.assisted_menu_requests set status=p_status,revision=revision+1,team_message=btrim(coalesce(p_message,'')),assigned_to=auth.uid(),updated_at=now() where id=p_id;
  insert into pitacco_private.control_audit(actor,action,store_id,details) values(auth.uid(),'assisted_menu_status',r.store_id,jsonb_build_object('id',p_id,'status',p_status));
 end $$;
 revoke all on function public.pitacco_assisted_menu_create(uuid,text,text),public.pitacco_assisted_menu_submit(uuid),public.pitacco_assisted_menu_cancel(uuid),public.pitacco_assisted_menu_list(uuid,integer),public.pitacco_assisted_menu_update(uuid,text,text) from public,anon;
 grant execute on function public.pitacco_assisted_menu_create(uuid,text,text),public.pitacco_assisted_menu_submit(uuid),public.pitacco_assisted_menu_cancel(uuid),public.pitacco_assisted_menu_list(uuid,integer),public.pitacco_assisted_menu_update(uuid,text,text) to authenticated;
+-- Strict validation before a draft is submitted for review. Never edits the active catalog.
+create function pitacco_private.assisted_menu_validate(p_items jsonb)
+returns void language plpgsql immutable set search_path='' as $
+declare p jsonb; g jsonb; o jsonb; v numeric; lo integer; hi integer; n integer:=0;
+begin
+ if jsonb_typeof(p_items) is distinct from 'array' then raise exception 'Lista inválida';end if;
+ if jsonb_array_length(p_items) not between 1 and 300 or octet_length(p_items::text)>2000000 then raise exception 'Limite do cardápio excedido';end if;
+ for p in select value from jsonb_array_elements(p_items) loop
+  if jsonb_typeof(p) is distinct from 'object' or length(btrim(coalesce(p->>'name',''))) not between 2 and 120 or length(btrim(coalesce(p->>'category',''))) not between 1 and 80 or length(coalesce(p->>'description',''))>1000 then raise exception 'Revise nome, categoria e descrição';end if;
+  if coalesce(p->>'image_url','')<>'' then raise exception 'Fotos de produtos devem ser cadastradas pelo editor após aprovação';end if;
+  if jsonb_typeof(p->'price') is distinct from 'number' then raise exception 'Preço obrigatório';end if;
+  v:=(p->>'price')::numeric;
+  if v<=0 or v>100000 or v<>round(v,2) then raise exception 'Preço inválido';end if;
+  if jsonb_typeof(p->'groups') is distinct from 'array' then raise exception 'Grupos inválidos';end if;
+  if jsonb_array_length(p->'groups')>40 then raise exception 'Limite de grupos excedido';end if;
+  for g in select value from jsonb_array_elements(p->'groups') loop
+   if jsonb_typeof(g) is distinct from 'object' or length(btrim(coalesce(g->>'name',''))) not between 2 and 100 then raise exception 'Nome do grupo inválido';end if;
+   if jsonb_typeof(g->'min') is distinct from 'number' or jsonb_typeof(g->'max') is distinct from 'number' or coalesce(g->>'min','') !~ '^[0-9]+ or coalesce(g->>'max','') !~ '^[0-9]+ then raise exception 'Limites do grupo inválidos';end if;
+   lo:=(g->>'min')::int; hi:=(g->>'max')::int;
+   if jsonb_typeof(g->'options') is distinct from 'array' then raise exception 'Complementos inválidos';end if;
+   if jsonb_array_length(g->'options') not between 1 and 100 or lo<0 or hi<1 or lo>hi or hi>jsonb_array_length(g->'options') then raise exception 'Revise os limites do grupo';end if;
+   for o in select value from jsonb_array_elements(g->'options') loop
+    if jsonb_typeof(o) is distinct from 'object' or length(btrim(coalesce(o->>'name',''))) not between 1 and 100 or jsonb_typeof(o->'price') is distinct from 'number' then raise exception 'Complemento inválido';end if;
+    v:=(o->>'price')::numeric;
+    if v<0 or v>100000 or v<>round(v,2) then raise exception 'Preço de complemento inválido';end if;
+    n:=n+1;
+   end loop;
+  end loop;
+ end loop;
+ if n>12000 then raise exception 'Limite de complementos excedido';end if;
+end $;
+revoke all on function pitacco_private.assisted_menu_validate(jsonb) from public,anon,authenticated;
+create function public.pitacco_assisted_menu_save_catalog(p_id uuid,p_revision integer,p_items jsonb,p_review boolean)
+returns void language plpgsql security definer set search_path='' as $
+declare r pitacco_private.assisted_menu_requests%rowtype;
+begin
+ perform pitacco_private.control_require('assistance',true);
+ select * into r from pitacco_private.assisted_menu_requests where id=p_id for update;
+ if not found or r.status not in ('received','in_progress','needs_info','awaiting_review') or p_revision is distinct from r.revision then raise exception 'Solicitação alterada. Atualize antes de continuar';end if;
+ if p_review is null then raise exception 'Ação inválida';end if;
+ if p_review then perform pitacco_private.assisted_menu_validate(p_items);
+ else
+  if jsonb_typeof(p_items) is distinct from 'array' then raise exception 'Rascunho inválido';end if;
+  if jsonb_array_length(p_items)>300 or octet_length(p_items::text)>2000000 then raise exception 'Limite do rascunho excedido';end if;
+ end if;
+ update pitacco_private.assisted_menu_requests set catalog_draft=p_items,revision=revision+1,status=case when p_review then 'awaiting_review' else 'in_progress' end,assigned_to=auth.uid(),updated_at=now() where id=p_id;
+ insert into pitacco_private.control_audit(actor,action,store_id,details) values(auth.uid(),'assisted_menu_draft',r.store_id,jsonb_build_object('id',p_id,'review',p_review));
+end $;
+create function public.pitacco_assisted_menu_feedback(p_id uuid,p_revision integer,p_message text)
+returns void language plpgsql security definer set search_path='' as $
+declare r pitacco_private.assisted_menu_requests%rowtype;
+begin
+ select * into r from pitacco_private.assisted_menu_requests where id=p_id for update;
+ if not found or not coalesce(public.pitacco_menu_import_allowed(r.store_id),false) then raise exception 'Acesso negado' using errcode='42501';end if;
+ if r.status not in ('awaiting_review','needs_info') or p_revision is distinct from r.revision then raise exception 'Solicitação alterada. Atualize a página';end if;
+ if length(btrim(coalesce(p_message,''))) not between 3 and 2000 then raise exception 'Informe a correção ou esclarecimento';end if;
+ update pitacco_private.assisted_menu_requests set merchant_message=btrim(p_message),status='in_progress',revision=revision+1,updated_at=now() where id=p_id;
+end $;
+create function public.pitacco_assisted_menu_publish(p_id uuid,p_revision integer)
+returns jsonb language plpgsql security definer set search_path='' as $
+declare r pitacco_private.assisted_menu_requests%rowtype; result jsonb;
+begin
+ select * into r from pitacco_private.assisted_menu_requests where id=p_id for update;
+ if not found or not coalesce(public.pitacco_menu_import_allowed(r.store_id),false) then raise exception 'Acesso negado' using errcode='42501';end if;
+ if r.status='completed' then return r.publish_summary;end if;
+ if r.status<>'awaiting_review' or p_revision is distinct from r.revision then raise exception 'Rascunho alterado. Revise a versão atual';end if;
+ perform pitacco_private.assisted_menu_validate(r.catalog_draft);
+ result:=public.pitacco_menu_import_apply(r.store_id,r.catalog_draft,'add','assistido:'||r.id::text);
+ if (result->>'saved') is distinct from 'true' then raise exception 'Importação não confirmada';end if;
+ update pitacco_private.assisted_menu_requests set status='completed',publish_summary=result,revision=revision+1,updated_at=now() where id=p_id;
+ return result;
+end $;
+revoke all on function public.pitacco_assisted_menu_save_catalog(uuid,integer,jsonb,boolean),public.pitacco_assisted_menu_feedback(uuid,integer,text),public.pitacco_assisted_menu_publish(uuid,integer) from public,anon;
+grant execute on function public.pitacco_assisted_menu_save_catalog(uuid,integer,jsonb,boolean),public.pitacco_assisted_menu_feedback(uuid,integer,text),public.pitacco_assisted_menu_publish(uuid,integer) to authenticated;
 commit;
