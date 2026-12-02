@@ -36,3 +36,14 @@ test("real code validates on the server, with official iFood fallback",()=>{
  assert.match(src,/Código não confirmado/);
  assert.doesNotMatch(src,/payment_status\s*=\s*"paid"/);
 });
+
+test("merchant direct deliveries use only the server-authorized manual confirmation",()=>{
+ assert.match(html,/manual=entry\?\.confirmation_mode==="manual"/);
+ assert.match(html,/pitacco_driver_confirm_direct_delivery/);
+ assert.match(html,/data\?\.delivered!==true/);
+ assert.match(src,/delivery.source==="proprio"&&delivery.confirmation_mode==="manual"/);
+ assert.match(src,/onVerifyCode\(""\)/);
+ const sql=readFileSync(new URL("../docs/sql/direct-delivery-no-pin.sql",import.meta.url),"utf8");
+ for(const s of ["sales_channel'='venda_direta'","merchant_sale_mode'='entrega'","point_of_sale'='true'","c.user_id=actor_id","d.arrived_at IS NULL","courier_payment_details","courier_direct_delivery_confirmed","FROM PUBLIC,anon,authenticated"])assert.ok(sql.includes(s),s);
+ assert.doesNotMatch(sql,/SET delivery_code_verified_at/);
+});
