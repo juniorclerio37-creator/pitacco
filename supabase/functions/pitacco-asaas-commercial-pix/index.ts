@@ -8,7 +8,13 @@ const asaas=async(path:string,method="GET",body?:unknown)=>{
 };
 const rpc=async(name:string,args:unknown)=>{
  const r=await fetch(base+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:service!,Authorization:"Bearer "+service,"content-type":"application/json"},body:JSON.stringify(args),signal:AbortSignal.timeout(8000)});
- if(!r.ok)throw Error("database");return await r.json();
+ if(!r.ok)throw Error("database");
+ // PostgREST returns HTTP 204 for successful void RPCs. Do not parse an empty body.
+ if(r.status===204){
+  if(name==="pitacco_asaas_bind_customer"||name==="pitacco_asaas_bind_charge")return null;
+  throw Error("database_empty_response");
+ }
+ return await r.json();
 };
 Deno.serve(async req=>{
  if(req.method==="OPTIONS")return reply(200,{});
