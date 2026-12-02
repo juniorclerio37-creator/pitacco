@@ -110,6 +110,9 @@ jobs:
           PITACCO_TAURI_UPDATER_PUBLIC_KEY: ${{ secrets.PITACCO_TAURI_UPDATER_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: python revisions/0.12/configure_windows_updater.py
+      - name: Configurar backend VPS para o instalador oficial
+        working-directory: .
+        run: python scripts/configure-windows-vps.py
       - name: Instalador NSIS
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
