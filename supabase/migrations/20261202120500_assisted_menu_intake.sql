@@ -140,7 +140,8 @@ begin
  if jsonb_array_length(p_items)>300 or octet_length(p_items::text)>2000000 then raise exception 'Limite do rascunho excedido';end if;
  for p in select value from jsonb_array_elements(p_items) loop
   if jsonb_typeof(p) is distinct from 'object' then raise exception 'Produto inválido';end if;
-  if p-array['name','category','description','price','active','groups']<>'{}'::jsonb or jsonb_typeof(p->'name') is distinct from 'string' or jsonb_typeof(p->'category') is distinct from 'string' or jsonb_typeof(p->'description') is distinct from 'string' or p->'active' is distinct from 'true'::jsonb or jsonb_typeof(p->'groups') is distinct from 'array' or coalesce(jsonb_typeof(p->'price'),'missing') not in ('number','null') then raise exception 'Estrutura de produto inválida';end if;
+  if p-array['name','category','description','price','active','groups','photo_path']<>'{}'::jsonb or jsonb_typeof(p->'name') is distinct from 'string' or jsonb_typeof(p->'category') is distinct from 'string' or jsonb_typeof(p->'description') is distinct from 'string' or p->'active' is distinct from 'true'::jsonb or jsonb_typeof(p->'groups') is distinct from 'array' or coalesce(jsonb_typeof(p->'price'),'missing') not in ('number','null') then raise exception 'Estrutura de produto inválida';end if;
+  if p ? 'photo_path' and (jsonb_typeof(p->'photo_path') is distinct from 'string' or (p->>'photo_path'<>'' and (p->>'photo_path' !~ ('^'||r.id::text||'/[0-9a-f-]{36}[.]jpg$') or not exists(select 1 from storage.objects where bucket_id='pitacco-assisted-product-photos' and name=p->>'photo_path')))) then raise exception 'Foto do rascunho inválida';end if;
   if jsonb_array_length(p->'groups')>40 then raise exception 'Limite de grupos excedido';end if;
   for g in select value from jsonb_array_elements(p->'groups') loop
    if jsonb_typeof(g) is distinct from 'object' then raise exception 'Grupo inválido';end if;
@@ -172,20 +173,52 @@ begin
 end $$;
 create function public.pitacco_assisted_menu_publish(p_id uuid,p_revision integer)
 returns jsonb language plpgsql security definer set search_path='' as $$
-declare r pitacco_private.assisted_menu_requests%rowtype; result jsonb;
+declare r pitacco_private.assisted_menu_requests%rowtype; result jsonb; p jsonb; items jsonb:='[]'::jsonb; photo text; dest text;
 begin
  select * into r from pitacco_private.assisted_menu_requests where id=p_id for update;
  if not found or not coalesce(public.pitacco_menu_import_allowed(r.store_id),false) then raise exception 'Acesso negado' using errcode='42501';end if;
  if r.status='completed' then return r.publish_summary;end if;
  if r.status<>'awaiting_review' or p_revision is distinct from r.revision then raise exception 'Rascunho alterado. Revise a versão atual';end if;
  perform pitacco_private.assisted_menu_validate(r.catalog_draft);
- result:=public.pitacco_menu_import_apply(r.store_id,r.catalog_draft,'add','assistido:'||r.id::text);
+ -- Merchant copies reviewed images to its own product-photo namespace only after explicit approval.
+ for p in select value from jsonb_array_elements(r.catalog_draft) loop
+  photo:=coalesce(p->>'photo_path','');
+  if photo<>'' then
+   if photo !~ ('^'||r.id::text||'/[0-9a-f-]{36}[.]jpg$') then raise exception 'Foto inválida';end if;
+   dest:='products/'||r.store_id::text||'/'||split_part(photo,'/',2);
+   if not exists(select 1 from storage.objects where bucket_id='pitacco-media' and name=dest) then raise exception 'Foto ainda não preparada. Tente publicar novamente';end if;
+   p:=jsonb_set(p,'{image_url}',to_jsonb('https://api.pitacco.com.br/storage/v1/object/public/pitacco-media/'||dest),true);
+  end if;
+  items:=items||jsonb_build_array(p-'photo_path');
+ end loop;
+ result:=public.pitacco_menu_import_apply(r.store_id,items,'add','assistido:'||r.id::text);
  if (result->>'saved') is distinct from 'true' then raise exception 'Importação não confirmada';end if;
  update pitacco_private.assisted_menu_requests set status='completed',publish_summary=result,revision=revision+1,updated_at=now() where id=p_id;
  return result;
 end $$;
 revoke all on function public.pitacco_assisted_menu_save_catalog(uuid,integer,jsonb,boolean),public.pitacco_assisted_menu_feedback(uuid,integer,text),public.pitacco_assisted_menu_publish(uuid,integer) from public,anon;
 grant execute on function public.pitacco_assisted_menu_save_catalog(uuid,integer,jsonb,boolean),public.pitacco_assisted_menu_feedback(uuid,integer,text),public.pitacco_assisted_menu_publish(uuid,integer) to authenticated;
+-- Draft product images remain private until the merchant approves publication.
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+values('pitacco-assisted-product-photos','pitacco-assisted-product-photos',false,2097152,array['image/jpeg']);
+create function public.pitacco_assisted_photo_allowed(p_name text,p_write boolean)
+returns boolean language sql stable security definer set search_path='' as $$
+ select auth.uid() is not null and p_name ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}[.]jpg$' and exists(
+ select 1 from pitacco_private.assisted_menu_requests r where r.id::text=split_part(p_name,'/',1) and (
+ (not p_write and r.status in ('awaiting_review','completed') and public.pitacco_menu_import_allowed(r.store_id))
+ or (auth.jwt()->>'aal'='aal2' and (public.pitacco_is_platform_owner() or exists(
+ select 1 from pitacco_private.control_admins a where a.user_id=auth.uid() and a.active and 'assistance'=any(a.modules)))
+ and ((not p_write and r.status not in ('draft','canceled')) or
+ (p_write and r.status in ('received','in_progress','needs_info') and
+ (select count(*) from storage.objects o where o.bucket_id='pitacco-assisted-product-photos' and split_part(o.name,'/',1)=r.id::text)<600)))
+ ))
+$$;
+revoke all on function public.pitacco_assisted_photo_allowed(text,boolean) from public,anon;
+grant execute on function public.pitacco_assisted_photo_allowed(text,boolean) to authenticated;
+create policy assisted_product_photo_read on storage.objects for select to authenticated
+ using(bucket_id='pitacco-assisted-product-photos' and public.pitacco_assisted_photo_allowed(name,false));
+create policy assisted_product_photo_insert on storage.objects for insert to authenticated
+ with check(bucket_id='pitacco-assisted-product-photos' and public.pitacco_assisted_photo_allowed(name,true));
 -- Persistent in-panel alerts, generated in the same transaction as status changes.
 create table pitacco_private.assisted_menu_events(
  id uuid primary key default gen_random_uuid(),
