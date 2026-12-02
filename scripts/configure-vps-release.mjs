@@ -4,7 +4,10 @@ import {readFileSync,writeFileSync,readdirSync,statSync} from 'node:fs';
 import {join} from 'node:path';
 const legacyHost='https://mdevzehqcpcgxspwbiyz.supabase.co';
 const legacyKey='sb_publishable_JLIp1y5II26GrztrKDNIyQ_ryETrCuj';
+const config=JSON.parse(readFileSync(new URL('../config/vps-public.json',import.meta.url),'utf8'));
 const host='https://api.pitacco.com.br';
+if(config.endpoint!==host)throw Error('Unexpected production endpoint');
+export function productionKey(override=process.env.PITACCO_VPS_ANON_KEY){return validatePublicKey(override?.trim()||config.publishableKey);}
 export function validatePublicKey(key){
  if(typeof key!=='string'||key===legacyKey)throw Error('Configure PITACCO_VPS_ANON_KEY for the VPS, not the legacy project.');
  if(/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))return key;
@@ -31,4 +34,4 @@ export function configure(target,key){
  if(!seen)throw Error('VPS endpoint and public key were not found in release');
  console.log('VPS release configured; no legacy backend references in checked assets.');
 }
-if(process.argv[1]?.endsWith('configure-vps-release.mjs'))configure(process.argv[2],process.env.PITACCO_VPS_ANON_KEY);
+if(process.argv[1]?.endsWith('configure-vps-release.mjs'))configure(process.argv[2],productionKey());

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {validatePublicKey,rewritePublicConfig} from '../scripts/configure-vps-release.mjs';
+import {validatePublicKey,rewritePublicConfig,productionKey} from '../scripts/configure-vps-release.mjs';
 const jwt=role=>'eyJhbGciOiJIUzI1NiJ9.'+Buffer.from(JSON.stringify({role})).toString('base64url')+'.signature';
 test('VPS release replaces legacy endpoint and public key, rejects privileged credentials',()=>{
  const key=jwt('anon');
@@ -26,4 +26,11 @@ test('landing signup uses local SDK, preserves selected plan and requires confir
  assert.match(html,/pitacco_register_store_plan/);
  assert.match(html,/if\(!registered\?\.store_id\)throw Error/);
  assert.match(html,/emailRedirectTo:location.origin\+'\/cadastro\//);
+});
+
+test('production release has an explicit public VPS configuration and rejects invalid overrides',()=>{
+ const cfg=JSON.parse(readFileSync(new URL('../config/vps-public.json',import.meta.url),'utf8'));
+ assert.equal(cfg.endpoint,'https://api.pitacco.com.br');
+ assert.equal(productionKey(''),cfg.publishableKey);
+ assert.throws(()=>productionKey(jwt('service_role')));
 });

@@ -9,6 +9,7 @@ on:
       - 'revisions/0.12/*.py'
       - 'scripts/build-cloudflare.sh'
       - 'scripts/configure-vps-release.mjs'
+      - 'config/vps-public.json'
       - 'marketing/cadastro.html'
       - 'marketing/**'
       - 'tests/**'
@@ -57,9 +58,6 @@ jobs:
               echo "O aplicativo em produção permanece intacto até a credencial existir."
             } >> "$GITHUB_STEP_SUMMARY"
             echo "::warning::Token de publicação do Pitacco Site não configurado no GitHub."
-          elif [[ -z "$PITACCO_VPS_ANON_KEY" ]]; then
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Configure PITACCO_VPS_ANON_KEY before releasing to the VPS; legacy deployment prevented."
           elif [[ "$USING_ADMIN_TOKEN" == "true" && "$PITACCO_ADMIN_ACCOUNT" != "f6dc4301a05e5b950e9766e68354f1ac" ]]; then
             echo "::error::A credencial alternativa do Admin não está associada à conta esperada do Pitacco."
             exit 1

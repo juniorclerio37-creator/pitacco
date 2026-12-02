@@ -45,6 +45,7 @@ on:
       - 'revisions/0.12/web/super-admin.css'
       - 'scripts/build-admin-cloudflare.sh'
       - 'scripts/configure-vps-release.mjs'
+      - 'config/vps-public.json'
       - '.github/workflows/admin-deploy.yml'
 permissions:
   contents: read
@@ -71,9 +72,6 @@ jobs:
               echo "O Admin em produção não será substituído até que a publicação seja autorizada."
             } >> "$GITHUB_STEP_SUMMARY"
             echo "::warning::Cloudflare Admin ainda não autorizado no GitHub Actions."
-          elif [[ -z "$PITACCO_VPS_ANON_KEY" ]]; then
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Configure PITACCO_VPS_ANON_KEY before production deployment."
           elif [[ ! "$PITACCO_ADMIN_CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ ]]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "::warning::O Account ID do Pitacco Admin deve ter 32 caracteres hexadecimais."
