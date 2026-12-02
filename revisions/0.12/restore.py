@@ -241,3 +241,6 @@ old='{stage(o)===\'ready\'&&delivery?.logistics_provider===\'marketplace\'&&<spa
 new='{stage(o)===\'ready\'&&o.source===\'ifood\'&&o.receipt?.ifood_status===\'CONFIRMED\'&&<span role="status">Aguardando confirmação de pronto pelo iFood</span>}{stage(o)===\'ready\'&&delivery?.logistics_provider===\'marketplace\'&&(o.source!==\'ifood\'||o.receipt?.ifood_status!==\'CONFIRMED\')&&<span role="status">Aguardando coleta pelo parceiro</span>}'
 assert s.count(old)==1, 'iFood ready badge anchor changed'
 p.write_text(s.replace(old,new),encoding='utf-8')
+
+# Optional per-store kitchen confirmation.
+subprocess.run([sys.executable,'revisions/0.12/ready_confirmation.py'],check=True)

@@ -28,7 +28,7 @@ try {
     let windowsSwitchFixture=false;
     const secondOrder={id:'30000000-0000-0000-0000-000000000093',store_id:desktopSecondStore.id,source:'ifood',status:'pending',gross:39,fees:0,created_at:new Date().toISOString(),receipt:{display_number:'SEG-93',customer:'Cliente da segunda loja',items:[]}};
     let logisticsOrders=[],logisticsDeliveries=[];
-    let flowGpsFresh=false;
+    let flowGpsFresh=false, readyConfirmationEnabled=false, readyWrites=0;
     const flowOrder={id:'30000000-0000-0000-0000-000000000050',store_id:store.id,source:'proprio',
       status:'pending',gross:28,created_at:new Date().toISOString(),
       receipt:{display_number:'D-FLUXO',customer:'Cliente do fluxo',logistics:'loja',
@@ -344,6 +344,17 @@ try {
       if(pathname==='/rest/v1/rpc/pitacco_owner_menu_settings'){
         assert.equal(route.request().postDataJSON().p_store,store.id);
         return route.fulfill({headers,json:menuSettings});
+      }
+      if(pathname==='/rest/v1/rpc/pitacco_store_ready_confirmation'){
+        assert.equal(route.request().postDataJSON().p_store,store.id);
+        return route.fulfill({headers,json:readyConfirmationEnabled});
+      }
+      if(pathname==='/rest/v1/rpc/pitacco_save_store_ready_confirmation'){
+        const args=route.request().postDataJSON();
+        assert.equal(args.p_store,store.id);
+        assert.equal(typeof args.p_enabled,'boolean');
+        readyConfirmationEnabled=args.p_enabled;
+        return route.fulfill({headers,json:readyConfirmationEnabled});
       }
       if(pathname==='/rest/v1/rpc/pitacco_store_delivery_code_length'){
         assert.equal(route.request().postDataJSON().p_store,store.id);
@@ -682,6 +693,7 @@ try {
       }
       if (pathname==='/rest/v1/rpc/set_order_preparation'&&logisticsOrders.includes(flowOrder)){
         assert.deepEqual(route.request().postDataJSON(),{p_order:flowOrder.id,p_status:'ready'});
+        readyWrites++;
         flowOrder.preparation_status='ready';
         return route.fulfill({headers,json:null});
       }
@@ -964,8 +976,21 @@ try {
       await details.getByRole('button',{name:'Fechar detalhes do pedido'}).click();
       await card.getByRole('button',{name:'Aceitar',exact:true}).click();
       await expectStage('Em preparo');
+      readyConfirmationEnabled=true;
       await card.getByRole('button',{name:'Marcar pronto',exact:true}).click();
+      const readyDialog=page.getByRole('dialog',{name:'Tudo pronto?'});
+      await readyDialog.getByText('1 item',{exact:true}).waitFor();
+      await readyDialog.getByText('Açaí do fluxo',{exact:true}).waitFor();
+      await readyDialog.getByRole('button',{name:'Ainda não',exact:true}).click();
+      await readyDialog.waitFor({state:'hidden'});
+      assert.equal(readyWrites,0,'Cancel must not mark the order ready');
+      await expectStage('Em preparo');
+      await card.getByRole('button',{name:'Marcar pronto',exact:true}).click();
+      await readyDialog.getByRole('button',{name:'Sim, está pronto',exact:true}).click();
       await expectStage('Pronto');
+      assert.equal(readyWrites,1,'Confirm must mark ready only once');
+      await readyDialog.waitFor({state:'hidden'});
+      readyConfirmationEnabled=false;
       await card.getByRole('button',{name:'Selecionar entregador',exact:true}).click();
       const dispatch=page.locator('dialog.dispatch-only');
       await dispatch.getByText('Rua do Teste, 50',{exact:true}).waitFor();
