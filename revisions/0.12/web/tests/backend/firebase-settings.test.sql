@@ -1,0 +1,31 @@
+begin;
+do $test$
+declare owner_id uuid:=gen_random_uuid();other_id uuid:=gen_random_uuid(); account jsonb; result jsonb;
+begin
+ insert into auth.users(id,email,email_confirmed_at) values(owner_id,owner_id::text||'@example.invalid',now()),(other_id,other_id::text||'@example.invalid',now());
+ insert into pitacco_private.platform_owner(user_id,login_name_hash) values(owner_id,sha256(convert_to(owner_id::text,'UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
+ account:=jsonb_build_object('type','service_account','project_id','fixture-firebase','client_email','fixture@fixture-firebase.iam.gserviceaccount.com','private_key','-----BEGIN PRIVATE KEY-----'||repeat('X',220)||'-----END PRIVATE KEY-----','unnecessary_field','fixture-only');
+ assert not has_function_privilege('anon','public.pitacco_firebase_settings_save(jsonb,boolean)','execute');
+ assert not has_function_privilege('authenticated','public.pitacco_firebase_runtime_account()','execute');
+ assert has_function_privilege('service_role','public.pitacco_firebase_runtime_account()','execute');
+ perform set_config('request.jwt.claim.sub',other_id::text,true);
+ perform set_config('request.jwt.claims','{"aal":"aal2"}',true);
+ begin perform public.pitacco_firebase_settings_save(account);raise exception 'TEST unauthorized';exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ perform set_config('request.jwt.claims','{"aal":"aal1"}',true);
+ begin perform public.pitacco_firebase_settings_save(account);raise exception 'TEST MFA bypass';exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claims','{"aal":"aal2"}',true);
+ result:=public.pitacco_firebase_settings_save(account);
+ assert result->>'saved'='true' and result->>'project_id'='fixture-firebase';
+ assert not result ? 'account';
+ assert not public.pitacco_firebase_settings_status() ? 'account';
+ assert public.pitacco_firebase_runtime_account()#>>'{account,private_key}'=account->>'private_key';
+ assert not (public.pitacco_firebase_runtime_account()->'account') ? 'unnecessary_field';
+ perform public.pitacco_firebase_settings_save(account||jsonb_build_object('project_id','fixture-rotated'));
+ assert public.pitacco_firebase_runtime_account()#>>'{account,project_id}'='fixture-rotated';
+ perform public.pitacco_firebase_settings_save(null,true);
+ assert public.pitacco_firebase_runtime_account()->>'enabled'='false';
+ assert not public.pitacco_firebase_runtime_account() ? 'account';
+ assert not exists(select 1 from pitacco_private.control_audit where actor=owner_id and details::text like '%PRIVATE KEY%');
+end $test$;
+rollback;
