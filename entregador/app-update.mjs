@@ -47,17 +47,20 @@ export function latestOfficialCourierRelease(releases) {
 export async function discoverCourierRelease(request=fetch) {
  // Windows publica lançamentos com frequência; o APK estável pode sair da
  // primeira página do GitHub. Percorrer páginas sem aceitar binários não oficiais.
+ let best=null;
  for(let page=1;page<=5;page++){
   const response=await request(API+(page>1?'&page='+page:''),{
-   headers:{Accept:'application/vnd.github+json'},cache:'no-store'
+   headers:{Accept:'application/vnd.github+json'},cache:'no-store',signal:AbortSignal.timeout(8000)
   });
   if(!response?.ok)throw Error('Não foi possível consultar as atualizações oficiais.');
   const releases=await response.json();
   if(!Array.isArray(releases))throw Error('O catálogo de versões retornou dados inválidos.');
   const latest=latestOfficialCourierRelease(releases);
-  if(latest)return latest;
+  if(latest&&(!best||compareCourierVersions(latest.version,best.version)>0||
+    (latest.version===best.version&&Date.parse(latest.published_at)>Date.parse(best.published_at))))best=latest;
   if(releases.length<100)break;
  }
+ if(best)return best;
  throw Error('Nenhuma versão oficial verificada disponível.');
 }
 

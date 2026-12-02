@@ -70,3 +70,11 @@ test('continua encontrando o APK após 100 lançamentos Windows',async()=>{
  assert.equal(page,2);
  assert.equal(item.version,'2.0.16');
 });
+
+test('não oferece APK antigo quando uma página posterior contém versão superior',async()=>{
+ let page=0;
+ const newer={...latest,tag_name:latest.tag_name.replace('2.0.16','2.0.17'),
+  assets:[{...latest.assets[0],name:'Pitacco-Entregador-2.0.17.apk',browser_download_url:url.replaceAll('2.0.16','2.0.17')}]};
+ const result=await discoverCourierRelease(async()=>({ok:true,json:async()=>++page===1?[latest,...Array.from({length:99},()=>({draft:true}))]:[newer]}));
+ assert.equal(result.version,'2.0.17');assert.equal(page,2);
+});
