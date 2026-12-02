@@ -96,3 +96,12 @@ test('Novo Pedido stays highlighted only in the original merchant sidebar',()=>{
  assert.equal(menuAllowed(resolveMenuRoute('Novo Pedido'),{...ctx,manager:false}),false);
  assert.equal(menuAllowed(resolveMenuRoute('Novo Pedido'),{...ctx,driver:true}),false);
 });
+
+test('automated WhatsApp onboarding is not available in merchant navigation',()=>{
+ assert.ok(!routes.some(r=>r.id==='WhatsApp'||r.tab==='WhatsApp'));
+ assert.equal(resolveMenuRoute('WhatsApp').id,'Integrações');
+ assert.equal(menuAllowed({id:'WhatsApp',tab:'WhatsApp'},{allowed:()=>true,manager:true,active:true}),false);
+ assert.ok(!fallbackMenuItems([['WhatsApp']],{Integrações:[['WhatsApp']]},{}).some(r=>r.id==='WhatsApp'));
+ const source=readFileSync(new URL('../src.jsx',import.meta.url),'utf8');
+ assert.doesNotMatch(source,/import WhatsAppSettings|<WhatsAppSettings\b/);
+});
