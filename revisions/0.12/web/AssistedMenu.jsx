@@ -1,3 +1,4 @@
+import AssistedMenuNotices from './AssistedMenuNotices.jsx';
 import AssistedCatalogEditor,{CatalogPreview} from './AssistedCatalogEditor.jsx';
 import React,{useEffect,useState} from 'react';
 const bucket='pitacco-assisted-menu';
@@ -33,6 +34,7 @@ export default function AssistedMenu({client,storeId,admin=false,access}){
  async function action(name,args){setBusy(true);setError('');setNotice('');try{await rpc(client,name,args);setNotice('Solicitação atualizada.');if(name==='save_catalog')setEditing(null);}catch(e){setError(e.message||'Não foi possível atualizar.');}finally{setBusy(false);await refresh();}}
  if(!allowed)return <section className="cc-card"><h2>Solicitações de cardápio</h2><p>Valide o segundo fator em Minha segurança para consultar os anexos privados.</p></section>;
  return <section className={admin?'cc-card':'mi-warning'} aria-label="Solicitações de cardápio"><h3>{admin?'Solicitações de cardápio':'Prefere que nossa equipe cadastre seu cardápio?'}</h3>
+ {admin&&<AssistedMenuNotices client={client} admin access={access}/>}
  {!admin&&<><p>Envie fotos do cardápio, PDF ou um link. Não precisa ter cardápio online.</p><button type="button" onClick={()=>setOpen(v=>!v)} disabled={busy}>Enviar cardápio para a equipe do Pitacco</button>{open&&<form onSubmit={submit}><fieldset disabled={busy}><label>Fotos ou PDF (até 10 arquivos de 10 MB)<input type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf" onChange={e=>setFiles(Array.from(e.target.files||[]))}/></label><label>Link (opcional)<input type="url" maxLength={2048} value={link} onChange={e=>setLink(e.target.value)}/></label><label>Observações (opcional)<textarea maxLength={2000} value={notes} onChange={e=>setNotes(e.target.value)}/></label><button type="submit">{busy?'Enviando…':'Solicitar cadastro do cardápio'}</button></fieldset></form>}</>}
  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
  <button type="button" onClick={refresh} disabled={busy}>Atualizar solicitações</button>
