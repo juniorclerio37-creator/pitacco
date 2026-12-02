@@ -41,8 +41,8 @@ subprocess.run([sys.executable,'revisions/0.12/add_store_profile_020.py'],check=
 
 subprocess.run([sys.executable,'revisions/0.12/add_theme_021.py'],check=True)
 
-# WhatsApp automated onboarding postponed by product decision; retain implementation for future use.
-# Do not mount the settings page in merchant builds.
+# Historical overlays require this mount anchor. Remove the WhatsApp workspace after all overlays.
+subprocess.run([sys.executable,'revisions/0.12/add_whatsapp_022.py'],check=True)
 
 subprocess.run([sys.executable,'revisions/0.12/apply_approved_receipt_027.py'],check=True)
 
@@ -242,3 +242,14 @@ old='{stage(o)===\'ready\'&&delivery?.logistics_provider===\'marketplace\'&&<spa
 new='{stage(o)===\'ready\'&&o.source===\'ifood\'&&o.receipt?.ifood_status===\'CONFIRMED\'&&<span role="status">Aguardando confirmação de pronto pelo iFood</span>}{stage(o)===\'ready\'&&delivery?.logistics_provider===\'marketplace\'&&(o.source!==\'ifood\'||o.receipt?.ifood_status!==\'CONFIRMED\')&&<span role="status">Aguardando coleta pelo parceiro</span>}'
 assert s.count(old)==1, 'iFood ready badge anchor changed'
 p.write_text(s.replace(old,new),encoding='utf-8')
+
+# WhatsApp automatic integration remains postponed. Earlier overlays use its navigation anchors.
+# Preserve unrelated customer contact features, and prevent any legacy route from rendering this settings component.
+p=pathlib.Path('web/src.jsx')
+s=p.read_text(encoding='utf-8')
+for old in ["import WhatsAppSettings from './WhatsAppSettings.jsx';\n","{tab==='WhatsApp'&&active&&<WhatsAppSettings key={selected} client={supabase} storeId={selected} storeName={active.name} manager={manager}/>}"]:
+ assert s.count(old)==1, f'Expected WhatsApp legacy mount: {old[:70]}'
+ s=s.replace(old,'',1)
+s=s.replace("['WhatsApp','WhatsApp automático'],","").replace(",'WhatsApp'","")
+assert '<WhatsAppSettings' not in s and 'import WhatsAppSettings' not in s
+p.write_text(s,encoding='utf-8')

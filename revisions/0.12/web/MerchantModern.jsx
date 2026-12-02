@@ -16,19 +16,31 @@ export function ModernModal({title,subtitle,icon,onClose,children}){
 export function IntegrationRow({id,label,status,detail,onClick,active=false,pending=false}){
  return <button type="button" className="modern-integration-row" onClick={onClick}><BrandTile id={id}/><span className="modern-row-copy"><strong>{label}</strong>{detail&&<small>{detail}</small>}</span><span className={'modern-status '+(active?'is-active':pending?'is-pending':'')}>{status}</span><ChevronRight size={18}/></button>
 }
+export function IntegrationTile({id,label,status,detail,onClick,active=false,pending=false}){
+ return <button type="button" className="modern-integration-tile" onClick={onClick}><BrandTile id={id}/><ChevronRight className="modern-tile-arrow" size={18}/><span className="modern-tile-copy"><strong>{label}</strong>{detail&&<small>{detail}</small>}</span><span className={'modern-status '+(active?'is-active':pending?'is-pending':'')}>{status}</span></button>
+}
 export function ModernIntegrations({client,storeId,manager,menu,onMenu}){
  const [open,setOpen]=useState(''),[rows,setRows]=useState(null),[allowed,setAllowed]=useState(false),[error,setError]=useState('');
- async function load(){if(!manager)return;try{const [a,b]=await Promise.all([client.rpc('pitacco_ifood_connections',{p_store:storeId}),client.rpc('pitacco_ifood_linking_status')]);if(a.error||b.error)throw a.error||b.error;setRows(a.data||[]);setAllowed(b.data===true)}catch(e){setError(e.message||'Não foi possível consultar vínculos.')}}
- useEffect(()=>{setRows(null);void load()},[client,storeId,manager]);
+ const generation=useRef(0);
+ async function load(){if(!manager)return;const seq=++generation.current;setError('');try{const [a,b]=await Promise.all([client.rpc('pitacco_ifood_connections',{p_store:storeId}),client.rpc('pitacco_ifood_linking_status')]);if(a.error||b.error)throw a.error||b.error;if(seq===generation.current){setRows(a.data||[]);setAllowed(b.data===true)}}catch{if(seq===generation.current){setRows(null);setError('Não foi possível consultar vínculos.')}}}
+ useEffect(()=>{setOpen('');setRows(null);setAllowed(false);setError('');void load();return()=>{generation.current++}},[client,storeId,manager]);
  const production=rows?.some(x=>x.enabled&&!x.test_only),test=rows?.some(x=>x.enabled&&x.test_only);
- return <div className="modern-workspace"><div className="modern-section-title"><Link2 size={20}/><h3>Canais de venda</h3></div>{error&&<p role="alert">{error}</p>}<div className="modern-stack">
- <IntegrationRow id="ifood" label="iFood" status={production?'Ativo':test?'Teste vinculado':rows===null&&manager?'Consultando':allowed?'Não conectado':'Pendente'} active={production} pending={!production} detail={production?'Pedidos integrados':test?'Ambiente de homologação':'Integração oficial'} onClick={()=>setOpen('ifood')}/>
- <IntegrationRow id="99food" label="99Food" status="Pendente" pending detail="Aguardando homologação" onClick={()=>setOpen('99food')}/>
- <IntegrationRow id="keeta" label="Keeta" status="Pendente" pending detail="Aguardando homologação" onClick={()=>setOpen('keeta')}/>
- <IntegrationRow id="proprio" label="Cardápio digital" status={menu?.enabled?'Ativo':'Não publicado'} active={!!menu?.enabled} detail="Canal próprio da loja" onClick={()=>setOpen('proprio')}/>
- </div>{open&&<ModernModal title={open==='proprio'?'Cardápio digital':platform[open]} subtitle="Configuração da integração" icon={<BrandTile id={open}/>} onClose={()=>{setOpen('');void load()}}>
- {open==='ifood'?<IfoodConnections client={client} storeId={storeId} canRead={manager}/>:open==='proprio'?<><p>Configure as formas de atendimento e publicação do seu cardápio.</p><button onClick={()=>{setOpen('');onMenu()}}>Configurar cardápio e pagamentos</button></>:<div className="modern-note"><AlertTriangle size={21}/><div><strong>Aguardando homologação</strong><p>O vínculo oficial ainda não está liberado. Os campos de credenciais e o teste serão disponibilizados após a autorização da plataforma.</p></div></div>}
- </ModernModal>}</div>
+ return <section className="modern-workspace modern-connections" aria-label="Integrações da loja"><header className="modern-connections-head"><span className="modern-connections-icon"><Link2 size={24}/></span><div><span className="modern-connections-kicker">Sua loja · Conexões</span><h3>Central de integrações</h3><p>Conecte seus canais de venda e configure como receber pagamentos.</p></div></header>
+ {!manager&&<p className="modern-hint">Apenas gestores podem configurar vínculos e pagamentos.</p>}
+ {error&&<p role="alert">{error} <button type="button" className="secondary" onClick={load}>Tentar novamente</button></p>}
+ <div className="modern-section-title"><h3>Marketplaces</h3></div><div className="modern-integration-grid">
+ <IntegrationTile id="ifood" label="iFood" status={!manager?'Acesso do gestor':production?'Vínculo habilitado':test?'Teste vinculado':error?'Status indisponível':rows===null?'Consultando…':allowed?'Não conectado':'Novos vínculos pausados'} active={!!production} pending={!!test&&!production} detail="Pedidos e entregas" onClick={()=>setOpen('ifood')}/>
+ <IntegrationTile id="99food" label="99Food" status="Homologação pendente" pending detail="Pedidos e entregas" onClick={()=>setOpen('99food')}/>
+ <IntegrationTile id="keeta" label="Keeta" status="Homologação pendente" pending detail="Marketplace" onClick={()=>setOpen('keeta')}/>
+ </div><div className="modern-section-title"><h3>Canal próprio</h3></div><div className="modern-integration-grid">
+ <IntegrationTile id="proprio" label="Cardápio digital" status={menu?.enabled?'Publicado':'Status não confirmado'} active={!!menu?.enabled} detail="Canal de vendas da loja" onClick={()=>setOpen('proprio')}/>
+ </div><div className="modern-section-title"><h3>Recebimentos online</h3></div><div className="modern-integration-grid">
+ <IntegrationTile id="pagbank" label="PagBank" status={manager?'Gerenciar':'Acesso do gestor'} detail="Pix e conta da loja" onClick={()=>setOpen('pagbank')}/>
+ <IntegrationTile id="mercado_pago" label="Mercado Pago" status={manager?'Gerenciar':'Acesso do gestor'} detail="Pagamentos online" onClick={()=>setOpen('mercado_pago')}/>
+ </div><div className="modern-connections-security"><Check size={17}/><span>Os vínculos são individuais por estabelecimento. Nunca informe sua senha bancária ao Pitacco.</span></div>
+ {open&&<ModernModal title={open==='proprio'?'Cardápio digital':platform[open]} subtitle="Configuração da integração" icon={<BrandTile id={open}/>} onClose={()=>{setOpen('');void load()}}>
+ {open==='ifood'?<IfoodConnections client={client} storeId={storeId} canRead={manager}/>:['pagbank','mercado_pago','proprio'].includes(open)?<><p>{open==='proprio'?'Configure as formas de atendimento e publicação do seu cardápio.':open==='pagbank'?'A autorização da conta e os testes disponíveis ficam nas formas de pagamento. Pagamentos de produção dependem de homologação.':'Configure a preferência de recebimento e os testes disponíveis. A conexão oficial de produção ainda depende de homologação.'}</p>{manager?<button type="button" className="modern-primary" onClick={()=>{setOpen('');onMenu(open)}}>Abrir formas de pagamento</button>:<p>Somente gestores podem alterar esta configuração.</p>}</>:<div className="modern-note"><AlertTriangle size={21}/><div><strong>Aguardando homologação</strong><p>O vínculo oficial ainda não está liberado. As credenciais e os testes serão disponibilizados após a autorização da plataforma.</p></div></div>}
+ </ModernModal>}</section>
 }
 function Kpi({icon:Icon,label,value,highlight=false}){return <article className={'modern-kpi'+(highlight?' modern-kpi-highlight':'')}><Icon size={20}/><small>{label}</small><strong>{value}</strong></article>}
 const dateShift=(d,n)=>{const x=new Date(d+'T12:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
