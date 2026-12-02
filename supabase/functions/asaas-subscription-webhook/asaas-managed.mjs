@@ -1,7 +1,7 @@
 // Never fall back to an old key on a failed Vault lookup.
 export async function readAsaasManaged(url,serviceKey,fetcher=fetch){
  if(!url||!serviceKey)throw Error('configuration');
- const r=await fetcher(new URL('/rest/v1/rpc/pitacco_asaas_managed_runtime',url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),headers:{apikey:serviceKey,authorization:'Bearer '+serviceKey,'content-type':'application/json'},body:'{}'});
+ const r=await fetcher(new URL('/rest/v1/rpc/pitacco_asaas_managed_runtime',url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),headers:{apikey:serviceKey,...(serviceKey.startsWith('sb_secret_')?{}:{authorization:'Bearer '+serviceKey}),'content-type':'application/json'},body:'{}'});
  if(!r.ok)throw Error('vault');
  return r.json();
 }

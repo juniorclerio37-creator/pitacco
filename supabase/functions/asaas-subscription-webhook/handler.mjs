@@ -50,7 +50,7 @@ async function readMessage(request) {
 export function createAsaasWebhook({ environment, token, apiKey, supabaseUrl, serviceKey, fetcher = fetch }) {
   const apiOrigin = Object.hasOwn(environments, environment) ? environments[environment] : null;
   const configured = apiOrigin && /^\S{32,255}$/.test(token || '') && apiKey && token !== apiKey &&
-    /^https:\/\/[^\s/]+\/?$/.test(supabaseUrl || '') && serviceKey;
+    (/^https:\/\/[^\s/]+\/?$/.test(supabaseUrl || '') || supabaseUrl === 'http://api-gw:8000' || supabaseUrl === 'http://api-gw:8000/') && serviceKey;
 
   return async request => {
     if (request.method !== 'POST') return reply(405, 'method_not_allowed');

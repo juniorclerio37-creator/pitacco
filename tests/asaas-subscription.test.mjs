@@ -63,3 +63,25 @@ test('distinguishes a retryable database failure from an unrelated subscription'
   assert.deepEqual(await response.json(),{outcome});
  }
 });
+
+test('self-hosted gateway accepts authenticated ignored events without allowing arbitrary HTTP',async()=>{
+ for(const url of ['http://api-gw:8000','http://api-gw:8000/']){
+  const handler=createAsaasWebhook({...config,supabaseUrl:url,fetcher:()=>assert.fail('Unexpected network call')});
+  assert.equal((await handler(request(event,'incorrect'))).status,401);
+  assert.deepEqual(await (await handler(request({event:'PITACCO_MIGRATION_PROBE'}))).json(),{outcome:'ignored_event'});
+ }
+ for(const url of ['http://api-gw:8000.evil.invalid','http://example.invalid','http://api-gw:8000/other']){
+  const handler=createAsaasWebhook({...config,supabaseUrl:url,fetcher:()=>assert.fail('Unexpected network call')});
+  assert.equal((await handler(request())).status,503);
+ }
+});
+test('managed lookup uses secret key only as apikey, not as a JWT',async()=>{
+ const {readAsaasManaged}=await import('../supabase/functions/asaas-subscription-webhook/asaas-managed.mjs');
+ for(const key of ['sb_secret_fixture','eyJ.fixture.signature']){
+  await readAsaasManaged('http://api-gw:8000',key,async(url,options)=>{
+   assert.equal(options.headers.apikey,key);
+   assert.equal(options.headers.authorization,key.startsWith('sb_secret_')?undefined:'Bearer '+key);
+   return Response.json(null);
+  });
+ }
+});
