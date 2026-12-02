@@ -9,8 +9,10 @@ function fixture({allowed=true,authenticated=true}={}){
   const u=String(target);calls.push(u);
   if(u.endsWith('/auth/v1/user'))return Response.json({}, {status:authenticated?200:401});
   if(u.endsWith('/pitacco_provider_candidate_status'))return Response.json([], {status:allowed?200:403});
-  if(u.endsWith('/pitacco_provider_candidate_read'))return Response.json({revision:'fixture-revision',credentials:{api_key:'secret-fixture',webhook_token:'webhook-fixture',client_id:'client-fixture',client_secret:'secret-fixture'}});
+  if(u.endsWith('/pitacco_provider_candidate_read'))return Response.json({revision:'fixture-revision',credentials:{api_key:'secret-fixture',webhook_token:'webhook-fixture',client_id:'client-fixture',client_secret:'secret-fixture',api_token:'secret-fixture',access_token:'secret-fixture'}});
   if(u.endsWith('/finance/balance'))return Response.json({balance:123});
+  if(u.includes('/oauth2/application/'))return Response.json({client_id:'client-fixture'});
+  if(u.endsWith('/v1/payment_methods'))return Response.json([]);
   if(u.endsWith('/oauth/token'))return Response.json({accessToken:'private-token-fixture'});
   throw Error('unexpected target');
  }});
@@ -26,3 +28,5 @@ test('provider check reports only authentication and never activates',async()=>{
  assert.ok(f.calls.includes('https://api.asaas.com/v3/finance/balance'));assert.ok(f.calls.includes('https://api-sandbox.asaas.com/v3/finance/balance'));
 });
 test('unsupported providers cannot select arbitrary Vault keys',async()=>{const f=fixture();assert.equal((await f.handler(req('other'))).status,400);assert.equal(f.calls.length,2);});
+
+test('PagBank and Mercado Pago only perform read-only checks; 99Food never guesses an API',async()=>{const f=fixture();for(const p of ['pagbank_sandbox','mercadopago_production','mercadopago_test']){const r=await f.handler(req(p));assert.equal(r.status,200);assert.equal((await r.json()).authenticated,true);}assert.ok(f.calls.includes('https://sandbox.api.pagseguro.com/oauth2/application/client-fixture'));assert.ok(f.calls.includes('https://api.mercadopago.com/v1/payment_methods'));for(const p of ['99food_sandbox','99food_production','pagbank_production']){const before=f.calls.length;assert.equal((await f.handler(req(p))).status,409);assert.equal(f.calls.length-before,2);}});

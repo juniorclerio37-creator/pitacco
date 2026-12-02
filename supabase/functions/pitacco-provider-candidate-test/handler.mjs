@@ -1,4 +1,4 @@
-const providers=new Set(['asaas_production','asaas_sandbox','ifood_production','ifood_test']);
+const providers=new Set(['asaas_production','asaas_sandbox','ifood_production','ifood_test','pagbank_production','pagbank_sandbox','mercadopago_production','mercadopago_test','99food_production','99food_sandbox']);
 const origin='https://admin.pitacco.com.br';
 export function createCandidateTest({url,serviceKey,fetcher=fetch}){
  return async req=>{
@@ -20,6 +20,7 @@ export function createCandidateTest({url,serviceKey,fetcher=fetch}){
    const raw=await req.text();if(raw.length>1024)return reply(400,{error:'Dados inválidos'});
    let p;try{p=JSON.parse(raw)?.provider}catch{return reply(400,{error:'Dados inválidos'})}
    if(!providers.has(p))return reply(400,{error:'Integração inválida'});
+   if(p.startsWith('99food_')||p==='pagbank_production')return reply(409,{error:'Teste depende da validação oficial do ambiente',authenticated:false,active:false});
    const stored=await rpc('pitacco_provider_candidate_read',{p_provider:p},'Bearer '+serviceKey);
    if(!stored.ok)return reply(503,{error:'Cofre indisponível'});
    const candidate=await stored.json();const c=candidate?.credentials;
@@ -28,6 +29,12 @@ export function createCandidateTest({url,serviceKey,fetcher=fetch}){
    if(p.startsWith('asaas_')){
     const base=p==='asaas_production'?'https://api.asaas.com/v3':'https://api-sandbox.asaas.com/v3';
     const r=await fetcher(base+'/finance/balance',{headers:{access_token:c.api_key,accept:'application/json','user-agent':'Pitacco/1.0'},redirect:'error',signal:AbortSignal.timeout(10000)});
+    ok=r.ok;if(r.body)await r.body.cancel();
+   }else if(p==='pagbank_sandbox'){
+    const r=await fetcher('https://sandbox.api.pagseguro.com/oauth2/application/'+encodeURIComponent(c.client_id),{headers:{authorization:'Bearer '+c.api_token,accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(10000)});
+    ok=r.ok;if(r.body)await r.body.cancel();
+   }else if(p.startsWith('mercadopago_')){
+    const r=await fetcher('https://api.mercadopago.com/v1/payment_methods',{headers:{authorization:'Bearer '+c.access_token,accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(10000)});
     ok=r.ok;if(r.body)await r.body.cancel();
    }else{
     const r=await fetcher('https://merchant-api.ifood.com.br/authentication/v1.0/oauth/token',{method:'POST',body:new URLSearchParams({grantType:'client_credentials',clientId:c.client_id,clientSecret:c.client_secret}),redirect:'error',signal:AbortSignal.timeout(10000)});
