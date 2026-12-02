@@ -4,7 +4,7 @@ create function public.pitacco_provider_candidate_status()
 returns jsonb language plpgsql stable security definer set search_path='' as $provider$
 begin
  perform pitacco_private.firebase_owner_guard();
- return (select coalesce(jsonb_agg(jsonb_build_object('provider',p.provider,'configured',v.id is not null,'updated_at',v.updated_at)),'[]'::jsonb)
+ return (select coalesce(jsonb_agg(jsonb_build_object('provider',p.provider,'configured',v.id is not null)),'[]'::jsonb)
  from unnest(array['asaas_production','asaas_sandbox','ifood_production','ifood_test']) as p(provider)
  left join vault.secrets v on v.name='pitacco_candidate_'||p.provider);
 end $provider$;
