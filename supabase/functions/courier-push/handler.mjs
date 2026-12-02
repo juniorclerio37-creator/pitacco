@@ -41,7 +41,7 @@ export function completionStatus(status, details) {
  return status===400?'rejected':'retry';
 }
 
-export function createCourierPush({url,serviceKey,cronSecret,verifyCron,account,fetcher=fetch,now=()=>Date.now()}) {
+export function createCourierPush({url,serviceKey,cronSecret,verifyCron,account,loadAccount,fetcher=fetch,now=()=>Date.now()}) {
  let savedToken;
  async function rpc(name,body={}) {
   const response=await fetcher(new URL('/rest/v1/rpc/'+name,url),{
@@ -51,8 +51,8 @@ export function createCourierPush({url,serviceKey,cronSecret,verifyCron,account,
   if(!response.ok)throw Error('database');
   return response.status===204?null:response.json();
  }
- async function googleToken(){
-  if(savedToken&&savedToken.expires>now())return savedToken.value;
+ async function googleToken(account){
+  if(savedToken&&savedToken.project===account.project_id&&savedToken.email===account.client_email&&savedToken.key===account.private_key&&savedToken.expires>now())return savedToken.value;
   const seconds=Math.floor(now()/1000);
   const signable=segment({alg:'RS256',typ:'JWT'})+'.'+segment({
    iss:account.client_email,scope:tokenScope,aud:oauthUrl,iat:seconds,exp:seconds+3600
@@ -66,7 +66,7 @@ export function createCourierPush({url,serviceKey,cronSecret,verifyCron,account,
   if(!response.ok)throw Error('oauth');
   const parsed=await response.json();
   if(!parsed.access_token||!Number.isFinite(parsed.expires_in))throw Error('oauth');
-  savedToken={value:parsed.access_token,expires:now()+Math.max(0,parsed.expires_in-90)*1000};
+  savedToken={project:account.project_id,email:account.client_email,key:account.private_key,value:parsed.access_token,expires:now()+Math.max(0,parsed.expires_in-90)*1000};
   return savedToken.value;
  }
  return async req=>{
@@ -84,7 +84,11 @@ export function createCourierPush({url,serviceKey,cronSecret,verifyCron,account,
   // The preflight is restricted by the same cron/Vault bearer as dispatch.
   // It never claims orders and never returns credential or device contents.
   const mode=(await req.clone().json().catch(()=>({})))?.action;
-  if(!url||!serviceKey||!account?.private_key||!account?.client_email||!/^[-a-z0-9]+$/.test(account?.project_id||'')){
+  let currentAccount=account;
+  if(typeof loadAccount==='function'){
+   try{currentAccount=await loadAccount();}catch{currentAccount=null;}
+  }
+  if(!url||!serviceKey||!currentAccount?.private_key||!currentAccount?.client_email||!/^[-a-z0-9]+$/.test(currentAccount?.project_id||'')){
    if(mode==='preflight')return Response.json(
     {ready:false,phase:'firebase_credentials',dispatched:false},
     {status:503,headers:{'cache-control':'no-store'}});
@@ -93,7 +97,7 @@ export function createCourierPush({url,serviceKey,cronSecret,verifyCron,account,
   try{
    // Obtain OAuth before claiming; missing or invalid credentials must
    // NEVER consume any pending courier delivery notification.
-   const token=await googleToken();
+   const token=await googleToken(currentAccount);
    if(mode==='preflight'){
     return Response.json({ready:true,phase:'firebase_oauth',dispatched:false},
      {headers:{'cache-control':'no-store'}});
@@ -104,7 +108,7 @@ export function createCourierPush({url,serviceKey,cronSecret,verifyCron,account,
     // A missing/invalid capability must not downgrade old APKs into a data-only
     // message they cannot display in background.
     const protocol=await rpc('pitacco_courier_push_protocol',{p_token:event.token});
-    const target='https://fcm.googleapis.com/v1/projects/'+account.project_id+'/messages:send';
+    const target='https://fcm.googleapis.com/v1/projects/'+currentAccount.project_id+'/messages:send';
     const response=await fetcher(target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(5500),
      headers:{authorization:'Bearer '+token,'content-type':'application/json'},
      body:JSON.stringify(firebaseMessage({...event,protocol}))});
@@ -122,7 +126,7 @@ export function createCourierPush({url,serviceKey,cronSecret,verifyCron,account,
    try{
     const adminJobs=await rpc('pitacco_claim_admin_courier_push');
     async function deliverAdmin(event){
-     const endpoint='https://fcm.googleapis.com/v1/projects/'+account.project_id+'/messages:send';
+     const endpoint='https://fcm.googleapis.com/v1/projects/'+currentAccount.project_id+'/messages:send';
      const response=await fetcher(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(5500),
       headers:{authorization:'Bearer '+token,'content-type':'application/json'},
       body:JSON.stringify(adminFirebaseMessage(event))});

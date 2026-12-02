@@ -24,7 +24,7 @@ function serviceAccountLooksConfigured(value){
   account.private_key.includes('-----BEGIN PRIVATE KEY-----')&&
   account.private_key.includes('-----END PRIVATE KEY-----'));
 }
-export function createOwnerPushReadiness({url,serviceKey,cronSecret,account,fetcher=fetch}){
+export function createOwnerPushReadiness({url,serviceKey,cronSecret,account,loadAccount,fetcher=fetch}){
  async function requestSupabase(path,token,method='GET'){
   const response=await fetcher(new URL(path,url),{
    method,redirect:'error',signal:AbortSignal.timeout(6500),
@@ -41,7 +41,7 @@ export function createOwnerPushReadiness({url,serviceKey,cronSecret,account,fetc
   if(request.method!=='POST')return safeJson({error:'Método não permitido'},405,origin);
   const token=/^Bearer\s+([^\s]+)$/i.exec(request.headers.get('authorization')||'')?.[1];
   if(!token)return safeJson({error:'Faça login no Super Admin'},401,origin);
-  if(!validURL(url)||!serviceKey)return safeJson({error:'Serviço de autenticação indisponível'},503,origin);
+  if(!(validURL(url)||url==='http://api-gw:8000')||!serviceKey)return safeJson({error:'Serviço de autenticação indisponível'},503,origin);
   try{
    const user=await requestSupabase('/auth/v1/user',token);
    if(!user.ok)return safeJson({error:'Sessão inválida'},401,origin);
@@ -50,9 +50,10 @@ export function createOwnerPushReadiness({url,serviceKey,cronSecret,account,fetc
    const owner=await requestSupabase('/rest/v1/rpc/pitacco_is_platform_owner',token,'POST');
    if(!owner.ok)return safeJson({error:'Não foi possível verificar a permissão'},503,origin);
    if(await owner.json()!==true)return safeJson({error:'Acesso exclusivo do Super Admin'},403,origin);
+   const currentAccount=typeof loadAccount==='function'?await loadAccount():account;
    return safeJson({
     checked_at:new Date().toISOString(),
-    fcm_service_account_configured:serviceAccountLooksConfigured(account),
+    fcm_service_account_configured:serviceAccountLooksConfigured(currentAccount),
     cron_secret_env_configured:typeof cronSecret==='string'&&cronSecret.trim().length>=20,
     database_service_access_configured:true,
     sender_dispatch_tested:false,

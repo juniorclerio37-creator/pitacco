@@ -1,3 +1,4 @@
+import {loadFirebaseAccount} from './firebase-account.mjs';
 import { createCourierPush } from './handler.mjs';
 let account = null;
 try { account = JSON.parse(Deno.env.get('PITACCO_FCM_SERVICE_ACCOUNT') ?? 'null'); } catch {}
@@ -23,5 +24,6 @@ Deno.serve(createCourierPush({
  serviceKey,
  cronSecret:Deno.env.get('PITACCO_PUSH_CRON_SECRET'),
  verifyCron:verifyVaultCron,
- account
+ account,
+ loadAccount:()=>loadFirebaseAccount(url,serviceKey,account)
 }));
