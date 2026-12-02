@@ -34,33 +34,55 @@ for f in Path('web').iterdir():
             f.write_text(changed, encoding='utf-8')
 print('Windows release configured for VPS, including previously saved official legacy connections.')
 
-# The updater compares semantic versions, not Git commit IDs.
-# Bump only the official native release; web and homologation builds stay unchanged.
-previous, version = '0.12.35', '0.12.36'
+# The updater compares the packaged Tauri version, not the commit ID.
+# The last successfully published installer was 0.12.47.
+import tomllib
+version = '0.12.48'
+target = tuple(map(int, version.split('.')))
+def valid_previous(value, location):
+    if not isinstance(value, str) or not re.fullmatch(r'\d+\.\d+\.\d+', value):
+        raise SystemExit('Unexpected version in ' + location + ': ' + str(value))
+    if tuple(map(int, value.split('.'))) > target:
+        raise SystemExit('Refusing to downgrade ' + location + ': ' + value)
+    return value
+
+# Tauri's explicit version determines the installer and updater manifest.
+# Read each manifest independently; historical npm and Rust metadata may differ.
 for relative in ('package.json', 'package-lock.json', 'src-tauri/tauri.conf.json'):
     f = Path('web') / relative
     data = json.loads(f.read_text(encoding='utf-8'))
-    if data.get('version') != previous:
-        raise SystemExit('Unexpected version in ' + relative)
+    current = valid_previous(data.get('version'), relative)
+    if relative.endswith('tauri.conf.json') and current not in ('0.12.47', version):
+        raise SystemExit('Unexpected official installer version: ' + current)
     data['version'] = version
     if relative == 'package-lock.json':
         root = data.get('packages', {}).get('')
         if root is not None:
-            if root.get('version') != previous:
-                raise SystemExit('Unexpected npm lock root version')
+            valid_previous(root.get('version'), relative + ' root')
             root['version'] = version
     f.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-for relative in ('src-tauri/Cargo.toml', 'src-tauri/Cargo.lock'):
-    f = Path('web') / relative
-    data = f.read_text(encoding='utf-8')
-    # Restrict the lockfile change to the application's own package block.
-    if relative.endswith('Cargo.toml'):
-        data, count = re.subn(r'(?m)^(version\s*=\s*")' + re.escape(previous) + r'(")', lambda m: m[1]+version+m[2], data, count=1)
-    else:
-        data, count = re.subn(r'(?m)^(name = "deliverygestor-desktop"\nversion = ")' + re.escape(previous) + r'(")', lambda m: m[1]+version+m[2], data, count=1)
-    if count != 1:
-        raise SystemExit('Unexpected Rust application version in ' + relative)
-    f.write_text(data, encoding='utf-8')
+    print(relative + ': ' + current + ' -> ' + version)
+
+cargo = Path('web/src-tauri/Cargo.toml')
+cargo_text = cargo.read_text(encoding='utf-8')
+package = tomllib.loads(cargo_text)['package']
+name = package['name']
+current = valid_previous(package['version'], 'Cargo.toml package')
+section = re.search(r'(?ms)^\[package\]\s*\n.*?(?=^\[|\Z)', cargo_text)
+if not section:
+    raise SystemExit('Cargo package section not found')
+changed, count = re.subn(r'(?m)^(version\s*=\s*")'+re.escape(current)+r'(")', lambda m: m[1]+version+m[2], section[0])
+if count != 1:
+    raise SystemExit('Ambiguous Cargo package version')
+cargo.write_text(cargo_text[:section.start()]+changed+cargo_text[section.end():], encoding='utf-8')
+
+lock = Path('web/src-tauri/Cargo.lock')
+lock_text = lock.read_text(encoding='utf-8')
+pattern = r'(?m)^(name = "'+re.escape(name)+r'"\nversion = ")'+re.escape(current)+r'(")'
+lock_text, count = re.subn(pattern, lambda m: m[1]+version+m[2], lock_text)
+if count != 1:
+    raise SystemExit('Expected exactly one matching application lock entry')
+lock.write_text(lock_text, encoding='utf-8')
 ui = Path('web/src.jsx')
-ui.write_text(ui.read_text(encoding='utf-8').replace('Pitacco Windows v'+previous, 'Pitacco Windows v'+version), encoding='utf-8')
+ui.write_text(re.sub(r'Pitacco Windows v\d+\.\d+\.\d+', 'Pitacco Windows v'+version, ui.read_text(encoding='utf-8')), encoding='utf-8')
 print('Official Windows release version: ' + version)
