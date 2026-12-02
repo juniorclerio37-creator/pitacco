@@ -33,6 +33,10 @@ JOBS = {"pitacco-webpush-every-minute","pitacco-operational-incidents-every-2min
         "pitacco-commercial-billing-every-10min","pitacco-geographic-auto-dispatch",
         "pitacco-control-database-health","pitacco-ifood-orders",
         "pitacco-courier-push","pitacco-ifood-central-check"}
+RECONCILABLE = {"pitacco_private.control_observations",
+                "pitacco_private.control_plan_observed",
+                "pitacco_private.ifood_merchants",
+                "pitacco_private.ifood_shipping_test_poll_log"}
 GUARD = "pitacco_cutover_guard"
 TRIGGER = "pitacco_cutover_readonly"
 
@@ -132,6 +136,94 @@ def compare():
         print("REVISAR:",k,"Nuvem:",x[k][0],"VPS:",y[k][0],flush=True)
     return business,diff
 
+def reuse_verified_backups(directory):
+    for prev in sorted(BASE.glob("cutover-*"), reverse=True):
+        if prev == directory or not prev.is_dir():
+            continue
+        valid=True
+        for label in ("nuvem-antes","vps-antes"):
+            p=prev/(label+".dump")
+            checksum=prev/(label+".sha256")
+            if not p.is_file() or not checksum.is_file() or p.stat().st_size==0 or time.time()-p.stat().st_mtime>7200:
+                valid=False
+                break
+            with p.open("rb") as f:
+                digest=hashlib.file_digest(f,"sha256").hexdigest()
+            if digest != checksum.read_text().split()[0]:
+                valid=False
+                break
+        if valid:
+            (directory/"backups-anteriores.txt").write_text(str(prev)+"\n")
+            print("Backups integrais anteriores verificados:",prev,flush=True)
+            return
+    backup(directory,"nuvem-antes",True)
+    backup(directory,"vps-antes")
+
+def reconcile_after_freeze(directory):
+    merchants="pitacco_private.ifood_merchants"
+    stable=("SELECT coalesce(jsonb_agg(jsonb_build_object("
+            "'merchant_id',merchant_id,'store_id',store_id,'test_only',test_only,"
+            "'enabled',enabled,'credential_hash',md5(credential)) ORDER BY merchant_id),'[]') "
+            "FROM "+merchants+";")
+    require(json.loads(source(stable))==json.loads(local(stable)),
+            "Vinculos ou credenciais iFood diferentes: revisar sem sobrescrever")
+    require(source("SELECT count(*) FROM "+merchants+" WHERE poll_lease IS NOT NULL;")=="0",
+            "Consulta iFood em andamento na origem")
+    require(local("SELECT count(*) FROM "+merchants+" WHERE poll_lease IS NOT NULL;")=="0",
+            "Consulta iFood em andamento na VPS")
+    definitions=[
+        ("control_observations",["service","status","observed_at","expires_at","source","summary"],"service"),
+        ("control_plan_observed",["store_id","plan_code","paid","seen_free","observed_at"],"store_id"),
+        ("ifood_merchants",["merchant_id","poll_after","poll_lease","last_poll_ok"],"merchant_id"),
+        ("ifood_shipping_test_poll_log",["id","merchant_id","checked_at","http","events","acknowledged","ok"],"id"),
+    ]
+    statements=["BEGIN;","SET LOCAL lock_timeout='5s';","SET LOCAL statement_timeout='90s';",
+                "SET LOCAL standard_conforming_strings=on;","SET LOCAL TIME ZONE 'UTC';"]
+    for name,cols,pk in definitions:
+        target="pitacco_private."+name
+        colsql=",".join(map(ident,cols))
+        query=("SET TIME ZONE 'UTC'; SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') FROM (SELECT "+
+               colsql+" FROM "+target+" ORDER BY "+ident(pk)+") t;")
+        rows=json.loads(source(query))
+        before=json.loads(local(query))
+        (directory/(name+"-origem.json")).write_text(json.dumps(rows,ensure_ascii=False))
+        (directory/(name+"-vps-antes.json")).write_text(json.dumps(before,ensure_ascii=False))
+        old={x[pk]:x for x in before}
+        fresh={x[pk]:x for x in rows}
+        require(len(old)==len(before) and len(fresh)==len(rows),"Chave duplicada: "+name)
+        require(set(old)<=set(fresh),"Registros exclusivos da VPS: "+name)
+        if name=="ifood_merchants":
+            require(set(old)==set(fresh),"Vinculos iFood diferentes")
+        if name=="ifood_shipping_test_poll_log":
+            require(all(old[k]==fresh[k] for k in old),"Conflito no historico iFood; nenhum registro sobrescrito")
+            payload=[v for k,v in fresh.items() if k not in old]
+        else:
+            payload=[v for k,v in fresh.items() if old.get(k)!=v]
+        print(name,":",len(payload),"registros para sincronizar",flush=True)
+        if not payload:
+            continue
+        js=lit(json.dumps(payload,ensure_ascii=False,separators=(",",":")))+"::jsonb"
+        records="jsonb_populate_recordset(NULL::"+target+","+js+")"
+        if name=="ifood_merchants":
+            assignments=",".join(ident(c)+"=r."+ident(c) for c in cols if c!=pk)
+            statements.append("UPDATE "+target+" t SET "+assignments+" FROM "+records+
+                              " r WHERE t.merchant_id=r.merchant_id;")
+        else:
+            overriding=" OVERRIDING SYSTEM VALUE" if name=="ifood_shipping_test_poll_log" else ""
+            conflict=""
+            if name!="ifood_shipping_test_poll_log":
+                conflict=" ON CONFLICT ("+ident(pk)+") DO UPDATE SET "+",".join(
+                    ident(c)+"=EXCLUDED."+ident(c) for c in cols if c!=pk)
+            statements.append("INSERT INTO "+target+" ("+colsql+")"+overriding+
+                              " SELECT "+colsql+" FROM "+records+conflict+";")
+        if name=="ifood_shipping_test_poll_log":
+            statements.append("SELECT setval(pg_get_serial_sequence("+lit(target)+",'id'),"+
+                              "greatest((SELECT max(id) FROM "+target+"),"+
+                              "pg_sequence_last_value(pg_get_serial_sequence("+lit(target)+",'id')::regclass)),true);")
+    statements.append("COMMIT;")
+    local("\n".join(statements))
+    print("Sincronizacao restrita concluida; credenciais preservadas.",flush=True)
+
 def backup(directory, label, cloud=False):
     p=directory/(label+".dump")
     with p.open("wb") as f:
@@ -194,10 +286,9 @@ def main():
     require({j["name"] for j in jobs}==JOBS and len(jobs)==len(JOBS),"Cron da origem mudou")
     directory=BASE/("cutover-"+time.strftime("%Y%m%d-%H%M%S"))
     directory.mkdir(mode=0o700)
-    backup(directory,"nuvem-antes",True)
-    backup(directory,"vps-antes")
+    reuse_verified_backups(directory)
     business,diff=compare()
-    require(not diff,"Dados diferentes. Nenhum bloqueio ou deploy foi realizado; reconciliar tabelas.")
+    require(set(diff)<=RECONCILABLE,"Divergencia fora das quatro tabelas autorizadas; nenhuma publicacao.")
     jobids=[int(j["id"]) for j in jobs]
     disable="\n".join("SELECT cron.alter_job("+str(j)+",active := false);" for j in jobids)
     enable="\n".join("SELECT cron.alter_job("+str(j)+",active := true);" for j in jobids)
@@ -237,7 +328,11 @@ def main():
                 "Bloqueio incompleto")
         require(source("SELECT count(*) FROM public.deliveries WHERE status NOT IN ('entregue','cancelada');")=="0","Nova entrega na origem")
         _,diff=compare()
-        require(not diff,"Dados mudaram antes do bloqueio")
+        require(set(diff)<=RECONCILABLE,"Dados operacionais mudaram antes do bloqueio")
+        if diff:
+            reconcile_after_freeze(directory)
+            _,diff=compare()
+        require(not diff,"Divergencias restantes; publicacao bloqueada")
         menu_attempted=True
         local(begin+"UPDATE public.public_menu_settings SET enabled=false WHERE enabled; COMMIT;")
         require(local("SELECT count(*) FROM public.public_menu_settings WHERE enabled;")=="0","Menu ainda aberto")
