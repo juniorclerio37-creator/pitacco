@@ -242,6 +242,23 @@ function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry}){
   buttons(ctx,[{label:"Voltar",main:true,onClick:()=>ctx.close()}]);
   return;
  }
+ if(delivery.source==="proprio"&&delivery.confirmation_mode==="manual"){
+  header(ctx,{kind:"arrive",title:"Confirmar entrega",text:"Pedido lançado pela loja. Confirme somente após entregar ao cliente. Não é necessário código.",delivery});
+  if(payment?.state==="unknown")ctx.content.append(
+   el("p","delivery-sheet-warning","Pagamento sem confirmação no Pitacco. Confira a situação com a loja antes de concluir."));
+  buttons(ctx,[
+   {label:"Cancelar",onClick:()=>ctx.close()},
+   {label:"Confirmar entrega",main:true,onClick:async()=>{
+    if(ctx.isRunning())return;
+    ctx.setBusy(true);ctx.clear();
+    try{
+     if((await onVerifyCode(""))!==true)throw Error("Entrega não confirmada. Verifique a conexão e tente novamente.");
+     ctx.setBusy(false);successStep(ctx,delivery);
+    }catch(err){ctx.setBusy(false);ctx.fail(err?.message||"Não foi possível confirmar a entrega.");}
+   }}
+  ]);
+  return;
+ }
  header(ctx,{kind:"code",title:"Confirmar entrega",
   text:delivery.source==="proprio"
     ?"Digite o código de "+Number(delivery.code_length||6)+" dígitos informado pelo cliente."

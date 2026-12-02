@@ -1044,7 +1044,7 @@ function inlineCodeError(deliveryId,errorText){
  if(feedback){feedback.textContent=errorText;feedback.hidden=!errorText;}
  if(input)input.setAttribute("aria-invalid",String(!!errorText));
 }
-async function verifyCode(d,code){
+async function verifyCode(d,code,manual=false){
  if(busy)return false;
  busy=true;message("");
  try{
@@ -1052,7 +1052,12 @@ async function verifyCode(d,code){
   if(paymentOf(d).state==="collect")
    throw Error("Confirme o recebimento do pagamento antes de finalizar");
   const digits=String(code||"").trim();
-  if(d.source==="proprio"){
+  if(d.source==="proprio"&&manual===true){
+   const {data,error}=await sb.rpc("pitacco_driver_confirm_direct_delivery",{p_delivery:d.id});
+   if(error)throw Error(error.message||"Entrega não confirmada");
+   if(data?.delivered!==true||data?.confirmation_mode!=="manual")
+    throw Error("Entrega não confirmada pelo servidor");
+  }else if(d.source==="proprio"){
    const expected=ownCodeLengths.get(d.id);
    if(!Number.isInteger(expected)||expected<4||expected>8)
     throw Error("A regra do código deste pedido não foi carregada. Atualize a lista.");
@@ -1110,16 +1115,20 @@ async function openDeliveryFinish(d){
    if(row?.payment){payment=row.payment;paymentCards.set(d.id,payment);}
   }
  }catch{/* A verificação final no servidor continuará obrigatória. */}
- let codeLength;
+ let codeLength,manual=false;
  if(d.source==="proprio"){
   try{
    const {data,error}=await sb.rpc("pitacco_driver_own_code_lengths");
    if(error)throw Error(error.message||"Código indisponível");
    const entry=Array.isArray(data)?data.find(x=>x.delivery_id===d.id):null;
-   codeLength=Number(entry?.digits);
-   if(!Number.isInteger(codeLength)||codeLength<4||codeLength>8)
-    throw Error("Este pedido não possui código de entrega gerado. Peça à loja para conferir o pedido.");
-   ownCodeLengths.set(d.id,codeLength);
+   manual=entry?.confirmation_mode==="manual";
+   if(manual){ownCodeLengths.delete(d.id);}
+   else{
+    codeLength=Number(entry?.digits);
+    if(!Number.isInteger(codeLength)||codeLength<4||codeLength>8)
+     throw Error("Este pedido não possui código de entrega gerado. Peça à loja para conferir o pedido.");
+    ownCodeLengths.set(d.id,codeLength);
+   }
   }catch(err){
    const detail=String(err?.message||"");
    message(/não possui código de entrega/.test(detail)
@@ -1128,11 +1137,11 @@ async function openDeliveryFinish(d){
   }
  }
  const delivery={...d,public_number:badge?.public_number,
-  ...(d.source==="proprio"?{code_length:codeLength}:{code_length:4})};
+  ...(d.source==="proprio"?{code_length:codeLength,confirmation_mode:manual?"manual":"code"}:{code_length:4})};
  return showDeliveryFinish({
   delivery,payment,
   onConfirmPayment:()=>confirmCourierCollection(d),
-  onVerifyCode:digits=>verifyCode(d,digits),
+  onVerifyCode:digits=>verifyCode(d,digits,manual),
   onProviderRetry:d.source==="ifood"?async()=>{
    const result=await sendIfoodArrival(d);
    if(result.provider_state!=="submitted"&&result.provider_state!=="confirmed")
