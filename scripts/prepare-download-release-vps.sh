@@ -59,7 +59,7 @@ import os
 p=Path("entregador/acesso.html")
 p.write_text(p.read_text().replace("https://mdevzehqcpcgxspwbiyz.supabase.co",os.environ["VITE_SUPABASE_URL"]).replace("sb_publishable_JLIp1y5II26GrztrKDNIyQ_ryETrCuj",os.environ["PITACCO_MODERN_KEY"]))
 PY
-node --test entregador/*.test.mjs > "$NEXT/courier-tests.log" 2>&1 || { grep -A 12 '^not ok' "$NEXT/courier-tests.log"; exit 1; }
+node --test --test-reporter=tap entregador/*.test.mjs > "$NEXT/courier-tests.log" 2>&1 || { grep -A 15 '^not ok' "$NEXT/courier-tests.log" | cut -c 1-300 || true; tail -n 12 "$NEXT/courier-tests.log"; exit 1; }
 tail -n 10 "$NEXT/courier-tests.log"
 echo "=== REEMPACOTAR WORKERS ==="
 OUT="$NEXT/courier-web"
