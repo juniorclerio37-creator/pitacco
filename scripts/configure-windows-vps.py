@@ -33,3 +33,34 @@ for f in Path('web').iterdir():
         if text != changed:
             f.write_text(changed, encoding='utf-8')
 print('Windows release configured for VPS, including previously saved official legacy connections.')
+
+# The updater compares semantic versions, not Git commit IDs.
+# Bump only the official native release; web and homologation builds stay unchanged.
+previous, version = '0.12.35', '0.12.36'
+for relative in ('package.json', 'package-lock.json', 'src-tauri/tauri.conf.json'):
+    f = Path('web') / relative
+    data = json.loads(f.read_text(encoding='utf-8'))
+    if data.get('version') != previous:
+        raise SystemExit('Unexpected version in ' + relative)
+    data['version'] = version
+    if relative == 'package-lock.json':
+        root = data.get('packages', {}).get('')
+        if root is not None:
+            if root.get('version') != previous:
+                raise SystemExit('Unexpected npm lock root version')
+            root['version'] = version
+    f.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+for relative in ('src-tauri/Cargo.toml', 'src-tauri/Cargo.lock'):
+    f = Path('web') / relative
+    data = f.read_text(encoding='utf-8')
+    # Restrict the lockfile change to the application's own package block.
+    if relative.endswith('Cargo.toml'):
+        data, count = re.subn(r'(?m)^(version\s*=\s*")' + re.escape(previous) + r'(")', lambda m: m[1]+version+m[2], data, count=1)
+    else:
+        data, count = re.subn(r'(?m)^(name = "deliverygestor-desktop"\nversion = ")' + re.escape(previous) + r'(")', lambda m: m[1]+version+m[2], data, count=1)
+    if count != 1:
+        raise SystemExit('Unexpected Rust application version in ' + relative)
+    f.write_text(data, encoding='utf-8')
+ui = Path('web/src.jsx')
+ui.write_text(ui.read_text(encoding='utf-8').replace('Pitacco Windows v'+previous, 'Pitacco Windows v'+version), encoding='utf-8')
+print('Official Windows release version: ' + version)

@@ -5,6 +5,8 @@ on:
     paths:
       - 'revisions/0.12/**'
       - '.github/workflows/windows.yml'
+      - 'scripts/configure-windows-vps.py'
+      - 'config/vps-public.json'
   push:
     branches: [main]
     tags: ['v*']
@@ -13,6 +15,8 @@ on:
       - 'source/**'
       - 'updates/**'
       - '.github/workflows/windows.yml'
+      - 'scripts/configure-windows-vps.py'
+      - 'config/vps-public.json'
 permissions:
   contents: read
 jobs:
