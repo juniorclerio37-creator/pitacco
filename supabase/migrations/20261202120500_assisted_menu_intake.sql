@@ -40,6 +40,7 @@ begin
  if not coalesce(public.pitacco_menu_import_allowed(p_store),false) then raise exception 'Acesso negado' using errcode='42501';end if;
  if length(v_link)>2048 or length(v_notes)>2000 or (v_link<>'' and v_link !~ '^https://[A-Za-z0-9.-]+(/[^[:space:]]*)?$') then raise exception 'Link HTTPS ou observações inválidos';end if;
  perform 1 from public.stores where id=p_store for update;
+ if (select count(*) from pitacco_private.assisted_menu_requests where store_id=p_store and created_at>now()-interval '24 hours')>=10 then raise exception 'Limite diário de solicitações atingido';end if;
  if (select count(*) from pitacco_private.assisted_menu_requests where store_id=p_store and status in ('draft','received','in_progress','needs_info'))>=5 then raise exception 'Limite de solicitações abertas atingido';end if;
  insert into pitacco_private.assisted_menu_requests(store_id,requested_by,source_link,notes) values(p_store,auth.uid(),v_link,v_notes) returning id into v_id;
  return v_id;
