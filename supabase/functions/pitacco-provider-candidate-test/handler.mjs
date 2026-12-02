@@ -1,6 +1,7 @@
+import {asaasWallet} from './asaas-managed.mjs';
 const providers=new Set(['asaas_production','asaas_sandbox','ifood_production','ifood_test','pagbank_production','pagbank_sandbox','mercadopago_production','mercadopago_test','99food_production','99food_sandbox']);
 const origin='https://admin.pitacco.com.br';
-export function createCandidateTest({url,serviceKey,fetcher=fetch}){
+export function createCandidateTest({url,serviceKey,asaasLegacy,asaasEnvironment,rotationEnabled=false,fetcher=fetch}){
  return async req=>{
   const headers={'cache-control':'no-store, private','vary':'Origin, Authorization','access-control-allow-origin':origin,'access-control-allow-methods':'POST, OPTIONS','access-control-allow-headers':'authorization, apikey, content-type, x-client-info, x-supabase-api-version'};
   const reply=(status,body)=>Response.json(body,{status,headers});
@@ -18,8 +19,31 @@ export function createCandidateTest({url,serviceKey,fetcher=fetch}){
    const gate=await rpc('pitacco_provider_candidate_status',{},bearer);
    if(!gate.ok)return reply(403,{error:'Acesso exclusivo do proprietário com 2FA'});
    const raw=await req.text();if(raw.length>1024)return reply(400,{error:'Dados inválidos'});
-   let p;try{p=JSON.parse(raw)?.provider}catch{return reply(400,{error:'Dados inválidos'})}
+   let input;try{input=JSON.parse(raw)}catch{return reply(400,{error:'Dados inválidos'})}
+   const p=input?.provider,action=input?.action??'test';
+   if(!['test','activate','rollback'].includes(action))return reply(400,{error:'Ação inválida'});
    if(!providers.has(p))return reply(400,{error:'Integração inválida'});
+   if(action!=='test'){
+    if(p!=='asaas_production'||!rotationEnabled||asaasEnvironment!=='production')return reply(409,{error:'Ativação ainda não liberada neste ambiente'});
+    const actor=(await user.json())?.id;
+    if(typeof actor!=='string'||! /^[a-f0-9-]{36}$/i.test(actor))return reply(401,{error:'Sessão inválida'});
+    const a=await rpc('pitacco_asaas_managed_runtime',{},'Bearer '+serviceKey);
+    if(!a.ok)return reply(503,{error:'Cofre indisponível'});
+    const managed=await a.json();
+    const current=managed===null?asaasLegacy:managed?.current;
+    let candidate=null,next=managed?.previous;
+    if(action==='activate'){
+     const q=await rpc('pitacco_provider_candidate_read',{p_provider:p},'Bearer '+serviceKey);
+     if(!q.ok)return reply(503,{error:'Cofre indisponível'});
+     candidate=await q.json();next=candidate?.credentials;
+    }
+    if(!current?.api_key||!next?.api_key||!current?.webhook_token||next.webhook_token!==current.webhook_token)return reply(409,{error:'A rotação exige a credencial anterior válida e o mesmo token de webhook'});
+    const [oldWallet,newWallet]=await Promise.all([asaasWallet(current.api_key,fetcher),asaasWallet(next.api_key,fetcher)]);
+    if(oldWallet!==newWallet)return reply(409,{error:'A credencial pertence a outra carteira Asaas'});
+    const saved=await rpc('pitacco_asaas_rotation_commit',{p_actor:actor,p_action:action,p_expected:managed?.revision??null,p_candidate:candidate?.revision??null,p_legacy:managed===null?current:null},'Bearer '+serviceKey);
+    if(!saved.ok)return reply(409,{error:'Configuração alterada ou indisponível. Verifique novamente.'});
+    return reply(200,{provider:p,active:true,action,checked_at:new Date().toISOString()});
+   }
    if(p.startsWith('99food_')||p==='pagbank_production')return reply(409,{error:'Teste depende da validação oficial do ambiente',authenticated:false,active:false});
    const stored=await rpc('pitacco_provider_candidate_read',{p_provider:p},'Bearer '+serviceKey);
    if(!stored.ok)return reply(503,{error:'Cofre indisponível'});

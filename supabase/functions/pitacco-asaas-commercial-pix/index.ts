@@ -1,8 +1,9 @@
+import {resolveAsaasProduction} from './asaas-managed.mjs';
 
 const reply=(status:number,body:unknown)=>Response.json(body,{status,headers:{"cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type, x-client-info","access-control-allow-methods":"POST, OPTIONS"}});
-const env=Deno.env.get("ASAAS_ENVIRONMENT"),api=Deno.env.get("ASAAS_API_KEY"),base=Deno.env.get("SUPABASE_URL"),service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const env=Deno.env.get("ASAAS_ENVIRONMENT")||Deno.env.get("ASAAS_ENV"),base=Deno.env.get("SUPABASE_URL"),service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const asaas=async(path:string,method="GET",body?:unknown)=>{
+const providerRequest=async(api:string,path:string,method="GET",body?:unknown)=>{
  const r=await fetch("https://api.asaas.com/v3"+path,{method,headers:{access_token:api!,"content-type":"application/json",accept:"application/json","user-agent":"Pitacco/1.0"},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
  if(!r.ok)throw Error("provider");return await r.json();
 };
@@ -19,13 +20,15 @@ const rpc=async(name:string,args:unknown)=>{
 Deno.serve(async req=>{
  if(req.method==="OPTIONS")return reply(200,{});
  if(req.method!=="POST")return reply(405,{error:"Método indisponível"});
- if(env!=="production"||!api||!base||!service)return reply(503,{error:"Asaas indisponível"});
+ if(env!=="production"||!base||!service)return reply(503,{error:"Asaas indisponível"});
  const auth=req.headers.get("authorization")||"";
  if(!auth.startsWith("Bearer ")||auth==="Bearer "+service)return reply(401,{error:"Autenticação necessária"});
  try{
   const user=await fetch(base+"/auth/v1/user",{headers:{apikey:service,authorization:auth},signal:AbortSignal.timeout(8000)});
   if(!user.ok)return reply(401,{error:"Sessão inválida"});
   const actor=(await user.json()).id;
+  const c=await resolveAsaasProduction(base,service,{api_key:Deno.env.get("ASAAS_API_KEY"),webhook_token:Deno.env.get("ASAAS_WEBHOOK_TOKEN")});
+  const asaas=(path:string,method="GET",body?:unknown)=>providerRequest(c.api_key,path,method,body);
   const raw=await req.text();if(raw.length>4096)return reply(413,{error:"Requisição inválida"});
   const input=JSON.parse(raw),invoice=input.invoice_id,ownerEnroll=input.action==="register_owner_customer",enroll=ownerEnroll||input.action==="register_customer";
   let document=String(input.document||"").replace(/\D/g,"");
