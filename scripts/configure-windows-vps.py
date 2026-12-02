@@ -35,9 +35,9 @@ for f in Path('web').iterdir():
 print('Windows release configured for VPS, including previously saved official legacy connections.')
 
 # The updater compares the packaged Tauri version, not the commit ID.
-# The last successfully published installer was 0.12.47.
+# The last successfully published installer was 0.12.48.
 import tomllib
-version = '0.12.48'
+version = '0.12.49'
 target = tuple(map(int, version.split('.')))
 def valid_previous(value, location):
     if not isinstance(value, str) or not re.fullmatch(r'\d+\.\d+\.\d+', value):
@@ -52,7 +52,7 @@ for relative in ('package.json', 'package-lock.json', 'src-tauri/tauri.conf.json
     f = Path('web') / relative
     data = json.loads(f.read_text(encoding='utf-8'))
     current = valid_previous(data.get('version'), relative)
-    if relative.endswith('tauri.conf.json') and current not in ('0.12.47', version):
+    if relative.endswith('tauri.conf.json') and current not in ('0.12.47', '0.12.48', version):
         raise SystemExit('Unexpected official installer version: ' + current)
     data['version'] = version
     if relative == 'package-lock.json':
