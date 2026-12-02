@@ -12,7 +12,7 @@ test('assisted menu retains private attachments and optional link',()=>{
 });
 test('publishing is versioned, scoped and additive',()=>{
  const p=sql.slice(sql.indexOf('create function public.pitacco_assisted_menu_publish'));
- assert.match(p,/pitacco_menu_import_allowed\(r\.store_id\)/);
+ assert.match(p,/assisted_menu_merchant_allowed\(r\.store_id\)/);
  assert.match(p,/p_revision is distinct from r\.revision/);
  assert.match(p,/if r\.status='completed' then return r\.publish_summary/);
  assert.match(p,/pitacco_menu_import_apply\(r\.store_id,items,'add'/);

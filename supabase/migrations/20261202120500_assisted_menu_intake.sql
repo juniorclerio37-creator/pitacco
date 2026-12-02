@@ -21,12 +21,20 @@ alter table pitacco_private.assisted_menu_requests enable row level security;
 revoke all on pitacco_private.assisted_menu_requests from public,anon,authenticated;
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
 values('pitacco-assisted-menu','pitacco-assisted-menu',false,10485760,array['image/jpeg','image/png','image/webp','application/pdf']);
+-- Merchant approval requires an actual membership in the requested store,
+-- not the legacy global admin bypass in the general catalog importer.
+create function pitacco_private.assisted_menu_merchant_allowed(p_store uuid)
+returns boolean language sql stable set search_path='' as $$
+ select auth.uid() is not null and exists(select 1 from public.store_members m
+ where m.store_id=p_store and m.user_id=auth.uid() and m.role in ('gestor','lojista'))
+$$;
+revoke all on function pitacco_private.assisted_menu_merchant_allowed(uuid) from public,anon,authenticated;
 create function public.pitacco_assisted_menu_object_allowed(p_name text,p_write boolean)
 returns boolean language sql stable security definer set search_path='' as $$
  select auth.uid() is not null and p_name ~ '^[0-9a-f-]{36}/([1-9]|10)$' and exists(
  select 1 from pitacco_private.assisted_menu_requests r
  where r.id::text=split_part(p_name,'/',1) and (
- (public.pitacco_menu_import_allowed(r.store_id) and (not p_write or (r.status='draft' and r.requested_by=auth.uid())))
+ (pitacco_private.assisted_menu_merchant_allowed(r.store_id) and (not p_write or (r.status='draft' and r.requested_by=auth.uid())))
  or (not p_write and r.status not in ('draft','canceled') and auth.jwt()->>'aal'='aal2' and
  (public.pitacco_is_platform_owner() or exists(select 1 from pitacco_private.control_admins a where a.user_id=auth.uid() and a.active and 'assistance'=any(a.modules))))
  ))
@@ -41,7 +49,7 @@ create function public.pitacco_assisted_menu_create(p_store uuid,p_link text,p_n
 returns uuid language plpgsql security definer set search_path='' as $$
 declare v_id uuid; v_link text:=btrim(coalesce(p_link,'')); v_notes text:=btrim(coalesce(p_notes,''));
 begin
- if not coalesce(public.pitacco_menu_import_allowed(p_store),false) then raise exception 'Acesso negado' using errcode='42501';end if;
+ if not coalesce(pitacco_private.assisted_menu_merchant_allowed(p_store),false) then raise exception 'Acesso negado' using errcode='42501';end if;
  if length(v_link)>2048 or length(v_notes)>2000 or (v_link<>'' and v_link !~ '^https://[A-Za-z0-9.-]+(/[^[:space:]]*)?$') then raise exception 'Link HTTPS ou observações inválidos';end if;
  perform 1 from public.stores where id=p_store for update;
  if (select count(*) from pitacco_private.assisted_menu_requests where store_id=p_store and created_at>now()-interval '24 hours')>=10 then raise exception 'Limite diário de solicitações atingido';end if;
@@ -54,7 +62,7 @@ returns void language plpgsql security definer set search_path='' as $$
 declare r pitacco_private.assisted_menu_requests%rowtype;
 begin
  select * into r from pitacco_private.assisted_menu_requests where id=p_id for update;
- if not found or r.requested_by<>auth.uid() or not coalesce(public.pitacco_menu_import_allowed(r.store_id),false) then raise exception 'Acesso negado' using errcode='42501';end if;
+ if not found or r.requested_by<>auth.uid() or not coalesce(pitacco_private.assisted_menu_merchant_allowed(r.store_id),false) then raise exception 'Acesso negado' using errcode='42501';end if;
  if r.status='received' then return;end if;
  if r.status<>'draft' then raise exception 'Solicitação indisponível';end if;
  if r.source_link='' and not exists(select 1 from storage.objects where bucket_id='pitacco-assisted-menu' and split_part(name,'/',1)=p_id::text) then raise exception 'Envie uma foto, PDF ou link';end if;
@@ -65,7 +73,7 @@ returns void language plpgsql security definer set search_path='' as $$
 declare r pitacco_private.assisted_menu_requests%rowtype;
 begin
  select * into r from pitacco_private.assisted_menu_requests where id=p_id for update;
- if not found or not coalesce(public.pitacco_menu_import_allowed(r.store_id),false) then raise exception 'Acesso negado' using errcode='42501';end if;
+ if not found or not coalesce(pitacco_private.assisted_menu_merchant_allowed(r.store_id),false) then raise exception 'Acesso negado' using errcode='42501';end if;
  if r.status not in ('draft','received','needs_info','awaiting_review') then raise exception 'Solicitação em atendimento';end if;
  update pitacco_private.assisted_menu_requests set status='canceled',updated_at=now() where id=p_id;
 end $$;
@@ -74,7 +82,7 @@ returns jsonb language plpgsql stable security definer set search_path='' as $$
 begin
  if p_page is null or p_page<0 or p_page>10000 then raise exception 'Página inválida';end if;
  if p_store is null then perform pitacco_private.control_require('assistance',true);
- elsif not coalesce(public.pitacco_menu_import_allowed(p_store),false) then raise exception 'Acesso negado' using errcode='42501';end if;
+ elsif not coalesce(pitacco_private.assisted_menu_merchant_allowed(p_store),false) then raise exception 'Acesso negado' using errcode='42501';end if;
  return (select coalesce(jsonb_agg(to_jsonb(x) order by x.created_at desc,x.id),'[]'::jsonb) from (
  select r.id,r.store_id,s.name as store_name,r.source_link,r.notes,r.status,r.team_message,r.merchant_message,r.revision,case when p_store is null or r.status in ('awaiting_review','completed') then r.catalog_draft else '[]'::jsonb end as catalog_draft,r.publish_summary,r.created_at,r.updated_at,
  (select coalesce(jsonb_agg(o.name order by o.name),'[]'::jsonb) from storage.objects o where o.bucket_id='pitacco-assisted-menu' and split_part(o.name,'/',1)=r.id::text) as attachments
@@ -166,7 +174,7 @@ returns void language plpgsql security definer set search_path='' as $$
 declare r pitacco_private.assisted_menu_requests%rowtype;
 begin
  select * into r from pitacco_private.assisted_menu_requests where id=p_id for update;
- if not found or not coalesce(public.pitacco_menu_import_allowed(r.store_id),false) then raise exception 'Acesso negado' using errcode='42501';end if;
+ if not found or not coalesce(pitacco_private.assisted_menu_merchant_allowed(r.store_id),false) then raise exception 'Acesso negado' using errcode='42501';end if;
  if r.status not in ('awaiting_review','needs_info') or p_revision is distinct from r.revision then raise exception 'Solicitação alterada. Atualize a página';end if;
  if length(btrim(coalesce(p_message,''))) not between 3 and 2000 then raise exception 'Informe a correção ou esclarecimento';end if;
  update pitacco_private.assisted_menu_requests set merchant_message=btrim(p_message),status='in_progress',revision=revision+1,updated_at=now() where id=p_id;
@@ -177,7 +185,7 @@ returns jsonb language plpgsql security definer set search_path='' as $$
 declare r pitacco_private.assisted_menu_requests%rowtype; result jsonb; p jsonb; items jsonb:='[]'::jsonb; photo text; dest text;
 begin
  select * into r from pitacco_private.assisted_menu_requests where id=p_id for update;
- if not found or not coalesce(public.pitacco_menu_import_allowed(r.store_id),false) then raise exception 'Acesso negado' using errcode='42501';end if;
+ if not found or not coalesce(pitacco_private.assisted_menu_merchant_allowed(r.store_id),false) then raise exception 'Acesso negado' using errcode='42501';end if;
  if r.status='completed' then return r.publish_summary;end if;
  if r.status<>'awaiting_review' or p_revision is distinct from r.revision then raise exception 'Rascunho alterado. Revise a versão atual';end if;
  perform pitacco_private.assisted_menu_validate(r.catalog_draft);
@@ -206,7 +214,7 @@ create function public.pitacco_assisted_photo_allowed(p_name text,p_write boolea
 returns boolean language sql stable security definer set search_path='' as $$
  select auth.uid() is not null and p_name ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}[.]jpg$' and exists(
  select 1 from pitacco_private.assisted_menu_requests r where r.id::text=split_part(p_name,'/',1) and (
- (not p_write and r.status in ('awaiting_review','completed') and public.pitacco_menu_import_allowed(r.store_id))
+ (not p_write and r.status in ('awaiting_review','completed') and pitacco_private.assisted_menu_merchant_allowed(r.store_id))
  or (auth.jwt()->>'aal'='aal2' and (public.pitacco_is_platform_owner() or exists(
  select 1 from pitacco_private.control_admins a where a.user_id=auth.uid() and a.active and 'assistance'=any(a.modules)))
  and ((not p_write and r.status not in ('draft','canceled')) or
@@ -259,7 +267,7 @@ declare scope_audience text;
 begin
  if p_store is null then perform pitacco_private.control_require('assistance',true);scope_audience:='team';
  else
-  if not coalesce(public.pitacco_menu_import_allowed(p_store),false) then raise exception 'Acesso negado' using errcode='42501';end if;
+  if not coalesce(pitacco_private.assisted_menu_merchant_allowed(p_store),false) then raise exception 'Acesso negado' using errcode='42501';end if;
   scope_audience:='merchant';
  end if;
  if p_read is not null then
