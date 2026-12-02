@@ -25,7 +25,7 @@ try {
     const errors = [];
     const windowsPings=[];
     let ifoodOrder=null;
-    let windowsSwitchFixture=false;
+    let windowsSwitchFixture=false, startupReads=0;
     const secondOrder={id:'30000000-0000-0000-0000-000000000093',store_id:desktopSecondStore.id,source:'ifood',status:'pending',gross:39,fees:0,created_at:new Date().toISOString(),receipt:{display_number:'SEG-93',customer:'Cliente da segunda loja',items:[]}};
     let logisticsOrders=[],logisticsDeliveries=[];
     let flowGpsFresh=false, readyConfirmationEnabled=false, readyWrites=0;
@@ -408,7 +408,11 @@ try {
         return route.fulfill({headers,json:45});
       }
       if(pathname==='/rest/v1/rpc/is_admin')throw new Error('O painel do proprietário consultou a permissão legada');
-      if(pathname==='/rest/v1/rpc/pitacco_my_merchant_stores')return route.fulfill({headers,json:windowsSwitchFixture?[store,desktopSecondStore]:width===1440?[store,readOnlyStore]:[store]});
+      if(pathname==='/rest/v1/rpc/pitacco_my_merchant_stores'){
+        startupReads++;
+        if(startupReads===1){await new Promise(resolve=>setTimeout(resolve,750));return route.fulfill({headers,status:503,json:{message:'Temporary fixture gateway failure'}});}
+        return route.fulfill({headers,json:windowsSwitchFixture?[store,desktopSecondStore]:width===1440?[store,readOnlyStore]:[store]});
+      }
       if(pathname==='/rest/v1/rpc/is_store_manager'){
         assert.equal(origin,api);
         const {s}=route.request().postDataJSON();
@@ -763,6 +767,9 @@ try {
     await page.getByPlaceholder('E-mail', { exact:true }).fill(user.email);
     await page.getByPlaceholder('Senha (mínimo 6 caracteres)').fill('senha-de-teste');
     await page.getByRole('button', { name:'Entrar', exact:true }).click();
+    await page.getByRole('heading',{name:'Carregando seu estabelecimento'}).waitFor();
+    assert.equal(await page.getByText('Nenhuma loja vinculada',{exact:true}).count(),0);
+    assert.equal(await page.getByText(/Nenhuma loja disponível para sua conta/).count(),0);
     await page.locator('.store-identity-copy').getByText(store.name, { exact:true }).waitFor({ state:'attached' });
     await page.getByRole('heading',{name:'Visão Geral',exact:true}).waitFor();
 

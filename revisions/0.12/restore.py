@@ -244,3 +244,6 @@ p.write_text(s.replace(old,new),encoding='utf-8')
 
 # Optional per-store kitchen confirmation.
 subprocess.run([sys.executable,'revisions/0.12/ready_confirmation.py'],check=True)
+
+# Merchant startup: bounded reads and correct loading state.
+subprocess.run([sys.executable,'revisions/0.12/merchant_startup.py'],check=True)
