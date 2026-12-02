@@ -99,7 +99,15 @@ def inventory(db):
     ) x;
     """))
 
-def compare():
+LOG_TABLE="pitacco_private.ifood_shipping_test_poll_log"
+
+def log_rows(db):
+    rows=json.loads(db("SET TIME ZONE 'UTC'; SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY id),'[]') FROM "+LOG_TABLE+" t;"))
+    result={r["id"]:r for r in rows}
+    require(len(rows)==len(result),"Chave duplicada no historico")
+    return result
+
+def compare(log_snapshot=None):
     a,b=inventory(source),inventory(local)
     business=sorted(k for k in a if k.startswith(("public.","pitacco_private.")))
     require(len(business)>=150,"Inventario da origem incompleto")
@@ -131,7 +139,17 @@ def compare():
     x,y=hashes(source),hashes(local)
     require(set(x)==set(specs)==set(y),"Comparacao incompleta")
     diff=[k for k in specs if x[k]!=y[k]]
-    print("Tabelas comparadas:",len(specs),"| Divergencias:",len(diff),flush=True)
+    if log_snapshot is not None:
+        source_rows,expected_union=log_snapshot
+        require(log_rows(source)==source_rows,"Historico da origem mudou apos bloqueio")
+        require(log_rows(local)==expected_union,"Historico consolidado da VPS nao confere")
+        require(all(expected_union.get(k)==v for k,v in source_rows.items()),
+                "Historico da origem incompleto na VPS")
+        if LOG_TABLE in diff:
+            diff.remove(LOG_TABLE)
+        print("Historico homologacao: uniao verificada | Origem:",len(source_rows),
+              "| VPS:",len(expected_union),"| Exclusivos preservados:",len(expected_union)-len(source_rows),flush=True)
+    print("Tabelas comparadas:",len(specs),"| Divergencias nao reconciliadas:",len(diff),flush=True)
     for k in diff:
         print("REVISAR:",k,"Nuvem:",x[k][0],"VPS:",y[k][0],flush=True)
     return business,diff
@@ -179,6 +197,7 @@ def reconcile_after_freeze(directory):
     ]
     statements=["BEGIN;","SET LOCAL lock_timeout='5s';","SET LOCAL statement_timeout='90s';",
                 "SET LOCAL standard_conforming_strings=on;","SET LOCAL TIME ZONE 'UTC';"]
+    log_snapshot=None
     for name,cols,pk in definitions:
         target="pitacco_private."+name
         colsql=",".join(map(ident,cols))
@@ -191,12 +210,17 @@ def reconcile_after_freeze(directory):
         old={x[pk]:x for x in before}
         fresh={x[pk]:x for x in rows}
         require(len(old)==len(before) and len(fresh)==len(rows),"Chave duplicada: "+name)
-        require(set(old)<=set(fresh),"Registros exclusivos da VPS: "+name)
+        if name!="ifood_shipping_test_poll_log":
+            require(set(old)<=set(fresh),"Registros exclusivos da VPS: "+name)
         if name=="ifood_merchants":
             require(set(old)==set(fresh),"Vinculos iFood diferentes")
         if name=="ifood_shipping_test_poll_log":
-            require(all(old[k]==fresh[k] for k in old),"Conflito no historico iFood; nenhum registro sobrescrito")
+            require(all(old[k]==fresh[k] for k in old.keys() & fresh.keys()),
+                    "Conflito no mesmo ID do historico iFood; nenhum registro sobrescrito")
+            expected_union={**old,**fresh}
+            log_snapshot=(fresh,expected_union)
             payload=[v for k,v in fresh.items() if k not in old]
+            print("Historico exclusivo da VPS preservado:",len(old.keys()-fresh.keys()),flush=True)
         else:
             payload=[v for k,v in fresh.items() if old.get(k)!=v]
         print(name,":",len(payload),"registros para sincronizar",flush=True)
@@ -223,6 +247,8 @@ def reconcile_after_freeze(directory):
     statements.append("COMMIT;")
     local("\n".join(statements))
     print("Sincronizacao restrita concluida; credenciais preservadas.",flush=True)
+    require(log_snapshot is not None,"Historico nao verificado")
+    return log_snapshot
 
 def backup(directory, label, cloud=False):
     p=directory/(label+".dump")
@@ -330,8 +356,8 @@ def main():
         _,diff=compare()
         require(set(diff)<=RECONCILABLE,"Dados operacionais mudaram antes do bloqueio")
         if diff:
-            reconcile_after_freeze(directory)
-            _,diff=compare()
+            log_snapshot=reconcile_after_freeze(directory)
+            _,diff=compare(log_snapshot)
         require(not diff,"Divergencias restantes; publicacao bloqueada")
         menu_attempted=True
         local(begin+"UPDATE public.public_menu_settings SET enabled=false WHERE enabled; COMMIT;")
