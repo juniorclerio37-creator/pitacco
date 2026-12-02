@@ -10,7 +10,7 @@ s="import {startupRead} from './merchantStartup.mjs';\nimport './merchant-startu
 change("const currentStoreScope=React.useRef({storeId:selected,userId:session?.user?.id});","""const [startup,setStartup]=useState({userId:null,profile:'loading',stores:'loading'}),[startupRetry,setStartupRetry]=useState(0);
 const startupScope=React.useRef(null),storeRequest=React.useRef(null);
 const currentStoreScope=React.useRef({storeId:selected,userId:session?.user?.id});""")
-change("""useEffect(()=>{if(!session){setProfile(null);setStores([]);return}let active=true;(async()=>{const{data,error}=await supabase.from('profiles').select('*').eq('id',session.user.id).single();if(active){setProfile(data);if(error)setMessage(error.message)}})();return()=>{active=false}},[session]);""","""useEffect(()=>{
+change("""useEffect(()=>{if(!session){setProfile(null);setStores([]);setSelected('');return}let active=true;(async()=>{const{data,error}=await supabase.from('profiles').select('*').eq('id',session.user.id).single();if(active){setProfile(data);if(error)setMessage(error.message)}})();return()=>{active=false}},[session]);""","""useEffect(()=>{
  const userId=session?.user?.id;
  const scope={userId};startupScope.current=scope;
  if(!userId){setProfile(null);setStores([]);setSelected('');clearStoreData();setMyCourier(null);return}
