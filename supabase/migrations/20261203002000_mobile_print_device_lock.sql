@@ -1,17 +1,35 @@
 begin;
+-- A store must be explicitly authorized in staging/production by the operator.
+-- No default enablement and no authenticated client write privilege.
+create table if not exists pitacco_private.android_print_pilot(
+ store_id uuid primary key references public.stores(id) on delete cascade,
+ enabled boolean not null default false
+);
+alter table pitacco_private.android_print_pilot enable row level security;
+revoke all on pitacco_private.android_print_pilot from public,anon,authenticated;
+create or replace function public.pitacco_android_print_enabled(p_store uuid)
+returns boolean language plpgsql stable security definer set search_path='' as $enabled$
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissao' using errcode='42501';end if;
+ return exists(select 1 from pitacco_private.android_print_pilot where store_id=p_store and enabled);
+end $enabled$;
+revoke all on function public.pitacco_android_print_enabled(uuid) from public,anon,authenticated;
+grant execute on function public.pitacco_android_print_enabled(uuid) to authenticated;
 create or replace function public.claim_print_jobs(p_store uuid,p_device uuid)
 returns setof public.print_jobs language plpgsql security definer set search_path=''
 as $function$
+declare v_platform text;v_bound_at timestamptz;
 begin
  if (select auth.uid()) is null or not public.is_store_manager(p_store) then raise exception 'Dispositivo nao autorizado' using errcode='42501';end if;
  -- Same per-store row lock as pitacco_switch_print_device/unbind.
  perform 1 from public.stores where id=p_store for update;
- if not exists(
-  select 1 from public.print_devices where store_id=p_store and device_id=p_device
- ) then raise exception 'Dispositivo nao autorizado'; end if;
+ select platform,bound_at into v_platform,v_bound_at from public.print_devices where store_id=p_store and device_id=p_device;
+ if not found then raise exception 'Dispositivo nao autorizado';end if;
+ if v_platform='android' and not public.pitacco_android_print_enabled(p_store) then raise exception 'Impressao Android indisponivel';end if;
  with picked as (
   select j.id from public.print_jobs j where j.store_id=p_store and j.state='pending' and j.device_id is null
    and pitacco_private.print_job_is_current(j)
+   and (v_platform<>'android' or j.created_at>=v_bound_at)
   order by j.created_at,j.id for update skip locked limit 100
  ) update public.print_jobs j set device_id=p_device,state='claimed',updated_at=now()
  from picked where j.id=picked.id;
@@ -34,6 +52,7 @@ begin
    order by ct.updated_at desc limit 1
  ) c on true
  where j.store_id=p_store and j.device_id=p_device and j.state<>'submitted' and pitacco_private.print_job_is_current(j)
+ and (v_platform<>'android' or j.created_at>=v_bound_at)
  order by (j.state in ('claimed','saved')) desc,j.created_at,j.id limit 100;
 end
 $function$;
@@ -57,6 +76,7 @@ begin
  end if;
  perform 1 from public.stores where id=p_store for update;
  if not found then raise exception 'Loja nao encontrada';end if;
+ if not public.pitacco_android_print_enabled(p_store) then raise exception 'Impressao Android indisponivel';end if;
  select * into binding from public.print_devices where store_id=p_store;
  if found then
   if binding.device_id=p_device and binding.platform='android' then return 'already_bound';end if;
@@ -71,7 +91,7 @@ begin
   raise exception 'Resolva os trabalhos pendentes ou incertos antes de vincular';
  end if;
  insert into public.print_devices(store_id,device_id,bound_by,bound_at,platform)
- values(p_store,p_device,auth.uid(),clock_timestamp(),'android');
+ values(p_store,p_device,auth.uid(),now(),'android');
  return 'bound';
 end $bind$;
 revoke all on function public.pitacco_bind_android_print_device(uuid,uuid) from public,anon,authenticated;
@@ -132,11 +152,12 @@ begin
   raise exception 'Dispositivo nao autorizado' using errcode='42501';
  end if;
  perform 1 from public.stores where id=p_store for update;
+ if not public.pitacco_android_print_enabled(p_store) then raise exception 'Impressao Android indisponivel';end if;
  if not exists(select 1 from public.print_devices where store_id=p_store and device_id=p_device and platform='android') then
   raise exception 'Dispositivo nao autorizado' using errcode='42501';
  end if;
  select * into j from public.print_jobs where id=p_job and store_id=p_store and device_id=p_device for update;
- if not found or j.state<>'saved' or not pitacco_private.print_job_is_current(j) then return false;end if;
+ if not found or j.state<>'saved' or not pitacco_private.print_job_is_current(j) or j.created_at<(select bound_at from public.print_devices where store_id=p_store) then return false;end if;
  insert into pitacco_private.android_print_send_permits(job_id,store_id,device_id)
  values(p_job,p_store,p_device) on conflict(job_id) do nothing;
  return found;

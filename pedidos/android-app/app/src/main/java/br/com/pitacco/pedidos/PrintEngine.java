@@ -100,6 +100,8 @@ final class PrintEngine {
    if(!state.isEmpty())return state;
    String sector=sector(args),encoded=args.getString("raster");raster(encoded);
    JSONObject route=routes(store).getJSONObject(sector);
+   int width=route.optInt("width",80);
+   if(!encoded.startsWith("PITACCO_RASTER_V1:"+(width==58?384:576)+":"))throw new IllegalArgumentException("Largura da comanda divergente da configuração.");
    writeFile(file(key),new JSONObject().put("sector",sector).put("raster",encoded).put("route",route));
    save(ledger,key,"ready");return "ready";
   }

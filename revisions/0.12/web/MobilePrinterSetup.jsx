@@ -11,7 +11,7 @@ export default function MobilePrinterSetup({storeId}){
  if(!mobileNative())return null;
  return <section className="panel orders-mobile-printers">
  <button type="button" className="secondary" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>Configurar impressoras</button>
- {open&&<><h3>Impressoras locais</h3><p>Configure e teste sem modificar a fila da loja. A impressão automática permanece no Windows; a impressora principal pode emitir uma segunda via manual.</p>
+ {open&&<><h3>Impressoras locais</h3><p>Configure e teste sem modificar a fila da loja. O Windows vinculado continua responsável. A impressora principal pode emitir uma segunda via manual.</p>
  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
  <button type="button" className="secondary" disabled={busy} onClick={()=>act(async()=>{const p=await mobileCall('paired');if(live.current)setPaired(p)})}>Listar Bluetooth pareados</button>
  <datalist id="orders-paired">{paired.map(p=><option key={p.address} value={p.address}>{p.name}</option>)}</datalist>

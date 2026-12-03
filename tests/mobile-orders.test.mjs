@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {discoverPublicOrdersApk} from '../revisions/0.12/web/appReleases.mjs';
-test('orders-only app exposes local printer setup but blocks automatic order spool commands',()=>{
+test('orders-only app exposes local printer setup and a separate gated automatic queue',()=>{
  const src=readFileSync(new URL('../revisions/0.12/mobile_orders_0142.py',import.meta.url),'utf8');
  assert.match(src,/desktop=!ordersOnly&&nativeAvailable/);assert.match(src,/onReprint=\{ordersOnly\?\(onMobileCopy/);
  const java=readFileSync(new URL('../pedidos/android-app/app/src/main/java/br/com/pitacco/pedidos/MainActivity.java',import.meta.url),'utf8');
@@ -216,4 +216,18 @@ test('foreground queue honors the shared native deduplication claim',async()=>{
  const q=mobileOrderAudio({claim:async row=>row.id!=='already-pushed',play:async kind=>played.push(kind)});
  q.announce([{id:'already-pushed'},{id:'new'}]);await q.test();
  assert.deepEqual(played,['bell','voice','bell','voice']);
+});
+
+test('Android automatic queue stays off by default and cannot claim without its exact bound device',()=>{
+ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
+ const panel=read('revisions/0.12/web/MobileAutoPrintPanel.jsx');
+ assert.match(panel,/enabled!==true\)return \{pilot:false\}/);
+ assert.match(panel,/state.binding\?\.platform!=='android'\|\|state.binding.device_id!==state.device/);
+ assert.match(panel,/!androidRoutesReady\(state.sectors,state.routes\)/);
+ assert.match(panel,/!snapshot.binding/);
+ const sql=read('supabase/migrations/20261203002000_mobile_print_device_lock.sql');
+ assert.match(sql,/enabled boolean not null default false/);
+ assert.match(sql,/v_platform='android' and not public.pitacco_android_print_enabled/);
+ assert.match(sql,/j.created_at>=v_bound_at/);
+ assert.match(sql,/if not public.pitacco_android_print_enabled\(p_store\)/);
 });

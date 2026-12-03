@@ -61,7 +61,7 @@ public final class MainActivity extends Activity {
       response.put("data",push.run(command,input.optJSONObject("args")));response.put("ok",true);
      }else{
      // No automatic order spool: only explicit manual copy and local configuration.
-     if(!java.util.Arrays.asList("device","paired","routes","setRoute","test","manualCopy").contains(command))throw new IllegalStateException("Impressão automática Android ainda não habilitada.");
+     if(!java.util.Arrays.asList("device","paired","routes","setRoute","test","manualCopy").contains(command)&&!java.util.Arrays.asList("jobStatus","prepare","send").contains(command))throw new IllegalStateException("Impressão automática Android ainda não habilitada.");
      if("paired".equals(command)&&Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){
       runOnUiThread(()->requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},52));
       throw new IllegalStateException("Autorize Dispositivos próximos e tente novamente.");

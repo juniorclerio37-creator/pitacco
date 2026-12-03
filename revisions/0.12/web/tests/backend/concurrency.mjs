@@ -83,6 +83,7 @@ try{
  const devices=['94000000-0000-0000-0000-000000000005','94000000-0000-0000-0000-000000000006'];
  await printAdmin.query('insert into public.stores(id,name) values($1,$2)',[s,'Android concurrency fixture']);
  await activateFixturePlan(printAdmin,s);
+ await printAdmin.query('insert into pitacco_private.android_print_pilot(store_id,enabled) values($1,true)',[s]);
  await printAdmin.query("insert into public.store_members(store_id,user_id,role) values($1,$2,'gestor')",[s,manager]);
  const bound=await Promise.allSettled(printClients.map((c,i)=>c.query('select public.pitacco_bind_android_print_device($1,$2) as result',[s,devices[i]])));
  assert.equal(bound.filter(r=>r.status==='fulfilled').length,1,'Only one Android can bind');

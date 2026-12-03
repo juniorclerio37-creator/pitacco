@@ -6,6 +6,7 @@ import './mobile-orders.css';
 import MobilePrinterSetup from './MobilePrinterSetup.jsx';
 import MobileManualCopy from './MobileManualCopy.jsx';
 import MobileAcceptance from './MobileAcceptance.jsx';
+import MobileAutoPrintPanel from './MobileAutoPrintPanel.jsx';
 import {useMerchantPush,MobilePushSettings} from './MobilePushSettings.jsx';
 import {mobileNative} from './mobilePrintBridge.mjs';
 import {validReceiptLogoPath} from './receiptBranding.mjs';
@@ -40,7 +41,7 @@ export default function MobileOrders({client}){
  {storeId&&access.status==='error'&&<button onClick={access.retry}>Tentar verificar acesso novamente</button>}
  {storeId&&access.status==='loading'&&<p role="status">Verificando acesso…</p>}
  {storeId&&access.status==='ready'&&!access.manager&&<p role="alert">Solicite acesso de gestor à loja.</p>}
- {storeId&&access.manager&&<>{alerts.error&&<p role="alert">{alerts.error}</p>}{view==='Novo Pedido'&&<button type="button" className="secondary" onClick={()=>navigate('Pedidos')}>Voltar aos pedidos</button>}{activeCopy&&<MobileManualCopy key={activeCopy.id} client={client} storeId={storeId} storeName={activeStore?.name||''} storeLogoPath={logoPath} target={activeCopy} onClose={()=>setCopy(null)}/>}<Operations key={storeId} client={client} storeId={storeId} storeName={stores.find(s=>s.id===storeId)?.name||''} manager={true} ordersOnly={true} onMobileArrivals={alerts.announce} onMobileCopy={mobileNative()&&!activeCopy?(id,number)=>setCopy({id,number,storeId,uid}):undefined} view={view==='Novo Pedido'?'Cozinha e expedição':'Pedidos'} navigationSection={view==='Novo Pedido'?'new-order':''} onNavigate={navigate}/></>}
+ {storeId&&access.manager&&<><MobileAutoPrintPanel key={storeId+':'+uid} client={client} storeId={storeId} storeName={activeStore?.name||''} storeLogoPath={logoPath} open={toolsOpen}/>{alerts.error&&<p role="alert">{alerts.error}</p>}{view==='Novo Pedido'&&<button type="button" className="secondary" onClick={()=>navigate('Pedidos')}>Voltar aos pedidos</button>}{activeCopy&&<MobileManualCopy key={activeCopy.id} client={client} storeId={storeId} storeName={activeStore?.name||''} storeLogoPath={logoPath} target={activeCopy} onClose={()=>setCopy(null)}/>}<Operations key={storeId} client={client} storeId={storeId} storeName={stores.find(s=>s.id===storeId)?.name||''} manager={true} ordersOnly={true} onMobileArrivals={alerts.announce} onMobileCopy={mobileNative()&&!activeCopy?(id,number)=>setCopy({id,number,storeId,uid}):undefined} view={view==='Novo Pedido'?'Cozinha e expedição':'Pedidos'} navigationSection={view==='Novo Pedido'?'new-order':''} onNavigate={navigate}/></>}
  </>}
  </main>
 }
@@ -51,5 +52,5 @@ function AutomationStatus({client,storeId}){
  useEffect(()=>{let live=true,running=false;async function read(){if(running)return;running=true;try{const {data,error}=await client.rpc('pitacco_windows_connection',{p_store:storeId});if(error||!data||typeof data.printer_computer_bound!=='boolean')throw Error('Vínculo não confirmado');if(live){setStatus(data);setError(false)}}catch{if(live){setStatus(null);setError(true)}}finally{running=false}}void read();const interval=setInterval(read,15000);return()=>{live=false;clearInterval(interval)}},[client,storeId]);
  const bound=status?.printer_computer_bound===true;
  const message=error?'Não foi possível verificar o dispositivo responsável. Automação Android bloqueada.':!status?'Verificando dispositivo responsável…':bound?'Impressão automática: Windows vinculado'+(status.bound_computer_connected?' (online).':' (offline). Não haverá transferência automática.') :status.status==='connected'?'Windows conectado. Automação Android bloqueada.':'Nenhum computador de impressão vinculado. Automação Android ainda indisponível.';
- return <details className="orders-mobile-notice" aria-label="Dispositivo responsável pela automação"><summary>{message}</summary><p>Aceite automático é uma política única da loja, configurável aqui quando nenhum Windows estiver vinculado ou conectado. Este dispositivo não consome a fila automática de impressão. A segunda via é manual e independente.</p></details>
+ return <details className="orders-mobile-notice" aria-label="Dispositivo responsável pela automação"><summary>{message}</summary><p>Aceite automático é uma política única da loja, configurável aqui quando nenhum Windows estiver vinculado ou conectado. A fila automática do Android depende de autorização explícita no servidor e vínculo exclusivo. A segunda via é manual e independente.</p></details>
 }

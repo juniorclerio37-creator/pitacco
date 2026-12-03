@@ -1,4 +1,4 @@
-// Candidate queue consumer. Deliberately NOT mounted or exposed by the APK yet.
+// Pilot queue consumer; the server must explicitly authorize each store.
 // One local durable ledger and the original server queue; no synthetic print job.
 import {mobileQueueEligible} from './mobilePrintBridge.mjs';
 const terminal=new Set(['submitted','uncertain']);
