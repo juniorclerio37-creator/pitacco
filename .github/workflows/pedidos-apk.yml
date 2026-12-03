@@ -32,11 +32,12 @@ jobs:
           name: Pitacco-Pedidos-Android-teste
           path: pedidos/android-app/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-  stable:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+  signed:
+    name: Compilar APK oficial para homologação
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'work/pitacco-pedidos' && github.base_ref == 'main')
     needs: test
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -62,12 +63,14 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib
           data=os.environ.get('PITACCO_PEDIDOS_FIREBASE_CONFIG','')
-          if not data:
-              print('FCM configuration absent: build remains push-disabled.')
-          else:
-              config=json.loads(data)
-              assert any(c.get('client_info',{}).get('android_client_info',{}).get('package_name')=='br.com.pitacco.pedidos' for c in config.get('client',[])), 'Wrong Firebase Android package'
-              pathlib.Path('pedidos/android-app/app/google-services.json').write_text(json.dumps(config))
+          assert data, 'Missing PITACCO_PEDIDOS_GOOGLE_SERVICES_JSON'
+          config=json.loads(data)
+          assert config.get('project_info',{}).get('project_id')=='pitacco-f30dd', 'Wrong Firebase project'
+          clients=[c for c in config.get('client',[]) if c.get('client_info',{}).get('android_client_info',{}).get('package_name')=='br.com.pitacco.pedidos']
+          assert len(clients)==1, 'Wrong Firebase Android package'
+          config['client']=clients
+          pathlib.Path('pedidos/android-app/app/google-services.json').write_text(json.dumps(config))
+          print('Firebase project and merchant package confirmed; courier configuration excluded.')
           PY
       - working-directory: pedidos/android-app
         run: gradle --no-daemon assembleRelease
@@ -87,8 +90,29 @@ jobs:
           printf '%s' "$PITACCO_ANDROID_KEYSTORE_BASE64" | base64 -d > "$PITACCO_ANDROID_KEYSTORE"
           bash sign-release.sh app/build/outputs/apk/release/app-release-unsigned.apk distribution
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging distribution/Pitacco-Pedidos-1.0.0.apk | grep -F "package: name='br.com.pitacco.pedidos'"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pitacco-Pedidos-1.0.0-assinado-homologacao
+          path: pedidos/android-app/distribution/*
+          if-no-files-found: error
+          retention-days: 7
+  stable:
+    name: Publicação oficial (somente após homologação)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: signed
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Pitacco-Pedidos-1.0.0-assinado-homologacao
+          path: distribution
+      - name: Verify signed package checksum
+        working-directory: distribution
+        run: sha256sum -c SHA256-ANDROID.txt
       - name: Publish official signed package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "pitacco-pedidos-v1.0.0-${GITHUB_SHA:0:12}" pedidos/android-app/distribution/* --target "$GITHUB_SHA" --title "Pitacco Pedidos v1.0.0" --notes "Aplicativo exclusivo para operação de pedidos. Impressão centralizada no Windows."
+          gh release create "pitacco-pedidos-v1.0.0-${GITHUB_SHA:0:12}" distribution/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Pitacco Pedidos v1.0.0" --notes "Aplicativo exclusivo para operação de pedidos. Windows vinculado permanece responsável pela impressão automática. Recursos Android dependem da autorização do servidor."
