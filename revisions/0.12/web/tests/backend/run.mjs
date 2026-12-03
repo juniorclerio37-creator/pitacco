@@ -95,6 +95,9 @@ for (const file of ['checkout-variants.test.sql','fideliza-runtime.test.sql','fi
  }
  console.log('PASS SQL regression',file);
 }
+await db.exec(await fs.readFile(new URL('../../../docs/sql/flex-rate-history.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('flex-rate-history.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS standalone Flex rate history and original invoice amounts');
 await db.exec('update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton');
 await db.exec(await fs.readFile(new URL('mandatory-plan.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS SQL regression mandatory-plan.test.sql');
