@@ -67,6 +67,10 @@ const voucherLabel=method=>{
 };
 const terminalReminder=method=>voucherMethod(method)||/cart[aã]o|cr[eé]dito|d[eé]bito|credit|debit|card|maquininha/i.test(method);
 const collectionAtDelivery=(receipt,method)=>{
+ // Counter sales and pickup never require a courier to collect payment,
+ // even when a stale delivery flag or an on-delivery method is present.
+ const mode=[receipt.sale_mode,receipt.fulfillment_type,receipt.order_type,receipt.delivery_type,receipt.logistics,receipt.source,receipt.channel].map(clean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ if(/\b(balcao|counter|retirada|pickup|pick.up|takeaway|takeout|dine.in|presencial)\b/.test(mode))return false;
  const timing=clean(first(receipt.payment_timing,receipt.payment_when,receipt.payment_location,receipt.payment_channel)).toLowerCase();
  if(receipt.payment_on_delivery===true||receipt.collect_on_delivery===true)return true;
  if(receipt.payment_on_delivery===false||receipt.collect_on_delivery===false)return false;

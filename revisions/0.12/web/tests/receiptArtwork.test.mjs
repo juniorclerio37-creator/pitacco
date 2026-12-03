@@ -61,3 +61,16 @@ test('voucher and card use original collection artwork with machine reminder, no
  assert.equal(receiptPayment(offline).due,1750);assert.equal(receiptPayment(offline).method,'Voucher VR');
  const card=renderReceiptCanvas({receipt:{...receipt,payment_method:'Crédito na entrega',payment_on_delivery:true}},58,{},fake).log.map(x=>x.s).join(' ');assert.match(card,/LEVAR MAQUININHA/);
 });
+
+test('counter and pickup payment never add a machine reminder or collection instruction',()=>{
+ for(const width of [58,80])for(const mode of [{sale_mode:'balcao'},{fulfillment_type:'retirada'},{source:'balcao'},{order_type:'TAKEOUT'},{channel:'Balcão'}])for(const method of ['voucher_alelo','cartao_credito','dinheiro']){
+  const r={items:[],total:42.9,payment_method:method,payment_on_delivery:true,...mode};
+  const paid={...r,payment_status:'paid'};
+  assert.equal(receiptPayment(paid).state,'paid');
+  const printed=renderReceiptCanvas({receipt:paid},width,{},fake).log.map(x=>x.s).join(' ');
+  assert.match(printed,/PEDIDO PAGO/);assert.doesNotMatch(printed,/LEVAR MAQUININHA|Valor a cobrar:/);
+  assert.equal(receiptPayment(r).state,'unknown');
+  const unknown=renderReceiptCanvas({receipt:r},width,{},fake).log.map(x=>x.s).join(' ');
+  assert.doesNotMatch(unknown,/LEVAR MAQUININHA|COBRAR NA ENTREGA|PEDIDO PAGO/);
+ }
+});

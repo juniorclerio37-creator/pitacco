@@ -100,3 +100,13 @@ test('voucher collection prints actual brand and machine reminder without alteri
  const unknown=approvedReceipt({receipt:{source:'ifood',items:[],total:42.9,payment_method:'Voucher — VR',payment_status:'pending'}},80);
  assert.match(unknown,/PAGAMENTO A CONFERIR/);assert.doesNotMatch(unknown,/LEVAR MAQUININHA/);
 });
+
+test('counter and pickup receipts never instruct courier collection; only confirmed receipts show paid',()=>{
+ for(const width of [58,80])for(const mode of [{sale_mode:'balcao'},{fulfillment_type:'retirada'},{source:'balcao'},{order_type:'TAKEOUT'},{channel:'Balcão'}]){
+  const r={...mode,items:[],total:42.9,payment_method:'voucher_alelo',payment_on_delivery:true};
+  const paid=approvedReceipt({receipt:{...r,payment_confirmed:true}},width);
+  assert.match(paid,/PEDIDO PAGO/);assert.doesNotMatch(paid,/LEVAR MAQUININHA|Valor a cobrar:/);
+  const unknown=approvedReceipt({receipt:r},width);
+  assert.match(unknown,/PAGAMENTO A CONFERIR/);assert.doesNotMatch(unknown,/LEVAR MAQUININHA|COBRAR NA ENTREGA|PEDIDO PAGO/);
+ }
+});
