@@ -20,7 +20,7 @@ export default function MerchantNewOrder({client,storeId,onNavigate,waiter=false
  const [localSettingsOpen,setLocalSettingsOpen]=useState(false),[localOverviewOpen,setLocalOverviewOpen]=useState(false),[localChoices,setLocalChoices]=useState(null),[localSelection,setLocalSelection]=useState(''),[localLabel,setLocalLabel]=useState(''),[localRefresh,setLocalRefresh]=useState(0);
  const local=type==='mesa';
  useEffect(()=>{let live=true;setLocalChoices(null);client.rpc('pitacco_local_service_choices',{p_store:storeId}).then(({data,error})=>{if(live&&!error&&Array.isArray(data?.tables)&&Array.isArray(data?.standalone))setLocalChoices(data)}).catch(()=>{});return()=>{live=false}},[client,storeId,localRefresh,localSettingsOpen]);
- const [noCustomer,setNoCustomer]=useState(false),[anonymousMethods,setAnonymousMethods]=useState([]),[identifiedCash,setIdentifiedCash]=useState(false);
+ const [noCustomer,setNoCustomer]=useState(false),[anonymousMethods,setAnonymousMethods]=useState([]);
  const anonymous=type==='balcao'&&noCustomer;
  const [pdvPriceRules,setPdvPriceRules]=useState({}),[pricePreview,setPricePreview]=useState(null),[previewError,setPreviewError]=useState('');
  const [fields,setFields]=useState(emptyAddress),[point,setPoint]=useState(null),[mapOpen,setMapOpen]=useState(false),[mapError,setMapError]=useState(''),[suggestion,setSuggestion]=useState(null),[locationSave,setLocationSave]=useState(null),[quoteError,setQuoteError]=useState(''),[attempt,setAttempt]=useState(0),[expired,setExpired]=useState(false),[cepBusy,setCepBusy]=useState(false),[cepNote,setCepNote]=useState('');
@@ -33,7 +33,7 @@ export default function MerchantNewOrder({client,storeId,onNavigate,waiter=false
    if(!live)return;
    const rows=Array.isArray(ctx?.methods)?ctx.methods:[];
    if(!ctx?.menu?.store||!Array.isArray(ctx.menu.products))throw Error('Cardápio indisponível');
-   setMenu(ctx.menu);setAnonymousMethods(rows);setIdentifiedCash(ctx.identified_cash===true);setPdvMethods(ctx.identified_cash===true?['dinheiro']:[]);setType('balcao');setNoCustomer(true);setPayment(rows[0]?.method||'');return;
+   setMenu(ctx.menu);setAnonymousMethods(rows);setPdvMethods((ctx.methods||[]).map(x=>x.method));setType('balcao');setNoCustomer(true);setPayment(rows[0]?.method||'');return;
   }
   const r=await client.from('public_menu_settings').select('slug,enabled,pdv_payment_methods').eq('store_id',storeId).maybeSingle();if(r.error)throw r.error;
   if(!r.data?.enabled)throw Error('O cardápio digital precisa estar publicado para este fluxo integrado.');
@@ -87,7 +87,7 @@ export default function MerchantNewOrder({client,storeId,onNavigate,waiter=false
  const subtotal=useMemo(()=>cart.reduce((sum,l)=>sum+l.quantity*l.unit,0),[cart]);
  const discount=isCredit&&type==='balcao'?Number(manualDiscount||0):0;
  const invalidDiscount=!Number.isFinite(discount)||discount<0||(discount>0&&discount>=subtotal);
- const rule=local?null:anonymous?anonymousMethods.find(x=>x.method===payment):!isCredit&&!payment.startsWith('voucher_')?(delivery?menu?.store?.payment_price_rules:pdvPriceRules)?.[payment]:null;
+ const rule=local?null:(anonymous||waiter)?anonymousMethods.find(x=>x.method===payment):!isCredit&&!payment.startsWith('voucher_')?(delivery?menu?.store?.payment_price_rules:pdvPriceRules)?.[payment]:null;
  const activeRule=rule&&Number.isInteger(rule.adjustment_bps)&&rule.adjustment_bps!==0&&Number.isSafeInteger(rule.revision)&&rule.revision>0?rule:null;
  const previewKey=JSON.stringify([storeId,type,payment,phone,coupon,cart.map(({product_id,quantity,options})=>({product_id,quantity,options}))]);
  useEffect(()=>{
@@ -148,7 +148,7 @@ export default function MerchantNewOrder({client,storeId,onNavigate,waiter=false
  if(local&&(!localChoices?.enabled||!localSelection||(localSelection==='new'&&!localLabel.trim()))){setError('Selecione a mesa ou comanda.');return}
  if(delivery&&(!quoteCurrent||!currentQuote(quote,address,point))){setError('É necessário recalcular o frete antes de confirmar.');return}
  if(isCredit&&(!credit||delivery)){setError('Selecione um cliente autorizado. Fiado neste fluxo está disponível para balcão e retirada.');return}
- if(!local&&waiter&&(type!=='balcao'||!received||!externalPayment||!availablePayments.includes(payment)||(!anonymous&&!identifiedCash))){setError('Confira o pagamento presencial do balcão.');return}
+ if(!local&&waiter&&(type!=='balcao'||!received||!externalPayment||!availablePayments.includes(payment))){setError('Confira o pagamento presencial do balcão.');return}
  if(anonymous&&(!received||!externalPayment||!availablePayments.includes(payment)||coupon||isCredit)){setError('Confirme o pagamento presencial da venda sem cliente.');return}
  if(!local&&!anonymous&&!isCredit&&(name.trim().length<2||phone.replace(/\D/g,'').length<10)){setCustomerOpen(true);setError('Informe nome e telefone com DDD.');return}
  if(payment==='dinheiro'&&change&&(!Number.isFinite(Number(change))||Number(change)<amount)){setError('Informe um valor para troco igual ou maior que o total estimado.');return}
@@ -157,7 +157,7 @@ export default function MerchantNewOrder({client,storeId,onNavigate,waiter=false
  try{
  const items=cart.map(({product_id,quantity,options})=>({product_id,quantity,options}));
  const note=notes.trim()+(payment==='dinheiro'&&change?' Troco para: R$ '+Number(change).toFixed(2):'');
- const data=local?await rpc('pitacco_local_service_launch',{p_store:storeId,p_request:request.current,p_table:localSelection.startsWith('table:')?localSelection.slice(6):null,p_tab:localSelection.startsWith('tab:')?localSelection.slice(4):null,p_label:localSelection==='new'?localLabel.trim():'',p_items:items,p_notes:notes.trim(),p_expected_cents:Math.round(amount*100)}):anonymous?await rpc('pitacco_pos_anonymous_counter',{p_store:storeId,p_request:request.current,p_items:items,p_notes:note,p_payment:payment,p_expected_cents:Math.round(amount*100),p_price_revision:activeRule?.revision??0}):waiter?{order_id:await rpc('pitacco_staff_create_cash_counter',{p_store:storeId,p_request:request.current,p_items:items,p_customer:name.trim(),p_phone:phone,p_notes:note,p_no_customer:false,p_expected_cents:Math.round(amount*100)}),total:amount}:isCredit&&type==='balcao'?await rpc('pitacco_fiado_balcao_discount',{p_store:storeId,p_customer:credit,p_request:request.current,p_items:items,p_note:notes.trim(),p_discount:discount}):await rpc(activeRule?'pitacco_confirm_priced_merchant_checkout':'pitacco_merchant_channel_checkout',{p_store:storeId,p_request:request.current,p_sale_mode:type,p_customer:isCredit?'':name.trim(),p_phone:isCredit?'':phone,p_address:delivery?address.trim():'',p_items:items,p_payment:payment,p_notes:isCredit?notes.trim():note,p_coupon:isCredit?'':coupon.trim(),p_quote:delivery?quote.quote_id:null,p_fiado_customer:isCredit?credit:null,p_received_amount:!delivery&&externalPayment&&received?Math.round(amount*100)/100:null,...(activeRule?{p_expected_cents:Math.round(amount*100),p_price_revision:activeRule.revision}:{})});
+ const data=local?await rpc('pitacco_local_service_launch',{p_store:storeId,p_request:request.current,p_table:localSelection.startsWith('table:')?localSelection.slice(6):null,p_tab:localSelection.startsWith('tab:')?localSelection.slice(4):null,p_label:localSelection==='new'?localLabel.trim():'',p_items:items,p_notes:notes.trim(),p_expected_cents:Math.round(amount*100)}):anonymous?await rpc('pitacco_pos_anonymous_counter',{p_store:storeId,p_request:request.current,p_items:items,p_notes:note,p_payment:payment,p_expected_cents:Math.round(amount*100),p_price_revision:activeRule?.revision??0}):waiter?await rpc('pitacco_pos_identified_counter',{p_store:storeId,p_request:request.current,p_items:items,p_customer:name.trim(),p_phone:phone,p_notes:note,p_payment:payment,p_expected_cents:Math.round(amount*100),p_price_revision:activeRule?.revision??0}):isCredit&&type==='balcao'?await rpc('pitacco_fiado_balcao_discount',{p_store:storeId,p_customer:credit,p_request:request.current,p_items:items,p_note:notes.trim(),p_discount:discount}):await rpc(activeRule?'pitacco_confirm_priced_merchant_checkout':'pitacco_merchant_channel_checkout',{p_store:storeId,p_request:request.current,p_sale_mode:type,p_customer:isCredit?'':name.trim(),p_phone:isCredit?'':phone,p_address:delivery?address.trim():'',p_items:items,p_payment:payment,p_notes:isCredit?notes.trim():note,p_coupon:isCredit?'':coupon.trim(),p_quote:delivery?quote.quote_id:null,p_fiado_customer:isCredit?credit:null,p_received_amount:!delivery&&externalPayment&&received?Math.round(amount*100)/100:null,...(activeRule?{p_expected_cents:Math.round(amount*100),p_price_revision:activeRule.revision}:{})});
  if(!data?.order_id)throw Error('Pedido não confirmado pelo servidor. Verifique antes de repetir.');
  setResult(data);
  }catch(e){
@@ -165,7 +165,7 @@ export default function MerchantNewOrder({client,storeId,onNavigate,waiter=false
  if(/Preço por pagamento atualizado|Valor final alterado/.test(e.message||'')){
   setReceived(false);
   try{
-   if(waiter){const ctx=await rpc('pitacco_waiter_pos_context',{p_store:storeId});setAnonymousMethods(ctx.methods||[]);setIdentifiedCash(ctx.identified_cash===true);setPdvMethods(ctx.identified_cash===true?['dinheiro']:[]);setError('Confira o valor atualizado e confirme novamente.');return}
+   if(waiter){const ctx=await rpc('pitacco_waiter_pos_context',{p_store:storeId});setAnonymousMethods(ctx.methods||[]);setPdvMethods((ctx.methods||[]).map(x=>x.method));setError('Confira o valor atualizado e confirme novamente.');return}
    const [publicRules,localRules]=await Promise.all([rpc('pitacco_public_payment_price_rules',{p_slug:menu.store.slug}),rpc('pitacco_merchant_payment_price_rules',{p_store:storeId})]);
    setMenu(old=>({...old,store:{...old.store,payment_price_rules:publicRules}}));
    setPdvPriceRules(localRules);

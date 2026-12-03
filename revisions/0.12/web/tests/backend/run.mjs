@@ -148,6 +148,9 @@ console.log('PASS manager-only local service history and immutable settlement sn
 await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-optional-service-fee.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('local-service-optional-service-fee.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS optional service fee, cashier authority, receipt allocation and commission base');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/pos-identified-counter.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('pos-identified-counter.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS identified waiter counter configured payments and idempotency');
 await db.exec('update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton');
 await db.exec(await fs.readFile(new URL('mandatory-plan.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS SQL regression mandatory-plan.test.sql');
