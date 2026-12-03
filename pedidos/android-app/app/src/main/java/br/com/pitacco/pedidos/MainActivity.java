@@ -17,7 +17,7 @@ import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
- private static final String ORIGIN="https://app.pitacco.com.br";
+ private static final String ORIGIN=BuildConfig.PEDIDOS_WEB_ORIGIN;
  private static final String START=ORIGIN+"/app/?pitacco_pedidos=1";
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private WebView web;
@@ -33,6 +33,9 @@ public final class MainActivity extends Activity {
  @Override public void onCreate(Bundle saved){
   super.onCreate(saved);
   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+  if(ORIGIN.isEmpty()){
+   TextView message=new TextView(this);message.setText("Ambiente de homologação ainda não configurado. Este APK de teste não acessa a loja em produção.");message.setPadding(32,32,32,32);setContentView(safeContent(message));return;
+  }
   if(!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)){
    TextView message=new TextView(this);message.setText("Atualize o Android System WebView para utilizar o Pitacco Pedidos.");setContentView(safeContent(message));return;
   }
@@ -78,6 +81,7 @@ public final class MainActivity extends Activity {
      JSONObject input=new JSONObject(data);response.put("id",input.getString("id"));
      String command=input.getString("command");
      if(java.util.Arrays.asList("pushState","pushClear","pushPrepare","pushActivate","claimAlert").contains(command)){
+      if(BuildConfig.DEBUG)throw new IllegalStateException("Notificações de produção indisponíveis no APK de homologação.");
       if("pushPrepare".equals(command)&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
        JSONObject pushArgs=input.optJSONObject("args");
        if(pushArgs==null||!pushArgs.optBoolean("renewOnly",false))runOnUiThread(()->requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},53));
@@ -201,7 +205,7 @@ public final class MainActivity extends Activity {
   }
   return root;
  }
- private static boolean trusted(Uri u){return u!=null&&"https".equals(u.getScheme())&&"app.pitacco.com.br".equals(u.getHost())&&(u.getPort()==-1||u.getPort()==443)&&u.getUserInfo()==null;}
+ private static boolean trusted(Uri u){return u!=null&&"https".equals(u.getScheme())&&u.getHost()!=null&&u.getHost().equals(Uri.parse(ORIGIN).getHost())&&(u.getPort()==-1||u.getPort()==443)&&u.getUserInfo()==null;}
  @Override public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else super.onBackPressed();}
  @Override public void onDestroy(){pendingPaired=null;bluetoothHandler.removeCallbacksAndMessages(null);worker.shutdown();if(web!=null){web.destroy();web=null;}super.onDestroy();}
 }
