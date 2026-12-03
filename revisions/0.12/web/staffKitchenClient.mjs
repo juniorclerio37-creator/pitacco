@@ -52,3 +52,10 @@ export async function readStaffModule(client,storeId,moduleId,offset,signal){
  if(!Array.isArray(data))throw Error('Resposta indisponível.');
  return data.filter(row=>row&&typeof row.id==='string').map(row=>Object.fromEntries(module.fields.map(k=>[k,row[k]])));
 }
+
+export async function registerStaffStockMovement(client,storeId,ingredientId,attempt,quantity,reason){
+ const value=Number(quantity),clean=String(reason??'').trim();
+ if(!attempt||!ingredientId||!Number.isFinite(value)||value===0||Math.abs(value)>1000000||Math.abs(value*1000-Math.round(value*1000))>1e-6||clean.length<3||clean.length>240)throw Error('Movimentação inválida.');
+ const {error}=await client.rpc('pitacco_staff_stock_movement',{p_store:storeId,p_ingredient:ingredientId,p_attempt:attempt,p_quantity:value,p_reason:clean});
+ if(error)throw error;
+}

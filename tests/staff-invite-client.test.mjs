@@ -32,4 +32,4 @@ test('delivery-only invitations are allowed, not assignment or order mutations',
  assert.equal(canInviteStaff({...row,permissions:['delivery.view','orders.cancel']}),false);
 });
 
-test('independent read permissions may be invited but edits stay unavailable',()=>{for(const p of ['catalog.view','inventory.view','customers.view','reports.view'])assert.equal(canInviteStaff({...row,permissions:[p]}),true);assert.equal(canInviteStaff({...row,permissions:['inventory.view','inventory.manage']}),false);});
+test('independent read permissions may be invited but edits stay unavailable',()=>{for(const p of ['catalog.view','inventory.view','customers.view','reports.view'])assert.equal(canInviteStaff({...row,permissions:[p]}),true);assert.equal(canInviteStaff({...row,permissions:['inventory.view','inventory.manage']}),true);assert.equal(canInviteStaff({...row,permissions:['inventory.manage']}),false);});

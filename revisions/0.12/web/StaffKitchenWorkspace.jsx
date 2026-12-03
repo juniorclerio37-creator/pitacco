@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries,staffReadModules,readStaffModule} from './staffKitchenClient.mjs';
+import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries,staffReadModules,readStaffModule,registerStaffStockMovement} from './staffKitchenClient.mjs';
 import './staff-kitchen.css';
 // Staged component; mount only after verified staff-identity routing.
 function Modifiers({items,depth=0}){
@@ -19,6 +19,9 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
  const workspaceKey=available.some(m=>m.id===selectedView)?selectedView:available[0]?.id||'denied';
  const module=staffReadModules.find(m=>m.id===workspaceKey);
  const [page,setPage]=useState(0);
+ const stockAttempt=useRef(null);
+ const [stockTarget,setStockTarget]=useState(null);
+ const canMoveStock=permissions.includes('inventory.manage')&&permissions.includes('inventory.view');
  const history=workspaceKey==='history',delivery=workspaceKey==='delivery';
  useEffect(()=>{
   const current={storeId,active:true,request:null};scope.current=current;
@@ -40,6 +43,21 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
   document.addEventListener('visibilitychange',onVisible);
   return()=>{current.active=false;current.request?.abort();clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);if(scope.current===current)scope.current=null};
  },[client,storeId,retry,workspaceKey,page]);
+ async function moveStock(event,row){
+  event.preventDefault();const current=scope.current;
+  if(!canMoveStock||!current?.active||current.storeId!==storeId||action.current)return;
+  const data=new FormData(event.currentTarget),quantity=Number(data.get('quantity'))*(data.get('direction')==='saida'?-1:1),reason=String(data.get('reason')).trim();
+  if(!window.confirm('Confirmar movimentação de estoque?'))return;
+  const payload=JSON.stringify([storeId,row.id,quantity,reason]);
+  if(stockAttempt.current?.payload!==payload)stockAttempt.current={payload,id:crypto.randomUUID()};
+  const ticket={};action.current=ticket;setBusy(true);
+  try{
+   await registerStaffStockMovement(client,storeId,row.id,stockAttempt.current.id,quantity,reason);
+   stockAttempt.current=null;
+   if(scope.current===current){setStockTarget(null);setSnapshot(null);setRetry(n=>n+1)}
+  }catch{if(scope.current===current)setError('Movimentação não confirmada. Confira os dados e tente novamente sem alterá-los.')}
+  finally{if(scope.current===current&&action.current===ticket){action.current=null;setBusy(false)}}
+ }
  async function ready(row,reason){
   const current=scope.current;
   if(!current||!current.active||current.storeId!==storeId||action.current)return;
@@ -53,15 +71,15 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
  <div className="staff-kitchen-heading"><div><img src="/pitacco-windows-icon.svg" alt="Pitacco"/><div><strong>{storeName}</strong><small>{module||deliveryAllowed?'Operação · acesso individual':historyAllowed||cancelAllowed?'Pedidos · acesso individual':'Cozinha · acesso individual'}</small></div></div><button className="secondary" onClick={onExit}>Sair</button></div>
  <div className="staff-kitchen-toolbar"><h2>{module?module.label:delivery?'Entregas em andamento':history?'Histórico de pedidos':cancelAllowed?'Pedidos em andamento':'Pedidos em preparo'}</h2><button className="secondary" disabled={busy} onClick={()=>setRetry(n=>n+1)}>Atualizar</button></div>
  {available.length>1&&<div className="staff-kitchen-toolbar" aria-label="Áreas autorizadas">
- {available.map(m=><button key={m.id} className="secondary" disabled={busy} aria-pressed={workspaceKey===m.id} onClick={()=>{setPage(0);setSelectedView(m.id)}}>{m.label}</button>)}
+ {available.map(m=><button key={m.id} className="secondary" disabled={busy} aria-pressed={workspaceKey===m.id} onClick={()=>{setStockTarget(null);setPage(0);setSelectedView(m.id)}}>{m.label}</button>)}
  </div>}
- {module&&<p>{module.id==='reports.view'?'Vendas brutas por dia nos últimos 30 dias. Não é relatório de lucro ou caixa.':'Consulta somente leitura · 50 registros por página.'}</p>}
+ {module&&<p>{module.id==='reports.view'?'Vendas brutas por dia nos últimos 30 dias. Não é relatório de lucro ou caixa.':module.id==='inventory.view'&&canMoveStock?'Estoque · entradas e saídas autorizadas.':'Consulta somente leitura · 50 registros por página.'}</p>}
  {module&&<div className="staff-kitchen-toolbar"><button className="secondary" disabled={page===0||!rows} onClick={()=>setPage(p=>p-1)}>Anterior</button><span>Página {page+1}</span><button className="secondary" disabled={!rows||rows.length<50||page>=20000} onClick={()=>setPage(p=>p+1)}>Próxima</button></div>}
  {history&&<p>Últimos 30 dias · até 100 pedidos finalizados, cancelados ou recusados.</p>}
  {error&&<p role="alert">{error}</p>}
  {!rows&&!error&&<p role="status">Consultando dados autorizados…</p>}
  {rows&&!rows.length&&<p>{module?'Nenhum registro nesta página.':delivery?'Nenhuma entrega em andamento.':history?'Nenhum pedido no histórico.':'Nenhum pedido em preparo ou pronto.'}</p>}
- <div className="staff-kitchen-grid">{module?rows?.map(row=><article key={row.id} className="staff-kitchen-card"><h3>{module.id==='reports.view'?row.day:row.name}</h3>{module.id==='catalog.view'&&<p>{Number(row.price).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})} · {row.active?'Ativo no cardápio':'Inativo'}</p>}{module.id==='inventory.view'&&<p>Saldo: {row.balance} {row.unit} · Mínimo: {row.minimum} {row.unit}</p>}{module.id==='customers.view'&&<p>{row.phone||'Sem telefone cadastrado'}</p>}{module.id==='reports.view'&&<p>{row.orders} pedidos · {Number(row.gross).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</p>}</article>):delivery?rows?.map(row=><article key={row.id} className="staff-kitchen-card"><div className="staff-kitchen-toolbar"><h3>#{row.number}</h3><span>{{pendente:'Aguardando',atribuida:'Alocada',aceita:'Aceita',retirada:'Em entrega'}[row.status]||'Em andamento'}</span></div><p>{row.provider==='marketplace'?'Entrega parceira':'Entrega própria'} · {row.assigned?'Entregador alocado':'Sem entregador alocado'}</p><small>{row.source==='ifood'?'iFood':row.source==='proprio'?'Pedido próprio':row.source}</small></article>):rows?.map(row=><article key={row.id} className="staff-kitchen-card">
+ <div className="staff-kitchen-grid">{module?rows?.map(row=><article key={row.id} className="staff-kitchen-card"><h3>{module.id==='reports.view'?row.day:row.name}</h3>{module.id==='catalog.view'&&<p>{Number(row.price).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})} · {row.active?'Ativo no cardápio':'Inativo'}</p>}{module.id==='inventory.view'&&<><p>Saldo: {row.balance} {row.unit} · Mínimo: {row.minimum} {row.unit}</p>{canMoveStock&&<button className="secondary" disabled={busy} onClick={()=>setStockTarget(row.id)}>Movimentar estoque</button>}{canMoveStock&&stockTarget===row.id&&<form onSubmit={e=>void moveStock(e,row)}><label>Tipo<select name="direction" disabled={busy}><option value="entrada">Entrada</option><option value="saida">Saída</option></select></label><label>Quantidade ({row.unit})<input name="quantity" type="number" min="0.001" max="1000000" step="0.001" required disabled={busy}/></label><label>Motivo<input name="reason" minLength={3} maxLength={240} required disabled={busy}/></label><button disabled={busy}>Registrar</button><button type="button" className="secondary" disabled={busy} onClick={()=>setStockTarget(null)}>Voltar</button></form>}</>}{module.id==='customers.view'&&<p>{row.phone||'Sem telefone cadastrado'}</p>}{module.id==='reports.view'&&<p>{row.orders} pedidos · {Number(row.gross).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</p>}</article>):delivery?rows?.map(row=><article key={row.id} className="staff-kitchen-card"><div className="staff-kitchen-toolbar"><h3>#{row.number}</h3><span>{{pendente:'Aguardando',atribuida:'Alocada',aceita:'Aceita',retirada:'Em entrega'}[row.status]||'Em andamento'}</span></div><p>{row.provider==='marketplace'?'Entrega parceira':'Entrega própria'} · {row.assigned?'Entregador alocado':'Sem entregador alocado'}</p><small>{row.source==='ifood'?'iFood':row.source==='proprio'?'Pedido próprio':row.source}</small></article>):rows?.map(row=><article key={row.id} className="staff-kitchen-card">
  <div className="staff-kitchen-toolbar"><h3>#{row.number}</h3><span>{history?(row.status==='cancelled'?'Cancelado':row.status==='rejected'?'Recusado':'Concluído'):row.status==='pending'?'Em análise':row.stage==='ready'?'Pronto':'Em preparo'}</span></div>
  {row.scheduled_release_at&&<p>Preparo liberado em: {new Date(row.scheduled_release_at).toLocaleString('pt-BR')}</p>}
  {history&&<p>{new Date(row.created_at).toLocaleString('pt-BR')}</p>}

@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view']::text[]) then
+ if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -364,8 +364,7 @@ begin
    select customer_key,customer_name name,phone,created_at last_at from pitacco_private.merchant_customer_order_rows(p_store)
    union all
    select 'phone:'||phone,name,phone,updated_at from public.pitacco_v2_customer_profiles
-   where store_id=p_store and phone ~ '^[1-9][0-9](9[0-9]{8}|[2-9][0-9]{7})
-commit;
+   where store_id=p_store and phone ~ '^[1-9][0-9](9[0-9]{8}|[2-9][0-9]{7})$'
 
   ), latest as (
    select distinct on(customer_key) customer_key,name,phone,last_at from own_rows order by customer_key,last_at desc nulls last,name
@@ -386,6 +385,35 @@ commit;
 end $staff_read_module$;
 revoke all on function public.pitacco_staff_read_module(uuid,text,integer) from public,anon,authenticated;
 grant execute on function public.pitacco_staff_read_module(uuid,text,integer) to authenticated;
+
+
+-- Scoped manual movements preserve the existing stock ledger and its balance trigger.
+create or replace function public.pitacco_staff_stock_movement(p_store uuid,p_ingredient uuid,p_attempt uuid,p_quantity numeric,p_reason text)
+returns void language plpgsql security definer set search_path='' as $staff_stock$
+declare actor_id uuid:=auth.uid(); reason_value text:=btrim(coalesce(p_reason,'')); existing public.pitacco_stock_movements%rowtype;
+begin
+ if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=actor_id for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'inventory.manage'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'inventory.view'),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_attempt is null or p_quantity is null or p_quantity='NaN'::numeric or abs(p_quantity)>1000000
+ or p_quantity=0 or round(p_quantity,3)<>p_quantity or char_length(reason_value) not between 3 and 240
+ then raise exception 'Movimentação inválida' using errcode='22023';end if;
+ perform 1 from public.pitacco_ingredients where id=p_ingredient and store_id=p_store for update;
+ if not found then raise exception 'Insumo indisponível' using errcode='42501';end if;
+ insert into public.pitacco_stock_movements(id,store_id,ingredient_id,quantity,reason,actor)
+ values(p_attempt,p_store,p_ingredient,p_quantity,reason_value,actor_id) on conflict(id) do nothing;
+ if not found then
+  select * into existing from public.pitacco_stock_movements where id=p_attempt;
+  if not found or existing.store_id is distinct from p_store or existing.ingredient_id is distinct from p_ingredient
+  or existing.actor is distinct from actor_id or existing.quantity is distinct from p_quantity or existing.reason is distinct from reason_value
+  or existing.order_id is not null then raise exception 'Movimentação indisponível' using errcode='42501';end if;
+ end if;
+end $staff_stock$;
+revoke all on function public.pitacco_staff_stock_movement(uuid,uuid,uuid,numeric,text) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_stock_movement(uuid,uuid,uuid,numeric,text) to authenticated;
 
 notify pgrst,'reload schema';
 commit;

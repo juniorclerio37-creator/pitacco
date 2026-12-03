@@ -356,3 +356,49 @@ do $test$ begin
  assert not has_function_privilege('anon','public.pitacco_staff_read_module(uuid,text,integer)','EXECUTE');
 end $test$;
 rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('f9100000-0000-0000-0000-000000000001','stock-owner@example.invalid',now()),
+ ('f9100000-0000-0000-0000-000000000002','stock-worker@example.invalid',now()),
+ ('f9100000-0000-0000-0000-000000000003','stock-reader@example.invalid',now());
+insert into public.stores(id,name) values ('f9200000-0000-0000-0000-000000000001','Stock A'),('f9200000-0000-0000-0000-000000000002','Stock B');
+insert into public.store_members(store_id,user_id,role) values ('f9200000-0000-0000-0000-000000000001','f9100000-0000-0000-0000-000000000001','gestor');
+insert into public.pitacco_ingredients(id,store_id,name,unit,balance) values
+ ('f9300000-0000-0000-0000-000000000001','f9200000-0000-0000-0000-000000000001','A','g',500),
+ ('f9300000-0000-0000-0000-000000000002','f9200000-0000-0000-0000-000000000002','B','g',500);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','f9100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='f9200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'stock-worker@example.invalid','Estoque',array['inventory.view','inventory.manage'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'stock-reader@example.invalid','Consulta',array['inventory.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+end $test$;
+select set_config('request.jwt.claim.sub','f9100000-0000-0000-0000-000000000003',true);
+do $test$ begin
+ begin
+ perform public.pitacco_staff_stock_movement('f9200000-0000-0000-0000-000000000001','f9300000-0000-0000-0000-000000000001','f9400000-0000-0000-0000-000000000001',100,'Compra');
+ raise exception 'unauthorized stock write' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claim.sub','f9100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='f9200000-0000-0000-0000-000000000001'; i uuid:='f9300000-0000-0000-0000-000000000001'; a uuid:='f9400000-0000-0000-0000-000000000001';
+begin
+ perform public.pitacco_staff_stock_movement(s,i,a,100,'Compra');
+ perform public.pitacco_staff_stock_movement(s,i,a,100,'Compra');
+ assert (public.pitacco_staff_read_module(s,'inventory.view',0)->0->>'balance')::numeric=600;
+ begin perform public.pitacco_staff_stock_movement(s,i,a,200,'Compra');
+ raise exception 'mismatched replay' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_stock_movement(s,'f9300000-0000-0000-0000-000000000002',gen_random_uuid(),100,'Compra');
+ raise exception 'cross-store write' using errcode='P0002';exception when insufficient_privilege then null;end;
+ perform public.pitacco_staff_stock_movement(s,i,gen_random_uuid(),-50,'Consumo');
+ assert (public.pitacco_staff_read_module(s,'inventory.view',0)->0->>'balance')::numeric=550;
+end $test$;
+reset role;
+do $test$ begin
+ assert (select count(*)=2 from public.pitacco_stock_movements where store_id='f9200000-0000-0000-0000-000000000001' and actor='f9100000-0000-0000-0000-000000000002');
+ assert not has_function_privilege('anon','public.pitacco_staff_stock_movement(uuid,uuid,uuid,numeric,text)','EXECUTE');
+end $test$;
+rollback;
