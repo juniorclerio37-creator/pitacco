@@ -886,6 +886,11 @@ try {
       const apk=page.getByRole('link',{name:'Baixar Pitacco Pedidos',exact:true});
       await apk.waitFor();
       assert.equal(await apk.getAttribute('download'),'Pitacco-Pedidos-1.0.0.apk');
+      assert.match(await page.getByText('Versão 1.0.0',{exact:false}).textContent(),/03\/12\/2026.*16:53.*Brasília/);
+      assert.equal(await page.getByRole('link',{name:'Página de download',exact:true}).getAttribute('href'),'https://pitacco.com.br/baixar-windows/');
+      await page.getByRole('button',{name:'Compartilhar download',exact:true}).waitFor();
+      const primary=await apk.evaluate(el=>{const style=getComputedStyle(el),win=getComputedStyle(document.querySelector('.release-modern button.release-primary'));return {background:style.backgroundColor,windows:win.backgroundColor,height:el.getBoundingClientRect().height,decoration:style.textDecorationLine}});
+      assert.ok(primary.height>=44&&primary.background===primary.windows&&primary.decoration==='none',JSON.stringify(primary));
       const geometry=await apk.evaluate(el=>{
         const bar=document.querySelector('.mn-mobile-bar'), main=el.closest('main');
         // Scroll to the end of every scrollable ancestor, then the document.
