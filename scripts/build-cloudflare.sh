@@ -5,9 +5,12 @@ export PITACCO_WEB_ONLY=1
 cd "$(dirname "$0")/.."
 dist_dir=web/dist
 export VITE_PITACCO_HOMOLOGACAO=0
+# Staff activation is explicit and confined to the isolated build.
+export VITE_PITACCO_STAFF_STAGING=0
 if [[ "${1:-}" == "--homologacao" && "$#" == 1 ]]; then
   dist_dir=web/dist-homologacao
   export VITE_PITACCO_HOMOLOGACAO=1
+  export VITE_PITACCO_STAFF_STAGING=1
   export VITE_SUPABASE_URL="${PITACCO_HOMOLOG_SUPABASE_URL:-}"
   export VITE_SUPABASE_ANON_KEY="${PITACCO_HOMOLOG_SUPABASE_KEY:-}"
 elif [[ "$#" != 0 ]]; then

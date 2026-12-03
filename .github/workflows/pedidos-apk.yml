@@ -29,7 +29,7 @@ jobs:
           python3 revisions/0.12/restore.py
           python3 scripts/build-pedidos-alert-audio.py
       - working-directory: pedidos/android-app
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon -PpitaccoHomologOrigin=https://homologacao.pitacco.com.br assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: Pitacco-Pedidos-Android-teste
