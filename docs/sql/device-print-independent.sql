@@ -1,5 +1,5 @@
 -- Staging: independent automatic delivery per device and sector.
--- Preserve legacy Windows queues until the Windows client is migrated.
+-- Windows retains its existing queue unchanged; Android sources are separate.
 -- No historical backfill, no print owner transfer, no order mutation.
 begin;
 create table pitacco_private.device_print_routes(
@@ -13,9 +13,21 @@ create table pitacco_private.device_print_routes(
  configured_by uuid not null references auth.users(id),
  primary key(store_id,device_id,sector)
 );
+-- Shared receipt snapshot per order/sector, allocated only with an active route.
+create table pitacco_private.device_print_sources(
+ id uuid primary key default gen_random_uuid(),
+ store_id uuid not null references public.stores(id) on delete cascade,
+ order_id uuid not null references public.orders(id) on delete cascade,
+ sector text not null check(sector in ('balcao','pitacco_cozinha')),
+ receipt jsonb not null,
+ created_at timestamptz not null default clock_timestamp(),
+ unique(order_id,sector)
+);
+alter table pitacco_private.device_print_sources enable row level security;
+revoke all on pitacco_private.device_print_sources from public,anon,authenticated,service_role;
 create table pitacco_private.device_print_deliveries(
  id uuid primary key default gen_random_uuid(),
- source_job_id uuid not null references public.print_jobs(id) on delete restrict,
+ source_job_id uuid not null references pitacco_private.device_print_sources(id) on delete cascade,
  store_id uuid not null,
  device_id uuid not null,
  sector text not null,
@@ -43,7 +55,7 @@ create or replace function public.pitacco_set_device_print_route(p_store uuid,p_
 returns void language plpgsql security definer set search_path='' as $set$
 begin
  if auth.uid() is null or not public.is_store_manager(p_store) or p_device is null then raise exception 'Sem permissão' using errcode='42501';end if;
- if p_platform is null or p_platform not in ('android','windows') or p_sector is null or p_sector not in ('balcao','pitacco_cozinha') or p_width is null or p_width not in (58,80) or p_enabled is null or (p_enabled and p_test_confirmed is distinct from true) then raise exception 'Configure e confirme a impressão de teste' using errcode='22023';end if;
+ if p_platform is null or p_platform<>'android' or p_sector is null or p_sector not in ('balcao','pitacco_cozinha') or p_width is null or p_width not in (58,80) or p_enabled is null or (p_enabled and p_test_confirmed is distinct from true) then raise exception 'Configure e confirme a impressão de teste' using errcode='22023';end if;
  perform 1 from public.stores where id=p_store for update;
  if p_platform='android' and not public.pitacco_android_print_enabled(p_store) then raise exception 'Android ainda não autorizado';end if;
  if exists(select 1 from public.print_devices where store_id=p_store and device_id=p_device) then raise exception 'Este aparelho usa a fila legada; migração necessária antes da fila individual';end if;
@@ -56,24 +68,55 @@ begin
  enabled_since=case when device_print_routes.enabled and excluded.enabled and device_print_routes.width=excluded.width then device_print_routes.enabled_since else clock_timestamp() end,configured_by=excluded.configured_by;
  if not p_enabled then update pitacco_private.device_print_deliveries set state='discarded',updated_at=clock_timestamp() where store_id=p_store and device_id=p_device and sector=p_sector and state='pending';end if;
 end $set$;
--- Fan-out on original automatic job creation only. Explicit manual reprints
--- never fan out. Each destination gets its own durable UUID and permit.
+-- Match existing current-order protections without any dependency on
+-- print_sectors, Windows binding, or its global automatic-print preference.
+create or replace function pitacco_private.device_print_order_current(p_order uuid,p_store uuid,p_created timestamptz)
+returns boolean language sql stable security definer set search_path='' as $current$
+ select exists(select 1 from public.orders o where o.id=p_order and o.store_id=p_store
+ and o.status='accepted' and o.accepted_at is not null
+ and o.accepted_at between now()-interval '2 hours' and now()+interval '1 minute'
+ and p_created>=now()-interval '2 hours'
+ and (o.created_at>=now()-interval '2 hours' or nullif(to_jsonb(o)->>'scheduled_release_at','') is not null)
+ and (o.source<>'ifood' or o.receipt->>'ifood_status' in ('CONFIRMED','READY_TO_PICKUP'))
+ and (o.preparation_status in ('preparing','ready') or (
+ o.preparation_status='completed' and o.source='proprio'
+ and lower(coalesce(o.receipt->>'merchant_sale_mode',o.receipt->>'sale_mode',o.receipt->>'logistics',o.channel,'')) in ('balcao','balcão','counter')
+ and o.created_at>=now()-interval '2 minutes' and p_created>=now()-interval '2 minutes'))
+ and not exists(select 1 from public.deliveries d where d.order_id=o.id and d.store_id=o.store_id and d.status in ('entregue','cancelada')));
+$current$;
+revoke all on function pitacco_private.device_print_order_current(uuid,uuid,timestamptz) from public,anon,authenticated,service_role;
 create or replace function pitacco_private.fanout_device_print()
 returns trigger language plpgsql security definer set search_path='' as $fanout$
+declare v_sector text; v_source uuid;
 begin
- if new.request_id is not null and new.request_id<>'00000000-0000-0000-0000-000000000000'::uuid then return new;end if;
- if new.copy_no<>1 then return new;end if;
- insert into pitacco_private.device_print_deliveries(source_job_id,store_id,device_id,sector,width)
- select new.id,new.store_id,r.device_id,new.sector,r.width
- from pitacco_private.device_print_routes r
- where r.store_id=new.store_id and r.sector=new.sector and r.enabled and new.created_at>=r.enabled_since
- and not exists(select 1 from public.print_devices p where p.store_id=r.store_id and p.device_id=r.device_id)
- and (r.platform<>'android' or exists(select 1 from pitacco_private.android_print_pilot p where p.store_id=r.store_id and p.enabled))
- on conflict(source_job_id,device_id) do nothing;
+ -- Fast exit on stores with no enabled Android route.
+ if new.status<>'accepted' or new.accepted_at is null or not exists(
+ select 1 from pitacco_private.device_print_routes r join pitacco_private.android_print_pilot p on p.store_id=r.store_id and p.enabled
+ where r.store_id=new.store_id and r.platform='android' and r.enabled and new.accepted_at>=r.enabled_since
+ and not exists(select 1 from public.print_devices w where w.store_id=r.store_id and w.device_id=r.device_id)
+ ) then return new;end if;
+ if not pitacco_private.device_print_order_current(new.id,new.store_id,clock_timestamp()) then return new;end if;
+ -- Only a first eligible order/sector snapshot creates deliveries. Later
+ -- receipt/status changes cannot replay or expand the historical recipients.
+ for v_sector in select distinct r.sector from pitacco_private.device_print_routes r where r.store_id=new.store_id and r.platform='android' and r.enabled and new.accepted_at>=r.enabled_since
+ and not exists(select 1 from public.print_devices w where w.store_id=r.store_id and w.device_id=r.device_id)
+ loop
+  v_source:=null;
+  insert into pitacco_private.device_print_sources(store_id,order_id,sector,receipt)
+  values(new.store_id,new.id,v_sector,coalesce(new.receipt,'{}'::jsonb)||jsonb_build_object('source',new.source,'total',coalesce(new.receipt->'total',to_jsonb(new.gross))))
+  on conflict(order_id,sector) do nothing returning id into v_source;
+  if v_source is not null then
+   insert into pitacco_private.device_print_deliveries(source_job_id,store_id,device_id,sector,width)
+   select v_source,new.store_id,r.device_id,v_sector,r.width from pitacco_private.device_print_routes r
+   where r.store_id=new.store_id and r.platform='android' and r.sector=v_sector and r.enabled and new.accepted_at>=r.enabled_since
+   and not exists(select 1 from public.print_devices w where w.store_id=r.store_id and w.device_id=r.device_id)
+   on conflict(source_job_id,device_id) do nothing;
+  end if;
+ end loop;
  return new;
 end $fanout$;
 revoke all on function pitacco_private.fanout_device_print() from public,anon,authenticated,service_role;
-create trigger fanout_device_print after insert on public.print_jobs for each row execute function pitacco_private.fanout_device_print();
+create trigger zz_fanout_device_print after insert or update of status,receipt,accepted_at,preparation_status on public.orders for each row execute function pitacco_private.fanout_device_print();
 create or replace function public.pitacco_claim_device_print(p_store uuid,p_device uuid)
 returns setof public.print_jobs language plpgsql security definer set search_path='' as $claim$
 begin
@@ -81,18 +124,27 @@ begin
  perform 1 from public.stores where id=p_store for update;
  if exists(select 1 from public.print_devices where store_id=p_store and device_id=p_device) then return;end if;
  update pitacco_private.device_print_deliveries d set state='discarded',updated_at=clock_timestamp()
- from public.print_jobs j where d.source_job_id=j.id and d.store_id=p_store and d.device_id=p_device and d.state='pending' and not pitacco_private.print_job_is_current(j);
+ from pitacco_private.device_print_sources j where d.source_job_id=j.id and d.store_id=p_store and d.device_id=p_device and d.state='pending' and not pitacco_private.device_print_order_current(j.order_id,j.store_id,j.created_at);
  with picked as (
- select d.id from pitacco_private.device_print_deliveries d join public.print_jobs j on j.id=d.source_job_id
+ select d.id from pitacco_private.device_print_deliveries d join pitacco_private.device_print_sources j on j.id=d.source_job_id
  join pitacco_private.device_print_routes r on r.store_id=d.store_id and r.device_id=d.device_id and r.sector=d.sector
- where d.store_id=p_store and d.device_id=p_device and d.state='pending' and r.enabled and pitacco_private.print_job_is_current(j)
+ where d.store_id=p_store and d.device_id=p_device and d.state='pending' and r.enabled and pitacco_private.device_print_order_current(j.order_id,j.store_id,j.created_at)
  and (r.platform<>'android' or exists(select 1 from pitacco_private.android_print_pilot p where p.store_id=r.store_id and p.enabled))
  order by d.created_at,d.id for update of d skip locked limit 100
  ) update pitacco_private.device_print_deliveries d set state='claimed',updated_at=clock_timestamp() from picked where d.id=picked.id;
- return query select (jsonb_populate_record(j,jsonb_build_object('id',d.id,'device_id',d.device_id,'width',d.width,'state',d.state,'copy_no',1))).*
- from pitacco_private.device_print_deliveries d join public.print_jobs j on j.id=d.source_job_id
+ return query select (jsonb_populate_record(null::public.print_jobs,jsonb_build_object('id',d.id,'store_id',d.store_id,'order_id',j.order_id,'device_id',d.device_id,'sector',d.sector,'printer','Android','width',d.width,'state',d.state,'copy_no',1,'created_at',j.created_at,'updated_at',d.updated_at,'request_id','00000000-0000-0000-0000-000000000000','receipt',j.receipt||coalesce(c.contact,'{}'::jsonb),'receipt_text',''))).*
+ from pitacco_private.device_print_deliveries d join pitacco_private.device_print_sources j on j.id=d.source_job_id
  join pitacco_private.device_print_routes r on r.store_id=d.store_id and r.device_id=d.device_id and r.sector=d.sector
- where d.store_id=p_store and d.device_id=p_device and d.state in ('claimed','saved') and r.enabled and pitacco_private.print_job_is_current(j)
+ left join lateral (
+ select jsonb_strip_nulls(jsonb_build_object('phone',ct.phone_number,'localizer',ct.phone_localizer,'phone_localizer_expiration',ct.phone_expires_at)) as contact
+ from public.orders o join public.deliveries dv on dv.order_id=o.id and dv.store_id=o.store_id
+ join public.pitacco_delivery_customer_contacts ct on ct.delivery_id=dv.id and ct.store_id=dv.store_id
+ where j.sector='balcao' and o.id=j.order_id and o.store_id=j.store_id and o.source='ifood'
+ and o.status='accepted' and o.preparation_status<>'completed' and dv.source='ifood' and dv.logistics_provider='loja'
+ and dv.status not in ('cancelada','entregue') and (ct.phone_expires_at is null or ct.phone_expires_at>now())
+ order by ct.updated_at desc limit 1
+ ) c on true
+ where d.store_id=p_store and d.device_id=p_device and d.state in ('claimed','saved') and r.enabled and pitacco_private.device_print_order_current(j.order_id,j.store_id,j.created_at)
  and (r.platform<>'android' or exists(select 1 from pitacco_private.android_print_pilot p where p.store_id=r.store_id and p.enabled))
  order by d.created_at,d.id limit 100;
 end $claim$;
@@ -100,9 +152,9 @@ create or replace function public.pitacco_device_print_authorized_ids(p_store uu
 returns jsonb language plpgsql stable security definer set search_path='' as $ids$
 begin
  if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501';end if;
- return (select coalesce(jsonb_agg(d.id),'[]'::jsonb) from pitacco_private.device_print_deliveries d join public.print_jobs j on j.id=d.source_job_id
+ return (select coalesce(jsonb_agg(d.id),'[]'::jsonb) from pitacco_private.device_print_deliveries d join pitacco_private.device_print_sources j on j.id=d.source_job_id
  join pitacco_private.device_print_routes r on r.store_id=d.store_id and r.device_id=d.device_id and r.sector=d.sector
- where d.store_id=p_store and d.device_id=p_device and d.state in ('claimed','saved') and r.enabled and pitacco_private.print_job_is_current(j)
+ where d.store_id=p_store and d.device_id=p_device and d.state in ('claimed','saved') and r.enabled and pitacco_private.device_print_order_current(j.order_id,j.store_id,j.created_at)
  and not exists(select 1 from public.print_devices p where p.store_id=d.store_id and p.device_id=d.device_id)
  and (r.platform<>'android' or exists(select 1 from pitacco_private.android_print_pilot p where p.store_id=r.store_id and p.enabled)));
 end $ids$;
