@@ -224,3 +224,33 @@ export function toggleStaffPermission(values,id,enabled){
  const selected=new Set(values);if(enabled)selected.add(id);else{selected.delete(id);for(const [child,required] of Object.entries(staffDependencies))if(required.includes(id))selected.delete(child);}
  return normalizeStaffPermissions([...selected]);
 }
+
+ // Explicit staging scope, not a promise of feature parity with the merchant UI.
+ export const staffStagingScopes={
+ 'orders.view':'Pedidos em preparo e prontos; ações pendentes conforme autorização.',
+ 'orders.create':'Retirada imediata, dinheiro, um produto sem complementos.',
+ 'orders.accept':'Aceite e recusa de pedidos próprios imediatos, sem fiado.',
+ 'orders.prepare':'Marcar como pronto pedido próprio elegível.',
+ 'orders.cancel':'Cancelamento de pedido próprio elegível, com motivo.',
+ 'orders.history':'Histórico resumido de 30 dias.',
+ 'orders.reprint':'Segunda via de pedido próprio na fila existente.',
+ 'cash.view':'Resumo de recebimentos registrados, não saldo físico.',
+ 'cash.manage':'Confirmar dinheiro recebido na retirada presencial.',
+ 'delivery.view':'Entregas em andamento, sem dados pessoais.',
+ 'delivery.assign':'Alocar e realocar frota própria antes da coleta.',
+ 'delivery.manage':'Retirar entregador e retomar alocação automática.',
+ 'couriers.manage':'Consultar frota própria e editar nome de exibição.',
+ 'catalog.view':'Consultar produtos, preços e disponibilidade.',
+ 'catalog.manage':'Publicar e ocultar produtos.',
+ 'inventory.view':'Consultar saldos e mínimos de insumos.',
+ 'inventory.manage':'Entradas e saídas manuais de insumos.',
+ 'customers.view':'Nome e telefone dos clientes próprios.',
+ 'customers.manage':'Observações operacionais de clientes próprios.',
+ 'loyalty.manage':'Consultar e suspender cupons públicos.',
+ 'finance.view':'Resumo financeiro de 30 dias.',
+ 'finance.manage':'Registrar despesas, sem estorno ou exclusão.',
+ 'reports.view':'Vendas brutas e quantidade de pedidos por dia.',
+ 'store.settings':'Pausar e retomar cardápio digital.',
+ 'integrations.manage':'Consultar situação e encerrar solicitação iFood não analisada.',
+ 'staff.manage':'Revogar acesso operacional; somente gestor concede permissões.'
+ };

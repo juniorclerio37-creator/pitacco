@@ -511,7 +511,7 @@ begin
    union all
    select 'ifood:configuration','iFood','marketplace',case when exists(select 1 from pitacco_private.ifood_merchants m where m.store_id=p_store and m.enabled and not m.test_only) then 'configured' else 'not_configured' end,false
    union all
-   select r.id::text,'Solicitação iFood','ifood_request',r.state,r.state='pending'
+   select r.id::text,'Solicitação iFood','ifood_request',r.state,r.state='pending' and r.reviewed_by is null
    from pitacco_private.ifood_central_requests r where r.store_id=p_store
   ), page as (select * from items order by kind,id limit 50 offset p_offset)
   select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'kind',kind,'state',state,'can_withdraw',can_withdraw) order by kind,id),'[]'::jsonb) into result from page;

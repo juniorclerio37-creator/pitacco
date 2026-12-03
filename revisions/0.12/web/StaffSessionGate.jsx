@@ -6,14 +6,15 @@ import './staff-kitchen.css';
 // Staging only. Separate from ordinary production auth until full access audit.
 export default function StaffSessionGate({client,legacy,nativeLogin}){
  const [identity,setIdentity]=useState(undefined),[snapshot,setSnapshot]=useState(null),[storeId,setStoreId]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
- const scope=useRef(null),currentUid=useRef(undefined),authEpoch=useRef(0);
+ const scope=useRef(null),currentUid=useRef(undefined),authEpoch=useRef(0),restrictedRoute=useRef(null),exitBlocked=useRef(false);
+ const [signOutBlocked,setSignOutBlocked]=useState(false);
  useEffect(()=>{
   let live=true,events=0;
   const receive=session=>{
    if(!live)return;
    const uid=session?.user?.id||null;
    if(currentUid.current===uid)return;
-   currentUid.current=uid;authEpoch.current++;
+   currentUid.current=uid;authEpoch.current++;restrictedRoute.current=null;exitBlocked.current=false;setSignOutBlocked(false);
    scope.current?.controller?.abort();scope.current=null;
    setIdentity({uid,epoch:authEpoch.current});setSnapshot(null);setStoreId('');setError('');
   };
@@ -23,18 +24,19 @@ export default function StaffSessionGate({client,legacy,nativeLogin}){
   return()=>{live=false;subscription.unsubscribe();scope.current?.controller?.abort();scope.current=null};
  },[client]);
  useEffect(()=>{
-  if(!identity?.uid)return;
+  if(!identity?.uid||exitBlocked.current)return;
   const {uid,epoch}=identity;
   const current={uid,epoch,active:true,controller:null,route:null};scope.current=current;
   async function resolve(){
-   if(!current.active||current.controller)return;
+   if(!current.active||current.controller||exitBlocked.current)return;
    const controller=new AbortController();current.controller=controller;
    const timeout=setTimeout(()=>controller.abort(),10000);
-   const valid=()=>current.active&&scope.current===current&&currentUid.current===uid&&authEpoch.current===epoch;
+   const valid=()=>current.active&&!exitBlocked.current&&scope.current===current&&currentUid.current===uid&&authEpoch.current===epoch;
    try{
     const next=await readStaffRoute(client,controller.signal);
     if(!valid()||controller.signal.aborted)return;
-    current.route=applyStaffRoute(current.route,next);
+    current.route=applyStaffRoute(restrictedRoute.current||current.route,next);
+    if(current.route.mode==='staff')restrictedRoute.current=current.route;
     setSnapshot({uid,epoch,route:current.route});
     setStoreId(old=>next.mode==='staff'?(next.workspaces.some(s=>s.store_id===old)?old:next.workspaces[0]?.store_id||''):'');
     setError('');
@@ -58,20 +60,20 @@ export default function StaffSessionGate({client,legacy,nativeLogin}){
  async function exit(){
   if(busy)return;setBusy(true);setError('');
   // Remove order data immediately, even if sign-out fails.
-  setSnapshot(null);scope.current?.controller?.abort();
+  exitBlocked.current=true;setSignOutBlocked(true);setSnapshot(null);if(scope.current){scope.current.active=false;scope.current.controller?.abort();}
   try{const {error}=await client.auth.signOut();if(error)throw error;}catch{setError('Não foi possível sair. Tente novamente.');}finally{setBusy(false)}
  }
- const route=snapshot&&identity&&snapshot.uid===identity.uid&&snapshot.epoch===identity.epoch?snapshot.route:null;
+ const route=!signOutBlocked&&snapshot&&identity&&snapshot.uid===identity.uid&&snapshot.epoch===identity.epoch?snapshot.route:null;
  if(identity?.uid&&route?.mode==='legacy')return legacy();
  if(identity?.uid&&route?.mode==='staff'){
   const store=route.workspaces.find(s=>s.store_id===storeId);
   return <><div className="staff-kitchen"><div className="staff-kitchen-toolbar"><strong>Área de funcionários</strong><button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></div>
    {route.workspaces.length>1&&<label>Estabelecimento<select value={storeId} onChange={e=>setStoreId(e.target.value)}>{route.workspaces.map(s=><option key={s.store_id} value={s.store_id}>{s.store_name}</option>)}</select></label>}
    {!store&&<p role="alert">Nenhuma permissão ativa. Solicite acesso ao responsável pela loja.</p>}</div>
-   {store&&<StaffKitchenWorkspace key={identity.uid+':'+identity.epoch+':'+store.store_id} client={client} storeId={store.store_id} storeName={store.store_name} permissions={store.permissions} onExit={()=>void exit()}/>}</>;
+   {store&&<StaffKitchenWorkspace key={identity.uid+':'+identity.epoch+':'+store.store_id+':'+[...store.permissions].sort().join(',')} client={client} storeId={store.store_id} storeName={store.store_name} permissions={store.permissions} onExit={()=>void exit()}/>}</>;
  }
  return <main className="staff-kitchen staff-login"><img width="180" src="/pitacco-brand-013.svg" alt="Pitacco"/>
  {error&&<p role="alert">{error}</p>}
- {identity===undefined?<p role="status">Verificando sessão…</p>:!identity.uid?<form onSubmit={login}><h2>Entrar no Pitacco</h2><label>E-mail<input required type="email" name="email" autoComplete="username" defaultValue={nativeLogin?.email||''}/></label><label>Senha<input required type="password" name="password" autoComplete="current-password"/></label>{nativeLogin&&<label><input type="checkbox" name="rememberLogin" defaultChecked={nativeLogin.remember}/> Salvar login neste computador</label>}<button disabled={busy}>Entrar</button></form>:<><p role="status">Confirmando permissões…</p>{error&&<button onClick={()=>setRetry(n=>n+1)}>Tentar novamente</button>}<button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></>}
+ {identity===undefined?<p role="status">Verificando sessão…</p>:!identity.uid?<form onSubmit={login}><h2>Entrar no Pitacco</h2><label>E-mail<input required type="email" name="email" autoComplete="username" defaultValue={nativeLogin?.email||''}/></label><label>Senha<input required type="password" name="password" autoComplete="current-password"/></label>{nativeLogin&&<label><input type="checkbox" name="rememberLogin" defaultChecked={nativeLogin.remember}/> Salvar login neste computador</label>}<button disabled={busy}>Entrar</button></form>:<><p role="status">{signOutBlocked?'Sessão bloqueada neste dispositivo. Conclua a saída.':'Confirmando permissões…'}</p>{error&&!signOutBlocked&&<button onClick={()=>setRetry(n=>n+1)}>Tentar novamente</button>}<button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></>}
  </main>;
 }
