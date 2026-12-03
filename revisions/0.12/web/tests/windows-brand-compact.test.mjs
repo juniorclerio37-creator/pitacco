@@ -69,6 +69,14 @@ test('Windows live board fills the viewport and each stage scrolls independently
 
 test('viewport ancestor selectors do not nest :has, which Chromium rejects',()=>{
  const css=read('windows-brand-compact.css').split('/* Windows live board:')[1];
- assert.ok(css);assert.doesNotMatch(css,/:has\([^{}]*?\.mobile-order-board\):has\(/);
+ assert.ok(css);
+ // Match parentheses, not the entire selector: sequential :has() is valid.
+ for(const selector of css.matchAll(/([^{}]+)\{/g)){
+  const stack=[];const value=selector[1];
+  for(let i=0;i<value.length;i++){
+   if(value[i]==='('){const isHas=value.slice(i-4,i)===':has';if(isHas)assert.ok(!stack.includes(true),'Nested :has: '+value);stack.push(isHas)}
+   else if(value[i]===')')stack.pop();
+  }
+ }
  assert.match(css,/main:has\(>section:not\(\[hidden\]\) [^{}]*?\.mobile-order-board\)>\.pedidos-split>\.pedidos-kanban\)/);
 });
