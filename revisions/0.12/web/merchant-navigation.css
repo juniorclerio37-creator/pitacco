@@ -315,3 +315,19 @@
 /* Single-purpose Windows category and courier screens. */
 .menu-studio-list.catalog-categories-only{grid-template-columns:minmax(0,1fr)}
 .courier-registration-only{display:block;margin-bottom:16px}
+
+/* Windows shell only: never restyle order cards or browser navigation. */
+#pitacco-store-navigation .mn-windows-operational .mn-windows-theme{margin-top:auto;flex-shrink:0}
+#pitacco-store-navigation .mn-windows-operational .mn-windows-pause{display:grid;gap:3px;padding:4px 0 6px;flex-shrink:0}
+.mn-windows-pause button{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;border:0;border-radius:8px;padding:8px;color:white;font-weight:700}
+.mn-windows-pause .mn-pause{background:#c62c35}.mn-windows-pause .mn-resume{background:#178048}
+.mn-windows-pause small{font-size:11px;text-align:center;color:inherit}.mn-collapsed .mn-windows-pause button span{display:none}
+.pitacco-theme-light #pitacco-store-navigation:has(.mn-windows-operational){background:#f6f7fa!important;color:#202735!important;border-right:1px solid #e0e3e9}
+.pitacco-theme-light #pitacco-store-navigation .mn-windows-operational{color:#202735}
+.pitacco-theme-light #pitacco-store-navigation .mn-windows-operational :is(.mn-store,.mn-link,.mn-group-button,.mn-theme button,.mn-op-toggle,.mn-search){color:#202735;background-color:transparent}
+.pitacco-theme-light #pitacco-store-navigation .mn-windows-operational .mn-store{background:#fff;border-color:#e0e3e9}
+.pitacco-theme-light #pitacco-store-navigation .mn-windows-operational .mn-store :is(span,select),.pitacco-theme-light #pitacco-store-navigation .mn-windows-operational :is(.mn-link,.mn-group-button) svg{color:#535e70}
+.pitacco-theme-light #pitacco-store-navigation .mn-windows-operational .mn-active{background:#ffe6d2}
+.pitacco-theme-light #pitacco-store-navigation .mn-windows-operational .mn-active .mn-link{color:#b34709}
+.pitacco-theme-light #pitacco-store-navigation .mn-windows-operational .mn-theme button[aria-pressed=true]{background:#fff0e5;color:#b34709;border-color:#ed7028}
+.pitacco-theme-light #pitacco-store-navigation .mn-windows-operational :is(.mn-search,.mn-theme button,.mn-support,.mn-operations){border-color:#dce0e6}

@@ -96,3 +96,5 @@ test('Novo Pedido stays highlighted only in the original merchant sidebar',()=>{
  assert.equal(menuAllowed(resolveMenuRoute('Novo Pedido'),{...ctx,manager:false}),false);
  assert.equal(menuAllowed(resolveMenuRoute('Novo Pedido'),{...ctx,driver:true}),false);
 });
+
+test('Windows operational menu has direct routes, paused products and persistent theme controls',()=>{const src=readFileSync(new URL('../MerchantNavigation.jsx',import.meta.url),'utf8');assert.match(src,/native\?\[\{name:'Cardápio'/);assert.match(src,/windowsPrimaryRoutes.map/);assert.match(src,/windowsSettingsRoutes.map/);assert.match(src,/mn-windows-theme/);assert.match(src,/pitacco_store_hours_save_v2/);assert.match(src,/p_expected_revision:data.revision/);assert.equal(resolveMenuRoute('Itens pausados').tab,'Produtos');assert.equal(resolveMenuRoute('Itens pausados').section,'Itens pausados');assert.equal(menuAllowed(resolveMenuRoute('Itens pausados'),{allowed:()=>true,manager:false,active:true}),false);});

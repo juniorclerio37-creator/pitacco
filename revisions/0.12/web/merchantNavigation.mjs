@@ -12,7 +12,7 @@ export const groups=[
  {name:'Configurações',icon:'settings',items:[item('Minha Loja','Dados da loja'),item('Pagamentos da loja','Formas de pagamento','Pagamentos da loja','',true),item('Horário de funcionamento','Horários de funcionamento','Horário de funcionamento','',true),item('Configurações','Impressão','Configurações','Impressoras',true),item('Alertas e sons','Alertas e sons','Configurações','Alertas e aplicativo',true),item('Aceite de pedidos','Aceite de pedidos','Configurações','Aceite de pedidos',true),item('Equipe','Usuários e permissões','Equipe','',true),item('Assinaturas','Assinatura'),item('Aplicativos e Downloads','Aplicativos e downloads'),item('Primeiros passos','Primeiros passos'),item('Atualizações','Atualizações')]}
 ];
 export const support=item('Ajuda e suporte','Ajuda e suporte');
-export const routes=[overview,item('Novo Pedido','Novo Pedido','Cozinha e expedição','new-order',true),...groups.flatMap(g=>g.items),support];
+export const routes=[overview,item('Itens pausados','Itens pausados','Produtos','Itens pausados',true),item('Novo Pedido','Novo Pedido','Cozinha e expedição','new-order',true),...groups.flatMap(g=>g.items),support];
 const lookup=new Map(routes.map(r=>[r.id,r]));
 export const menuRouteIds=routes.map(r=>r.id);
 export function resolveMenuRoute(id){if(id==='Agendamento')return lookup.get('Horário de funcionamento');return lookup.get(id)||{id,tab:id,label:id,section:'',manager:false,feature:''}}
@@ -28,3 +28,8 @@ export function fallbackMenuItems(nav,secondaryTabs,landing){
  const covered=new Set(['Agendamento',...routes.flatMap(r=>[r.id,r.tab])]);
  return [...new Set([...nav.map(([n])=>landing[n]||n),...Object.values(secondaryTabs).flat().map(([id])=>id)])].filter(id=>!covered.has(id)).map(id=>item(id,id,id,'',id==='Lojas'||id==='Equipe'));
 }
+
+// Desktop operational navigation only. Keep all web routes and access checks intact.
+export const windowsPrimaryRoutes=['Pedidos','Caixa'];
+export const windowsSettingsRoutes=['Configurações','Alertas e sons'];
+export const windowsCatalogRoutes=['Produtos','Itens pausados'];
