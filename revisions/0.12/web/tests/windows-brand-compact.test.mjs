@@ -56,3 +56,13 @@ test('recent failures recover only after later successful submission to the same
  const queue=read('src-tauri/src/queue.rs');
  assert.match(queue,/spool_id,printer,updated_at FROM jobs WHERE store_id=/);
 });
+
+test('Windows live board fills the viewport and each stage scrolls independently',()=>{
+ const css=read('windows-brand-compact.css');
+ assert.match(css,/height:100vh;height:100dvh;min-height:0;display:flex;flex-direction:column/);
+ assert.match(css,/grid-template-rows:auto auto auto auto minmax\(0,1fr\)/);
+ assert.match(css,/grid-row:5;display:flex;min-height:0/);
+ assert.match(css,/grid-template-rows:minmax\(0,1fr\)/);
+ assert.match(css,/min-height:0;overflow-y:auto;overscroll-behavior-y:contain/);
+ assert.match(css,/:not\(\.web-compact-orders\):not\(\.mobile-order-board\):has\(>\.pedidos-split>\.pedidos-kanban\)/);
+});
