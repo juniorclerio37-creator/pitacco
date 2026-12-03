@@ -140,11 +140,11 @@ revoke all on pitacco_private.local_service_refunds from public,anon,authenticat
 create index local_service_refund_period on pitacco_private.local_service_refunds(store_id,confirmed_at);
 create or replace function public.pitacco_local_service_record_refund(p_store uuid,p_tab uuid,p_request uuid,p_expected_cents bigint,p_reason text,p_reference text,p_confirmed boolean)
 returns jsonb language plpgsql security definer set search_path='' as $refund$
-declare s pitacco_private.local_service_settlements%rowtype; r pitacco_private.local_service_refunds%rowtype; actor_id uuid:=auth.uid(); reason_value text:=btrim(coalesce(p_reason,'')); reference_value text:=btrim(coalesce(p_reference,'')); manual_total numeric; ledger_total numeric; manual_count bigint; ledger_count bigint;
+declare s pitacco_private.local_service_settlements%rowtype; r pitacco_private.local_service_refunds%rowtype; actor_id uuid:=auth.uid(); reason_value text:=btrim(coalesce(p_reason,'')); reference_value text:=coalesce(nullif(btrim(coalesce(p_reference,'')),''),'Registro interno '||p_request::text); manual_total numeric; ledger_total numeric; manual_count bigint; ledger_count bigint;
 begin
  if actor_id is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501';end if;
  if p_confirmed is distinct from true or p_request is null or p_request='00000000-0000-0000-0000-000000000000'::uuid or p_expected_cents is null or p_expected_cents<=0 or char_length(reason_value) not between 3 and 500 or char_length(reference_value) not between 1 and 160 then
-  raise exception 'Confirme a devolução integral já realizada e informe motivo e comprovante' using errcode='22023';end if;
+  raise exception 'Confirme a devolução integral já realizada e informe o motivo' using errcode='22023';end if;
  perform 1 from public.stores where id=p_store for update;
  perform 1 from pitacco_private.local_service_tabs where store_id=p_store and id=p_tab and status='closed' for update;
  if not found then raise exception 'Comanda liquidada indisponível' using errcode='42501';end if;
@@ -180,6 +180,92 @@ begin
 end $status$;
 revoke all on function public.pitacco_local_service_refund_status(uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_local_service_refund_status(uuid,uuid) to authenticated;
+
+-- Internal Flex review, created automatically from a confirmed tab refund.
+-- Each order has its own original sale day. No merchant submission/notification.
+create table pitacco_private.flex_local_refund_reviews(
+ order_id uuid primary key references public.orders(id),
+ tab_id uuid not null references pitacco_private.local_service_refunds(tab_id),
+ store_id uuid not null references public.stores(id),
+ contract_id uuid not null references pitacco_private.commercial_contracts(id),
+ sale_at timestamptz not null, refund_at timestamptz not null,
+ period_end date not null, product_cents bigint not null check(product_cents>=0),
+ same_day boolean not null, reason text not null,
+ decision text not null check(decision in ('auto_waived','waived','charge')),
+ reviewed_by uuid references auth.users(id), reviewed_at timestamptz,
+ review_note text, check(same_day or decision='charge')
+);
+alter table pitacco_private.flex_local_refund_reviews enable row level security;
+revoke all on pitacco_private.flex_local_refund_reviews from public,anon,authenticated,service_role;
+create index flex_local_refund_review_queue on pitacco_private.flex_local_refund_reviews(store_id,refund_at desc);
+create or replace function pitacco_private.capture_flex_local_refund_review()
+returns trigger language plpgsql security definer set search_path='' as $capture$
+begin
+ insert into pitacco_private.flex_local_refund_reviews(order_id,tab_id,store_id,contract_id,sale_at,refund_at,period_end,product_cents,same_day,reason,decision)
+ select o.id,new.tab_id,new.store_id,c.id,o.created_at,new.confirmed_at,
+  day_br-((extract(isodow from day_br)::int-3+7)%7)+7,
+  pitacco_private.commission_product_base_by_source(o.source,o.receipt),
+  day_br=(new.confirmed_at at time zone 'America/Sao_Paulo')::date,new.reason,
+  case when day_br=(new.confirmed_at at time zone 'America/Sao_Paulo')::date then 'auto_waived' else 'charge' end
+ from pitacco_private.local_service_tab_orders l join public.orders o on o.id=l.order_id and o.store_id=l.store_id
+ cross join lateral (select (o.created_at at time zone 'America/Sao_Paulo')::date as day_br) d
+ cross join lateral (select cc.id,cc.plan_code from pitacco_private.commercial_contracts cc where cc.store_id=o.store_id
+ and cc.effective_from<=d.day_br and (cc.valid_from_at is null or cc.valid_from_at<=o.created_at) and (cc.valid_until_at is null or cc.valid_until_at>o.created_at)
+ order by cc.effective_from desc,cc.valid_from_at desc nulls last,cc.id limit 1) c
+ where l.store_id=new.store_id and l.tab_id=new.tab_id and o.source='proprio' and o.status='accepted'
+ and o.receipt->>'local_service_closed'='true'
+ and coalesce(o.receipt->>'is_test','false')='false' and coalesce(o.receipt->>'test','false')='false' and coalesce(o.receipt->>'ifood_test','false')='false'
+ and c.plan_code='free' and pitacco_private.commission_product_base_by_source(o.source,o.receipt) is not null;
+ return new;
+end $capture$;
+revoke all on function pitacco_private.capture_flex_local_refund_review() from public,anon,authenticated,service_role;
+create trigger capture_flex_local_refund after insert on pitacco_private.local_service_refunds for each row execute function pitacco_private.capture_flex_local_refund_review();
+create or replace function pitacco_private.flex_reviewed_local_base(p_order uuid,p_source text,p_receipt jsonb,p_contract uuid,p_period_end date)
+returns bigint language sql stable security definer set search_path='' as $base$
+ select case when exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=p_order and r.contract_id=p_contract and r.period_end=p_period_end and r.same_day and r.decision in ('auto_waived','waived')) then 0
+ else pitacco_private.commission_product_base_by_source(p_source,p_receipt) end;
+$base$;
+revoke all on function pitacco_private.flex_reviewed_local_base(uuid,text,jsonb,uuid,date) from public,anon,authenticated,service_role;
+-- Use exactly the same rule in live preview and weekly calculation, preserving legacy periods.
+do $patch$
+declare d text; a text:='pitacco_private.commission_product_base_by_source(o.source,o.receipt)';
+begin
+ d:=pg_get_functiondef('pitacco_private.refresh_flex_commission_closings()'::regprocedure);
+ if strpos(d,a)=0 then raise exception 'Flex closing anchor changed';end if;
+ execute replace(d,a,'pitacco_private.flex_reviewed_local_base(o.id,o.source,o.receipt,c.id,wed)');
+ d:=pg_get_functiondef('pitacco_private.commercial_amount_calculate(uuid,date)'::regprocedure);
+ if strpos(d,a)=0 then raise exception 'Flex preview anchor changed';end if;
+ execute replace(d,a,'pitacco_private.flex_reviewed_local_base(o.id,o.source,o.receipt,c.id,period_end)');
+end $patch$;
+create or replace function public.pitacco_owner_flex_refund_reviews(p_store uuid default null,p_page integer default 0)
+returns jsonb language plpgsql stable security definer set search_path='' as $list$
+declare result jsonb;
+begin
+ if auth.uid() is null or not coalesce(public.pitacco_is_platform_owner(),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_page is null or p_page not between 0 and 100000 then raise exception 'Página inválida' using errcode='22023';end if;
+ with rows as (
+ select r.*,s.name as store_name,exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=r.contract_id and i.kind='commission' and i.period_end=r.period_end) as invoice_issued
+ from pitacco_private.flex_local_refund_reviews r join public.stores s on s.id=r.store_id where p_store is null or r.store_id=p_store
+ ), page as (select * from rows order by refund_at desc,order_id limit 25 offset p_page*25)
+ select jsonb_build_object('rows',coalesce((select jsonb_agg(to_jsonb(page) order by refund_at desc,order_id) from page),'[]'::jsonb),'has_more',(select count(*)>(p_page::bigint+1)*25 from rows)) into result;
+ return result;
+end $list$;
+create or replace function public.pitacco_owner_decide_flex_refund(p_order uuid,p_decision text,p_note text)
+returns void language plpgsql security definer set search_path='' as $decide$
+declare r pitacco_private.flex_local_refund_reviews%rowtype;
+begin
+ if auth.uid() is null or not coalesce(public.pitacco_is_platform_owner(),false) or coalesce(auth.jwt()->>'aal','')<>'aal2' then raise exception 'Sem permissão ou segundo fator' using errcode='42501';end if;
+ if p_decision is null or p_decision not in ('waived','charge') or char_length(btrim(coalesce(p_note,''))) not between 3 and 500 then raise exception 'Decisão inválida' using errcode='22023';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pitacco-commercial-closing-v1',0));
+ select * into r from pitacco_private.flex_local_refund_reviews where order_id=p_order for update;
+ if not found then raise exception 'Estorno indisponível' using errcode='22023';end if;
+ if not r.same_day and p_decision='waived' then raise exception 'Estorno posterior não abate comissão' using errcode='22023';end if;
+ if exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=r.contract_id and i.kind='commission' and i.period_end=r.period_end) then raise exception 'Fatura já emitida; conciliação administrativa separada necessária' using errcode='55000';end if;
+ update pitacco_private.flex_local_refund_reviews set decision=p_decision,reviewed_by=auth.uid(),reviewed_at=now(),review_note=btrim(p_note) where order_id=p_order;
+ insert into public.operation_audit(store_id,order_id,actor,action,details) values(r.store_id,p_order,auth.uid(),'flex_refund_reviewed',jsonb_build_object('previous',r.decision,'decision',p_decision,'reason',btrim(p_note)));
+end $decide$;
+revoke all on function public.pitacco_owner_flex_refund_reviews(uuid,integer),public.pitacco_owner_decide_flex_refund(uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_flex_refund_reviews(uuid,integer),public.pitacco_owner_decide_flex_refund(uuid,text,text) to authenticated;
 
 -- Cash-basis breakdown of closed tabs, not extra revenue. Read the immutable
 -- settlement snapshots rather than multiplying rows through the order join.
