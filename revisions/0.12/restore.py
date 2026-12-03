@@ -265,5 +265,8 @@ p.write_text(s.replace(old,"<Pedidos onNewOrder={desktop&&manager?()=>onNavigate
 # Never resume old automatic print jobs before verifying their current order status.
 subprocess.run([sys.executable,'revisions/0.12/print_current_orders_0141.py'],check=True)
 
-# Orders-only companion uses the same backend and no native printing.
+# Windows-only identity and compact order controls, after legacy overlays.
+subprocess.run([sys.executable,'revisions/0.12/windows_brand_compact_0142.py'],check=True)
+
+# Companion app overlay after the Windows-only brand and authenticated spooler health.
 subprocess.run([sys.executable,'revisions/0.12/mobile_orders_0142.py'],check=True)

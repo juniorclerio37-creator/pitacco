@@ -6,6 +6,7 @@ on:
       - 'revisions/0.12/**'
       - '.github/workflows/windows.yml'
       - 'scripts/configure-windows-vps.py'
+      - 'scripts/build-windows-brand-icon.py'
       - 'config/vps-public.json'
   push:
     branches: [main]
@@ -16,6 +17,7 @@ on:
       - 'updates/**'
       - '.github/workflows/windows.yml'
       - 'scripts/configure-windows-vps.py'
+      - 'scripts/build-windows-brand-icon.py'
       - 'config/vps-public.json'
 permissions:
   contents: read
@@ -117,6 +119,11 @@ jobs:
       - name: Configurar backend VPS para o instalador oficial
         working-directory: .
         run: python scripts/configure-windows-vps.py
+      - name: Gerar ícone oficial do Pitacco para Windows
+        run: |
+          npm exec -- tauri icon public/pitacco-windows-icon.svg --output src-tauri/icons
+          cd ..
+          python scripts/build-windows-brand-icon.py
       - name: Validar política de rede do instalador oficial
         working-directory: .
         shell: python
@@ -131,7 +138,7 @@ jobs:
           assert '*' not in directives['connect-src']
           assert directives['object-src'] == ["'none'"]
           assert directives['default-src'] == ["'self'"]
-          assert config['version'] == '0.12.54'
+          assert config['version'] == '0.12.55'
           print('CSP production endpoint, WebSocket and security restrictions validated.')
       - name: Instalador NSIS
         env:

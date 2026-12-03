@@ -281,6 +281,10 @@ try {
         windowsPings.push(payload);
         return route.fulfill({headers,json:{received:true,time:new Date().toISOString()}});
       }
+      if(pathname==='/rest/v1/rpc/pitacco_auto_print_status'){
+        assert.equal(route.request().postDataJSON().p_store,store.id);
+        return route.fulfill({headers,json:false});
+      }
       if(pathname==='/rest/v1/rpc/pitacco_windows_connection'){
         assert.equal(route.request().postDataJSON().p_store,store.id);
         return route.fulfill({headers,json:{
@@ -1647,6 +1651,7 @@ try {
           }
           if(command==='check_update'){window.nativeUpdateChecks++;return 'O Pitacco já está atualizado.';}
           if(command==='device_id')return 'fixture-device';
+          if(command==='windows_alert_health')return args.storeId===window.activeNativeStore?'active':'inactive';
           if(command==='list_printers')return [];
           if(command==='list_jobs'){
             if(!window.activeNativeStore){window.prematureLocalQueueReads++;throw Error('Selecione uma loja autenticada.');}
@@ -1719,8 +1724,17 @@ try {
        await pause.waitFor();
        assert.equal(storeHoursPaused,false);
        const appearance=nativeMenu.getByRole('group',{name:'Modo de aparência'});
+       const statusRow=page.getByRole('group',{name:'Estado operacional da loja'});
+       await statusRow.waitFor();
+       await statusRow.getByText('Conectado',{exact:true}).waitFor();
+       await statusRow.getByText('Impressão manual',{exact:true}).waitFor();
+       const sidebar=page.locator('#pitacco-store-navigation');
+       await page.waitForFunction(()=>getComputedStyle(document.querySelector('#pitacco-store-navigation')).backgroundColor==='rgb(169, 75, 27)');
        await appearance.getByRole('button',{name:'Escuro',exact:true}).click();
        assert.equal(await appearance.getByRole('button',{name:'Escuro',exact:true}).getAttribute('aria-pressed'),'true');
+       await page.waitForFunction(()=>getComputedStyle(document.querySelector('#pitacco-store-navigation')).backgroundColor==='rgb(48, 39, 35)');
+       assert.equal(await page.locator('.windows-official-brand').count(),0,'Merchant UI must retain shop identity');
+
        await appearance.getByRole('button',{name:'Claro',exact:true}).click();
        assert.equal(await appearance.getByRole('button',{name:'Claro',exact:true}).getAttribute('aria-pressed'),'true');
        await merchantNavigate('Cardápio','Itens do cardápio');
