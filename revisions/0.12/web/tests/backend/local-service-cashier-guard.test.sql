@@ -113,5 +113,13 @@ begin
  assert (select count(*)=3 and sum(amount)=71.72 from public.store_payment_receipts where store_id=s);
  begin update public.orders set status='cancelled' where store_id=s;raise exception 'paid order cancelled' using errcode='P0002';exception when insufficient_privilege then null;end;
  assert not exists(select 1 from public.orders where store_id=s and status='cancelled');
+ -- Even privileged writers cannot alter/delete settled local receipts.
+ begin update public.manual_payments set amount=amount+1 where store_id=s;raise exception 'manual receipt mutation accepted' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin delete from public.manual_payments where store_id=s;raise exception 'manual receipt deletion accepted' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin update public.store_payment_receipts set amount=amount+1 where store_id=s;raise exception 'ledger receipt mutation accepted' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin delete from public.store_payment_receipts where store_id=s;raise exception 'ledger receipt deletion accepted' using errcode='P0002';exception when insufficient_privilege then null;end;
+ assert (select count(*)=3 and sum(amount)=71.72 from public.manual_payments where store_id=s);
+ assert (select count(*)=3 and sum(amount)=71.72 from public.store_payment_receipts where store_id=s);
+ assert not has_function_privilege('authenticated','pitacco_private.guard_local_service_receipt_mutation()','execute');
 end $test$;
 rollback;
