@@ -9,7 +9,7 @@ p.write_text(s,encoding='utf-8')
 p=Path('web/Operations.jsx')
 s=p.read_text(encoding='utf-8')
 assert s.count("navigationKey}){")==1
-s=s.replace("navigationKey}){","navigationKey,ordersOnly=false,onMobileArrivals,onMobileCopy}){",1)
+s=s.replace("navigationKey}){","navigationKey,ordersOnly=false,onMobileArrivals,onMobileCopy,onMobileStatus}){",1)
 assert s.count('const desktop=nativeAvailable(),')==1
 s=s.replace('const desktop=nativeAvailable(),','const desktop=!ordersOnly&&nativeAvailable(),',1)
 s=s.replace('popupLayout={desktop}','popupLayout={desktop||ordersOnly} mobileLayout={ordersOnly}',1)
@@ -23,6 +23,16 @@ s=s.replace("manager&&!desktop&&view==='Pedidos'&&navigationSection!=='history'"
 a="}else if(audio.current?.state==='running'){"
 assert s.count(a)==1,'Order arrival audio branch changed'
 s=s.replace(a,"}else if(ordersOnly){onMobileArrivals?.(fresh);}else if(audio.current?.state==='running'){",1)
+# The companion has its own sound toggle and connection indicator in the gear/header.
+a="{manager&&!desktop&&['Painel','Pedidos'].includes(view)&&soundControl}"
+assert s.count(a)==1,'Legacy web sound toggle changed'
+s=s.replace(a,"{manager&&!desktop&&!ordersOnly&&['Painel','Pedidos'].includes(view)&&soundControl}",1)
+a="{!(desktop&&view==='Pedidos')&&<div className=\"connection-bar\">"
+assert s.count(a)==1,'Connection banner changed'
+s=s.replace(a,"{!ordersOnly&&!(desktop&&view==='Pedidos')&&<div className=\"connection-bar\">",1)
+a=' return <section hidden={!visible}'
+assert s.count(a)==1,'Operations root changed'
+s=s.replace(a," useEffect(()=>{if(ordersOnly)onMobileStatus?.({storeId,status})},[ordersOnly,onMobileStatus,storeId,status]);\\n"+a,1)
 p.write_text(s,encoding='utf-8')
 p=Path('web/Pedidos.jsx')
 s=p.read_text(encoding='utf-8')

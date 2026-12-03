@@ -284,3 +284,17 @@ test('companion visual layout is scoped and phone cards are not Windows columns'
  assert.match(css,/pitacco-theme-dark/);
  assert.match(read('web/MobileOrders.jsx'),/aria-label="Sair da conta"/);
 });
+
+test('merchant settings are reachable only through the gear and do not unmount the print consumer',()=>{
+ const read=path=>readFileSync(new URL('../revisions/0.12/'+path,import.meta.url),'utf8');
+ const ui=read('web/MobileOrders.jsx'),overlay=read('mobile_orders_0142.py'),css=read('web/mobile-orders.css');
+ assert.match(ui,/src="\/pitacco-windows-icon.svg"/);
+ assert.match(ui,/aria-label="Configurações" aria-haspopup="dialog"/);
+ assert.match(ui,/<dialog ref=\{dialog\}/);
+ assert.match(ui,/d\.showModal\(\)/);
+ assert.match(ui,/onMobileStatus=\{setSync\}/);
+ assert.equal((ui.match(/<MobileAutoPrintPanel /g)||[]).length,1);
+ assert.match(overlay,/!ordersOnly&&\['Painel','Pedidos'\].includes\(view\)&&soundControl/);
+ assert.match(css,/\.pedidos-list\.mobile-order-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+ assert.match(css,/#ed7028/);
+});

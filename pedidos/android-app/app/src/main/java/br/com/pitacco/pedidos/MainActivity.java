@@ -39,7 +39,13 @@ public final class MainActivity extends Activity {
   web.setWebViewClient(new WebViewClient(){
    @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){
     if(!request.isForMainFrame())return false;
-    Uri u=request.getUrl();return !trusted(u)||!"/app/".equals(u.getPath())||!"1".equals(u.getQueryParameter("pitacco_pedidos"));
+    Uri u=request.getUrl();
+    // Only the explicit full-panel link is opened in the device browser.
+    if(request.hasGesture()&&trusted(u)&&"/app/".equals(u.getPath())&&u.getQuery()==null&&u.getFragment()==null){
+     try{startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,u));}catch(android.content.ActivityNotFoundException ignored){}
+     return true;
+    }
+    return !trusted(u)||!"/app/".equals(u.getPath())||!"1".equals(u.getQueryParameter("pitacco_pedidos"));
    }
    @Override public void onReceivedSslError(WebView view,SslErrorHandler handler,android.net.http.SslError error){handler.cancel();}
   });
