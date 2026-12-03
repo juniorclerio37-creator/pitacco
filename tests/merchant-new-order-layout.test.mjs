@@ -28,3 +28,5 @@ test('verified map points are remembered automatically after a valid quote',()=>
  assert.doesNotMatch(view,/window\.confirm\('Confirma que este é o ponto exato/);
  assert.doesNotMatch(view,/setPoint\(suggestion.point\)/);
 });
+
+test('shared POS hides client fields for anonymous counter and uses scoped common writer',()=>{assert.ok(view.includes('const anonymous=type===\'balcao\'&&noCustomer'));assert.ok(view.includes("rpc('pitacco_pos_anonymous_counter'"));assert.ok(view.includes("client.rpc('pitacco_pos_counter_payment_options'"));assert.ok(view.includes('Sem cliente</label>'));assert.ok(view.includes('Pedido enviado com sucesso!'));assert.ok(view.includes('!anonymous&&!delivery&&fiado.length>0'));});

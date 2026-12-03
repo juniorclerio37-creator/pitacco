@@ -16,7 +16,14 @@ const labels = {
   fiado_a_receber: 'Fiado em aberto — saldo atual das vendas do período',
   fiado_reservado: 'Fiado reservado — pedidos do período ainda não entregues',
   despesas: 'Despesas lançadas',
-  acertos_entregadores: 'Pagamentos registrados aos entregadores'
+  acertos_entregadores: 'Pagamentos registrados aos entregadores',
+  local_consumo: 'Consumo das comandas recebidas',
+  local_servico: 'Taxa de serviço recebida (10% opcional)',
+  local_acrescimo: 'Acréscimos de pagamento das comandas',
+  local_desconto: 'Descontos de pagamento das comandas',
+  local_total: 'Total bruto recebido de mesas e comandas',
+  local_estornos: 'Estornos de comandas registrados no período',
+  local_liquido: 'Recebimento líquido de comandas após estornos'
 };
 
 function csvValue(value) {
@@ -47,7 +54,23 @@ export default function FinancialReport({client,store,initialView='report',navig
       const rows = [...data].sort((a,b)=>
         Object.keys(labels).indexOf(a.metric)-Object.keys(labels).indexOf(b.metric)||
         String(a.channel||'').localeCompare(String(b.channel||''),'pt-BR'));
-      setReport({start,end,rows});
+      const local = await client.rpc('pitacco_local_service_financial_breakdown',{p_store:store.id,p_start:start,p_end:end});
+      // Older deployments do not have local service. Never fabricate zero
+      // balances if the supplemental request is missing or fails.
+      const localUnavailable=local.error?.code==='PGRST202'||local.error?.code==='42883';
+      if(local.error&&!localUnavailable) throw local.error;
+      if(!localUnavailable&&(!local.data||local.data.closed_count==null)) throw new Error('Detalhamento de comandas indisponível.');
+      const d=local.data;
+      const channel='Mesas e comandas';
+      const localRows=localUnavailable?[]:[
+        {metric:'local_consumo',channel,entries:d.closed_count,amount:d.base_amount},
+        {metric:'local_servico',channel,entries:d.service_count,amount:d.service_amount},
+        {metric:'local_acrescimo',channel,entries:d.increase_count,amount:d.payment_increase},
+        {metric:'local_desconto',channel,entries:d.discount_count,amount:d.payment_discount},
+        {metric:'local_total',channel,entries:d.closed_count,amount:d.received_amount},
+        ...(d.refund_count==null?[]:[{metric:'local_estornos',channel,entries:d.refund_count,amount:d.refund_amount},{metric:'local_liquido',channel,entries:'',amount:d.net_received_amount}])
+      ];
+      setReport({start,end,rows:[...rows,...localRows],localUnavailable});
     } catch (failure) {
       setError(failure.message || 'Não foi possível gerar o relatório.');
     } finally {
@@ -59,7 +82,8 @@ export default function FinancialReport({client,store,initialView='report',navig
     setError('');
     const rows = [
       ['Início','Fim','Indicador','Canal','Registros','Valor (R$)'],
-      ...report.rows.map(row=>[report.start,report.end,labels[row.metric],row.channel||'',row.entries,decimal.format(row.amount)])
+      ...report.rows.map(row=>[report.start,report.end,labels[row.metric]||row.metric,row.channel||'',row.entries,decimal.format(row.amount)]),
+      [report.start,report.end,report.localUnavailable?'Detalhamento de comandas indisponível':'Recebimentos brutos de comandas já incluídos nos recebimentos gerais; estornos são saídas separadas; não somar novamente','', '', '']
     ];
     const file = new Blob(['\uFEFF',rows.map(row=>row.map(csvValue).join(';')).join('\r\n')], {type:'text/csv;charset=utf-8'});
     const url = URL.createObjectURL(file);
@@ -85,9 +109,11 @@ export default function FinancialReport({client,store,initialView='report',navig
     doc.head.append(style);
     const heading = doc.createElement('h1');
     heading.textContent = 'Relatório financeiro — ' + store.name;
+    const note = doc.createElement('p');
+    note.textContent = report.localUnavailable?'Detalhamento de comandas indisponível nesta versão do servidor.':'Mesas e comandas: recebimentos brutos já incluídos nos recebimentos gerais. Estornos registrados por data da devolução; o líquido se refere apenas a comandas. Não somar novamente aos totais.';
     const period = doc.createElement('p');
     period.textContent = `Período de ${report.start.split('-').reverse().join('/')} a ${report.end.split('-').reverse().join('/')}`;
-    doc.body.append(heading,period,table.current.cloneNode(true));
+    doc.body.append(heading,period,note,table.current.cloneNode(true));
     preview.focus();
     preview.print();
   }
@@ -110,11 +136,12 @@ export default function FinancialReport({client,store,initialView='report',navig
     </form>
     {error&&<p role="alert">{error}</p>}
     {report&&<>
+      {report.localUnavailable?<p role="status">Detalhamento de comandas indisponível nesta versão do servidor.</p>:<p>Mesas e comandas: recebimentos brutos já incluídos nos recebimentos gerais. Estornos registrados por data da devolução; o líquido se refere apenas a comandas. Não somar novamente aos totais. A taxa de serviço não representa um repasse efetuado ao garçom.</p>}
       <div style={{overflowX:'auto'}}>
         <table ref={table}>
           <thead><tr><th>Indicador</th><th>Canal</th><th>Registros</th><th>Valor</th></tr></thead>
           <tbody>{report.rows.map(row=><tr key={row.metric+'|'+(row.channel||'')}>
-            <td>{labels[row.metric]}</td><td>{row.channel||'Todos'}</td><td>{row.entries}</td><td>{money.format(row.amount)}</td>
+            <td>{labels[row.metric]||row.metric}</td><td>{row.channel||'Todos'}</td><td>{row.entries}</td><td>{money.format(row.amount)}</td>
           </tr>)}</tbody>
         </table>
       </div>

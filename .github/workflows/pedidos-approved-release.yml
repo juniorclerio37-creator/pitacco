@@ -1,0 +1,54 @@
+name: Pitacco Pedidos — publicar APK oficial aprovado
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/pedidos-approved-release.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pitacco-pedidos-approved-9e3b948b4f2d
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'work/merchant-staff-permissions' && github.event.pull_request.number == 265
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      APPROVED_SHA: '9e3b948b4f2d63ce9d86a4cfc8b5e969ca8a88dc'
+      APPROVED_RUN: '47185100105'
+      APPROVED_ARTIFACT: '15765064261'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify exact approved revision and all five validation runs
+        run: |
+          set -euo pipefail
+          for id in 47185100105 47185100084 47185100299 47185100140 47185100054; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" |
+              jq -e --arg sha "$APPROVED_SHA" '.head_sha == $sha and .event == "pull_request" and .conclusion == "success"' >/dev/null
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$APPROVED_ARTIFACT" |
+            jq -e --arg sha "$APPROVED_SHA" --argjson run "$APPROVED_RUN" '.expired == false and .name == "Pitacco-Pedidos-1.0.0-assinado-homologacao" and .workflow_run.id == $run and .workflow_run.head_sha == $sha' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '47185100105'
+          name: Pitacco-Pedidos-1.0.0-assinado-homologacao
+          path: distribution
+      - name: Validate official package and publish only the approved Android artifact
+        run: |
+          set -euo pipefail
+          cd distribution
+          sha256sum -c SHA256-ANDROID.txt
+          test -s Pitacco-Pedidos-1.0.0.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify Pitacco-Pedidos-1.0.0.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Pitacco-Pedidos-1.0.0.apk | grep -F "package: name='br.com.pitacco.pedidos' versionCode='1' versionName='1.0.0'"
+          tag="pitacco-pedidos-v1.0.0-${APPROVED_SHA:0:12}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets | jq -e '.isDraft == false and .isPrerelease == false and any(.assets[]; .name == "Pitacco-Pedidos-1.0.0.apk" and .size == 3015837)' >/dev/null
+            echo "The approved official release is already published; no replacement."
+            exit 0
+          fi
+          gh release create "$tag" Pitacco-Pedidos-1.0.0.apk SHA256-ANDROID.txt --repo "$GITHUB_REPOSITORY" --target "$APPROVED_SHA" --latest=false --title "Pitacco Pedidos v1.0.0" --notes "APK oficial assinado para celulares e tablets, com acesso ao painel real. Disponibilidade das novas funções de funcionários, comandas e impressão independente depende da implantação do servidor. Impressão física Bluetooth/Wi-Fi ainda não homologada. Esta publicação não altera Windows, banco, cobranças ou integrações."

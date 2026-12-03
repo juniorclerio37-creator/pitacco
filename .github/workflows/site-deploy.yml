@@ -134,6 +134,17 @@ jobs:
           node tests/fideliza.browser.mjs
           node tests/dashboard.browser.mjs
           node tests/landing-page.browser.mjs
+      - name: Compilar a versão oficial com funcionários após a validação legada
+        run: |
+          PITACCO_ENABLE_STAFF_PRODUCTION=1 bash scripts/build-cloudflare.sh
+          test -s web/dist/app/index.html
+          grep -rqF 'pitacco_staff_session_route' web/dist/assets
+          grep -rqF 'pitacco_staff_invite_status' web/dist/assets
+          if grep -rqE 'platform-owner-login|pitacco_is_platform_owner|pitacco_admin_homologation_results|pitacco_owner_set_feature|pitacco-fixture.supabase.co' web/dist/assets; then
+            echo "Pacote oficial inválido." >&2
+            exit 1
+          fi
+          node --test tests/staff-session-routing.test.mjs tests/staff-staging-scopes.test.mjs
       - name: Publicar somente o Worker existente e seus arquivos
         shell: bash
         env:
@@ -159,6 +170,8 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 2 \
             --output /tmp/pitacco-app-module.js "https://app.pitacco.com.br${module}"
           cmp "web/dist${module}" /tmp/pitacco-app-module.js
+          grep -Fq 'pitacco_staff_session_route' /tmp/pitacco-app-module.js
+          grep -Fq 'https://api.pitacco.com.br' /tmp/pitacco-app-module.js
           grep -Fq "Personalização do Pitacco V2" /tmp/pitacco-app-module.js
           grep -Fq "Cores dos cards em destaque" /tmp/pitacco-app-module.js
           if grep -Fq "Quatro visuais, as mesmas funcionalidades atuais" /tmp/pitacco-app-module.js; then

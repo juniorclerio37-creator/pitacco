@@ -1,0 +1,89 @@
+name: Pitacco — ensaio SQL com rollback integral
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/sql/**'
+      - 'scripts/staff-homologation-bundle.mjs'
+      - 'tests/staff-homologation-bundle.test.mjs'
+      - 'revisions/0.12/**'
+      - 'supabase/migrations/**'
+      - '.github/workflows/staff-rollback-rehearsal.yml'
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PITACCO_WEB_ONLY: '1'
+      DATABASE_URL: postgres://postgres:isolated-ci-password@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python3 -X utf8 revisions/0.12/restore.py
+      - run: npm ci --prefix web/tests/backend
+      - run: npm install --prefix web/tests/backend --no-save --package-lock=false pg@8.16.3
+      - name: Prepare pre-staff baseline on disposable PostgreSQL
+        run: PITACCO_CI_STAFF_BASELINE_ONLY=1 node web/tests/backend/run.mjs
+      - name: Generate exact rollback-only SQL and test generator
+        run: |
+          node --test tests/staff-homologation-bundle.test.mjs
+          node scripts/staff-homologation-bundle.mjs > /tmp/staff-rehearsal.sql
+      - name: Restore schema only into isolated empty rehearsal database
+        env:
+          CI_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test -n "$CI_PG_CONTAINER"
+          docker exec "$CI_PG_CONTAINER" createdb -U postgres pitacco_staff_homolog
+          docker exec "$CI_PG_CONTAINER" pg_dump -U postgres -d postgres --schema-only --no-owner > /tmp/staff-baseline.sql
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_staff_homolog -v ON_ERROR_STOP=1 < /tmp/staff-baseline.sql
+      - name: Verify wrong database rejected, run actual rehearsal, confirm rollback
+        env:
+          CI_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          if docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < /tmp/staff-rehearsal.sql > /tmp/staff-wrong-db.log 2>&1; then
+            echo "FAIL: wrong database accepted" >&2
+            exit 1
+          fi
+          grep -F 'Database must be pitacco_staff_homolog (isolated)' /tmp/staff-wrong-db.log
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_staff_homolog -v ON_ERROR_STOP=1 < /tmp/staff-rehearsal.sql | tee /tmp/staff-rehearsal.log
+          grep -F 'PASS: overlays parsed and permission checks passed; rollback only' /tmp/staff-rehearsal.log
+          grep -Fx 'ROLLBACK' /tmp/staff-rehearsal.log
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_staff_homolog -v ON_ERROR_STOP=1 <<'SQL'
+          do $check$
+          begin
+            if to_regclass('pitacco_private.staff_access_proposals') is not null
+            or to_regclass('pitacco_private.staff_access_bindings') is not null
+            or to_regclass('pitacco_private.local_service_settings') is not null
+            or to_regclass('pitacco_private.local_service_tabs') is not null
+            or to_regclass('pitacco_private.local_service_receipt_authorizations') is not null
+            or to_regclass('pitacco_private.device_print_routes') is not null then
+              raise exception 'Rollback failed: staged objects remain';
+            end if;
+            if to_regclass('pitacco_private.flex_rate_history') is null
+            or to_regprocedure('pitacco_private.flex_cycle_rate(uuid,date,integer)') is null then
+              raise exception 'Rollback lost Flex baseline';
+            end if;
+            if exists(select 1 from public.orders) or exists(select 1 from public.stores) or exists(select 1 from auth.users) then
+              raise exception 'Unexpected rows in isolated rehearsal database';
+            end if;
+          end $check$;
+          select 'PASS: rollback verified in a new connection; no staged objects remain' as result;
+          SQL

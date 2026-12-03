@@ -5,65 +5,85 @@ import {rasterReceipt} from './receiptArtwork.mjs';
 import {readPrintPreferences} from './printPreferences.mjs';
 import {loadReceiptLogo} from './receiptBranding.mjs';
 import {loadReceiptMenuUrl} from './receiptMenuQr.mjs';
+const sectorLabels={balcao:'Impressão principal',pitacco_cozinha:'Impressão de cozinha'};
 export function androidRoutesReady(sectors,routes){
  return Array.isArray(sectors)&&sectors.length>0&&sectors.every(s=>routes?.[s.sector]?.address&&Number(routes[s.sector].width)===Number(s.width));
 }
 export default function MobileAutoPrintPanel({client,storeId,storeName,storeLogoPath,open}){
  const [snapshot,setSnapshot]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const live=useRef(false),running=useRef(false),paused=useRef(false);
+ const running=useRef(false),paused=useRef(false),current=useRef(null),generation=useRef(0),refresh=useRef(null);
  async function rpc(name,args){const {data,error}=await client.rpc(name,args);if(error)throw error;return data}
  async function read(){
   const enabled=await rpc('pitacco_android_print_enabled',{p_store:storeId});
   if(enabled!==true)return {pilot:false};
-  const [device,binding,sectors,routes,connection,automatic]=await Promise.all([
-   mobileCall('device'),client.from('print_devices').select('device_id,platform,bound_at').eq('store_id',storeId).maybeSingle(),
-   client.from('print_sectors').select('sector,width').eq('store_id',storeId).eq('enabled',true),mobileCall('routes',{storeId}),
-   rpc('pitacco_windows_connection',{p_store:storeId}),rpc('pitacco_auto_print_status',{p_store:storeId})]);
-  if(binding.error||sectors.error)throw binding.error||sectors.error;
-  return {pilot:true,device,binding:binding.data,sectors:sectors.data,routes,connection,automatic};
+  const device=await mobileCall('device');
+  const [config,routes]=await Promise.all([rpc('pitacco_device_print_config',{p_store:storeId,p_device:device}),mobileCall('routes',{storeId})]);
+  if(!Array.isArray(config?.routes))throw Error('Configuração individual indisponível');
+  return {pilot:true,device,config,routes:routes||{}};
  }
+ function install(state){current.current=state;setSnapshot(state)}
  useEffect(()=>{
   if(!mobileNative())return;
-  live.current=true;
-  let active=true;
-  async function tick(){
-   if(!active||running.current||paused.current||document.visibilityState==='hidden')return;
+  const epoch=++generation.current;let active=true,timer=null;
+  const valid=()=>active&&generation.current===epoch;
+  const schedule=()=>{
+   clearTimeout(timer);
+   if(valid()&&current.current?.config?.routes?.some(r=>r.enabled))timer=setTimeout(()=>void tick(false),5000);
+  };
+  async function tick(force){
+   if(!valid()||running.current||paused.current){schedule();return}
+   if(!force&&document.visibilityState==='hidden'){schedule();return}
    running.current=true;
    try{
-    const state=await read();if(!active)return;setSnapshot(state);setError('');
-    if(!state.pilot||state.binding?.platform!=='android'||state.binding.device_id!==state.device||!androidRoutesReady(state.sectors,state.routes))return;
-    const isActive=()=>active&&!paused.current&&document.visibilityState!=='hidden';
+    const state=await read();if(!valid())return;install(state);setError('');
+    const sectors=state.config?.routes?.filter(r=>r.enabled)||[];
+    if(!state.pilot||state.config.legacy_same_device||!sectors.length)return;
+    if(!androidRoutesReady(sectors,state.routes)){setError('Confira as impressoras ativas deste aparelho. A fila não será consultada.');return}
+    const isActive=()=>valid()&&!paused.current&&document.visibilityState!=='hidden';
     if(!isActive())return;
-    const jobs=await rpc('claim_print_jobs',{p_store:storeId,p_device:state.device});
+    const jobs=await rpc('pitacco_claim_device_print',{p_store:storeId,p_device:state.device});
     for(const job of Array.isArray(jobs)?jobs:[]){
      if(!isActive())break;
-     if(!state.routes[job.sector]?.address||Number(state.routes[job.sector].width)!==Number(job.width))continue;
-     const result=await processMobilePrintJob({job,storeId,device:state.device,call:mobileCall,rpc,isActive,render:async j=>{
+     if(!sectors.some(s=>s.sector===job.sector)||!state.routes[job.sector]?.address||Number(state.routes[job.sector].width)!==Number(job.width))continue;
+     const result=await processMobilePrintJob({job,storeId,device:state.device,call:mobileCall,rpc,isActive,independent:true,render:async j=>{
       const pref=readPrintPreferences(storeId);
+      if(j.sector==='pitacco_cozinha')return rasterReceipt(j,j.width,{});
       const [logoImage,menuUrl]=await Promise.all([pref.printLogo!==false?loadReceiptLogo(client,storeId,storeLogoPath):null,loadReceiptMenuUrl(client,storeId)]);
       return rasterReceipt(j,j.width,{...pref,storeName,logoImage,menuUrl});
      }});
-     if(result==='uncertain'){if(active)setError('Impressão incerta. Confira o papel antes de solicitar outra via.');break}
+     if(result==='uncertain'){if(valid())setError('Impressão incerta. Confira o papel antes de solicitar outra via.');break}
     }
-   }catch(e){if(active){setSnapshot(null);setError(e.message||'Fila indisponível.')}}
-   finally{running.current=false}
+   }catch(e){if(valid())setError(e.message||'Fila indisponível.')}
+   finally{running.current=false;schedule()}
   }
-  void tick();const timer=setInterval(tick,5000);return()=>{active=false;live.current=false;clearInterval(timer)};
+  const changed=e=>{if(e.detail===storeId)void tick(true)};
+  refresh.current=()=>void tick(true);
+  window.addEventListener('pitacco-print-route-changed',changed);
+  void tick(true);
+  return()=>{active=false;clearTimeout(timer);window.removeEventListener('pitacco-print-route-changed',changed);refresh.current=null;current.current=null};
  },[client,storeId,storeName,storeLogoPath]);
- async function act(fn){
+ useEffect(()=>{if(open)refresh.current?.()},[open]);
+ async function toggle(sector,enable){
   if(running.current||paused.current)return;
+  const state=current.current,route=state?.routes?.[sector],epoch=generation.current;
+  if(!state?.pilot||state.config?.legacy_same_device)return;
+  if(enable){
+   if(!route?.address||![58,80].includes(Number(route.width)))return;
+   const warning=state.config.other_enabled?' Outros aparelhos já estão configurados para imprimir; poderão sair várias vias.':'';
+   if(!window.confirm('Confirma que a impressora deste setor foi testada e o papel saiu corretamente?'+warning+' Ativar somente neste aparelho?'))return;
+  }
   paused.current=true;setBusy(true);setError('');
-  try{await fn();const next=await read();if(live.current)setSnapshot(next)}
-  catch(e){if(live.current)setError(e.message||String(e))}
-  finally{paused.current=false;if(live.current)setBusy(false)}
+  try{
+   await rpc('pitacco_set_device_print_route',{p_store:storeId,p_device:state.device,p_platform:'android',p_sector:sector,p_width:Number(route?.width||state.config.routes.find(r=>r.sector===sector)?.width||80),p_enabled:enable,p_test_confirmed:enable});
+   const next=await read();if(generation.current===epoch)install(next);
+  }catch(e){if(generation.current===epoch)setError(e.message||String(e))}
+  finally{paused.current=false;if(generation.current===epoch){setBusy(false);refresh.current?.()}}
  }
  if(!mobileNative()||!open)return null;
- const own=snapshot?.binding?.platform==='android'&&snapshot?.binding?.device_id===snapshot?.device;
- const canBind=snapshot?.pilot===true&&!snapshot.binding&&['offline','not_detected'].includes(snapshot.connection?.status)&&androidRoutesReady(snapshot.sectors,snapshot.routes);
- return <section className="orders-mobile-acceptance" aria-label="Fila automática Android"><strong>Impressão automática neste Android</strong>
- <p>{!snapshot?.pilot?'Indisponível até autorização da loja no servidor.':own?'Este Android é o responsável pela fila.':snapshot.binding?'Outro dispositivo é responsável pela fila.':'Nenhum dispositivo vinculado.'}</p>
- {snapshot?.pilot&&<><p>Configure e teste os setores e larguras no aparelho. Somente pedidos novos após o vínculo entram na fila Android. Mantenha o app aberto para impressão automática.</p>
- <button disabled={busy||!canBind} onClick={()=>void act(async()=>{if(!window.confirm('Vincular este Android à impressão da loja? Nenhum Windows pode estar vinculado ou conectado.'))return;await rpc('pitacco_bind_android_print_device',{p_store:storeId,p_device:snapshot.device})})}>Vincular este Android</button>
- {own&&<><button disabled={busy||typeof snapshot.automatic!=='boolean'} onClick={()=>void act(()=>rpc('pitacco_set_auto_print',{p_store:storeId,p_enabled:!snapshot.automatic}))}>{snapshot.automatic?'Desativar impressão automática principal':'Ativar impressão automática principal'}</button><button className="secondary" disabled={busy} onClick={()=>void act(async()=>{if(window.confirm('Desvincular este Android? Trabalhos pendentes ou incertos impedem a troca.'))await rpc('pitacco_unbind_print_device',{p_store:storeId,p_device:snapshot.device})})}>Desvincular</button></>}</>}
+ return <section className="orders-mobile-acceptance" aria-label="Fila automática Android"><strong>Impressão automática neste aparelho</strong>
+ <p>{snapshot?.pilot===false?'Indisponível até autorização da loja no servidor.':snapshot?.config?.legacy_same_device?'Este aparelho ainda utiliza o vínculo antigo. A migração deve ser concluída antes de ativar a fila individual.':'Cada aparelho possui suas próprias opções. Desativar aqui não altera a impressão dos demais.'}</p>
+ {snapshot?.pilot&& !snapshot.config?.legacy_same_device&&<><p>Configure e teste cada impressora. Somente pedidos novos após a ativação entram na fila. Mantenha o aplicativo aberto para impressão automática.</p>
+ {Object.entries(sectorLabels).map(([sector,label])=>{const enabled=snapshot.config.routes.some(r=>r.sector===sector&&r.enabled);return <div key={sector} className="line"><span>{label} · {enabled?'Ativada':'Desativada'}</span><button type="button" disabled={busy||(!enabled&&!snapshot.routes[sector]?.address)} onClick={()=>void toggle(sector,!enabled)}>{enabled?'Desativar':'Ativar'}</button></div>})}
+ {snapshot.config.other_enabled&&<small>Outro aparelho está configurado para imprimir. Ative aqui somente se desejar uma via adicional.</small>}</>}
  {error&&<p role="alert">{error}</p>}</section>
 }

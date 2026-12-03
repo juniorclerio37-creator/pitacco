@@ -68,8 +68,8 @@ const voucherLabel=method=>{
 };
 const terminalReminder=method=>voucherMethod(method)||/cart[aã]o|cr[eé]dito|d[eé]bito|credit|debit|card|maquininha/i.test(method);
 const nonDeliveryReceipt=receipt=>{
- const mode=[receipt.sale_mode,receipt.fulfillment_type,receipt.order_type,receipt.delivery_type,receipt.logistics,receipt.source,receipt.channel].map(clean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
- return /\b(balcao|counter|retirada|pickup|pick.up|takeaway|takeout|dine.in|presencial)\b/.test(mode);
+ const mode=[receipt.merchant_sale_mode,receipt.sale_mode,receipt.fulfillment_type,receipt.order_type,receipt.delivery_type,receipt.logistics,receipt.source,receipt.channel].map(clean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ return /\b(balcao|mesa|comanda|counter|retirada|pickup|pick.up|takeaway|takeout|dine.in|presencial)\b/.test(mode);
 };
 const collectionAtDelivery=(receipt,method)=>{
  if(nonDeliveryReceipt(receipt))return false;
@@ -117,7 +117,9 @@ export function approvedReceipt(job,width=80,opts={}){
   first(r.display_number,r.order_number,r.number,r.display_id,r.external_order_number,job.order_id?.slice(0,8)):
   first(r.external_order_number,r.marketplace_order_number,r.original_order_number,r.order_number,r.display_number,r.number,job.order_id?.slice(0,8));
  const operation=first(r.fulfillment_type,r.order_type,r.delivery_type,r.logistics);
- center(/retirada|pickup|balc[aã]o/i.test(operation)?'RETIRADA':'ENTREGA');
+ const local=r.merchant_sale_mode==='mesa'&&Boolean(clean(r.local_service_label));
+ center(local?'ATENDIMENTO LOCAL':r.merchant_sale_mode==='balcao'?'BALCAO':/retirada|pickup|balc[aã]o/i.test(operation)?'RETIRADA':'ENTREGA');
+ if(local)center((r.local_service_kind==='comanda'?'COMANDA: ':'MESA: ')+clean(r.local_service_label));
  center(platform+' Nº '+(number||'Nao informado'));
  lines.push(doubleRule);
  if(r.created_at||r.date||job.created_at)add('Criado em: '+first(r.created_at,r.date,job.created_at));
@@ -177,7 +179,7 @@ export function approvedReceipt(job,width=80,opts={}){
  if(opts.notes!==false&&r.notes){add('OBSERVACOES: '+clean(r.notes));add();}
  lines.push(rule);
  if(r.subtotal!=null)pair('Subtotal:',cash(r.subtotal));
- if(r.delivery_fee!=null)pair('Valor da entrega:',cash(r.delivery_fee));
+ if(!local&&r.delivery_fee!=null)pair('Valor da entrega:',cash(r.delivery_fee));
  if(r.service_fee!=null)pair('Taxa de servico:',cash(r.service_fee));
  if(r.discount!=null)pair('Desconto:','-'+cash(Math.abs(amount(r.discount))));
  const adjustment=Number(r.payment_price?.adjustment_cents);
@@ -187,13 +189,15 @@ export function approvedReceipt(job,width=80,opts={}){
  pair('TOTAL:',cash(total));
  lines.push(doubleRule);
  const rawMethod=r.payment_method??(typeof r.payment==='string'?r.payment:r.payment?.method)??r.payment_type;
- const method=voucherMethod(rawMethod)?voucherLabel(rawMethod):first(rawMethod,'Nao informado');
+ const method=local&&rawMethod==='a_definir'?'No caixa':voucherMethod(rawMethod)?voucherLabel(rawMethod):first(rawMethod,'Nao informado');
  add('Forma de pagamento: '+method);
  if(isPaid(r)||r.courier_collection?.received===true){
   const online=r.payment_online===true||r.paid_online===true||
    /online|gateway|marketplace|pré.pago|prepaid/i.test(first(r.payment_timing,r.payment_when,r.payment_channel));
   add(online?'*** PAGO ONLINE ***':'*** PEDIDO PAGO ***');
   if(!nonDeliveryReceipt(r))add('NAO COBRAR NA ENTREGA');
+ }else if(local){
+  center('PAGAMENTO NO CAIXA');
  }else if(collectionAtDelivery(r,method)){
   lines.push(doubleRule);
   center('COBRAR NA ENTREGA');

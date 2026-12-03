@@ -5,7 +5,9 @@ const productionUrl='https://mdevzehqcpcgxspwbiyz.supabase.co';
 const productionKey='sb_publishable_JLIp1y5II26GrztrKDNIyQ_ryETrCuj';
 const url=(process.env.VITE_SUPABASE_URL||'').trim().replace(/\/$/,'');
 const key=(process.env.VITE_SUPABASE_ANON_KEY||'').trim();
-if(validateConnection(url,key)||url.toLowerCase()===productionUrl||key===productionKey){
+const productionHosts=new Set(['mdevzehqcpcgxspwbiyz.supabase.co','api.pitacco.com.br']);
+let host='';try{host=new URL(url).hostname.toLowerCase().replace(/\.$/,'')}catch{}
+if(validateConnection(url,key)||productionHosts.has(host)||key===productionKey){
  throw Error('Configure a URL e a chave pública de um Supabase de homologação diferente da produção.');
 }
 if(process.argv[2]==='apply'){
@@ -19,7 +21,7 @@ if(process.argv[2]==='apply'){
   await writeFile(root+'/'+path,updated);
  }
  const contents=await Promise.all(paths.filter(path=>/\.(html|m?js)$/.test(path)).map(path=>readFile(root+'/'+path,'utf-8')));
- if(contents.some(content=>content.includes(productionUrl)||content.includes(productionKey))){
+ if(contents.some(content=>content.includes(productionUrl)||content.includes(productionKey)||/https:\/\/api\.pitacco\.com\.br(?:[/:?#]|["'`]|$)/i.test(content))){
   throw Error('O build de homologação contém uma conexão de produção.');
  }
  for(const path of ['cardapio/index.html','acompanhar/index.html','cadastro/index.html']){

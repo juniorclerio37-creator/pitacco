@@ -645,6 +645,15 @@ try {
           {metric:'recebimentos', channel:null, entries:1, amount:22}
         ]});
       }
+      if(pathname==='/rest/v1/rpc/pitacco_local_service_financial_breakdown'){
+        const payload=route.request().postDataJSON();
+        assert.equal(payload.p_store,store.id);
+        assert.match(payload.p_start,/^\d{4}-\d{2}-\d{2}$/);
+        assert.match(payload.p_end,/^\d{4}-\d{2}-\d{2}$/);
+        // The R$22 receipt above includes this settled tab. Supplemental
+        // breakdown is informative, not another addition to the cash total.
+        return route.fulfill({headers,json:{closed_count:1,base_amount:20,service_count:1,service_amount:2,increase_count:0,payment_increase:0,discount_count:0,payment_discount:0,received_amount:22,refund_count:1,refund_amount:22,net_received_amount:0}});
+      }
       if(pathname==='/rest/v1/rpc/pitacco_order_cost_breakdown'){
         const input=route.request().postDataJSON();
         assert.deepEqual(input,{p_store:store.id,p_order:costOrder.order_id});
@@ -1067,10 +1076,19 @@ try {
     const financial = page.getByRole('region', {name:'Relatório financeiro'});
     await financial.getByRole('button', {name:'Gerar relatório'}).click();
     await financial.getByText('Vendas registradas', {exact:true}).waitFor();
+    await financial.getByText('Taxa de serviço recebida (10% opcional)',{exact:true}).waitFor();
+    await financial.getByText('Estornos de comandas registrados no período',{exact:true}).waitFor();
+    await financial.getByText('Recebimento líquido de comandas após estornos',{exact:true}).waitFor();
+    assert.match(await financial.getByRole('row').filter({hasText:'Total bruto recebido de mesas e comandas'}).innerText(),/22,00/);
+    assert.match(await financial.getByRole('row').filter({hasText:'Recebimento líquido de comandas após estornos'}).innerText(),/0,00/);
+    await financial.getByText(/Não somar novamente aos totais/).waitFor();
     const csv = page.waitForEvent('download');
     await financial.getByRole('button', {name:'Baixar planilha CSV'}).click();
     const file = await csv;
-    assert.match(await readFile(await file.path(),'utf8'),/"Vendas registradas";"Delivery próprio";"2";"73,00"/);
+    const financialCsv=await readFile(await file.path(),'utf8');
+    assert.match(financialCsv,/"Vendas registradas";"Delivery próprio";"2";"73,00"/);
+    assert.match(financialCsv,/"Total bruto recebido de mesas e comandas";"Mesas e comandas";"1";"22,00"/);
+    assert.match(financialCsv,/"Estornos de comandas registrados no período";"Mesas e comandas";"1";"22,00"/);
     await page.evaluate(()=>{
       const open = window.open;
       window.open = (...argumentsList)=>{

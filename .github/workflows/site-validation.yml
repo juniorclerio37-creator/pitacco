@@ -143,12 +143,22 @@ jobs:
             echo "O build de homologação aceitou o banco de produção." >&2
             exit 1
           fi
+          if VITE_SUPABASE_URL=https://api.pitacco.com.br \
+             VITE_SUPABASE_ANON_KEY=sb_publishable_fixture_only_123456 node scripts/homologation-site.mjs; then
+            echo "O build de homologação aceitou a API da VPS de produção." >&2
+            exit 1
+          fi
+          if grep -rqF 'pitacco_staff_session_route' web/dist/assets; then
+            echo "A versão oficial ativou o acesso de funcionários antes da homologação." >&2
+            exit 1
+          fi
           sha256sum web/dist/index.html > /tmp/pitacco-production-build.sha256
           PITACCO_HOMOLOG_SUPABASE_URL=https://pitacco-fixture.supabase.co \
             PITACCO_HOMOLOG_SUPABASE_KEY=sb_publishable_fixture_only_123456 \
             bash scripts/build-cloudflare.sh --homologacao
           sha256sum -c /tmp/pitacco-production-build.sha256
           test -s web/dist-homologacao/app/index.html
+          grep -rqF 'pitacco_staff_session_route' web/dist-homologacao/assets
           test -s web/dist-homologacao/cardapio/index.html
           test -s web/dist-homologacao/acompanhar/index.html
           PITACCO_HOMOLOG_SUPABASE_URL=https://pitacco-fixture.supabase.co \
@@ -161,3 +171,20 @@ jobs:
             echo "O Pitacco Admin de homologação contém a conexão de produção." >&2
             exit 1
           fi
+      - name: Validar compilação oficial com acesso de funcionários habilitado
+        run: |
+          if PITACCO_ENABLE_STAFF_PRODUCTION=1 bash scripts/build-cloudflare.sh --homologacao; then
+            echo "A ativação oficial foi aceita no modo de homologação." >&2
+            exit 1
+          fi
+          PITACCO_ENABLE_STAFF_PRODUCTION=1 bash scripts/build-cloudflare.sh
+          test -s web/dist/app/index.html
+          test -s web/dist/cardapio/index.html
+          grep -rqF 'pitacco_staff_session_route' web/dist/assets
+          grep -rqF 'pitacco_staff_invite_status' web/dist/assets
+          if grep -rqE 'platform-owner-login|pitacco_is_platform_owner|pitacco_admin_homologation_results|pitacco_owner_set_feature|pitacco-fixture.supabase.co' web/dist/assets; then
+            echo "O pacote oficial contém código administrativo ou conexão de homologação." >&2
+            exit 1
+          fi
+          node --test tests/staff-session-routing.test.mjs tests/staff-staging-scopes.test.mjs
+

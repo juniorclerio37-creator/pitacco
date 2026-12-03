@@ -1,17 +1,17 @@
 // Pilot queue consumer; the server must explicitly authorize each store.
-// One local durable ledger and the original server queue; no synthetic print job.
+// One local durable ledger, with an independent server delivery ID per device.
 import {mobileQueueEligible} from './mobilePrintBridge.mjs';
 const terminal=new Set(['submitted','uncertain']);
 const failure='Envio Android sem confirmação. Confira o papel antes de pedir segunda via.';
-export async function processMobilePrintJob({job,storeId,device,call,rpc,render,isActive}){
+export async function processMobilePrintJob({job,storeId,device,call,rpc,render,isActive,independent=false}){
  const args={storeId,jobId:job?.id,sector:job?.sector};
  if(!isActive()||job?.store_id!==storeId||job?.device_id!==device||!['claimed','saved'].includes(job?.state))return 'skipped';
  const check=async()=>{
   if(!isActive())return false;
-  const ids=await rpc('pitacco_windows_print_authorized_ids',{p_store:storeId,p_device:device});
+  const ids=await rpc(independent?'pitacco_device_print_authorized_ids':'pitacco_windows_print_authorized_ids',{p_store:storeId,p_device:device});
   return isActive()&&Array.isArray(ids)&&mobileQueueEligible(job,ids,storeId,device);
  };
- const ack=state=>rpc('ack_print_job',{p_job:job.id,p_device:device,p_state:state,p_error:state==='uncertain'?failure:null});
+ const ack=state=>independent?rpc('pitacco_ack_device_print',{p_store:storeId,p_job:job.id,p_device:device,p_state:state}):rpc('ack_print_job',{p_job:job.id,p_device:device,p_state:state,p_error:state==='uncertain'?failure:null});
  if(!await check())return 'skipped';
  const prior=await call('jobStatus',args);
  if(!isActive())return 'skipped';
@@ -31,7 +31,7 @@ export async function processMobilePrintJob({job,storeId,device,call,rpc,render,
  // The server issues this permit once only, even if its HTTP response is lost.
  // A false/unknown permit never authorizes bytes on the printer.
  let allowed;
- try{allowed=await rpc('pitacco_android_begin_print',{p_store:storeId,p_device:device,p_job:job.id})}catch{
+ try{allowed=await rpc(independent?'pitacco_begin_device_print':'pitacco_android_begin_print',{p_store:storeId,p_device:device,p_job:job.id})}catch{
   await ack('uncertain');return 'uncertain';
  }
  if(allowed!==true||!isActive()){await ack('uncertain');return 'uncertain'}

@@ -1,6 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import fs from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+if(process.env.PITACCO_CI_STAFF_BASELINE_ONLY==='1'&&(process.env.GITHUB_ACTIONS!=='true'||process.env.DATABASE_URL!=='postgres://postgres:isolated-ci-password@localhost:5432/postgres'))throw Error('Staff baseline export is restricted to the disposable CI database');
 let db;
 if(process.env.DATABASE_URL){const {Client}=await import('pg');const pg=new Client({connectionString:process.env.DATABASE_URL});await pg.connect();db={exec:s=>pg.query(s),close:()=>pg.end()};}else db=new PGlite();
 await db.exec(`
@@ -77,6 +78,7 @@ console.log('PASS migration ready-confirmation.sql');
 // Isolated auth fixtures model a real signed session for privileged admin mutations.
 await db.exec(`
  alter table auth.sessions add column if not exists updated_at timestamptz default now();
+ alter table auth.sessions add column if not exists not_after timestamptz;
  create function pg_temp.fixture_user_session() returns trigger language plpgsql as $fixture$ begin insert into auth.sessions(id,user_id) values(new.id,new.id) on conflict do nothing;return new;end $fixture$;
  create trigger fixture_user_session after insert on auth.users for each row execute function pg_temp.fixture_user_session();
  create or replace function auth.jwt() returns jsonb language sql stable as $fixture$ select jsonb_build_object('session_id',auth.uid(),'aal','aal2')||coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb $fixture$;
@@ -95,9 +97,83 @@ for (const file of ['checkout-variants.test.sql','fideliza-runtime.test.sql','fi
  }
  console.log('PASS SQL regression',file);
 }
+// Match the live VPS order: Flex history is already installed before staff rollout.
 await db.exec(await fs.readFile(new URL('../../../docs/sql/flex-rate-history.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('flex-rate-history.test.sql',fixtureDirectory),'utf8'));
-console.log('PASS standalone Flex rate history and original invoice amounts');
+console.log('PASS deployed Flex baseline before staff overlays');
+// Dedicated CI rehearsal: stop at the pre-staff schema for a schema-only clone.
+// This is a test harness switch, not a migration or production entry point.
+if(process.env.PITACCO_CI_STAFF_BASELINE_ONLY==='1'){
+ await db.close();
+ console.log('PASS pre-staff baseline prepared for rollback rehearsal');
+ process.exit(0);
+}
+
+// User-approved independent device queues supersede the exclusive priority overlay.
+// Legacy production regressions above remain intact during client migration.
+await db.exec(await fs.readFile(new URL('../../../docs/sql/device-print-independent.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('device-print-independent.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS independent per-device print routes and queues');
+// Staged staff configuration only; not a live migration until the enforcement audit is complete.
+await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-access-proposals.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('staff-access-proposals.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS staff access proposal isolation and audit');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-kitchen-access.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('staff-kitchen-access.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS staff kitchen capability isolation and revocation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-invitations.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('staff-invitations.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS staff invitation replay, verified email, and cancellation (historical staging baseline)');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-orders-only-scope.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('staff-orders-only-scope.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS final staff operational-only authorization');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-order-modifiers.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('staff-order-modifiers.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS staff order modifiers and canonical pricing');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-cash-pickup.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('staff-cash-pickup.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS staff cash pickup immediate and deferred payment');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-counter-anonymous.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('staff-counter-anonymous.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS staff anonymous cash counter and CRM exclusion');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-counter-external-payments.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('staff-counter-external-payments.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS staff configured anonymous counter payments');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/shared-pos-anonymous-counter.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('shared-pos-anonymous-counter.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS shared merchant and staff anonymous counter');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/waiter-shared-pos.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('waiter-shared-pos.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS exclusive waiter shared counter POS');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-foundation.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('local-service-foundation.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS local service settings, table isolation and private tab lifecycle');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-launch.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('local-service-launch.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS atomic local service order launch, isolation, queue and deferred payment');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-overview.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('local-service-overview.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS manager-only local service overview and order detail');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-close.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('local-service-close.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS local service full settlement and idempotency');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-priced-close.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('local-service-priced-close.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS priced local service settlement, revision, allocation and idempotency');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-history.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('local-service-history.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS manager-only local service history and immutable settlement snapshot');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-optional-service-fee.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('local-service-optional-service-fee.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS optional service fee, cashier authority, receipt allocation and commission base');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/pos-identified-counter.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('pos-identified-counter.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS identified waiter counter configured payments and idempotency');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-cashier-guard.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('local-service-cashier-guard.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS cashier-only receipt guards and paid-order cancellation protection');
+await db.exec(await fs.readFile(new URL('flex-rate-history.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS effective Flex cycle rates, invoice history and store override');
 await db.exec('update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton');
 await db.exec(await fs.readFile(new URL('mandatory-plan.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS SQL regression mandatory-plan.test.sql');

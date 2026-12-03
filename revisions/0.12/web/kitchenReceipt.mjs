@@ -11,6 +11,7 @@ export function kitchenReceiptRows(job){
  if(!r||typeof r!=='object')throw Error('Dados da cozinha indisponíveis');
  const number=first(r.external_order_number,r.marketplace_order_number,r.original_order_number,r.display_number,r.order_number,r.number,r.display_id,job.order_id?.slice(0,8));
  const rows=[{text:'COZINHA',kind:'title'},{text:'PEDIDO '+(number||'Sem número'),kind:'title'},{kind:'rule'}];
+ if(r.merchant_sale_mode==='mesa'&&clean(r.local_service_label))rows.splice(2,0,{text:(r.local_service_kind==='comanda'?'COMANDA: ':'MESA: ')+clean(r.local_service_label),kind:'title'});
  if(job.test===true)rows.unshift({text:'TESTE DE IMPRESSÃO',kind:'title'});
  function note(v,depth=0){const value=clean(v);if(value)rows.push({text:'Obs.: '+value,kind:'note',depth})}
  function mod(v,depth=1){if(depth>8)return;const m=typeof v==='string'?{name:v}:v;if(!m||typeof m!=='object')return;const name=first(m.name,m.title,m.label,m.option?.name);

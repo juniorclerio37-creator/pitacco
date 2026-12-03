@@ -29,7 +29,7 @@ jobs:
           python3 revisions/0.12/restore.py
           python3 scripts/build-pedidos-alert-audio.py
       - working-directory: pedidos/android-app
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon -PpitaccoHomologOrigin=https://homologacao.pitacco.com.br assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: Pitacco-Pedidos-Android-teste
@@ -37,7 +37,7 @@ jobs:
           if-no-files-found: error
   signed:
     name: Compilar APK oficial para homologação
-    if: ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'work/pitacco-pedidos' || github.head_ref == 'work/pedidos-brand-icon' || github.head_ref == 'work/pedidos-safe-area' || github.head_ref == 'work/pedidos-bluetooth') && github.base_ref == 'main')
+    if: ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'work/pitacco-pedidos' || github.head_ref == 'work/pedidos-brand-icon' || github.head_ref == 'work/pedidos-safe-area' || github.head_ref == 'work/pedidos-bluetooth' || github.head_ref == 'work/merchant-staff-permissions') && github.base_ref == 'main')
     needs: test
     permissions:
       contents: read
