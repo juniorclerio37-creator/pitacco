@@ -352,6 +352,9 @@ begin
  assert not has_table_privilege('authenticated','pitacco_private.flex_invoice_review_adjustments','insert'), 'cashier assertion 89: not has_table_privilege(''authenticated'',''pitacco_private.flex_invoice_review_adjustments'',''insert'')';
 
  -- Simulate decisions recorded before the subsequent Wednesday cutoffs.
+ -- Original cycle remains at 2%; new cycles use 3% and 4%.
+ insert into pitacco_private.flex_rate_history(store_id,effective_from,rate_bps,actor_id,reason) values
+ (s,wed,300,u,'Taxa do ciclo seguinte'),(s,wed+7,400,u,'Taxa do terceiro ciclo');
  perform public.pitacco_owner_decide_flex_refund(a,'charge','Revisão para próxima fatura');
  update pitacco_private.flex_invoice_review_adjustments set updated_at=(wed+1)::timestamp at time zone 'America/Sao_Paulo' where invoice_id=inv;
  insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt)
@@ -359,11 +362,11 @@ begin
  perform pitacco_private.refresh_flex_commission_closings();
  insert into pitacco_private.commercial_invoices(contract_id,kind,period_end,amount_cents,due_at,grace_until)
  select contract_id,kind,period_end,amount_cents,due_at,grace_until from pitacco_private.commercial_closings where contract_id=c and period_end=wed+7 returning id into target;
- assert (select amount_cents=300 from pitacco_private.commercial_invoices where id=target), 'cashier assertion 90: (select amount_cents=300 from pitacco_private.commercial_invoices where id=target)';
+ assert (select amount_cents=400 from pitacco_private.commercial_invoices where id=target), 'cashier assertion 90: (select amount_cents=400 from pitacco_private.commercial_invoices where id=target)';
  assert (select amount_cents=100 from pitacco_private.flex_invoice_adjustment_applications where source_invoice_id=inv and target_invoice_id=target), 'cashier assertion 91: (select amount_cents=100 from pitacco_private.flex_invoice_adjustment_applications where source_invoice_id=inv and target_invoice_id=target)';
- assert (select invoice_cents=200 from pitacco_private.flex_invoice_review_baselines where invoice_id=target), 'cashier assertion 92: (select invoice_cents=200 from pitacco_private.flex_invoice_review_baselines where invoice_id=target)';
+ assert (select invoice_cents=300 and rate_bps=300 from pitacco_private.flex_invoice_review_baselines where invoice_id=target), 'cashier assertion 92: (select invoice_cents=300 and rate_bps=300 from pitacco_private.flex_invoice_review_baselines where invoice_id=target)';
  perform pitacco_private.refresh_flex_commission_closings();
- assert (select amount_cents=300 from pitacco_private.commercial_closings where contract_id=c and period_end=wed+7), 'cashier assertion 93: (select amount_cents=300 from pitacco_private.commercial_closings where contract_id=c and period_end=wed+7)';
+ assert (select amount_cents=400 from pitacco_private.commercial_closings where contract_id=c and period_end=wed+7), 'cashier assertion 93: (select amount_cents=400 from pitacco_private.commercial_closings where contract_id=c and period_end=wed+7)';
  insert into pitacco_private.commercial_invoices(contract_id,kind,period_end,amount_cents,due_at,grace_until)
  select contract_id,kind,period_end,amount_cents,due_at,grace_until from pitacco_private.commercial_closings where contract_id=c and period_end=wed+7
  on conflict(contract_id,kind,period_end) do nothing;
@@ -375,11 +378,13 @@ begin
  perform pitacco_private.refresh_flex_commission_closings();
  insert into pitacco_private.commercial_invoices(contract_id,kind,period_end,amount_cents,due_at,grace_until)
  select contract_id,kind,period_end,amount_cents,due_at,grace_until from pitacco_private.commercial_closings where contract_id=c and period_end=wed+14 returning id into target2;
- assert (select amount_cents=100 from pitacco_private.commercial_invoices where id=target2), 'cashier assertion 95: (select amount_cents=100 from pitacco_private.commercial_invoices where id=target2)';
+ assert (select amount_cents=300 from pitacco_private.commercial_invoices where id=target2), 'cashier assertion 95: (select amount_cents=300 from pitacco_private.commercial_invoices where id=target2)';
  assert (select amount_cents=-100 from pitacco_private.flex_invoice_adjustment_applications where source_invoice_id=inv and target_invoice_id=target2), 'cashier assertion 96: (select amount_cents=-100 from pitacco_private.flex_invoice_adjustment_applications where source_invoice_id=inv and target_invoice_id=target2)';
  assert (select sum(amount_cents)=0 from pitacco_private.flex_invoice_adjustment_applications where source_invoice_id=inv), 'cashier assertion 97: (select sum(amount_cents)=0 from pitacco_private.flex_invoice_adjustment_applications where source_invoice_id=inv)';
- assert (select amount_cents=300 from pitacco_private.commercial_invoices where id=target), 'cashier assertion 98: (select amount_cents=300 from pitacco_private.commercial_invoices where id=target)';
+ assert (select amount_cents=400 from pitacco_private.commercial_invoices where id=target), 'cashier assertion 98: (select amount_cents=400 from pitacco_private.commercial_invoices where id=target)';
  assert (select amount_cents=200 from pitacco_private.commercial_invoices where id=inv), 'cashier assertion 99: (select amount_cents=200 from pitacco_private.commercial_invoices where id=inv)';
+ assert (select rate_bps=200 and invoice_cents=200 from pitacco_private.flex_invoice_review_baselines where invoice_id=inv),'Original invoice snapshot stays at 2 percent';
+ assert (select rate_bps=400 and invoice_cents=400 from pitacco_private.flex_invoice_review_baselines where invoice_id=target2),'Credit is separate from 4 percent base';
  assert not has_table_privilege('authenticated','pitacco_private.flex_invoice_adjustment_applications','insert'), 'cashier assertion 100: not has_table_privilege(''authenticated'',''pitacco_private.flex_invoice_adjustment_applications'',''insert'')';
 end $issued_review$;
 rollback;
