@@ -127,7 +127,7 @@ begin
  insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,valid_from_at,terms,assigned_by)
  values(s,'2026-11-24-v4','free',wed-14,(wed-14)::timestamp at time zone 'America/Sao_Paulo',offer,u);
  end loop;
- update pitacco_private.commercial_billing_control set enforce_own_orders=true where singleton;
+ update pitacco_private.commercial_billing_control set enforce_own_orders=true,payment_instructions='Teste isolado de cobrança',pix_cnpj='00000000000000',pix_recipient='Fixture de teste' where singleton;
  insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values
  ('ad200000-0000-0000-0000-000000000001','iFood',90,'accepted','ifood','completed',now(),'{"subtotal":100,"discount":20,"delivery_fee_original":10,"delivery_fee_discount":10}'),
  ('ad200000-0000-0000-0000-000000000002','Delivery próprio',50,'accepted','proprio','completed',now(),'{"subtotal":50,"discount":0}'),
