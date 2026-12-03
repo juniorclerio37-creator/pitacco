@@ -281,6 +281,10 @@ try {
         windowsPings.push(payload);
         return route.fulfill({headers,json:{received:true,time:new Date().toISOString()}});
       }
+      if(pathname==='/rest/v1/rpc/pitacco_auto_print_status'){
+        assert.equal(route.request().postDataJSON().p_store,store.id);
+        return route.fulfill({headers,json:false});
+      }
       if(pathname==='/rest/v1/rpc/pitacco_windows_connection'){
         assert.equal(route.request().postDataJSON().p_store,store.id);
         return route.fulfill({headers,json:{
@@ -1647,6 +1651,7 @@ try {
           }
           if(command==='check_update'){window.nativeUpdateChecks++;return 'O Pitacco já está atualizado.';}
           if(command==='device_id')return 'fixture-device';
+          if(command==='windows_alert_health')return args.storeId===window.activeNativeStore?'active':'inactive';
           if(command==='list_printers')return [];
           if(command==='list_jobs'){
             if(!window.activeNativeStore){window.prematureLocalQueueReads++;throw Error('Selecione uma loja autenticada.');}
