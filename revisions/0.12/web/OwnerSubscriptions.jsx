@@ -1,3 +1,4 @@
+import {OwnerFlexAccrual} from './FlexAccrual.jsx';
 import {OwnerPlanRequests} from './PlanChange.jsx';
 import {commercialPlanLabel} from './controlCenter.mjs';
 import React,{useEffect,useMemo,useState} from 'react';
@@ -28,6 +29,7 @@ export default function OwnerSubscriptions({client}){
  const count=status=>rows.filter(r=>r.status===status).length;
  return <section aria-label="Gestão de assinaturas">
   <OwnerPlanRequests client={client}/>
+  <OwnerFlexAccrual key={selected||'all'} client={client} storeId={selected||null}/>
   <div className="panel">
    <h3>Assinaturas dos estabelecimentos</h3>
    <p>Consulta administrativa. Os dados de pagamentos são somente confirmações registradas no Pitacco.</p>

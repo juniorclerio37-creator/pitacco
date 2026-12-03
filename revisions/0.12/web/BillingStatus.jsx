@@ -1,3 +1,4 @@
+import {FlexCommissionLive} from './FlexAccrual.jsx';
 import {MerchantPlanChange} from './PlanChange.jsx';
 import React,{useEffect,useState} from 'react';
 import {Crown,Wallet,CreditCard,QrCode,History,Receipt,CalendarDays,Clock,RefreshCw,ShieldCheck,CheckCircle,Copy,ExternalLink} from 'lucide-react';
@@ -58,57 +59,6 @@ function CommercialPayments({client,storeId,onPaid}){
  <p className="sub-secure"><ShieldCheck size={16}/>Pagamento protegido. Não pague a mesma fatura por dois métodos.</p></section>;
 }
 
-
-function FlexCommissionLive({client,storeId}){
- const [snapshot,setSnapshot]=useState(null),[error,setError]=useState(false);
- useEffect(()=>{
-  let live=true,active=false,queued=false,debounce=null,channel=null;
-  const request=async()=>{
-   if(!live||document.visibilityState==='hidden')return;
-   if(active){queued=true;return;}
-   active=true;
-   try{
-    const {data,error}=await client.rpc('pitacco_commercial_amount_preview',{p_store:storeId,p_day:null});
-    if(!live)return;
-    if(error||!data||data.status==='unassigned'||!(Number(data.commission_basis_points)>0))throw Error('Prévia indisponível');
-    setSnapshot({data,at:Date.now()});setError(false);
-   }catch{if(live)setError(true)}
-   finally{active=false;if(live&&queued){queued=false;schedule()}}
-  };
-  const schedule=()=>{if(!live)return;clearTimeout(debounce);debounce=setTimeout(()=>void request(),350);};
-  // No payload is retained; order/delivery events invalidate the server-computed preview.
-  // A visible-only fallback covers disconnects, missed events and the weekly boundary.
-  try{
-   channel=client.channel('flex-commission-'+storeId+'-'+crypto.randomUUID())
-    .on('postgres_changes',{event:'*',schema:'public',table:'orders',filter:'store_id=eq.'+storeId},schedule)
-    .on('postgres_changes',{event:'*',schema:'public',table:'deliveries',filter:'store_id=eq.'+storeId},schedule)
-    .subscribe(status=>{if(status==='SUBSCRIBED')schedule()});
-  }catch{}
-  const timer=setInterval(request,30000);
-  const visible=()=>{if(document.visibilityState!=='hidden')schedule()};
-  document.addEventListener('visibilitychange',visible);window.addEventListener('focus',visible);
-  void request();
-  return()=>{live=false;clearTimeout(debounce);clearInterval(timer);document.removeEventListener('visibilitychange',visible);window.removeEventListener('focus',visible);if(channel)void client.removeChannel(channel)};
- },[client,storeId]);
- const p=snapshot?.data;
- return <section className="sub-card" aria-label="Comissão Flex acumulada">
-  <h3><Receipt size={19}/> Comissão Flex acumulada</h3>
-  <p>Apuração até terça-feira às 23h59. Vencimento na quarta-feira, com 48 horas de tolerância.</p>
-  {error&&<p role="alert">Não foi possível atualizar a comissão. {p?'Último valor consultado abaixo; pode estar desatualizado.':'Aguarde a próxima consulta.'}</p>}
-  {!p&&!error&&<p role="status">Consultando vendas elegíveis…</p>}
-  {p&&<>
-   <div className="line"><b>Comissão acumulada</b><strong>{p.commission_cents==null?'Em conciliação':money.format(Number(p.commission_cents)/100)}</strong></div>
-   <div className="line"><b>Base de produtos e complementos</b><span>{money.format(Number(p.base_cents)/100)}</span></div>
-   <div className="line"><b>Taxa contratada</b><span>{Number(p.commission_basis_points)/100}%</span></div>
-   <div className="line"><b>Pedidos concluídos considerados</b><span>{p.eligible_orders}</span></div>
-   <div className="line"><b>Período</b><span>{invoicePeriod({period_start:p.period_start,period_end:p.period_end_exclusive})}</span></div>
-   <div className="line"><b>Próximo vencimento</b><span>{date.format(new Date(p.due_at))}</span></div>
-   {Number(p.unfinished_orders)>0&&<p>{p.unfinished_orders} pedido(s) ainda em andamento, fora do valor acumulado.</p>}
-   {Number(p.unresolved_orders)>0&&<p>Há pedidos com valores que precisam de conciliação; a comissão final não está confirmada.</p>}
-   <small>Prévia recalculada com alterações de pedidos e entregas, e consulta a cada 30 segundos com a tela aberta. Última consulta: {date.format(new Date(snapshot.at))}. Não é uma fatura.</small>
-  </>}
- </section>;
-}
 
 export default function BillingStatus({client,storeId}){
  const {result,error,busy,refresh}=useBilling(client,'pitacco_merchant_subscription_details',{p_store:storeId});

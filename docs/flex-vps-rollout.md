@@ -21,3 +21,6 @@ docker compose -f docker-compose.yml -f docker-compose.private.yml -f /root/pita
 ```
 
 Substituir /CAMINHO/DO/REPOSITORIO pelo caminho real; não inserir credenciais nem compartilhar dados de clientes. A publicação ainda não foi realizada.
+
+## Integração das telas (revisão posterior)
+A taxa dos pedidos no dashboard lojista não é a comissão comercial. Recebimentos do Control Center não são a apuração corrente. A revisão adiciona duas consultas de leitura protegidas, com a mesma função comercial canônica e o gate de pedidos existente, sem alterar cobrança, pagamento, fatura ou bloqueio. Painel lojista, Assinaturas, Super Dashboard e Financeiro comercial usam esses valores separados, invalidam por eventos e consultam a cada 30s quando visíveis. Valores inconclusivos não são convertidos em zero. Testes de duas lojas e autorização adicionados. Migração adicional requer ensaio na VPS; não instalar novamente a primeira migração. A consulta agregada precisa de validação de desempenho à medida que a base crescer. Não representa homologação de todos os fluxos de inadimplência.

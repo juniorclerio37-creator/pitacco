@@ -1,3 +1,4 @@
+import {FlexCommissionLive} from './FlexAccrual.jsx';
 import React, {useState} from 'react';
 import {ArrowRight, Bell, Bike, CalendarDays, ChartNoAxesCombined, CheckCircle2, Clock3, Coins, CreditCard, Package, Percent, RefreshCw, ShoppingBag, Tag} from 'lucide-react';
 import {orderStage} from './orderBoard.mjs';
@@ -20,7 +21,7 @@ const calendarDay = value => {
 };
 
 
-export default function StoreOverview({store,orders,deliveries,expenses,navigate,refresh,allowed}) {
+export default function StoreOverview({store,orders,deliveries,expenses,navigate,refresh,allowed,client,manager=false}) {
   const [period,setPeriod] = useState(1);
   const [mode,setMode] = useState('sales');
   const [busy,setBusy] = useState(false);
@@ -44,7 +45,7 @@ export default function StoreOverview({store,orders,deliveries,expenses,navigate
     [ShoppingBag,'Pedidos',count.format(rows.length),'No período selecionado','blue'],
     [CreditCard,'Saldo estimado',currency.format(gross-fees-spend),'Após taxas e despesas lançadas','purple'],
     [Tag,'Ticket médio',sales.length?currency.format(gross/sales.length):'—','Por venda registrada','orange'],
-    [Percent,'Taxas e comissões',currency.format(fees),gross?percent.format(fees/gross)+' do faturamento':'No período selecionado','red'],
+    [Percent,'Taxas dos pedidos',currency.format(fees),gross?percent.format(fees/gross)+' do faturamento':'No período selecionado','red'],
     [Bike,'Entregas concluídas',count.format(completed.length),'No período selecionado','blue']
   ];
   const channelSales = new Map();
@@ -106,6 +107,7 @@ export default function StoreOverview({store,orders,deliveries,expenses,navigate
         <span className="store-stat-icon"><Icon size={21}/></span><div><span>{label}</span><strong>{value}</strong><small>{detail}</small></div>
       </article>)}
     </section>
+    {client&&manager&&<FlexCommissionLive key={store.id} client={client} storeId={store.id} dashboard/>}
     <div className="store-overview-grid store-overview-charts">
       <section className="panel"><div className="store-panel-title"><h3><ChartNoAxesCombined/> {period===1?'Movimento por hora':'Movimento por dia'}</h3>
         <div className="store-chart-switch" role="group" aria-label="Indicador do gráfico">
