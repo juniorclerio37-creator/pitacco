@@ -177,4 +177,7 @@ console.log('PASS effective Flex cycle rates, invoice history and store override
 await db.exec('update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton');
 await db.exec(await fs.readFile(new URL('mandatory-plan.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS SQL regression mandatory-plan.test.sql');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-release.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-release.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration global release, MFA and merchant isolation');
 await db.close();
