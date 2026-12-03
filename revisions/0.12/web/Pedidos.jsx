@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState} from 'react';
-import {Bike, CheckCircle2, ChefHat, Clock3, Printer, ShoppingBag, TrendingUp} from 'lucide-react';
+import {Bike, CheckCircle2, ChefHat, Clock3, ClipboardList, FileText, Plus, Printer, ShoppingBag, TrendingUp, Truck, UserRound, UtensilsCrossed} from 'lucide-react';
 import './pedidos.css';
 import {scheduleInfo} from './scheduleInfo.mjs';
 import {orderDeadline} from './orderDeadline.mjs';
@@ -14,6 +14,8 @@ import {orderAddress,publicOrderNumber,validLocalizer} from './orderDisplay.mjs'
 const scheduledTime=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'});
 const stages=[['scheduled','Agendados'],['analysis','Em análise'],['preparing','Em preparo'],['ready','Pronto'],['delivery','Em entrega'],['completed','Concluído'],['cancelled','Cancelados'],['rejected','Recusados']];
 const summary=[['analysis','Em análise',Clock3],['preparing','Em preparo',ChefHat],['ready','Prontos',ShoppingBag],['delivery','Em entrega',Bike],['completed','Concluídos',CheckCircle2]];
+const emptyStageIcons={analysis:ClipboardList,preparing:ChefHat,ready:ShoppingBag,delivery:Truck};
+function EmptyStage({id}){const Icon=emptyStageIcons[id]||ClipboardList;return <><span className="pedidos-empty-art" aria-hidden="true"><Icon size={50} strokeWidth={1.5}/></span><span>Nenhum pedido nesta etapa</span></>}
 const terminal=new Set(['completed','cancelled','rejected']);
 const brl=n=>Number(n||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const ifoodAcceptExpired=order=>order?.source==='ifood'&&Number.isFinite(Date.parse(order?.created_at))&&Date.now()-Date.parse(order.created_at)>=8*60*1000;
@@ -170,8 +172,8 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
    {!showWindowsBoard&&filtered.length===0&&<p className="pedidos-list-empty" role="status">{filter==='completed'?'Nenhum pedido concluído encontrado.':filter==='cancelled'?'Nenhum pedido cancelado ou recusado encontrado.':'Nenhum pedido encontrado.'}</p>}
    {boardGroups.map(group=><section className="pedidos-stage-column" data-stage={group.id} key={group.id}>
     {showWindowsBoard&&<header className="pedidos-stage-title"><strong>{group.label}</strong><span>{group.items.length}</span></header>}
-    {group.id==='ready'&&client&&storeId&&!groupMode&&<button type="button" className="group-orders-start secondary" disabled={busy||groupEligible.length<2} onClick={()=>{setGroupNotice('');setGroupMode(true);setGroupIds([])}}>Agrupar pedidos</button>}
-    {showWindowsBoard&&group.items.length===0&&<p className="pedidos-stage-empty">Nenhum pedido nesta etapa</p>}
+    {group.id==='ready'&&client&&storeId&&!groupMode&&<button type="button" className="group-orders-start secondary" disabled={busy||groupEligible.length<2} onClick={()=>{setGroupNotice('');setGroupMode(true);setGroupIds([])}}>{popupLayout&&<Plus size={16} aria-hidden="true"/>}Agrupar pedidos</button>}
+    {showWindowsBoard&&group.items.length===0&&<p className="pedidos-stage-empty">{popupLayout?<EmptyStage id={group.id}/>:"Nenhum pedido nesta etapa"}</p>}
     {group.items.map(o=>{
    const delivery=deliveriesByOrder.get(o.id);
    const source=sourceLabel(o.source)||o.channel||'Loja';
@@ -190,12 +192,12 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
        <small>{o.created_at?(businessDay(o.created_at)!==day?scheduledTime.format(new Date(o.created_at)):new Date(o.created_at).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'})):''}</small>
        <b className="pedidos-compact-total">{brl(o.gross)}</b>
       </span>
-      <span className="pedidos-compact-customer" title={o.receipt?.customer||'Cliente'}>{o.receipt?.customer||'Cliente'}</span>
-      {firstItem&&<span className="pedidos-compact-item" title={items.map(i=>(i.quantity||1)+' × '+i.name).join(' · ')}>{firstItem.quantity||1} × {firstItem.name}{items.length>1&&<small> +{items.length-1}</small>}</span>}
+      <span className="pedidos-compact-customer" title={o.receipt?.customer||'Cliente'}>{popupLayout&&<UserRound size={16} aria-hidden="true"/>}<span>{o.receipt?.customer||'Cliente'}</span></span>
+      {firstItem&&<span className="pedidos-compact-item" title={items.map(i=>(i.quantity||1)+' × '+i.name).join(' · ')}>{popupLayout&&<UtensilsCrossed size={15} aria-hidden="true"/>}<span>{firstItem.quantity||1} × {firstItem.name}{items.length>1&&<small> +{items.length-1}</small>}</span></span>}
       {scheduleInfo(o)&&<span className="scheduled-order-info"><strong>{scheduleInfo(o).modality} agendada: {scheduleInfo(o).when}</strong>{o.status==='pending'&&<small>Aceite exclusivamente manual</small>}{o.status==='accepted'&&scheduleInfo(o).waiting&&<small>Pedido aceito · preparo a partir de {scheduleInfo(o).release}</small>}</span>}
       <span className="pedidos-compact-meta">
        {(!showWindowsBoard||stage(o)==='rejected')&&<span className="store-stage" data-stage={stage(o)}>{stages.find(([id])=>id===stage(o))?.[1]||'Em andamento'}</span>}
-       <span className="pedidos-payment-pill" data-payment={cardPayment(o).state}>{cardPayment(o).label}</span>
+       <span className="pedidos-payment-pill" data-payment={cardPayment(o).state}>{popupLayout&&cardPayment(o).state==='paid'&&<CheckCircle2 size={15} aria-hidden="true"/>}{cardPayment(o).label}</span>
        <DeliveryBadge order={o} delivery={delivery}/>
       </span>
       {o.source==='proprio'&&o.receipt?.delivery_service==='priority'&&<span className="order-priority-label">⚡ Entrega prioritária</span>}
@@ -229,7 +231,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
      {stage(o)==='ready'&&delivery&&(delivery.courier_id||shippingReserved(delivery)||(o.source==='ifood'&&o.receipt?.ifood_test===true&&o.receipt?.ifood_shipping_state==='allocated'))&&<button type="button" className="secondary pedidos-step-button" disabled={busy} onClick={()=>onDetail(o)}>Gerenciar entrega</button>}
      {stage(o)==='ready'&&canAssign(o,delivery)&&isAutomaticDispatch(dispatchMode)&&!delivery.manual_dispatch_hold&&<span role="status">Atribuição automática ativa · seleção manual também disponível</span>}
      {stage(o)==='ready'&&delivery?.courier_id&&<span role="status">Entregador selecionado · aguardando saída</span>}
-     {stage(o)==='ready'&&delivery?.logistics_provider==='marketplace'&&<span role="status">Aguardando coleta pelo parceiro</span>}
+     {stage(o)==='ready'&&delivery?.logistics_provider==='marketplace'&&<span className="pedidos-partner-wait" role="status">{popupLayout&&<Truck size={17} aria-hidden="true"/>}Aguardando coleta pelo parceiro</span>}
      
      {stage(o)==='delivery'&&<button type="button" className="secondary pedidos-step-button pedidos-track-button" disabled={busy} onClick={()=>onDetail(o)}>Acompanhar entrega</button>}
      {o.source==='ifood'&&delivery?.logistics_provider==='loja'&&
@@ -246,6 +248,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
        onClick={()=>onConclude?.(o.id)}>
        <CheckCircle2 size={16} aria-hidden="true"/> Concluir
       </button>}
+     {popupLayout&&<button type="button" className="secondary pedidos-card-details" aria-label={'Detalhes do pedido '+number(o)} onClick={()=>setSelected(o.id)}><FileText size={16} aria-hidden="true"/> Detalhes</button>}
      <button type="button" className="secondary pedidos-card-print" aria-label={(manualPrint?"Imprimir no navegador pedido ":"Reimprimir comanda do pedido ")+number(o)} disabled={busy} onClick={()=>onReprint(o.id)}><Printer size={16} aria-hidden="true"/></button>
     </div>}
     {stage(o)==='completed'&&o.status==='accepted'&&<div className="pedidos-card-actions"><button type="button" className="secondary pedidos-card-print" aria-label={'Reimprimir pedido '+number(o)} disabled={busy||!onReprint} onClick={()=>onReprint(o.id)}><Printer size={16} aria-hidden="true"/></button></div>}
