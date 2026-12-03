@@ -61,7 +61,7 @@ export default function StaffSessionGate({client,legacy,nativeLogin}){
   setSnapshot(null);scope.current?.controller?.abort();
   try{const {error}=await client.auth.signOut();if(error)throw error;}catch{setError('Não foi possível sair. Tente novamente.');}finally{setBusy(false)}
  }
- const route=snapshot?.uid===identity?.uid&&snapshot?.epoch===identity?.epoch?snapshot.route:null;
+ const route=snapshot&&identity&&snapshot.uid===identity.uid&&snapshot.epoch===identity.epoch?snapshot.route:null;
  if(identity?.uid&&route?.mode==='legacy')return legacy();
  if(identity?.uid&&route?.mode==='staff'){
   const store=route.workspaces.find(s=>s.store_id===storeId);

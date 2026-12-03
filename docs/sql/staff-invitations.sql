@@ -1,0 +1,85 @@
+-- Staging only: issue a one-use invitation for a restricted account. No email is sent
+-- by this SQL. The employee owns the password and must verify the email through Auth.
+begin;
+create table if not exists pitacco_private.staff_invitations(
+ proposal_id uuid primary key references pitacco_private.staff_access_proposals(id) on delete cascade,
+ proposal_revision bigint not null,
+ token_hash bytea not null unique,
+ issued_by uuid not null,
+ issued_at timestamptz not null default now(),
+ expires_at timestamptz not null,
+ claimed_at timestamptz,
+ claimed_by uuid references auth.users(id) on delete set null
+);
+alter table pitacco_private.staff_invitations enable row level security;
+revoke all on pitacco_private.staff_invitations from public,anon,authenticated;
+
+create or replace function public.pitacco_issue_staff_invite(p_store uuid,p_proposal uuid,p_revision bigint)
+returns jsonb language plpgsql security definer set search_path='' as $issue$
+declare actor uuid:=auth.uid(); p pitacco_private.staff_access_proposals%rowtype; token text; expiry timestamptz:=now()+interval '48 hours';
+begin
+ if actor is null or not public.is_store_manager(p_store)
+ or not exists(select 1 from public.store_members m where m.store_id=p_store and m.user_id=actor and m.role='gestor')
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ select * into p from pitacco_private.staff_access_proposals
+ where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
+ if not found then raise exception 'Perfil alterado ou indisponível' using errcode='40001';end if;
+ if not ('orders.view'=any(p.permissions)) or not (p.permissions<@array['orders.view','orders.prepare']::text[])
+ then raise exception 'Permissões ainda não homologadas para convite' using errcode='22023';end if;
+ if exists(select 1 from pitacco_private.staff_access_bindings b where b.proposal_id=p.id and b.proposal_revision=p.revision)
+ then raise exception 'Este perfil já possui vínculo ativo';end if;
+ token:=encode(extensions.gen_random_bytes(24),'hex');
+ insert into pitacco_private.staff_invitations(proposal_id,proposal_revision,token_hash,issued_by,expires_at)
+ values(p.id,p.revision,extensions.digest(token,'sha256'),actor,expiry)
+ on conflict(proposal_id) do update set proposal_revision=excluded.proposal_revision,token_hash=excluded.token_hash,
+ issued_by=excluded.issued_by,issued_at=now(),expires_at=excluded.expires_at,claimed_at=null,claimed_by=null;
+ insert into pitacco_private.staff_access_proposal_audit(store_id,proposal_id,actor_id,action,revision,permissions)
+ values(p_store,p.id,actor,'updated',p.revision,p.permissions);
+ return jsonb_build_object('code',token,'expires_at',expiry);
+end $issue$;
+
+create or replace function public.pitacco_claim_staff_invite(p_code text)
+returns jsonb language plpgsql security definer set search_path='' as $claim$
+declare actor uuid:=auth.uid(); email_value text; h bytea; target uuid; p pitacco_private.staff_access_proposals%rowtype; i pitacco_private.staff_invitations%rowtype;
+begin
+ if actor is null or p_code is null or p_code!~'^[a-f0-9]{48}$' then raise exception 'Convite inválido ou indisponível' using errcode='42501';end if;
+ select lower(btrim(u.email)) into email_value from auth.users u join auth.sessions s on s.user_id=u.id
+ where u.id=actor and u.email_confirmed_at is not null and s.id::text=auth.jwt()->>'session_id'
+ and (u.banned_until is null or u.banned_until<=now());
+ if email_value is null or not pitacco_private.staff_is_isolated(actor)
+ then raise exception 'Convite inválido ou indisponível' using errcode='42501';end if;
+ h:=extensions.digest(p_code,'sha256');
+ select proposal_id into target from pitacco_private.staff_invitations where token_hash=h;
+ if target is null then raise exception 'Convite inválido ou indisponível' using errcode='42501';end if;
+ -- Match the lock order used by issuing, editing, and revoking a profile.
+ select * into p from pitacco_private.staff_access_proposals where id=target for update;
+ if not found then raise exception 'Convite inválido ou indisponível' using errcode='42501';end if;
+ select * into i from pitacco_private.staff_invitations where proposal_id=target and token_hash=h for update;
+ if not found or i.claimed_at is not null or i.expires_at<=now() or i.proposal_revision<>p.revision
+ or p.status<>'pending' or p.email<>email_value or not ('orders.view'=any(p.permissions))
+ or not(p.permissions<@array['orders.view','orders.prepare']::text[])
+ or not exists(select 1 from public.store_members m where m.store_id=p.store_id and m.user_id=i.issued_by and m.role='gestor')
+ then raise exception 'Convite inválido ou indisponível' using errcode='42501';end if;
+ insert into pitacco_private.staff_restricted_identities(user_id) values(actor) on conflict do nothing;
+ insert into pitacco_private.staff_access_bindings(proposal_id,user_id,proposal_revision,bound_by)
+ values(p.id,actor,p.revision,i.issued_by)
+ on conflict(proposal_id) do update set user_id=excluded.user_id,proposal_revision=excluded.proposal_revision,bound_by=excluded.bound_by,bound_at=now();
+ update pitacco_private.staff_invitations set claimed_at=now(),claimed_by=actor where proposal_id=p.id;
+ insert into pitacco_private.staff_binding_audit(proposal_id,store_id,user_id,actor_id,action)
+ values(p.id,p.store_id,actor,i.issued_by,'bound');
+ return jsonb_build_object('store_id',p.store_id,'status','claimed');
+end $claim$;
+
+create or replace function public.pitacco_cancel_staff_invite(p_store uuid,p_proposal uuid,p_revision bigint)
+returns void language plpgsql security definer set search_path='' as $cancel$
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals where id=p_proposal and store_id=p_store and revision=p_revision for update;
+ if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
+ delete from pitacco_private.staff_invitations where proposal_id=p_proposal and claimed_at is null;
+end $cancel$;
+
+revoke all on function public.pitacco_issue_staff_invite(uuid,uuid,bigint),public.pitacco_claim_staff_invite(text),public.pitacco_cancel_staff_invite(uuid,uuid,bigint) from public,anon,authenticated;
+grant execute on function public.pitacco_issue_staff_invite(uuid,uuid,bigint),public.pitacco_claim_staff_invite(text),public.pitacco_cancel_staff_invite(uuid,uuid,bigint) to authenticated;
+notify pgrst,'reload schema';
+commit;
