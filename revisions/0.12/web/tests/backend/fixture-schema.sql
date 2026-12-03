@@ -60,7 +60,11 @@ $$ select length(document) in (11,14) $$;
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;
 create table public.store_payment_receipts (
- order_id uuid not null references public.orders(id), store_id uuid, amount numeric, recorded_at timestamptz
+ order_id uuid not null references public.orders(id), store_id uuid, amount numeric, recorded_at timestamptz default now(),
+ -- Production receipt identity and payment columns. Nullable for historical
+ -- fixtures that deliberately exercise only order_id/amount.
+ id uuid primary key default gen_random_uuid(), method text check(method in ('dinheiro','pix','cartao_debito','cartao_credito','outro')),
+ reference text, recorded_by uuid, request_id uuid, unique(store_id,request_id)
 );
 create table public.pitacco_courier_payouts (store_id uuid not null, amount numeric, period_start date, period_end date, created_at timestamptz);
 create table public.pitacco_order_costs (
