@@ -35,3 +35,6 @@ verify_jwt = false
 
 [functions.store-postal-lookup]
 verify_jwt = false
+
+[functions.merchant-order-push]
+verify_jwt = false

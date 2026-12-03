@@ -1,0 +1,118 @@
+name: Pitacco Pedidos APK
+on:
+  pull_request:
+    paths: ['pedidos/android-app/**', '.github/workflows/pedidos-apk.yml', 'scripts/build-pedidos-alert-audio.py', 'revisions/0.12/mobile_orders_0142.py', 'revisions/0.12/web/mobile*.mjs', 'revisions/0.12/web/Mobile*.jsx', 'supabase/migrations/**', 'tests/mobile-orders.test.mjs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Prepare approved native alert
+        env:
+          PITACCO_WEB_ONLY: '1'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python3 revisions/0.12/restore.py
+          python3 scripts/build-pedidos-alert-audio.py
+      - working-directory: pedidos/android-app
+        run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pitacco-Pedidos-Android-teste
+          path: pedidos/android-app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+  signed:
+    name: Compilar APK oficial para homologação
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'work/pitacco-pedidos' && github.base_ref == 'main')
+    needs: test
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Prepare approved native alert
+        env:
+          PITACCO_WEB_ONLY: '1'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python3 revisions/0.12/restore.py
+          python3 scripts/build-pedidos-alert-audio.py
+      - name: Configure Firebase for the official merchant package
+        env:
+          PITACCO_PEDIDOS_FIREBASE_CONFIG: ${{ secrets.PITACCO_PEDIDOS_GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          data=os.environ.get('PITACCO_PEDIDOS_FIREBASE_CONFIG','')
+          assert data, 'Missing PITACCO_PEDIDOS_GOOGLE_SERVICES_JSON'
+          config=json.loads(data)
+          assert config.get('project_info',{}).get('project_id')=='pitacco-f30dd', 'Wrong Firebase project'
+          clients=[c for c in config.get('client',[]) if c.get('client_info',{}).get('android_client_info',{}).get('package_name')=='br.com.pitacco.pedidos']
+          assert len(clients)==1, 'Wrong Firebase Android package'
+          config['client']=clients
+          pathlib.Path('pedidos/android-app/app/google-services.json').write_text(json.dumps(config))
+          print('Firebase project and merchant package confirmed; courier configuration excluded.')
+          PY
+      - working-directory: pedidos/android-app
+        run: gradle --no-daemon assembleRelease
+      - name: Sign with existing official certificate
+        working-directory: pedidos/android-app
+        env:
+          PITACCO_ANDROID_KEYSTORE_BASE64: ${{ secrets.PITACCO_ANDROID_KEYSTORE_BASE64 }}
+          PITACCO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.PITACCO_ANDROID_KEYSTORE_PASSWORD }}
+          PITACCO_ANDROID_KEY_ALIAS: ${{ secrets.PITACCO_ANDROID_KEY_ALIAS }}
+          PITACCO_ANDROID_KEY_PASSWORD: ${{ secrets.PITACCO_ANDROID_KEY_PASSWORD }}
+          PITACCO_ANDROID_CERT_SHA256: ${{ vars.PITACCO_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export PITACCO_ANDROID_KEYSTORE=$(mktemp)
+          trap 'rm -f "$PITACCO_ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$PITACCO_ANDROID_KEYSTORE_BASE64" | base64 -d > "$PITACCO_ANDROID_KEYSTORE"
+          bash sign-release.sh app/build/outputs/apk/release/app-release-unsigned.apk distribution
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging distribution/Pitacco-Pedidos-1.0.0.apk | grep -F "package: name='br.com.pitacco.pedidos'"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pitacco-Pedidos-1.0.0-assinado-homologacao
+          path: pedidos/android-app/distribution/*
+          if-no-files-found: error
+          retention-days: 7
+  stable:
+    name: Publicação oficial (somente após homologação)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: signed
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Pitacco-Pedidos-1.0.0-assinado-homologacao
+          path: distribution
+      - name: Verify signed package checksum
+        working-directory: distribution
+        run: sha256sum -c SHA256-ANDROID.txt
+      - name: Publish official signed package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "pitacco-pedidos-v1.0.0-${GITHUB_SHA:0:12}" distribution/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Pitacco Pedidos v1.0.0" --notes "Aplicativo exclusivo para operação de pedidos. Windows vinculado permanece responsável pela impressão automática. Recursos Android dependem da autorização do servidor."

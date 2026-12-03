@@ -267,3 +267,6 @@ subprocess.run([sys.executable,'revisions/0.12/print_current_orders_0141.py'],ch
 
 # Windows-only identity and compact order controls, after legacy overlays.
 subprocess.run([sys.executable,'revisions/0.12/windows_brand_compact_0142.py'],check=True)
+
+# Companion app overlay after the Windows-only brand and authenticated spooler health.
+subprocess.run([sys.executable,'revisions/0.12/mobile_orders_0142.py'],check=True)

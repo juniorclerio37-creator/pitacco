@@ -72,3 +72,35 @@ try{
  await assert.rejects(()=>checkoutClients[0].query(sql,[r,JSON.stringify([{product_id:p,quantity:1,options:[]}])]),/Chave reutilizada com dados diferentes/);
  console.log('PASS PostgreSQL simultaneous public checkout retry, one sale, one tracking token and immutable payload');
 }finally{await Promise.all(checkoutClients.map(c=>c.end()));await checkoutAdmin.end()}
+
+
+// The companion must not bind two devices or issue two send permits concurrently.
+// A lost ACK keeps the job reserved rather than making the old receipt printable.
+const printAdmin=new Client({connectionString:process.env.DATABASE_URL});await printAdmin.connect();
+const printClients=await Promise.all([0,1].map(async()=>{const c=new Client({connectionString:process.env.DATABASE_URL});await c.connect();await c.query(`set role authenticated;select set_config('request.jwt.claim.sub','${manager}',false)`);return c}));
+try{
+ const s='94000000-0000-0000-0000-000000000001',o='94000000-0000-0000-0000-000000000002',j='94000000-0000-0000-0000-000000000003',request='94000000-0000-0000-0000-000000000004';
+ const devices=['94000000-0000-0000-0000-000000000005','94000000-0000-0000-0000-000000000006'];
+ await printAdmin.query('insert into public.stores(id,name) values($1,$2)',[s,'Android concurrency fixture']);
+ await activateFixturePlan(printAdmin,s);
+ await printAdmin.query('insert into pitacco_private.android_print_pilot(store_id,enabled) values($1,true)',[s]);
+ await printAdmin.query("insert into public.store_members(store_id,user_id,role) values($1,$2,'gestor')",[s,manager]);
+ const bound=await Promise.allSettled(printClients.map((c,i)=>c.query('select public.pitacco_bind_android_print_device($1,$2) as result',[s,devices[i]])));
+ assert.equal(bound.filter(r=>r.status==='fulfilled').length,1,'Only one Android can bind');
+ const winner=bound.findIndex(r=>r.status==='fulfilled'),device=devices[winner],other=devices[1-winner];
+ assert.equal((await printAdmin.query('select device_id,platform from public.print_devices where store_id=$1',[s])).rows[0].device_id,device);
+ await printAdmin.query("insert into public.print_sectors(store_id,sector,printer,width,copies,enabled) values($1,'balcao','Thermal',80,1,true)",[s]);
+ await printAdmin.query("insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt,accepted_at) values($1,$2,'Delivery próprio',20,'proprio','accepted','preparing','{}',now())",[o,s]);
+ await printAdmin.query("insert into public.print_jobs(id,store_id,order_id,sector,printer,width,copy_no,request_id,receipt,receipt_text,state,device_id) values($1,$2,$3,'balcao','Thermal',80,1,$4,'{}','Fixture','saved',$5)",[j,s,o,request,device]);
+ await assert.rejects(()=>printClients[1-winner].query('select public.claim_print_jobs($1,$2)',[s,other]),/Dispositivo nao autorizado/);
+ const permits=await Promise.all(printClients.map(c=>c.query('select public.pitacco_android_begin_print($1,$2,$3) as allowed',[s,device,j])));
+ assert.equal(permits.filter(r=>r.rows[0].allowed===true).length,1,'Only one concurrent send permit');
+ assert.equal(permits.filter(r=>r.rows[0].allowed===false).length,1);
+ await assert.rejects(()=>printClients[1-winner].query('select public.pitacco_switch_print_device($1,$2)',[s,other]),/pendentes ou incertos/);
+ await printClients[winner].query("select public.ack_print_job($1,$2,'uncertain','Fixture lost response')",[j,device]);
+ await assert.rejects(()=>printClients[1-winner].query('select public.pitacco_switch_print_device($1,$2)',[s,other]),/pendentes ou incertos/);
+ const replay=await printClients[winner].query('select public.pitacco_android_begin_print($1,$2,$3) as allowed',[s,device,j]);
+ assert.equal(replay.rows[0].allowed,false);
+ assert.equal((await printAdmin.query('select count(*)::int n from pitacco_private.android_print_send_permits where job_id=$1',[j])).rows[0].n,1);
+ console.log('PASS PostgreSQL simultaneous Android binding, single send permit, denied takeover and uncertain send protection');
+}finally{await Promise.all(printClients.map(c=>c.end()));await printAdmin.end()}

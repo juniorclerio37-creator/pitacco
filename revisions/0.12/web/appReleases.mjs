@@ -90,3 +90,16 @@ export function downloadPublicWindowsInstaller(installer) {
   link.rel='noopener noreferrer';
   document.body.append(link);link.click();link.remove();
 }
+
+export async function discoverPublicOrdersApk(request=fetch){
+ const response=await request(WINDOWS_PUBLIC_RELEASES,{headers:{Accept:'application/vnd.github+json'}});
+ if(!response.ok)throw Error('Catálogo de APK indisponível');
+ const entries=await response.json();if(!Array.isArray(entries))return null;
+ for(const r of [...entries].sort((a,b)=>Date.parse(b.published_at)-Date.parse(a.published_at))){
+  const match=/^pitacco-pedidos-v(\d+\.\d+\.\d+)-[a-f0-9]{12}$/.exec(r.tag_name||'');
+  if(!match||r.draft||r.prerelease)continue;
+  const filename='Pitacco-Pedidos-'+match[1]+'.apk',url='https://github.com/juniorclerio37-creator/pitacco/releases/download/'+r.tag_name+'/'+filename;
+  if(r.assets?.some(a=>a.name===filename&&a.browser_download_url===url&&a.size>0))return {url,version:match[1],filename};
+ }
+ return null;
+}
