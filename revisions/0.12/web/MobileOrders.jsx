@@ -52,7 +52,7 @@ export default function MobileOrders({client}){
  {toolsOpen&&<><AutomationStatus key={storeId} client={client} storeId={storeId}/>
  <section className="orders-device-panel" aria-label="Configurações do aparelho">
  <MobileAcceptance key={storeId+":acceptance"} client={client} storeId={storeId}/>
- <MobilePrinterSetup key={storeId} storeId={storeId}/>
+ <MobilePrinterSetup key={storeId} storeId={storeId} client={client}/>
  <MobilePushSettings push={push}/>
  <label className="orders-settings-row"><Volume2 size={20}/><span><strong>Som em primeiro plano</strong><small>Sino e voz dos novos pedidos com o app aberto</small></span><input type="checkbox" checked={sound} onChange={e=>{setSound(e.target.checked);localStorage.setItem('pitacco-orders-sound',e.target.checked?'on':'off')}}/></label>
  <button type="button" className="secondary" onClick={alerts.test}>Testar sino + voz</button><p>O teste não gera pedido nem impressão.</p></section></>}
@@ -73,13 +73,12 @@ export default function MobileOrders({client}){
  </main>
 }
 
-// Connection is informational only: an offline PC never grants Android ownership.
+// Windows presence remains informational; it does not control individual print queues.
 function AutomationStatus({client,storeId}){
  const [status,setStatus]=useState(null),[error,setError]=useState(false);
- useEffect(()=>{let live=true,running=false;async function read(){if(running)return;running=true;try{const {data,error}=await client.rpc('pitacco_windows_connection',{p_store:storeId});if(error||!data||typeof data.printer_computer_bound!=='boolean')throw Error('Vínculo não confirmado');if(live){setStatus(data);setError(false)}}catch{if(live){setStatus(null);setError(true)}}finally{running=false}}void read();const interval=setInterval(read,15000);return()=>{live=false;clearInterval(interval)}},[client,storeId]);
- const bound=status?.printer_computer_bound===true;
- const message=error?'Não foi possível verificar o dispositivo responsável. Automação Android bloqueada.':!status?'Verificando dispositivo responsável…':status.print_device_platform==='android'?(status.status==='connected'?'Windows conectado. Conclua a fila Android e transfira o vínculo pelo computador.':'Impressão automática: Android vinculado.'):bound?'Impressão automática: Windows vinculado'+(status.bound_computer_connected?' (online).':' (offline). Não haverá transferência automática.') :status.status==='connected'?'Windows conectado. Automação Android bloqueada.':'Nenhum computador de impressão vinculado. Automação Android ainda indisponível.';
- return <details className="orders-mobile-notice" aria-label="Dispositivo responsável pela automação"><summary>{message}</summary><p>Aceite automático é uma política única da loja, configurável aqui quando nenhum Windows estiver vinculado ou conectado. A fila automática do Android depende de autorização explícita no servidor e vínculo exclusivo. A segunda via é manual e independente.</p></details>
+ useEffect(()=>{let live=true;async function read(){try{const {data,error}=await client.rpc('pitacco_windows_connection',{p_store:storeId});if(error)throw error;if(live){setStatus(data);setError(false)}}catch{if(live){setStatus(null);setError(true)}}}void read();return()=>{live=false}},[client,storeId]);
+ const message=error?'Não foi possível verificar a conexão do Windows.':!status?'Consultando conexão…':status.status==='connected'?'Windows conectado.':'Windows não detectado online.';
+ return <details className="orders-mobile-notice" aria-label="Conexão dos aparelhos"><summary>{message}</summary><p>Todos os aparelhos autorizados compartilham os mesmos pedidos. A impressão automática é configurada por aparelho e setor; não depende da presença do Windows. O aceite automático continua sendo uma política única da loja.</p></details>
 }
 
 function MobileConnectionDiagnostics(){
