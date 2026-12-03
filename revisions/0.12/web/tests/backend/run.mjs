@@ -96,6 +96,10 @@ for (const file of ['checkout-variants.test.sql','fideliza-runtime.test.sql','fi
  }
  console.log('PASS SQL regression',file);
 }
+// Staged device priority overlay, applied only after the baseline suite.
+await db.exec(await fs.readFile(new URL('../../../docs/sql/print-windows-return-priority.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('print-windows-return-priority.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS Windows return priority and Android queue drain');
 // Staged staff configuration only; not a live migration until the enforcement audit is complete.
 await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-access-proposals.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('staff-access-proposals.test.sql',fixtureDirectory),'utf8'));
