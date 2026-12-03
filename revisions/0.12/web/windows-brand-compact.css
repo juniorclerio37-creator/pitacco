@@ -1,0 +1,63 @@
+/* Windows only: the merchant website and Android companion keep their own appearance. */
+.app:has(>#pitacco-store-navigation .mn-windows-operational){
+ --windows-brand-top:#c34d0b;--windows-brand-bottom:#a93c08;--windows-brand-ink:#fff;
+}
+.app:has(>#pitacco-store-navigation .mn-windows-operational)>#pitacco-store-navigation{
+ background:linear-gradient(165deg,var(--windows-brand-top),var(--windows-brand-bottom))!important;
+ color:var(--windows-brand-ink)!important;border-right:1px solid #993508!important;
+}
+.app #pitacco-store-navigation .merchant-nav.mn-windows-operational{color:#fff!important}
+.app #pitacco-store-navigation .mn-windows-operational :is(.mn-store,.mn-link,.mn-group-button,.mn-op-toggle,.mn-search,.mn-theme button,.mn-collapse,.mn-store-switch,.mn-store-name,.mn-provider-credit,.mn-installed-version,.mn-update-feedback,.mn-empty,.mn-op-heading,.mn-top){color:#fff!important}
+.app #pitacco-store-navigation .mn-windows-operational :is(.mn-link,.mn-group-button,.mn-collapse,.mn-store-switch,.mn-search) svg{color:inherit!important}
+.app #pitacco-store-navigation .mn-windows-operational .mn-store{background:transparent!important}
+.app #pitacco-store-navigation .mn-windows-operational .mn-store :is(span,select){color:#fff!important}
+.app #pitacco-store-navigation .mn-windows-operational .mn-store select option{background:#fff!important;color:#3c1b0e!important}
+.app #pitacco-store-navigation .mn-windows-operational .mn-store-avatar{background:#fff!important;color:#a93c08!important;border-color:#fff8}
+.app #pitacco-store-navigation .mn-windows-operational :is(.mn-search,.mn-theme button,.mn-store-switch,.mn-support,.mn-operations,.mn-submenu,.mn-windows-update){border-color:#ffffff55!important}
+.app #pitacco-store-navigation .mn-windows-operational .mn-search input::placeholder{color:#fff!important;opacity:.9}
+.app #pitacco-store-navigation .mn-windows-operational :is(.mn-link,.mn-group-button,.mn-op-toggle,.mn-collapse):hover{background:#ffffff23!important}
+.app #pitacco-store-navigation .mn-windows-operational .mn-active{background:#fff!important}
+.app #pitacco-store-navigation .mn-windows-operational .mn-active .mn-link{color:#963606!important;background:transparent!important}
+.app #pitacco-store-navigation .mn-windows-operational .mn-theme button[aria-pressed=true]{background:#fff!important;color:#963606!important}
+.app #pitacco-store-navigation .mn-windows-operational .mn-dot{border-color:currentColor}
+.app #pitacco-store-navigation .mn-windows-operational button:focus-visible{outline:2px solid #fff!important;outline-offset:2px}
+.app #pitacco-store-navigation .mn-windows-operational .mn-active button:focus-visible{outline-color:#963606!important;outline-offset:-3px}
+.app #pitacco-store-navigation .mn-windows-operational .mn-op-error{color:#fff!important;background:#79251e;padding:5px;border-radius:5px}
+.app #pitacco-store-navigation .mn-windows-operational .mn-pause{background:#8f1823!important}
+.app #pitacco-store-navigation .mn-windows-operational .mn-resume{background:#11643c!important}
+/* Preserve the full approved artwork; do not substitute a glyph or a store logo. */
+.windows-official-brand{display:block;width:43px;height:43px;object-fit:contain;flex:0 0 43px}
+.app:has(>#pitacco-store-navigation .mn-windows-operational)>main>header{align-items:center;gap:8px}
+.app:has(>#pitacco-store-navigation .mn-windows-operational)>main:has(.pitacco-pedidos.windows-cards-only:not(.web-compact-orders)){
+ padding:8px 12px 16px!important;min-width:0;
+}
+.app:has(>#pitacco-store-navigation .mn-windows-operational)>main:has(.pitacco-pedidos.windows-cards-only:not(.web-compact-orders))>header{
+ min-height:0!important;padding:0 0 6px!important;margin:0 0 6px!important;
+ display:flex!important;flex-direction:row!important;align-items:center!important;gap:8px!important;flex-wrap:wrap;
+}
+.app:has(.mn-windows-operational)>main:has(.pitacco-pedidos.windows-cards-only:not(.web-compact-orders))>header>div{flex:1 1 120px;min-width:0}
+.app:has(.mn-windows-operational)>main:has(.pitacco-pedidos.windows-cards-only:not(.web-compact-orders))>header>div>p{display:none}
+.app:has(.mn-windows-operational)>main:has(.pitacco-pedidos.windows-cards-only:not(.web-compact-orders))>header h2{font-size:20px!important;line-height:1.15;margin:0!important}
+.app:has(.mn-windows-operational)>main:has(.pitacco-pedidos.windows-cards-only:not(.web-compact-orders))>header .eyebrow{margin:0!important;font-size:11px!important}
+.app:has(.mn-windows-operational)>main:has(.pitacco-pedidos.windows-cards-only:not(.web-compact-orders))>header .eyebrow img{width:22px!important;height:22px!important}
+.app:has(.mn-windows-operational)>main:has(.pitacco-pedidos.windows-cards-only:not(.web-compact-orders))>header .mn-header-pause{min-width:0;gap:0}
+.app:has(.mn-windows-operational)>main:has(.pitacco-pedidos.windows-cards-only:not(.web-compact-orders))>header .mn-header-pause small{font-size:10px}
+.app:has(.mn-windows-operational)>main:has(.pitacco-pedidos.windows-cards-only:not(.web-compact-orders))>header .mn-header-pause button{min-height:31px;padding:5px 9px}
+.app:has(.mn-windows-operational) .pitacco-pedidos.windows-cards-only:not(.web-compact-orders){
+ display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:6px 8px;
+}
+.app:has(.mn-windows-operational) .pitacco-pedidos.windows-cards-only:not(.web-compact-orders)>*{grid-column:1/-1}
+.app:has(.mn-windows-operational) .pitacco-pedidos.windows-cards-only:not(.web-compact-orders)>.pedidos-heading{display:contents!important}
+.app:has(.mn-windows-operational) .pitacco-pedidos.windows-cards-only:not(.web-compact-orders)>.pedidos-heading>div{display:none}
+.app:has(.mn-windows-operational) .pitacco-pedidos.windows-cards-only:not(.web-compact-orders)>.pedidos-heading>span{display:none}
+.app:has(.mn-windows-operational) .pitacco-pedidos.windows-cards-only:not(.web-compact-orders)>.pedidos-heading>.windows-order-create{
+ grid-column:2;grid-row:1;min-height:34px!important;margin:0!important;padding:5px 11px!important;font-size:13px!important;white-space:nowrap;
+}
+.app:has(.mn-windows-operational) .pitacco-pedidos.windows-cards-only:not(.web-compact-orders)>.pedidos-tabs{
+ grid-column:1;grid-row:1;gap:4px!important;margin:0!important;padding:0!important;align-items:center;min-width:0;flex-wrap:wrap;
+}
+.app:has(.mn-windows-operational) .pitacco-pedidos.windows-cards-only:not(.web-compact-orders)>.pedidos-tabs button{min-height:32px!important;padding:4px 7px!important;font-size:12px!important}
+.app:has(.mn-windows-operational) .pitacco-pedidos.windows-cards-only:not(.web-compact-orders)>.pedidos-tabs input{min-height:32px!important;padding:4px 8px!important;flex:1 1 145px;max-width:235px}
+@media(max-width:1000px){
+ .app:has(.mn-windows-operational) .pitacco-pedidos.windows-cards-only:not(.web-compact-orders)>.pedidos-tabs{flex-wrap:wrap}
+}
