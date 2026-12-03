@@ -12,7 +12,7 @@ assert s.count("navigationKey}){")==1
 s=s.replace("navigationKey}){","navigationKey,ordersOnly=false,onMobileArrivals,onMobileCopy}){",1)
 assert s.count('const desktop=nativeAvailable(),')==1
 s=s.replace('const desktop=nativeAvailable(),','const desktop=!ordersOnly&&nativeAvailable(),',1)
-s=s.replace('popupLayout={desktop}','popupLayout={desktop||ordersOnly}',1)
+s=s.replace('popupLayout={desktop}','popupLayout={desktop||ordersOnly} mobileLayout={ordersOnly}',1)
 s=s.replace('onNewOrder={desktop&&manager?','onNewOrder={(desktop||ordersOnly)&&manager?',1)
 # Never expose browser print or Windows queue requests in the companion.
 import re

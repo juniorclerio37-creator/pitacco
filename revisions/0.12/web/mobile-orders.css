@@ -1,27 +1,87 @@
-.pitacco-mobile-orders{min-height:100dvh;padding:12px;max-width:1600px;margin:auto;background:#f6f7fa;color:#161d28}.pitacco-mobile-orders.pitacco-theme-dark{background:#202530;color:#f5f6fa}.orders-mobile-header{display:flex;align-items:center;gap:9px;min-height:54px;flex-wrap:wrap}.orders-mobile-header img{width:34px;height:34px;object-fit:contain}.orders-mobile-spacer{flex:1}.orders-mobile-header button{min-height:38px}.orders-mobile-store{display:flex;align-items:center;gap:8px;margin:8px 0}.orders-mobile-store select{min-width:0;flex:1}.orders-mobile-notice{background:#fff0e2;color:#88440c;padding:10px;border-radius:8px;font-size:13px;margin:8px 0 14px}.orders-mobile-login{max-width:420px;margin:24px auto;display:grid;gap:12px}.orders-mobile-login label{display:grid;gap:5px}.pitacco-mobile-orders .pedidos-tabs{overflow-x:auto;flex-wrap:nowrap}.pitacco-mobile-orders .pedidos-tabs button{white-space:nowrap}.pitacco-mobile-orders .windows-order-create{min-height:40px;background:#ed7028;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700}.pitacco-mobile-orders .pedidos-heading{gap:8px}.pitacco-mobile-orders .pedidos-heading>span{display:none}@media(max-width:760px){.pitacco-mobile-orders .pitacco-pedidos.windows-cards-only .pedidos-list.pedidos-kanban{display:flex;flex-direction:column;overflow:visible;gap:12px}.pitacco-mobile-orders .pitacco-pedidos.windows-cards-only .pedidos-list.pedidos-kanban>.pedidos-stage-column{min-height:0}.pitacco-mobile-orders .pedidos-stage-empty{display:none}.pitacco-mobile-orders .pedidos-tabs input{min-width:140px}.pitacco-mobile-orders .pedidos-heading h2{font-size:22px}.pitacco-mobile-orders .pedidos-card-actions button{min-height:40px}}
-
-.orders-mobile-printers{margin:8px 0 14px}.orders-mobile-printers fieldset{display:grid;gap:8px;border:1px solid #a2a8b2;border-radius:8px;padding:12px;margin:10px 0}.orders-mobile-printers label{display:grid;gap:4px}.orders-mobile-printers input,.orders-mobile-printers select{width:100%;min-width:0}
-
-/* Compact, low-glare merchant workspace. Configurations are on demand, not above the board. */
-.pitacco-mobile-orders{--mobile-accent:#A94B1B;--mobile-surface:#fff;--mobile-text:#24252b;--mobile-line:#dce0e6;padding:8px 10px;color:var(--mobile-text)}
-.pitacco-mobile-orders.pitacco-theme-dark{--mobile-accent:#e9a171;--mobile-surface:#302723;--mobile-text:#f8ede5;--mobile-line:#5b4941;background:#242326}
-.pitacco-mobile-orders .orders-mobile-header{margin:0 0 5px;padding:6px 8px;min-height:42px;background:var(--mobile-surface);border-radius:8px;border:1px solid var(--mobile-line);color:var(--mobile-text)}
-.orders-mobile-header strong{min-width:0;overflow-wrap:anywhere;flex:0 1 auto}
-.orders-mobile-header .orders-store-logo,.orders-store-initial{width:34px;height:34px;border-radius:7px;object-fit:contain;background:#fff}
-.orders-store-initial{display:grid;place-items:center;color:#A94B1B;font-weight:800}
-.orders-mobile-tools{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
-.orders-mobile-tools .orders-mobile-notice{flex:1 1 220px;margin:0;padding:7px 9px;font-size:12px;line-height:1.35}
-.orders-mobile-tools .orders-mobile-notice summary{cursor:pointer;font-weight:650}
-.pitacco-theme-dark .orders-mobile-notice{background:#3e3026;color:#ffe0c5}
-.orders-device-panel{padding:8px;border:1px solid var(--mobile-line);border-radius:8px;margin:6px 0;background:var(--mobile-surface);color:var(--mobile-text)}
-.orders-device-panel .orders-mobile-printers{margin:0 0 7px;padding:8px}
-.orders-device-panel>p{margin:5px 0;font-size:12px}
-.pitacco-mobile-orders .pedidos-heading{margin:0;padding:0}
-.pitacco-mobile-orders .pedidos-heading p{display:none}
-.pitacco-mobile-orders .pitacco-pedidos{gap:6px}
-.pitacco-mobile-orders .pedidos-tabs{margin:0;gap:5px}
-.pitacco-mobile-orders .pedidos-tabs button,.pitacco-mobile-orders .pedidos-tabs input{min-height:40px;padding:6px 9px}
-.pitacco-mobile-orders .windows-order-create{background:#A94B1B;color:#fff}
-.pitacco-mobile-orders .orders-mobile-store{margin:5px 0}
-
-.orders-mobile-acceptance{padding:8px;margin:0 0 8px;border:1px solid var(--mobile-line);border-radius:8px}.orders-mobile-acceptance p{margin:5px 0;font-size:13px}.orders-mobile-acceptance small{display:block;margin-top:5px;line-height:1.4}.orders-mobile-acceptance button{min-height:40px}
+/* Dedicated companion layout. No selectors outside the merchant Android root. */
+.pitacco-mobile-orders{--mobile-accent:#a94b1b;--mobile-bg:#f5f6f9;--mobile-surface:#fff;--mobile-quiet:#eef1f5;--mobile-text:#172133;--mobile-muted:#586477;--mobile-line:#e0e5ec;--store-ink:var(--mobile-text);--store-muted:var(--mobile-muted);--store-surface:var(--mobile-surface);--store-quiet:var(--mobile-bg);--store-border:var(--mobile-line);--store-accent:var(--mobile-accent);box-sizing:border-box;min-height:100dvh;width:100%;max-width:1600px;margin:auto;padding:12px 14px max(20px,env(safe-area-inset-bottom));background:var(--mobile-bg);color:var(--mobile-text);font-family:inherit}
+.pitacco-mobile-orders.pitacco-theme-dark{--mobile-accent:#f0aa7e;--mobile-bg:#202124;--mobile-surface:#2b2929;--mobile-quiet:#373435;--mobile-text:#f6f0ed;--mobile-muted:#c6bdb8;--mobile-line:#494445;color-scheme:dark}
+.pitacco-mobile-orders *{box-sizing:border-box}
+.pitacco-mobile-orders button,.pitacco-mobile-orders input,.pitacco-mobile-orders select{font:inherit}
+.pitacco-mobile-orders :focus-visible{outline:2px solid var(--mobile-accent);outline-offset:3px}
+.pitacco-mobile-orders .orders-mobile-header{display:flex;align-items:center;gap:10px;min-height:66px;padding:11px 12px;border:1px solid var(--mobile-line);border-radius:18px;background:var(--mobile-surface);color:var(--mobile-text);box-shadow:0 3px 12px #17213308}
+.orders-mobile-header .orders-store-logo,.orders-store-initial{width:42px;height:42px;flex:none;object-fit:contain;border-radius:12px;background:#fff}
+.orders-store-initial{display:grid;place-items:center;color:#a94b1b;font-size:20px;font-weight:800}
+.orders-store-identity{display:grid;gap:3px;min-width:0}
+.orders-store-identity strong{font-size:16px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.orders-store-identity small{color:var(--mobile-muted);font-size:11px}
+.orders-mobile-spacer{flex:1}
+.pitacco-mobile-orders .orders-icon-button{display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;padding:0;border:1px solid var(--mobile-line);border-radius:12px;background:var(--mobile-quiet);color:var(--mobile-text);box-shadow:none}
+.orders-mobile-store{display:grid;gap:6px;font-size:12px;font-weight:650;margin:12px 0}
+.pitacco-mobile-orders .orders-mobile-store select{width:100%;min-width:0;min-height:44px;padding:9px;border:1px solid var(--mobile-line);border-radius:12px;background:var(--mobile-surface);color:var(--mobile-text)}
+.orders-mobile-tools{display:flex;align-items:center;gap:8px;margin:12px 0;flex-wrap:wrap}
+.orders-mobile-notice{flex:1 1 180px;min-width:0;margin:0;padding:9px 11px;border:1px solid var(--mobile-line);border-radius:12px;background:var(--mobile-surface);font-size:12px;line-height:1.4;color:var(--mobile-muted)}
+.orders-mobile-notice summary{font-weight:650;cursor:pointer;color:var(--mobile-text)}
+.orders-mobile-notice p{margin:8px 0 0}
+.pitacco-mobile-orders .orders-mobile-tools>button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;border:1px solid var(--mobile-line);border-radius:12px;background:var(--mobile-surface);color:var(--mobile-text);font-size:13px;font-weight:650}
+.orders-device-panel,.orders-mobile-acceptance{padding:14px;margin:10px 0;border:1px solid var(--mobile-line);border-radius:16px;background:var(--mobile-surface);color:var(--mobile-text)}
+.orders-device-panel p,.orders-mobile-acceptance p{margin:7px 0;font-size:13px;line-height:1.5}
+.orders-mobile-acceptance small{display:block;margin-top:7px;color:var(--mobile-muted);line-height:1.5}
+.orders-device-panel button,.orders-mobile-acceptance button{min-height:44px}
+.orders-mobile-printers fieldset{display:grid;gap:10px;border:1px solid var(--mobile-line);border-radius:12px;padding:12px;margin:10px 0}
+.orders-mobile-printers label,.orders-mobile-login label{display:grid;gap:6px;font-size:13px;font-weight:650}
+.orders-mobile-printers input,.orders-mobile-printers select,.orders-mobile-login input{width:100%;min-width:0;min-height:44px;background:var(--mobile-surface);color:var(--mobile-text);border:1px solid var(--mobile-line);border-radius:10px}
+.orders-mobile-login{max-width:440px;margin:32px auto;padding:24px;display:grid;gap:15px;background:var(--mobile-surface);border:1px solid var(--mobile-line);border-radius:22px;box-shadow:0 8px 24px #1721330b}
+.orders-mobile-login h2,.orders-mobile-login p{margin:0}.orders-mobile-login p{color:var(--mobile-muted);font-size:14px}
+.orders-login-mark{display:grid;place-items:center;width:58px;height:58px;background:#fff0e5;color:#a94b1b;border-radius:17px}
+.pitacco-mobile-orders .orders-mobile-login button{min-height:48px;background:#a94b1b;color:white;border:0;border-radius:12px;font-weight:750}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board{--order-ink:var(--mobile-text);--order-muted:var(--mobile-muted);--order-border:var(--mobile-line);gap:14px;color:var(--mobile-text);width:100%}
+.pitacco-mobile-orders .mobile-order-board .pedidos-heading{display:flex;flex-wrap:nowrap;justify-content:space-between;align-items:center;gap:12px;margin:8px 0 0;padding:0}
+.pitacco-mobile-orders .mobile-order-board .pedidos-heading h2{font-size:27px;letter-spacing:-.7px;color:var(--mobile-text)}
+.pitacco-mobile-orders .mobile-order-board .pedidos-heading .mobile-order-summary{display:block;font-size:13px;margin:4px 0 0;color:var(--mobile-muted)}
+.pitacco-mobile-orders .mobile-order-board .pedidos-heading>span{display:none}
+.pitacco-mobile-orders .mobile-order-board .windows-order-create{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;min-height:46px;background:#a94b1b;color:#fff;border:0;border-radius:12px;padding:10px 13px;font-size:13px;font-weight:750}
+.mobile-order-search label{display:grid;gap:5px;font-size:12px;font-weight:650;color:var(--mobile-muted)}
+.pitacco-mobile-orders .mobile-order-search input{width:100%;min-height:46px;padding:12px;border:1px solid var(--mobile-line);border-radius:13px;background:var(--mobile-surface);color:var(--mobile-text);font-size:14px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-tabs{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:7px;padding:2px 1px 7px;margin:0;scrollbar-width:thin;overscroll-behavior-inline:contain}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-tabs button{flex:none;white-space:nowrap;min-height:44px;border:1px solid var(--mobile-line);border-radius:999px;padding:10px 14px;background:var(--mobile-surface);color:var(--mobile-text);box-shadow:none;font-size:13px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-tabs button.selected{background:#a94b1b;border-color:#a94b1b;color:white}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));grid-auto-flow:row;grid-template-rows:none;gap:12px;padding:0;max-height:none;overflow:visible;align-items:start;width:100%}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-list.pedidos-kanban{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-columns:auto;grid-template-rows:none;overflow:visible}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-list.pedidos-kanban>.pedidos-stage-column{min-height:0;gap:10px;padding:0 0 6px;background:transparent;border:0;border-radius:0}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-stage-title{padding:10px 2px 7px;font-size:15px;border:0;margin:0}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-stage-title span{background:var(--mobile-quiet);color:var(--mobile-text);font-size:12px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-card.order-card{background:var(--mobile-surface);color:var(--mobile-text);border:1px solid var(--mobile-line);border-left:4px solid var(--order-color,#a94b1b);border-radius:17px;box-shadow:0 3px 12px #1721330b;overflow:hidden;height:auto}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-card-select{padding:14px 13px 12px;min-height:0}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-compact-content{gap:8px;font-size:14px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-compact-heading{gap:8px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-compact-number{font-size:17px;color:var(--mobile-text)}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-compact-total{font-size:15px;padding:5px 9px;border-radius:9px;background:var(--mobile-quiet);color:var(--mobile-accent)}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-compact-heading small{color:var(--mobile-muted);border-color:var(--mobile-line)}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board :is(.pedidos-compact-customer,.pedidos-compact-item){color:var(--mobile-text)}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board :is(.pedidos-compact-customer,.pedidos-compact-item)>svg{color:var(--mobile-muted)}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-compact-customer{font-size:16px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-compact-item{font-size:14px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-compact-meta{gap:6px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-compact-meta :is(.pedidos-payment-pill,.pedidos-delivery-badge,.store-stage){font-size:12px;padding:5px 8px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-card-actions{margin:0 13px;padding:11px 0 13px;gap:7px;border-color:var(--mobile-line)}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-card-actions>button{min-height:44px;border-radius:11px;padding:8px 12px;font-size:13px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-card-actions>button.primary{order:-2;flex:1 0 100%;background:#a94b1b!important;border-color:#a94b1b!important;color:#fff!important}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-card-actions>.pedidos-card-print{flex:0 0 44px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-card-actions>:is(.pedidos-card-details,.pedidos-card-print){background:var(--mobile-quiet);color:var(--mobile-text);border-color:var(--mobile-line)}
+.pitacco-mobile-orders .mobile-order-board .group-orders-start{min-height:44px;border-radius:12px}
+.pitacco-mobile-orders .mobile-order-board .pedidos-card-actions .pedidos-accept-deadline{order:-3}
+.mobile-order-empty{grid-column:1/-1;display:grid;justify-items:center;gap:9px;padding:36px 16px;text-align:center;background:var(--mobile-surface);border:1px solid var(--mobile-line);border-radius:18px;color:var(--mobile-muted)}
+.mobile-order-empty svg{color:var(--mobile-accent);margin-bottom:5px}.mobile-order-empty strong{font-size:16px;color:var(--mobile-text)}.mobile-order-empty span{font-size:13px}
+.pitacco-mobile-orders.pitacco-theme-dark .mobile-order-board .pedidos-stage-title{color:var(--mobile-text)}
+.pitacco-mobile-orders.pitacco-theme-dark .mobile-order-board .pedidos-stage-column[data-stage="analysis"] .pedidos-stage-title{color:#ffadad}
+.pitacco-mobile-orders.pitacco-theme-dark .mobile-order-board .pedidos-stage-column[data-stage="preparing"] .pedidos-stage-title{color:#f6bd85}
+.pitacco-mobile-orders.pitacco-theme-dark .mobile-order-board .pedidos-stage-column[data-stage="ready"] .pedidos-stage-title{color:#9ecaff}
+.pitacco-mobile-orders.pitacco-theme-dark .mobile-order-board .pedidos-stage-column[data-stage="delivery"] .pedidos-stage-title{color:#a3dfac}
+@media(max-width:640px){
+ .pitacco-mobile-orders{padding:10px 12px max(20px,env(safe-area-inset-bottom))}
+ .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-list.pedidos-kanban{grid-template-columns:minmax(0,1fr)}
+ .pitacco-mobile-orders .mobile-order-board .pedidos-heading h2{font-size:25px}
+ .pitacco-mobile-orders .mobile-order-board .pedidos-heading{gap:8px}
+ .pitacco-mobile-orders .mobile-order-board .windows-order-create{padding:10px}
+ .orders-mobile-tools .orders-mobile-notice{flex-basis:170px}
+ .orders-mobile-header .orders-store-identity{flex:1}
+ .orders-mobile-header .orders-mobile-spacer{display:none}
+}
+@media(min-width:1100px){.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-list.pedidos-kanban{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){.pitacco-mobile-orders *{scroll-behavior:auto!important;transition:none!important}}
