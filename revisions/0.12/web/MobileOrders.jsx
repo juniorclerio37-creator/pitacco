@@ -4,12 +4,17 @@ import {useMobileOrderAlerts} from './MobileOrderAlerts.jsx';
 import {useStoreManagerAccess} from './storeAccess.mjs';
 import './mobile-orders.css';
 import MobilePrinterSetup from './MobilePrinterSetup.jsx';
+import MobileManualCopy from './MobileManualCopy.jsx';
+import {mobileNative} from './mobilePrintBridge.mjs';
 export const ordersAppMode=()=>new URLSearchParams(location.search).get('pitacco_pedidos')==='1';
 export default function MobileOrders({client}){
  const [session,setSession]=useState(undefined),[stores,setStores]=useState([]),[storeId,setStoreId]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[view,setView]=useState('Pedidos'),[theme,setTheme]=useState(()=>localStorage.getItem('pitacco-orders-theme')||'light');
  const alerts=useMobileOrderAlerts(storeId);
+ const [copy,setCopy]=useState(null);
  const uid=session?.user?.id;
  const access=useStoreManagerAccess(client,uid,storeId);
+ const activeCopy=copy?.storeId===storeId&&copy?.uid===uid?copy:null;
+ useEffect(()=>setCopy(null),[storeId,uid]);
  useEffect(()=>{if(!client)return;let live=true;const {data:{subscription}}=client.auth.onAuthStateChange((event,s)=>{if(live)setSession(s)});client.auth.getSession().then(({data,error})=>{if(live){setSession(data.session);if(error)setError(error.message)}});return()=>{live=false;subscription.unsubscribe()}},[client]);
  useEffect(()=>{setStores([]);setStoreId('');setView('Pedidos');if(!uid)return;let live=true;client.rpc('pitacco_my_merchant_stores').then(({data,error})=>{if(!live)return;if(error){setError(error.message);return;}const rows=Array.isArray(data)?data:[];setStores(rows);const saved=localStorage.getItem('pitacco-orders-store:'+uid);setStoreId(rows.some(s=>s.id===saved)?saved:rows.length===1?rows[0].id:'')});return()=>{live=false}},[client,uid]);
  const navigate=target=>setView(target==='Novo Pedido'?'Novo Pedido':'Pedidos');
@@ -24,7 +29,7 @@ export default function MobileOrders({client}){
  {storeId&&access.status==='error'&&<button onClick={access.retry}>Tentar verificar acesso novamente</button>}
  {storeId&&access.status==='loading'&&<p role="status">Verificando acesso…</p>}
  {storeId&&access.status==='ready'&&!access.manager&&<p role="alert">Solicite acesso de gestor à loja.</p>}
- {storeId&&access.manager&&<><button type="button" className="secondary" onClick={alerts.test}>Testar sino + voz</button>{alerts.error&&<p role="alert">{alerts.error}</p>}{view==='Novo Pedido'&&<button type="button" className="secondary" onClick={()=>navigate('Pedidos')}>Voltar aos pedidos</button>}<Operations key={storeId} client={client} storeId={storeId} storeName={stores.find(s=>s.id===storeId)?.name||''} manager={true} ordersOnly={true} onMobileArrivals={alerts.announce} view={view==='Novo Pedido'?'Cozinha e expedição':'Pedidos'} navigationSection={view==='Novo Pedido'?'new-order':''} onNavigate={navigate}/></>}
+ {storeId&&access.manager&&<><button type="button" className="secondary" onClick={alerts.test}>Testar sino + voz</button>{alerts.error&&<p role="alert">{alerts.error}</p>}{view==='Novo Pedido'&&<button type="button" className="secondary" onClick={()=>navigate('Pedidos')}>Voltar aos pedidos</button>}{activeCopy&&<MobileManualCopy key={activeCopy.id} client={client} storeId={storeId} storeName={stores.find(s=>s.id===storeId)?.name||''} target={activeCopy} onClose={()=>setCopy(null)}/>}<Operations key={storeId} client={client} storeId={storeId} storeName={stores.find(s=>s.id===storeId)?.name||''} manager={true} ordersOnly={true} onMobileArrivals={alerts.announce} onMobileCopy={mobileNative()&&!activeCopy?(id,number)=>setCopy({id,number,storeId,uid}):undefined} view={view==='Novo Pedido'?'Cozinha e expedição':'Pedidos'} navigationSection={view==='Novo Pedido'?'new-order':''} onNavigate={navigate}/></>}
  </>}
  </main>
 }
@@ -34,6 +39,6 @@ function AutomationStatus({client,storeId}){
  const [status,setStatus]=useState(null),[error,setError]=useState(false);
  useEffect(()=>{let live=true,running=false;async function read(){if(running)return;running=true;try{const {data,error}=await client.rpc('pitacco_windows_connection',{p_store:storeId});if(error||!data||typeof data.printer_computer_bound!=='boolean')throw Error('Vínculo não confirmado');if(live){setStatus(data);setError(false)}}catch{if(live){setStatus(null);setError(true)}}finally{running=false}}void read();const interval=setInterval(read,15000);return()=>{live=false;clearInterval(interval)}},[client,storeId]);
  const bound=status?.printer_computer_bound===true;
- const message=error?'Não foi possível verificar o dispositivo responsável. Automação Android bloqueada.':!status?'Verificando dispositivo responsável…':bound?'Impressão automática: Windows vinculado'+(status.bound_computer_connected?' (online).':' (offline). Não haverá transferência automática.') :status.status==='connected'?'Windows conectado. Automação Android bloqueada.':'Nenhum computador de impressão vinculado. Configuração de impressão Android ainda indisponível.';
- return <section className="orders-mobile-notice" aria-label="Dispositivo responsável pela automação"><strong>{message}</strong><p>Aceite automático é uma política da loja. Este dispositivo não assume nem imprime automaticamente nesta versão.</p></section>
+ const message=error?'Não foi possível verificar o dispositivo responsável. Automação Android bloqueada.':!status?'Verificando dispositivo responsável…':bound?'Impressão automática: Windows vinculado'+(status.bound_computer_connected?' (online).':' (offline). Não haverá transferência automática.') :status.status==='connected'?'Windows conectado. Automação Android bloqueada.':'Nenhum computador de impressão vinculado. Automação Android ainda indisponível.';
+ return <section className="orders-mobile-notice" aria-label="Dispositivo responsável pela automação"><strong>{message}</strong><p>Aceite automático é uma política da loja. Este dispositivo não assume nem imprime automaticamente nesta versão. A segunda via é manual e independente.</p></section>
 }

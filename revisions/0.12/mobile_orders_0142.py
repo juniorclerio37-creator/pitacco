@@ -9,14 +9,14 @@ p.write_text(s,encoding='utf-8')
 p=Path('web/Operations.jsx')
 s=p.read_text(encoding='utf-8')
 assert s.count("navigationKey}){")==1
-s=s.replace("navigationKey}){","navigationKey,ordersOnly=false,onMobileArrivals}){",1)
+s=s.replace("navigationKey}){","navigationKey,ordersOnly=false,onMobileArrivals,onMobileCopy}){",1)
 assert s.count('const desktop=nativeAvailable(),')==1
 s=s.replace('const desktop=nativeAvailable(),','const desktop=!ordersOnly&&nativeAvailable(),',1)
 s=s.replace('popupLayout={desktop}','popupLayout={desktop||ordersOnly}',1)
 s=s.replace('onNewOrder={desktop&&manager?','onNewOrder={(desktop||ordersOnly)&&manager?',1)
-# Never expose browser print or queue requests in the companion.
+# Never expose browser print or Windows queue requests in the companion.
 import re
-s,n=re.subn(r'onReprint=\{id=>\{if\(desktop\)\{void act\(\(\)=>reprint\(id\)\);return;\}const order=orders.find\(o=>o.id===id\);if\(order\)printBrowserOrder\(order\);\}\}',"onReprint={ordersOnly?undefined:id=>{if(desktop){void act(()=>reprint(id));return;}const order=orders.find(o=>o.id===id);if(order)printBrowserOrder(order);}}",s,count=1)
+s,n=re.subn(r'onReprint=\{id=>\{if\(desktop\)\{void act\(\(\)=>reprint\(id\)\);return;\}const order=orders.find\(o=>o.id===id\);if\(order\)printBrowserOrder\(order\);\}\}',"onReprint={ordersOnly?(onMobileCopy?id=>{const order=orders.find(o=>o.id===id);if(order?.status==='accepted')onMobileCopy(id,visibleOrderNo(order));}:undefined):id=>{if(desktop){void act(()=>reprint(id));return;}const order=orders.find(o=>o.id===id);if(order)printBrowserOrder(order);}}",s,count=1)
 assert n==1,'Print callback changed'
 s=s.replace("manager&&!desktop&&view==='Pedidos'&&navigationSection!=='history'","manager&&!desktop&&!ordersOnly&&view==='Pedidos'&&navigationSection!=='history'",1)
 # Only the companion uses its own sequential recorded alert. Keep Windows and ordinary web audio unchanged.

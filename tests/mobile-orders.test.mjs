@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {discoverPublicOrdersApk} from '../revisions/0.12/web/appReleases.mjs';
-test('orders-only app exposes local printer setup but blocks all order spool commands',()=>{
+test('orders-only app exposes local printer setup but blocks automatic order spool commands',()=>{
  const src=readFileSync(new URL('../revisions/0.12/mobile_orders_0142.py',import.meta.url),'utf8');
- assert.match(src,/desktop=!ordersOnly&&nativeAvailable/);assert.match(src,/onReprint=\{ordersOnly\?undefined/);
+ assert.match(src,/desktop=!ordersOnly&&nativeAvailable/);assert.match(src,/onReprint=\{ordersOnly\?\(onMobileCopy/);
  const java=readFileSync(new URL('../pedidos/android-app/app/src/main/java/br/com/pitacco/pedidos/MainActivity.java',import.meta.url),'utf8');
- assert.doesNotMatch(java,/addJavascriptInterface|PrintManager/);assert.match(java,/pitacco_pedidos=1/);assert.match(java,/Arrays\.asList\("device","paired","routes","setRoute","test"\)/);assert.match(java,/!isMainFrame\|\|!trusted\(source\)/);
+ assert.doesNotMatch(java,/addJavascriptInterface|PrintManager/);assert.match(java,/pitacco_pedidos=1/);assert.match(java,/Arrays\.asList\("device","paired","routes","setRoute","test","manualCopy"\)/);assert.match(java,/!isMainFrame\|\|!trusted\(source\)/);
 });
 test('download only matches a published official companion release',async()=>{
  const tag='pitacco-pedidos-v1.0.0-123456789abc',filename='Pitacco-Pedidos-1.0.0.apk',url='https://github.com/juniorclerio37-creator/pitacco/releases/download/'+tag+'/'+filename;
@@ -41,3 +41,25 @@ test('official mobile audio queues one full sequence per new order',async()=>{
 });
 
 test('local printer setup cannot consume or transfer automatic queue',()=>{const source=readFileSync(new URL('../revisions/0.12/web/MobilePrinterSetup.jsx',import.meta.url),'utf8');assert.doesNotMatch(source,/claim_print_jobs|pitacco_switch_print_device|ack_print_job|pitacco_set_auto_print/);assert.match(source,/mobileCall\('test'/);assert.match(source,/mobileCall\('setRoute'/);assert.match(source,/pitacco_cozinha/);});
+
+test('manual copy uses a marked receipt and refuses other stores or unaccepted orders',async()=>{
+ const {manualCopyJob}=await import('../revisions/0.12/web/mobileManualCopy.mjs');
+ const order={id:'o',store_id:'s',status:'accepted',receipt:{items:[{name:'Açaí'}]},gross:20};
+ const job=manualCopyJob(order,'s','42','Loja');
+ assert.equal(job.manualCopy,true);assert.equal(job.receipt.display_number,'42');assert.equal(job.receipt.total,20);
+ assert.throws(()=>manualCopyJob(order,'other','42','Loja'));
+ assert.throws(()=>manualCopyJob({...order,status:'pending'},'s','42','Loja'));
+});
+test('manual copy never uses automatic queue and never retries uncertain output',async()=>{
+ const {sendManualCopy}=await import('../revisions/0.12/web/mobileManualCopy.mjs');
+ const calls=[];const order={id:'o',store_id:'s',status:'accepted',receipt:{items:[{name:'Açaí'}]}};
+ const query={select(){return this},eq(k,v){calls.push([k,v]);return this},async maybeSingle(){return {data:order}}};
+ const client={rpc:async(n)=>{calls.push(n);return {data:true}},from:n=>{calls.push(n);return query}};
+ const state=await sendManualCopy({client,storeId:'s',orderId:'o',requestId:'r',call:async(n,args)=>{calls.push(n);if(n==='routes')return {balcao:{address:'10.0.0.2',width:58}};assert.equal(args.requestId,'r');throw Error('timeout')},render:(job,w)=>{assert.equal(w,58);assert.equal(job.manualCopy,true);return 'raster'},isActive:()=>true});
+ assert.equal(state,'uncertain');assert.deepEqual(calls,['is_store_manager','orders',['store_id','s'],['id','o'],'routes','manualCopy']);
+});
+test('native manual copies have isolated persistent deduplication',()=>{
+ const src=readFileSync(new URL('../pedidos/android-app/app/src/main/java/br/com/pitacco/pedidos/PrintEngine.java',import.meta.url),'utf8');
+ assert.match(src,/key="copy_"\+store\+"_"\+request/);assert.match(src,/if\(!prior.isEmpty\(\)\)return prior/);
+ const artwork=readFileSync(new URL('../revisions/0.12/web/receiptArtwork.mjs',import.meta.url),'utf8');assert.match(artwork,/SEGUNDA VIA — REIMPRESSÃO MANUAL/);
+});

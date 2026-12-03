@@ -71,8 +71,23 @@ final class PrintEngine {
   if("paired".equals(command)){JSONArray result=new JSONArray();BluetoothAdapter a=adapter();if(a!=null)for(BluetoothDevice d:a.getBondedDevices())result.put(new JSONObject().put("name",d.getName()).put("address",d.getAddress()));return result;}
   String store=uuid(args,"storeId");
   if("routes".equals(command))return routes(store);
-  if("setRoute".equals(command)){JSONObject r=routes(store);r.put(sector(args),validateRoute(args.getString("type"),args.getString("address")));save(settings,"routes:"+store,r.toString());return r;}
+  if("setRoute".equals(command)){JSONObject r=routes(store);int width=args.optInt("width",80);if(width!=58&&width!=80)throw new IllegalArgumentException("Papel inválido");r.put(sector(args),validateRoute(args.getString("type"),args.getString("address")).put("width",width));save(settings,"routes:"+store,r.toString());return r;}
   if("test".equals(command)){transmit(routes(store).getJSONObject(sector(args)),raster(args.getString("raster")));return "submitted";}
+  if("manualCopy".equals(command)){
+   // A separate namespace; never interacts with the server queue or its job IDs.
+   String request=uuid(args,"requestId"),key="copy_"+store+"_"+request;
+   String prior=status(key);
+   if(!prior.isEmpty())return prior;
+   if(!"balcao".equals(sector(args)))throw new IllegalArgumentException("Segunda via disponível somente na impressora principal.");
+   JSONObject route=routes(store).getJSONObject("balcao");
+   String encoded=args.getString("raster");
+   int width=route.optInt("width",80);
+   if(!encoded.startsWith("PITACCO_RASTER_V1:"+(width==58?384:576)+":"))throw new IllegalArgumentException("Largura da comanda divergente da configuração.");
+   byte[] bytes=raster(encoded);
+   save(ledger,key,"sending");
+   try{transmit(route,bytes);save(ledger,key,"submitted");return "submitted";}
+   catch(Exception e){save(ledger,key,"uncertain");return "uncertain";}
+  }
   String job=uuid(args,"jobId"),key=store+"_"+job;
   String state=status(key);
   if("jobStatus".equals(command))return state;

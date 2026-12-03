@@ -1,0 +1,26 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {mobileCall} from './mobilePrintBridge.mjs';
+import {rasterReceipt} from './receiptArtwork.mjs';
+import {sendManualCopy} from './mobileManualCopy.mjs';
+export default function MobileManualCopy({client,storeId,storeName,target,onClose}){
+ const [state,setState]=useState('idle'),[error,setError]=useState('');
+ const live=useRef(true),lock=useRef(false);
+ useEffect(()=>{live.current=true;return()=>{live.current=false}},[]);
+ async function confirm(){
+  if(lock.current||state!=='idle')return;lock.current=true;setState('sending');
+  try{
+   const state=await sendManualCopy({client,storeId,storeName,orderId:target.id,displayNumber:target.number,requestId:crypto.randomUUID(),call:mobileCall,render:rasterReceipt,isActive:()=>live.current});
+   if(live.current)setState(state==='submitted'?'submitted':'uncertain');
+  }catch(e){if(live.current){setError(e.message||String(e));setState('error')}}
+ }
+ return <section className="panel orders-mobile-printers" role="dialog" aria-label="Emitir segunda via">
+ <h3>Segunda via — pedido {target.number}</h3>
+ <p>Uma única comanda será enviada à impressora principal deste aparelho. O Windows não receberá uma nova solicitação.</p>
+ {state==='idle'&&<button type="button" onClick={confirm}>Confirmar segunda via</button>}
+ {state==='sending'&&<p role="status">Enviando à impressora…</p>}
+ {state==='submitted'&&<p role="status">Enviado. Confira o papel.</p>}
+ {state==='uncertain'&&<p role="alert">Envio sem confirmação. Confira a impressora antes de solicitar outra via. Não haverá repetição automática.</p>}
+ {state==='error'&&<p role="alert">{error}</p>}
+ <button type="button" className="secondary" disabled={state==='sending'} onClick={onClose}>{state==='idle'?'Cancelar':'Fechar'}</button>
+ </section>
+}
