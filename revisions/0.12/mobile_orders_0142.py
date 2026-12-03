@@ -32,7 +32,14 @@ assert s.count(a)==1,'Connection banner changed'
 s=s.replace(a,"{!ordersOnly&&!(desktop&&view==='Pedidos')&&<div className=\"connection-bar\">",1)
 a=' const rpc=async(name,args)=>'
 assert s.count(a)==1,'Operations RPC anchor changed'
-s=s.replace(a," useEffect(()=>{if(ordersOnly)onMobileStatus?.({storeId,status})},[ordersOnly,onMobileStatus,storeId,status]);\n"+a,1)
+s=s.replace(a," const [mobileSyncError,setMobileSyncError]=useState('');\n useEffect(()=>{if(ordersOnly)onMobileStatus?.({storeId,status,error:mobileSyncError})},[ordersOnly,onMobileStatus,storeId,status,mobileSyncError]);\n"+a,1)
+# Separate polling failures from user action failures on Android only.
+a="    setStatus(supplemental?"
+assert s.count(a)==1,'Order refresh success changed'
+s=s.replace(a,"    if(ordersOnly)setMobileSyncError('');\n"+a,1)
+a="setStatus('Sincronização pendente · nova tentativa automática');setError(e.message||String(e));"
+assert s.count(a)==1,'Order refresh failure changed'
+s=s.replace(a,"setStatus('Sincronização pendente · nova tentativa automática');if(ordersOnly)setMobileSyncError('Não foi possível atualizar os pedidos. Nova tentativa automática em instantes.');else setError(e.message||String(e));",1)
 p.write_text(s,encoding='utf-8')
 p=Path('web/Pedidos.jsx')
 s=p.read_text(encoding='utf-8')

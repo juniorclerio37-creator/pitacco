@@ -299,3 +299,12 @@ test('merchant settings are reachable only through the gear and do not unmount t
  assert.match(css,/\.pedidos-list\.mobile-order-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
  assert.match(css,/#ed7028/);
 });
+
+test('mobile sync errors clear after successful polling without clearing action errors',()=>{
+ const overlay=readFileSync(new URL('../revisions/0.12/mobile_orders_0142.py',import.meta.url),'utf8');
+ const ui=readFileSync(new URL('../revisions/0.12/web/MobileOrders.jsx',import.meta.url),'utf8');
+ assert.ok(overlay.includes("if(ordersOnly)setMobileSyncError('')"));
+ assert.ok(overlay.includes("else setError(e.message||String(e))"));
+ assert.match(ui,/sync\?\.storeId===storeId&&sync.error/);
+ assert.ok(ui.includes('Os dados exibidos podem estar desatualizados.'));
+});
