@@ -212,18 +212,18 @@ begin
  insert into pitacco_private.flex_local_refund_reviews(order_id,tab_id,store_id,contract_id,sale_at,refund_at,period_end,product_cents,same_day,reason,decision)
  select o.id,new.tab_id,new.store_id,c.id,o.created_at,new.confirmed_at,
   day_br-((extract(isodow from day_br)::int-3+7)%7)+7,
-  pitacco_private.commission_product_base_by_source(o.source,o.receipt),
+  pitacco_private.local_refund_original_base(o.id,new.store_id,new.tab_id),
   day_br=(new.confirmed_at at time zone 'America/Sao_Paulo')::date,new.reason,
-  case when day_br=(new.confirmed_at at time zone 'America/Sao_Paulo')::date then 'auto_waived' else 'charge' end
+  case when day_br=(new.confirmed_at at time zone 'America/Sao_Paulo')::date and pitacco_private.local_refund_original_base(o.id,new.store_id,new.tab_id) is not null then 'auto_waived' else 'charge' end
  from pitacco_private.local_service_tab_orders l join public.orders o on o.id=l.order_id and o.store_id=l.store_id
  cross join lateral (select (o.created_at at time zone 'America/Sao_Paulo')::date as day_br) d
- cross join lateral (select cc.id,cc.plan_code from pitacco_private.commercial_contracts cc where cc.store_id=o.store_id
+ cross join lateral (select cc.id,cc.plan_code,cc.effective_from,cc.terms from pitacco_private.commercial_contracts cc where cc.store_id=o.store_id
  and cc.effective_from<=d.day_br and (cc.valid_from_at is null or cc.valid_from_at<=o.created_at) and (cc.valid_until_at is null or cc.valid_until_at>o.created_at)
  order by cc.effective_from desc,cc.valid_from_at desc nulls last,cc.id limit 1) c
  where l.store_id=new.store_id and l.tab_id=new.tab_id and pitacco_private.flex_own_reversal_source(o.source) and o.status='accepted'
  and o.receipt->>'local_service_closed'='true'
  and coalesce(o.receipt->>'is_test','false')='false' and coalesce(o.receipt->>'test','false')='false' and coalesce(o.receipt->>'ifood_test','false')='false'
- and c.plan_code='free' and pitacco_private.commission_product_base_by_source(o.source,o.receipt) is not null;
+ and c.plan_code='free' and day_br>=c.effective_from+coalesce((c.terms->>'trial_days')::int,0);
  return new;
 end $capture$;
 revoke all on function pitacco_private.capture_flex_local_refund_review() from public,anon,authenticated,service_role;
@@ -769,6 +769,8 @@ returns bigint language sql stable security definer set search_path='' as $base$
  then case when exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=p_order) then null
  else pitacco_private.flex_partial_order_base(p_order,p_contract,p_period_end) end
  when exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=p_order and r.contract_id=p_contract and r.period_end=p_period_end and r.same_day and pitacco_private.flex_invoice_effective_decision(r.order_id,r.decision) in ('auto_waived','waived')) then 0
+ when exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=p_order and r.contract_id=p_contract and r.period_end=p_period_end and r.tab_id is not null)
+ then (select r.product_cents from pitacco_private.flex_local_refund_reviews r where r.order_id=p_order and r.contract_id=p_contract and r.period_end=p_period_end and r.tab_id is not null)
  else pitacco_private.commission_product_base_by_source(p_source,p_receipt) end;
 $base$;
 -- Generic full reversals bypass the normal order scan. Mixed events must
@@ -834,6 +836,48 @@ begin
  return difference;
 end $delta$;
 revoke all on function pitacco_private.recalculate_flex_review_delta(uuid,uuid) from public,anon,authenticated,service_role;
+
+-- Source adapter for the existing cashier refund workflow: operate on the
+-- committed settlement and its recorded payment receipts, never on a client
+-- supplied timestamp or a request to reduce Flex commission.
+-- Cashier confirmation remains a declaration of a real external refund,
+-- NOT independent proof from a payment provider.
+create or replace function pitacco_private.local_refund_original_base(p_order uuid,p_store uuid,p_tab uuid)
+returns bigint language sql stable security definer set search_path='' as $base$
+ select case
+ when o.receipt->>'local_service_base_total' ~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ and pitacco_private.commission_product_base_by_source(o.source,o.receipt) is not null
+ then least(round((o.receipt->>'local_service_base_total')::numeric*100)::bigint,
+ pitacco_private.commission_product_base_by_source(o.source,o.receipt))
+ else null end
+ from public.orders o join pitacco_private.local_service_tab_orders l on l.order_id=o.id and l.store_id=o.store_id
+ join pitacco_private.local_service_settlements s on s.tab_id=l.tab_id and s.store_id=l.store_id
+ where o.id=p_order and o.store_id=p_store and l.tab_id=p_tab
+ and pitacco_private.flex_own_reversal_source(o.source)
+ and o.status='accepted' and o.receipt->>'local_service_closed'='true'
+ and exists(select 1 from public.manual_payments m where m.order_id=o.id and m.store_id=o.store_id)
+ and exists(select 1 from public.store_payment_receipts m where m.order_id=o.id and m.store_id=o.store_id);
+$base$;
+revoke all on function pitacco_private.local_refund_original_base(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+
+-- Financial reversals must not create inventory receipts. In particular a
+-- financial refund cannot unlock physical return of prepared food or open
+-- drinks. Existing physical-return RPC continues to require its own evidence.
+-- Guard the full local reversal against duplicate financial outflows when
+-- a verified partial event already exists for a linked order.
+create or replace function pitacco_private.guard_local_refund_after_partial()
+returns trigger language plpgsql security definer set search_path='' as $guard$
+begin
+ if exists(select 1 from pitacco_private.local_service_tab_orders l
+  join pitacco_private.flex_partial_refund_sales s on s.order_id=l.order_id and s.store_id=l.store_id
+  join pitacco_private.flex_partial_refund_events e on e.order_id=s.order_id
+  where l.tab_id=new.tab_id and l.store_id=new.store_id) then
+  raise exception 'Comanda com devolução parcial registrada; concilie apenas o saldo restante antes de novo estorno' using errcode='55000';
+ end if;
+ return new;
+end $guard$;
+revoke all on function pitacco_private.guard_local_refund_after_partial() from public,anon,authenticated,service_role;
+create trigger guard_local_refund_after_partial before insert on pitacco_private.local_service_refunds for each row execute function pitacco_private.guard_local_refund_after_partial();
 
 -- Cash-basis breakdown of closed tabs, not extra revenue. Read the immutable
 -- settlement snapshots rather than multiplying rows through the order join.
