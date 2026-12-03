@@ -1,6 +1,6 @@
 export const RELEASE_BUCKET = 'pitacco-installers';
 export const RELEASE_LIMIT = 50 * 1024 * 1024;
-export const WINDOWS_DOWNLOAD_PAGE = 'https://pitacco.com.br/baixar-windows/';
+export const ORDERS_DOWNLOAD_PAGE = 'https://pitacco.com.br/baixar-pedidos/';
 export const COURIER_APP_URL = 'https://entregador.pitacco.com.br/';
 export const releasePath = release => release.id + '/' + release.filename;
 export const releaseDate = value => value ? new Intl.DateTimeFormat('pt-BR', {

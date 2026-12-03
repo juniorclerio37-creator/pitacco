@@ -53,10 +53,10 @@ cp marketing/pedidos.html "$dist_dir"/pedidos/index.html
 cp marketing/aceite.html "$dist_dir"/aceite/index.html
 cp marketing/acompanhar.html "$dist_dir"/acompanhar/index.html
 cp marketing/identidade.html "$dist_dir"/identidade/index.html
-mkdir -p "$dist_dir"/baixar-windows
-cp marketing/baixar-windows.html "$dist_dir"/baixar-windows/index.html
+mkdir -p "$dist_dir"/baixar-pedidos
+cp marketing/baixar-pedidos.html "$dist_dir"/baixar-pedidos/index.html
 cp web/appReleases.mjs "$dist_dir"/assets/app-releases-public.mjs
-test -s "$dist_dir"/baixar-windows/index.html
+test -s "$dist_dir"/baixar-pedidos/index.html
 test -s "$dist_dir"/assets/app-releases-public.mjs
 cp marketing/sw.js "$dist_dir"/sw.js
 

@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
-import {WINDOWS_DOWNLOAD_PAGE,COURIER_APP_URL,discoverPublicOrdersApk,downloadRelease,releaseDate,discoverPublicWindowsInstaller,downloadPublicWindowsInstaller} from './appReleases.mjs';
-import {Monitor, Bike, Smartphone, TabletSmartphone, Download, Share2, ExternalLink, ShieldCheck} from 'lucide-react';
+import {ORDERS_DOWNLOAD_PAGE,COURIER_APP_URL,discoverPublicOrdersApk,downloadRelease,releaseDate,discoverPublicWindowsInstaller,downloadPublicWindowsInstaller} from './appReleases.mjs';
+import {Monitor, Bike, Smartphone, TabletSmartphone, Download, Share2, ExternalLink} from 'lucide-react';
 import './app-releases.css';
 
 export default function AppDownloads({client}){
@@ -38,10 +38,10 @@ export default function AppDownloads({client}){
  }
  const [shared,setShared]=useState('');
  async function share(app){
-  const url=app==='windows'?WINDOWS_DOWNLOAD_PAGE:COURIER_APP_URL;
+  const url=app==='orders'?ORDERS_DOWNLOAD_PAGE:COURIER_APP_URL;
   setError('');setShared('');
   try {
-   if(navigator.share)await navigator.share({title:app==='windows'?'Pitacco Windows':'Pitacco Entregador',url});
+   if(navigator.share)await navigator.share({title:app==='orders'?'Pitacco Pedidos':'Pitacco Entregador',url});
    else if(navigator.clipboard){await navigator.clipboard.writeText(url);setShared(app);}
    else throw Error('Compartilhamento indisponível');
   }catch(error){if(error.name!=='AbortError')setError('Não foi possível compartilhar. Copie o endereço exibido no cartão do aplicativo.');}
@@ -63,7 +63,6 @@ export default function AppDownloads({client}){
     {app==='windows'&&<p className="release-description">Gerencie os pedidos no computador, com impressão automática e alertas em tempo real.</p>}
     {row&&!official&&<><div className="release-meta"><p>Versão {row.version}{dateLine(row.published_at)}{row.recommended?' · Atualização recomendada':''}</p>{row.requirements&&<p>{row.requirements}</p>}</div>
      {row.notes&&<p className="release-notes release-description">{row.notes}</p>}
-     <details className="release-integrity"><summary><ShieldCheck size={18}/> Verificar integridade do arquivo</summary><code>{row.sha256}</code></details>
      <button className="release-primary" type="button" disabled={!!busy} onClick={()=>void download(row)}><Download size={19}/>{busy===row.id?'Preparando download…':action}</button></>}
     {app==='windows'&&official&&<>
      <div className="release-meta"><p>{publicWindows.version?'Versão '+publicWindows.version:'Versão não informada no catálogo'}{dateLine(publicWindows.published_at)}</p></div>
@@ -72,11 +71,6 @@ export default function AppDownloads({client}){
     {app==='windows'&&releases&&!row&&!publicWindows&&!checkingWindows&&!error&&
      <p>Nenhum instalador Windows disponível no momento.</p>}
     {app==='android'&&releases&&!row&&!error&&<p>O aplicativo Android ainda não foi publicado no canal estável.</p>}
-    {app==='windows'&&<div className="release-detail release-actions">
-     <a className="release-secondary" href={WINDOWS_DOWNLOAD_PAGE} target="_blank" rel="noopener noreferrer"><ExternalLink size={18}/>Página de download</a>
-     <button type="button" className="secondary release-secondary" onClick={()=>void share('windows')}><Share2 size={18}/>{shared==='windows'?'Link copiado':'Compartilhar download'}</button>
-     <p className="release-url">{WINDOWS_DOWNLOAD_PAGE}</p>
-    </div>}
     {app==='android'&&<div className="release-detail release-actions">
      <a className="release-secondary" href={COURIER_APP_URL} target="_blank" rel="noopener noreferrer"><ExternalLink size={18}/>Abrir Pitacco Entregador</a>
      <button type="button" className="secondary release-secondary" onClick={()=>void share('android')}><Share2 size={18}/>{shared==='android'?'Link copiado':'Compartilhar acesso'}</button>
@@ -84,6 +78,13 @@ export default function AppDownloads({client}){
     </div>}
    </section>;
   })}
-  <section className="panel release-app-card">{heading(TabletSmartphone,'Pitacco Pedidos','Celular e tablet','Android')}<p className="release-description">Gerencie pedidos, confirme preparo e aloque entregadores. A impressão automática permanece no computador Windows vinculado.</p>{ordersApk?<><div className="release-meta"><p>Versão {ordersApk.version}{dateLine(ordersApk.published_at)}</p><p><Smartphone size={16}/> Android 8 ou superior</p></div><a className="release-primary" href={ordersApk.url} download={ordersApk.filename} rel="noopener noreferrer"><Download size={19}/>Baixar Pitacco Pedidos</a></>:<p role="status">{checkingOrders?'Consultando APK oficial…':'APK oficial ainda não publicado.'}</p>}</section>
+  <section className="panel release-app-card">{heading(TabletSmartphone,'Pitacco Pedidos','Celular e tablet','Android')}<p className="release-description">Gerencie pedidos, confirme preparo e aloque entregadores. A impressão automática permanece no computador Windows vinculado.</p>{ordersApk?<><div className="release-meta"><p>Versão {ordersApk.version}{dateLine(ordersApk.published_at)}</p><p><Smartphone size={16}/> Android 8 ou superior</p></div><a className="release-primary" href={ordersApk.url} download={ordersApk.filename} rel="noopener noreferrer"><Download size={19}/>Baixar Pitacco Pedidos</a></>:<p role="status">{checkingOrders?'Consultando APK oficial…':'APK oficial ainda não publicado.'}</p>}
+    <div className="release-detail release-actions">
+     <a className="release-secondary" href={ORDERS_DOWNLOAD_PAGE} target="_blank" rel="noopener noreferrer"><ExternalLink size={18}/>Página de download</a>
+     <button type="button" className="secondary release-secondary" onClick={()=>void share('orders')}><Share2 size={18}/>{shared==='orders'?'Link copiado':'Compartilhar download'}</button>
+     <p className="release-url">{ORDERS_DOWNLOAD_PAGE}</p>
+    </div>
+
+  </section>
  </div>;
 }
