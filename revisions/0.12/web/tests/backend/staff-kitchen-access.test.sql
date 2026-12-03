@@ -42,6 +42,36 @@ begin
  assert jsonb_array_length(public.pitacco_staff_workspaces())=1;
  assert public.pitacco_staff_session_route()->>'mode'='staff';
  assert jsonb_array_length(public.pitacco_staff_session_route()->'workspaces')=1;
+
+ -- Direct legacy API access must fail for an active kitchen account.
+ begin
+  perform public.pitacco_cancel_active_order('f4400000-0000-0000-0000-000000000001','Teste de isolamento');
+  raise exception 'legacy cancellation accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+  perform public.pitacco_decide_pending_order('f4400000-0000-0000-0000-000000000001','rejected','Teste de isolamento');
+  raise exception 'legacy order decision accepted' using errcode='P0002';
+ exception when raise_exception then
+  if sqlerrm <> 'Pedido indisponível para este usuário' then raise;end if;
+ end;
+ begin
+  perform public.pitacco_period_financial_report(s,current_date,current_date);
+  raise exception 'legacy financial report accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;
+ when raise_exception then if sqlerrm not like 'Sem permissão%' then raise;end if;end;
+ begin
+  perform public.pitacco_order_profit_report(s,current_date,current_date);
+  raise exception 'legacy profit report accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;
+ when raise_exception then if sqlerrm not like 'Sem permissão%' then raise;end if;end;
+ begin
+  perform public.pitacco_store_registration(s);
+  raise exception 'legacy registration read accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+  perform public.pitacco_switch_print_device(s,'f4300000-0000-0000-0000-000000000001');
+  raise exception 'legacy print ownership accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
  j:=public.pitacco_staff_kitchen_orders(s);
  assert jsonb_array_length(j)=2;
  assert j::text like '%Produto%' and j::text like '%Queijo%' and j::text like '%Extra crocante%' and j::text like '%Granola%' and j::text like '%Sem cebola%';
@@ -103,6 +133,24 @@ begin
  assert (select preparation_status from public.orders where id='f4400000-0000-0000-0000-000000000002')='preparing';
  assert (select count(*) from public.operation_audit where order_id='f4400000-0000-0000-0000-000000000001' and action='preparation_changed')=1;
  assert not exists(select 1 from public.store_members where user_id in ('f4100000-0000-0000-0000-000000000002','f4100000-0000-0000-0000-000000000003'));
+
+ -- Privileged legacy writers cannot accidentally promote a restricted account.
+ -- This includes a revoked account and a membership in another store.
+ begin
+  insert into public.store_members(store_id,user_id,role)
+  values('f4200000-0000-0000-0000-000000000002','f4100000-0000-0000-0000-000000000002','gestor');
+  raise exception 'revoked staff promoted' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+  update public.store_members set user_id='f4100000-0000-0000-0000-000000000003'
+  where store_id='f4200000-0000-0000-0000-000000000001' and user_id='f4100000-0000-0000-0000-000000000001';
+  raise exception 'legacy membership reassigned to staff' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+  insert into pitacco_private.staff_restricted_identities(user_id)
+  values('f4100000-0000-0000-0000-000000000001');
+  raise exception 'manager converted to restricted staff' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
  assert not has_function_privilege('anon','public.pitacco_staff_kitchen_orders(uuid)','EXECUTE');
  assert not has_function_privilege('anon','public.pitacco_staff_session_route()','EXECUTE');
  assert not has_table_privilege('authenticated','pitacco_private.staff_restricted_identities','SELECT');

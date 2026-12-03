@@ -34,6 +34,38 @@ select user_id from pitacco_private.staff_access_bindings
 union select a.user_id from pitacco_private.staff_binding_audit a join auth.users u on u.id=a.user_id
 on conflict do nothing;
 
+
+-- Staging: prevent the two identity models from ever being combined through
+-- legacy membership writes, including self-service registration or invite claims.
+-- Serialize both directions for the same identity, even when membership is absent.
+create or replace function pitacco_private.staff_guard_legacy_membership()
+returns trigger language plpgsql security definer set search_path='' as $staff_legacy_guard$
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(new.user_id::text, 731026));
+ if exists(select 1 from pitacco_private.staff_restricted_identities r where r.user_id=new.user_id) then
+  raise exception 'Conta de funcionário não pode receber vínculo administrativo' using errcode='42501';
+ end if;
+ return new;
+end $staff_legacy_guard$;
+revoke all on function pitacco_private.staff_guard_legacy_membership() from public,anon,authenticated;
+drop trigger if exists staff_guard_legacy_membership on public.store_members;
+create trigger staff_guard_legacy_membership before insert or update on public.store_members
+for each row execute function pitacco_private.staff_guard_legacy_membership();
+
+create or replace function pitacco_private.staff_guard_restricted_identity()
+returns trigger language plpgsql security definer set search_path='' as $staff_identity_guard$
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(new.user_id::text, 731026));
+ if exists(select 1 from public.store_members m where m.user_id=new.user_id) then
+  raise exception 'Conta administrativa não pode receber vínculo restrito' using errcode='42501';
+ end if;
+ return new;
+end $staff_identity_guard$;
+revoke all on function pitacco_private.staff_guard_restricted_identity() from public,anon,authenticated;
+drop trigger if exists staff_guard_restricted_identity on pitacco_private.staff_restricted_identities;
+create trigger staff_guard_restricted_identity before insert or update on pitacco_private.staff_restricted_identities
+for each row execute function pitacco_private.staff_guard_restricted_identity();
+
 -- Only isolated employee accounts are eligible for this initial implementation.
 -- Existing merchant/manager memberships and platform roles must not be repurposed.
 create or replace function pitacco_private.staff_is_isolated(p_user uuid)
