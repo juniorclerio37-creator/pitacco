@@ -3,7 +3,7 @@
 begin;
 create table if not exists pitacco_private.integration_vault_claim(
  id uuid primary key default gen_random_uuid(), actor uuid not null, session_id uuid not null,
- revision bigint not null, created_at timestamptz not null default now(), consumed_at timestamptz
+ revision bigint not null, action text not null default 'save' check(action in ('save','retest')), created_at timestamptz not null default now(), consumed_at timestamptz
 );
 alter table pitacco_private.integration_vault_claim enable row level security;
 revoke all on pitacco_private.integration_vault_claim from public,anon,authenticated,service_role;
@@ -48,7 +48,7 @@ declare c pitacco_private.integration_vault_claim%rowtype; r bigint;
 begin
  perform pg_advisory_xact_lock(992026,1);
  select * into c from pitacco_private.integration_vault_claim where id=p_claim for update;
- if not found or c.consumed_at is not null or c.created_at<now()-interval '90 seconds' or not pitacco_private.integration_vault_owner_allowed(c.actor,c.session_id::text) then raise exception 'Autorização inválida' using errcode='42501';end if;
+ if not found or c.action<>'save' or c.consumed_at is not null or c.created_at<now()-interval '90 seconds' or not pitacco_private.integration_vault_owner_allowed(c.actor,c.session_id::text) then raise exception 'Autorização inválida' using errcode='42501';end if;
  select coalesce(max(v.revision),0) into r from pitacco_private.integration_credential_vault v where v.provider='99entrega' and v.environment='sandbox' and v.store_id is null;
  if c.revision<>r+1 then raise exception 'Atualize a situação' using errcode='40001';end if;
  insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext)
@@ -61,4 +61,34 @@ end $f$;
 revoke all on function public.pitacco_99entrega_vault_status(),public.pitacco_99entrega_vault_claim(bigint),public.pitacco_99entrega_vault_commit(uuid,text,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_99entrega_vault_status(),public.pitacco_99entrega_vault_claim(bigint) to authenticated;
 grant execute on function public.pitacco_99entrega_vault_commit(uuid,text,text,text) to service_role;
+-- Re-test reads a single current encrypted revision, using a separate single-use claim.
+create or replace function public.pitacco_99entrega_vault_retest_claim(p_expected_revision bigint)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a uuid:=auth.uid(); sid text:=auth.jwt()->>'session_id'; r bigint; c uuid;
+begin
+ if a is null or auth.jwt()->>'aal' is distinct from 'aal2' or not pitacco_private.integration_vault_owner_allowed(a,sid) then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform pg_advisory_xact_lock(992026,1);
+ select max(v.revision) into r from pitacco_private.integration_credential_vault v where v.provider='99entrega' and v.environment='sandbox' and v.store_id is null and v.revoked_at is null;
+ if r is null or p_expected_revision is distinct from r then raise exception 'Atualize a situação' using errcode='40001';end if;
+ if exists(select 1 from pitacco_private.integration_vault_claim where actor=a and created_at>now()-interval '30 seconds') then raise exception 'Aguarde para tentar novamente' using errcode='55000';end if;
+ delete from pitacco_private.integration_vault_claim where created_at<now()-interval '1 day';
+ insert into pitacco_private.integration_vault_claim(actor,session_id,revision,action) values(a,sid::uuid,r,'retest') returning id into c;
+ return jsonb_build_object('claim',c,'revision',r);
+end $f$;
+create or replace function public.pitacco_99entrega_vault_retest_read(p_claim uuid)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare c pitacco_private.integration_vault_claim%rowtype; v pitacco_private.integration_credential_vault%rowtype;
+begin
+ perform pg_advisory_xact_lock(992026,1);
+ select * into c from pitacco_private.integration_vault_claim where id=p_claim for update;
+ if not found or c.action<>'retest' or c.consumed_at is not null or c.created_at<now()-interval '90 seconds' or not pitacco_private.integration_vault_owner_allowed(c.actor,c.session_id::text) then raise exception 'Autorização inválida' using errcode='42501';end if;
+ select * into v from pitacco_private.integration_credential_vault where provider='99entrega' and environment='sandbox' and store_id is null and revision=c.revision and revoked_at is null;
+ if not found then raise exception 'Atualize a situação' using errcode='40001';end if;
+ update pitacco_private.integration_vault_claim set consumed_at=now() where id=c.id;
+ return jsonb_build_object('version',1,'key_id',v.key_id,'iv',v.iv,'ciphertext',v.ciphertext,'revision',v.revision);
+end $f$;
+revoke all on function public.pitacco_99entrega_vault_retest_claim(bigint),public.pitacco_99entrega_vault_retest_read(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_vault_retest_claim(bigint) to authenticated;
+grant execute on function public.pitacco_99entrega_vault_retest_read(uuid) to service_role;
+
 commit;
