@@ -57,26 +57,13 @@ test('recent failures recover only after later successful submission to the same
  assert.match(queue,/spool_id,printer,updated_at FROM jobs WHERE store_id=/);
 });
 
-test('Windows live board fills the viewport and each stage scrolls independently',()=>{
- const css=read('windows-brand-compact.css');
- assert.match(css,/height:100vh;height:100dvh;min-height:0;display:flex;flex-direction:column/);
- assert.match(css,/grid-template-rows:auto auto auto auto minmax\(0,1fr\)/);
- assert.match(css,/grid-row:5;display:flex;min-height:0/);
+
+test('Windows live board fills available height and each stage scrolls independently',()=>{
+ const css=read('windows-brand-compact.css'),source=read('Pedidos.jsx');
+ assert.match(css,/height:var\(--windows-board-height,480px\);min-height:0;max-height:none/);
  assert.match(css,/grid-template-rows:minmax\(0,1fr\)/);
  assert.match(css,/min-height:0;overflow-y:auto;overscroll-behavior-y:contain/);
- assert.match(css,/:not\(\.web-compact-orders\):not\(\.mobile-order-board\):has\(>\.pedidos-split>\.pedidos-kanban\)/);
-});
-
-test('viewport ancestor selectors do not nest :has, which Chromium rejects',()=>{
- const css=read('windows-brand-compact.css').split('/* Windows live board:')[1];
- assert.ok(css);
- // Match parentheses, not the entire selector: sequential :has() is valid.
- for(const selector of css.matchAll(/([^{}]+)\{/g)){
-  const stack=[];const value=selector[1];
-  for(let i=0;i<value.length;i++){
-   if(value[i]==='('){const isHas=value.slice(i-4,i)===':has';if(isHas)assert.ok(!stack.includes(true),'Nested :has: '+value);stack.push(isHas)}
-   else if(value[i]===')')stack.pop();
-  }
- }
- assert.match(css,/main:has\(>section:not\(\[hidden\]\) [^{}]*?\.mobile-order-board\)>\.pedidos-split>\.pedidos-kanban\)/);
+ assert.match(css,/:not\(\.web-compact-orders\):not\(\.mobile-order-board\)>\.pedidos-split>\.pedidos-kanban\.windows-fill-board/);
+ assert.match(source,/fillWindowsBoard=popupLayout&&!mobileLayout&&showWindowsBoard/);
+ assert.match(source,/observeWindowsBoardHeight\(windowsBoardRef\.current\)/);
 });
