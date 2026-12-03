@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries,readStaffModule,decideStaffOrder} from '../revisions/0.12/web/staffKitchenClient.mjs';
+import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries,readStaffModule,decideStaffOrder,reprintStaffOrder} from '../revisions/0.12/web/staffKitchenClient.mjs';
 test('staff kitchen uses restricted RPCs only',async()=>{
  const calls=[];const row={id:'o',number:'A1',stage:'preparing',items:[],can_mark_ready:true};
  const client={rpc(name,args){calls.push([name,args]);return name==='pitacco_staff_kitchen_orders'?{abortSignal:async()=>({data:[row],error:null})}:Promise.resolve({error:null})},from(){throw Error('raw table access forbidden')}};
@@ -36,3 +36,5 @@ test('read-only modules send explicit scope and redact unexpected fields',async(
 });
 
 test('staff acceptance uses dedicated RPC; reject requires reason',async()=>{const calls=[];const client={rpc:async(name,args)=>{calls.push([name,args]);return {error:null}}};const row={id:'o',source:'proprio',status:'pending',can_accept:true,can_reject:true};await assert.rejects(decideStaffOrder(client,'s',row,'reject','x'));await assert.rejects(decideStaffOrder(client,'s',{...row,source:'ifood'},'accept'));await decideStaffOrder(client,'s',row,'accept');await decideStaffOrder(client,'s',row,'reject','Indisponível');assert.deepEqual(calls,[['pitacco_staff_decide_order',{p_store:'s',p_order:'o',p_decision:'accept',p_reason:null}],['pitacco_staff_decide_order',{p_store:'s',p_order:'o',p_decision:'reject',p_reason:'Indisponível'}]]);});
+
+test('staff reprint only requests existing queue',async()=>{const calls=[];const client={rpc:async(name,args)=>{calls.push([name,args]);return {error:null}}};const row={id:'o',source:'proprio',status:'accepted',can_reprint:true};await assert.rejects(reprintStaffOrder(client,'s',row,'id','x'));await assert.rejects(reprintStaffOrder(client,'s',{...row,can_reprint:false},'id','Segunda via'));await reprintStaffOrder(client,'s',row,'id','Segunda via');assert.deepEqual(calls,[['pitacco_staff_reprint_order',{p_store:'s',p_order:'o',p_request:'id',p_reason:'Segunda via'}]]);});

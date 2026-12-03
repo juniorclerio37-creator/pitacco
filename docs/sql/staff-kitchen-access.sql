@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept']::text[]) then
+ if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -196,6 +196,7 @@ begin
  'id',o.id,'number',left(coalesce(nullif(o.receipt->>'display_number',''),o.id::text),80),
  'source',o.source,'stage',o.preparation_status,'created_at',o.created_at,
  'scheduled_release_at',o.scheduled_release_at,'status',o.status,
+ 'can_reprint',o.source='proprio' and o.status='accepted' and pitacco_private.staff_has_capability(p_store,'orders.reprint'),
  'can_accept',o.source='proprio' and o.status='pending' and o.receipt is not null and o.scheduled_for is null
  and lower(coalesce(o.receipt->>'payment',''))<>'fiado' and pitacco_private.staff_has_capability(p_store,'orders.accept'),
  'can_reject',o.source='proprio' and o.status='pending' and o.scheduled_for is null
@@ -277,7 +278,8 @@ begin
  return coalesce((
  select jsonb_agg(jsonb_build_object('id',o.id,
  'number',left(coalesce(nullif(o.receipt->>'display_number',''),o.id::text),80),
- 'source',o.source,'status',o.status,'stage',o.preparation_status,'created_at',o.created_at)
+ 'source',o.source,'status',o.status,'stage',o.preparation_status,'created_at',o.created_at,
+ 'can_reprint',o.source='proprio' and o.status='accepted' and pitacco_private.staff_has_capability(p_store,'orders.reprint'))
  order by o.created_at desc,o.id desc)
  from (select id,receipt,source,status,preparation_status,created_at from public.orders
  where store_id=p_store and created_at>=now()-interval '30 days'
@@ -502,6 +504,41 @@ begin
 end $staff_decide$;
 revoke all on function public.pitacco_staff_decide_order(uuid,uuid,text,text) from public,anon,authenticated;
 grant execute on function public.pitacco_staff_decide_order(uuid,uuid,text,text) to authenticated;
+
+
+-- Explicit second copy through the existing queue, never through a new device.
+do $staff_reprint_install$
+declare def text:=pg_get_functiondef('public.reprint_order(uuid,uuid,text)'::regprocedure);
+ signature text:='FUNCTION public.reprint_order(p_order uuid, p_request uuid, p_reason text)';
+ gate text:='not found or not public.is_store_manager(o.store_id)';
+begin
+ if strpos(def,signature)=0 or strpos(def,gate)=0 then raise exception 'Unexpected reprint definition';end if;
+ def:=replace(def,signature,'FUNCTION pitacco_private.staff_reprint_core(p_order uuid, p_request uuid, p_reason text, p_store uuid)');
+ def:=replace(def,gate,'not found or o.store_id is distinct from p_store or o.source is distinct from ''proprio'' or not coalesce(pitacco_private.staff_has_capability(p_store,''orders.reprint''),false) or not coalesce(pitacco_private.staff_has_capability(p_store,''orders.view''),false)');
+ execute def;
+end $staff_reprint_install$;
+revoke all on function pitacco_private.staff_reprint_core(uuid,uuid,text,uuid) from public,anon,authenticated,service_role;
+create or replace function public.pitacco_staff_reprint_order(p_store uuid,p_order uuid,p_request uuid,p_reason text)
+returns void language plpgsql security definer set search_path='' as $staff_reprint$
+declare target public.orders%rowtype; actor_id uuid:=auth.uid(); reason_value text:=btrim(coalesce(p_reason,''));
+begin
+ if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=actor_id for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'orders.reprint'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'orders.view'),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_request is null or p_request='00000000-0000-0000-0000-000000000000'::uuid or char_length(reason_value) not between 5 and 240 then
+ raise exception 'Motivo ou solicitação inválida' using errcode='22023';end if;
+ select * into target from public.orders where id=p_order and store_id=p_store for update;
+ if not found or target.source is distinct from 'proprio' or target.status<>'accepted'
+ or (target.preparation_status='completed' and not coalesce(pitacco_private.staff_has_capability(p_store,'orders.history'),false))
+ then raise exception 'Pedido indisponível' using errcode='42501';end if;
+ -- Do not expose receipt data, printer settings, claims, or device binding to staff.
+ perform pitacco_private.staff_reprint_core(p_order,p_request,reason_value,p_store);
+end $staff_reprint$;
+revoke all on function public.pitacco_staff_reprint_order(uuid,uuid,uuid,text) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_reprint_order(uuid,uuid,uuid,text) to authenticated;
 
 notify pgrst,'reload schema';
 commit;

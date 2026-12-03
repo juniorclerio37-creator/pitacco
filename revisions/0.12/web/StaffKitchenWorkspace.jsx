@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries,staffReadModules,readStaffModule,registerStaffStockMovement,decideStaffOrder} from './staffKitchenClient.mjs';
+import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries,staffReadModules,readStaffModule,registerStaffStockMovement,decideStaffOrder,reprintStaffOrder} from './staffKitchenClient.mjs';
 import './staff-kitchen.css';
 // Staged component; mount only after verified staff-identity routing.
 function Modifiers({items,depth=0}){
@@ -14,6 +14,10 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
  const deliveryAllowed=permissions.includes('delivery.view');
  const cancelAllowed=permissions.includes('orders.cancel');
  const acceptAllowed=permissions.includes('orders.accept');
+ const reprintAllowed=permissions.includes('orders.reprint');
+ const [reprintTarget,setReprintTarget]=useState(null),[reprintReason,setReprintReason]=useState('');
+ const reprintAttempt=useRef(null);
+ const [notice,setNotice]=useState('');
  const [rejectTarget,setRejectTarget]=useState(null),[rejectReason,setRejectReason]=useState('');
  const [cancelTarget,setCancelTarget]=useState(null),[cancelReason,setCancelReason]=useState('');
  const historyAllowed=permissions.includes('orders.history');
@@ -27,7 +31,7 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
  const history=workspaceKey==='history',delivery=workspaceKey==='delivery';
  useEffect(()=>{
   const current={storeId,active:true,request:null};scope.current=current;
-  setSnapshot(null);setError('');setBusy(false);setCancelTarget(null);setCancelReason('');setRejectTarget(null);setRejectReason('');action.current=null;
+  setSnapshot(null);setError('');setBusy(false);setCancelTarget(null);setCancelReason('');setRejectTarget(null);setRejectReason('');setReprintTarget(null);setReprintReason('');action.current=null;
   async function read(){
    if(!current.active||current.request||document.visibilityState==='hidden')return;
    const controller=new AbortController();current.request=controller;
@@ -60,6 +64,19 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
   }catch{if(scope.current===current)setError('Movimentação não confirmada. Confira os dados e tente novamente sem alterá-los.')}
   finally{if(scope.current===current&&action.current===ticket){action.current=null;setBusy(false)}}
  }
+ async function reprint(row){
+  const current=scope.current;
+  if(!reprintAllowed||!current?.active||current.storeId!==storeId||action.current)return;
+  const reason=reprintReason.trim(),payload=JSON.stringify([storeId,row.id,reason]);
+  if(reason.length<5||!window.confirm('Solicitar uma segunda via na impressora configurada da loja?'))return;
+  if(reprintAttempt.current?.payload!==payload)reprintAttempt.current={payload,id:crypto.randomUUID()};
+  const ticket={};action.current=ticket;setBusy(true);setNotice('');
+  try{await reprintStaffOrder(client,storeId,row,reprintAttempt.current.id,reason);
+   reprintAttempt.current=null;
+   if(scope.current===current){setReprintTarget(null);setReprintReason('');setNotice('Segunda via enviada à fila de impressão. A saída física depende do dispositivo configurado.');}
+  }catch{if(scope.current===current)setError('Não foi possível confirmar a solicitação. Repita com o mesmo motivo.')}
+  finally{if(scope.current===current&&action.current===ticket){action.current=null;setBusy(false)}}
+ }
  async function ready(row,reason,decision){
   const current=scope.current;
   if(!current||!current.active||current.storeId!==storeId||action.current)return;
@@ -79,6 +96,7 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
  {module&&<div className="staff-kitchen-toolbar"><button className="secondary" disabled={page===0||!rows} onClick={()=>setPage(p=>p-1)}>Anterior</button><span>Página {page+1}</span><button className="secondary" disabled={!rows||rows.length<50||page>=20000} onClick={()=>setPage(p=>p+1)}>Próxima</button></div>}
  {history&&<p>Últimos 30 dias · até 100 pedidos finalizados, cancelados ou recusados.</p>}
  {error&&<p role="alert">{error}</p>}
+ {notice&&<p role="status">{notice}</p>}
  {!rows&&!error&&<p role="status">Consultando dados autorizados…</p>}
  {rows&&!rows.length&&<p>{module?'Nenhum registro nesta página.':delivery?'Nenhuma entrega em andamento.':history?'Nenhum pedido no histórico.':'Nenhum pedido em preparo ou pronto.'}</p>}
  <div className="staff-kitchen-grid">{module?rows?.map(row=><article key={row.id} className="staff-kitchen-card"><h3>{module.id==='reports.view'||module.id==='cash.view'?row.day:module.id==='finance.view'?({vendas:'Vendas brutas',taxas:'Taxas',recebimentos:'Recebimentos',despesas:'Despesas',acertos_entregadores:'Acertos de entregadores'}[row.metric]||'Indicador'):row.name}</h3>{module.id==='catalog.view'&&<p>{Number(row.price).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})} · {row.active?'Ativo no cardápio':'Inativo'}</p>}{module.id==='inventory.view'&&<><p>Saldo: {row.balance} {row.unit} · Mínimo: {row.minimum} {row.unit}</p>{canMoveStock&&<button className="secondary" disabled={busy} onClick={()=>setStockTarget(row.id)}>Movimentar estoque</button>}{canMoveStock&&stockTarget===row.id&&<form onSubmit={e=>void moveStock(e,row)}><label>Tipo<select name="direction" disabled={busy}><option value="entrada">Entrada</option><option value="saida">Saída</option></select></label><label>Quantidade ({row.unit})<input name="quantity" type="number" min="0.001" max="1000000" step="0.001" required disabled={busy}/></label><label>Motivo<input name="reason" minLength={3} maxLength={240} required disabled={busy}/></label><button disabled={busy}>Registrar</button><button type="button" className="secondary" disabled={busy} onClick={()=>setStockTarget(null)}>Voltar</button></form>}</>}{module.id==='customers.view'&&<p>{row.phone||'Sem telefone cadastrado'}</p>}{module.id==='reports.view'&&<p>{row.orders} pedidos · {Number(row.gross).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</p>}{['cash.view','finance.view'].includes(module.id)&&<p>{row.entries} registros · {Number(row.amount).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</p>}</article>):delivery?rows?.map(row=><article key={row.id} className="staff-kitchen-card"><div className="staff-kitchen-toolbar"><h3>#{row.number}</h3><span>{{pendente:'Aguardando',atribuida:'Alocada',aceita:'Aceita',retirada:'Em entrega'}[row.status]||'Em andamento'}</span></div><p>{row.provider==='marketplace'?'Entrega parceira':'Entrega própria'} · {row.assigned?'Entregador alocado':'Sem entregador alocado'}</p><small>{row.source==='ifood'?'iFood':row.source==='proprio'?'Pedido próprio':row.source}</small></article>):rows?.map(row=><article key={row.id} className="staff-kitchen-card">
@@ -87,6 +105,8 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
  {history&&<p>{new Date(row.created_at).toLocaleString('pt-BR')}</p>}
  {!history&&row.items.map((item,i)=><div key={i} className="staff-kitchen-item"><strong>{item.quantity} × {item.name}</strong><Modifiers items={item.options}/>{item.notes&&<p>Observação: {item.notes}</p>}</div>)}
  {!history&&row.can_mark_ready===true&&row.stage==='preparing'&&<button disabled={busy} onClick={()=>{if(window.confirm('Confirmar que este pedido está pronto?'))void ready(row)}}>Marcar pronto</button>}
+ {reprintAllowed&&row.can_reprint===true&&<button className="secondary" disabled={busy} onClick={()=>{setReprintTarget(row.id);setReprintReason('');setNotice('')}}>Emitir segunda via</button>}
+ {reprintAllowed&&reprintTarget===row.id&&row.can_reprint===true&&<form onSubmit={e=>{e.preventDefault();void reprint(row)}}><label>Motivo da segunda via<textarea required minLength={5} maxLength={240} value={reprintReason} onChange={e=>setReprintReason(e.target.value)}/></label><button type="submit" disabled={busy||reprintReason.trim().length<5}>Solicitar impressão</button><button type="button" className="secondary" disabled={busy} onClick={()=>setReprintTarget(null)}>Voltar</button></form>}
  {!history&&acceptAllowed&&row.can_accept===true&&<button disabled={busy} onClick={()=>{if(window.confirm('Aceitar este pedido?'))void ready(row,undefined,'accept')}}>Aceitar pedido</button>}
  {!history&&acceptAllowed&&row.can_reject===true&&<button className="secondary" disabled={busy} onClick={()=>{setRejectTarget(row.id);setRejectReason('')}}>Recusar pedido</button>}
  {!history&&acceptAllowed&&rejectTarget===row.id&&row.can_reject===true&&<form onSubmit={e=>{e.preventDefault();if(!busy&&rejectReason.trim().length>=3&&window.confirm('Confirmar recusa do pedido?')){void ready(row,rejectReason,'reject');setRejectTarget(null)}}}>

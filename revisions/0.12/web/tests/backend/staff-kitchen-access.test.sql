@@ -459,12 +459,17 @@ insert into auth.users(id,email,email_confirmed_at) values
  ('fb100000-0000-0000-0000-000000000003','accept-reader@example.invalid',now());
 insert into public.stores(id,name) values ('fb200000-0000-0000-0000-000000000001','Accept A'),('fb200000-0000-0000-0000-000000000002','Accept B');
 insert into public.store_members(store_id,user_id,role) values ('fb200000-0000-0000-0000-000000000001','fb100000-0000-0000-0000-000000000001','gestor');
+insert into public.pitacco_fiado_settings(store_id,enabled) values ('fb200000-0000-0000-0000-000000000001',true) on conflict(store_id) do update set enabled=true;
+insert into public.pitacco_fiado_customers(id,store_id,name,phone,enabled,credit_limit,approval_mode) values
+ ('fb400000-0000-0000-0000-000000000001','fb200000-0000-0000-0000-000000000001','Cliente teste','21988887777',true,100,'manual');
+select set_config('pitacco.fiado_customer','fb400000-0000-0000-0000-000000000001',true);
 insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt) values
  ('fb300000-0000-0000-0000-000000000001','fb200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','pending','preparing','{"logistics":"retirada","payment":"dinheiro","items":[{"name":"Teste","quantity":1}]}'),
  ('fb300000-0000-0000-0000-000000000002','fb200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','pending','preparing','{"logistics":"retirada","payment":"dinheiro"}'),
  ('fb300000-0000-0000-0000-000000000003','fb200000-0000-0000-0000-000000000002','Delivery próprio',20,'proprio','pending','preparing','{"logistics":"retirada"}'),
  ('fb300000-0000-0000-0000-000000000004','fb200000-0000-0000-0000-000000000001','iFood',20,'ifood','pending','preparing','{}'),
- ('fb300000-0000-0000-0000-000000000005','fb200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','pending','preparing','{"payment":"fiado"}');
+ ('fb300000-0000-0000-0000-000000000005','fb200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','pending','preparing','{"payment":"fiado","phone":"21988887777"}');
+select set_config('pitacco.fiado_customer','',true);
 set local role authenticated;
 select set_config('request.jwt.claim.sub','fb100000-0000-0000-0000-000000000001',true);
 do $test$ declare s uuid:='fb200000-0000-0000-0000-000000000001'; j jsonb;
@@ -501,5 +506,50 @@ do $test$ begin
  assert (select count(*)=1 from public.operation_audit where order_id='fb300000-0000-0000-0000-000000000001' and action='accepted');
  assert (select count(*)=1 from public.operation_audit where order_id='fb300000-0000-0000-0000-000000000002' and action='order_rejected');
  assert not has_function_privilege('authenticated','pitacco_private.staff_accept_own_core(uuid,boolean,uuid)','EXECUTE');
+end $test$;
+rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('fc100000-0000-0000-0000-000000000001','reprint-owner@example.invalid',now()),
+ ('fc100000-0000-0000-0000-000000000002','reprint-worker@example.invalid',now()),
+ ('fc100000-0000-0000-0000-000000000003','reprint-reader@example.invalid',now());
+insert into public.stores(id,name) values ('fc200000-0000-0000-0000-000000000001','Reprint A'),('fc200000-0000-0000-0000-000000000002','Reprint B');
+insert into public.store_members(store_id,user_id,role) values ('fc200000-0000-0000-0000-000000000001','fc100000-0000-0000-0000-000000000001','gestor');
+insert into public.print_sectors(store_id,sector,printer,width,copies,enabled) values ('fc200000-0000-0000-0000-000000000001','balcao','Thermal',80,1,true);
+insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt) values
+ ('fc300000-0000-0000-0000-000000000001','fc200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','preparing','{"logistics":"retirada","items":[{"name":"Teste","quantity":1}]}'),
+ ('fc300000-0000-0000-0000-000000000002','fc200000-0000-0000-0000-000000000002','Delivery próprio',20,'proprio','accepted','preparing','{}'),
+ ('fc300000-0000-0000-0000-000000000003','fc200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','completed','{}');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','fc100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='fc200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'reprint-worker@example.invalid','Atendimento',array['orders.view','orders.reprint'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'reprint-reader@example.invalid','Consulta',array['orders.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+end $test$;
+select set_config('request.jwt.claim.sub','fc100000-0000-0000-0000-000000000003',true);
+do $test$ begin
+ begin perform public.pitacco_staff_reprint_order('fc200000-0000-0000-0000-000000000001','fc300000-0000-0000-0000-000000000001',gen_random_uuid(),'Segunda via');
+ raise exception 'unauthorized reprint' using errcode='P0002';exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claim.sub','fc100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='fc200000-0000-0000-0000-000000000001'; o uuid; a uuid:='fc400000-0000-0000-0000-000000000001';
+begin
+ foreach o in array array['fc300000-0000-0000-0000-000000000002'::uuid,'fc300000-0000-0000-0000-000000000003'::uuid] loop
+ begin perform public.pitacco_staff_reprint_order(s,o,gen_random_uuid(),'Segunda via');
+ raise exception 'unauthorized reprint' using errcode='P0002';exception when insufficient_privilege then null;end;
+ end loop;
+ perform public.pitacco_staff_reprint_order(s,'fc300000-0000-0000-0000-000000000001',a,'Segunda via');
+ perform public.pitacco_staff_reprint_order(s,'fc300000-0000-0000-0000-000000000001',a,'Segunda via');
+ assert not public.is_store_manager(s);
+end $test$;
+reset role;
+do $test$ begin
+ assert (select count(*)=1 from public.print_jobs where order_id='fc300000-0000-0000-0000-000000000001' and request_id='fc400000-0000-0000-0000-000000000001');
+ assert (select count(*)=1 from public.operation_audit where order_id='fc300000-0000-0000-0000-000000000001' and actor='fc100000-0000-0000-0000-000000000002' and action='reprint_requested');
+ assert not has_function_privilege('authenticated','pitacco_private.staff_reprint_core(uuid,uuid,text,uuid)','EXECUTE');
 end $test$;
 rollback;

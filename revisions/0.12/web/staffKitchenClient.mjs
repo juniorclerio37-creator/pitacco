@@ -18,7 +18,7 @@ export async function readStaffHistory(client,storeId,signal){
  return data.filter(row=>row&&typeof row.id==='string'&&typeof row.number==='string'&&
  ['cancelled','rejected','accepted'].includes(row.status)&&
  (row.status!=='accepted'||row.stage==='completed')).map(row=>({
- id:row.id,number:row.number,source:row.source,status:row.status,stage:row.stage,created_at:row.created_at
+ id:row.id,number:row.number,source:row.source,status:row.status,stage:row.stage,created_at:row.created_at,...(row.can_reprint===true?{can_reprint:true}:{})
  }));
 }
 
@@ -68,5 +68,12 @@ export async function decideStaffOrder(client,storeId,row,decision,reason=''){
  (decision==='accept'?row.can_accept!==true:decision==='reject'?row.can_reject!==true||clean.length<3||clean.length>240:true))
  throw Error('Decisão indisponível.');
  const {error}=await client.rpc('pitacco_staff_decide_order',{p_store:storeId,p_order:row.id,p_decision:decision,p_reason:clean||null});
+ if(error)throw error;
+}
+
+export async function reprintStaffOrder(client,storeId,row,request,reason){
+ const clean=String(reason??'').trim();
+ if(row?.can_reprint!==true||row.source!=='proprio'||row.status!=='accepted'||typeof row.id!=='string'||!request||clean.length<5||clean.length>240)throw Error('Reimpressão indisponível.');
+ const {error}=await client.rpc('pitacco_staff_reprint_order',{p_store:storeId,p_order:row.id,p_request:request,p_reason:clean});
  if(error)throw error;
 }

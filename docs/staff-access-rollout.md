@@ -64,3 +64,6 @@ Corrigido erro de sintaxe do relatório de vendas (alias reservado day, agora sa
 
 ## Etapa 14 — aceite e recusa próprios imediatos (staging)
 Capacidade orders.accept, dependente de orders.view. Reutilização da definição canônica de aceite com autorização privada restrita; impressão, estoque e demais efeitos da rotina original são preservados, sem novos dispositivos ou fluxos automáticos. Recusa somente pendente e sem pagamento/entrega registrados, com motivo e auditoria. Agendados, fiado e marketplace ficam fora desta primeira implementação; ainda exigem integração específica. Testes de permissão, escopo, repetição e auditoria adicionados; CI pendente. Não ativar produção.
+
+## Etapa 15 — segunda via (staging)
+Corrigido o teste de aceite: cria uma conta de fiado válida e uma reserva manual, preservando os gatilhos existentes. Nova capacidade orders.reprint, com motivo obrigatório e identificador de solicitação estável em tentativas repetidas. Usa a rotina canônica e a fila de impressão existente; não cria ou vincula dispositivo e não expõe recibo bruto ao funcionário. Restrita a pedidos próprios aceitos; concluídos exigem também histórico. Sem impressão de marketplace nesta revisão, nem confirmação física de impressão. Testes de permissão, fila e repetição adicionados. CI pendente. Não ativar produção.

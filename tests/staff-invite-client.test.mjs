@@ -21,10 +21,10 @@ test('claim sends code only in authenticated RPC body',async()=>{
 test('history can be invited independently of preparation',()=>{
  assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.history']}),true);
  assert.equal(canInviteStaff({...row,permissions:['orders.history']}),false);
- assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.history','orders.reprint']}),false);
+ assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.history','orders.create']}),false);
 });
 
-test('cancel permission can be invited without granting accept or print',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel','orders.reprint']}),false);});
+test('cancel permission can be invited without granting accept or print',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel','orders.create']}),false);});
 
 test('delivery-only invitations are allowed, not assignment or order mutations',()=>{
  assert.equal(canInviteStaff({...row,permissions:['delivery.view']}),true);
@@ -37,3 +37,5 @@ test('independent read permissions may be invited but edits stay unavailable',()
 test('cash and finance read access does not enable payments or expense writes',()=>{for(const p of ['cash.view','finance.view'])assert.equal(canInviteStaff({...row,permissions:[p]}),true);assert.equal(canInviteStaff({...row,permissions:['finance.view','finance.manage']}),false);});
 
 test('accept permission does not enable creation or reprint',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.accept']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.accept']}),false);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.accept','orders.create']}),false);});
+
+test('reprint does not enable order creation or device configuration',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.reprint']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.reprint']}),false);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.reprint','store.settings']}),false);});
