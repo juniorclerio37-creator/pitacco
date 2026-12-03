@@ -16,6 +16,7 @@ select set_config('request.jwt.claim.sub','f4100000-0000-0000-0000-000000000001'
 do $test$
 declare s uuid:='f4200000-0000-0000-0000-000000000001'; j jsonb;
 begin
+ assert public.pitacco_staff_session_route()->>'mode'='legacy';
  j:=public.pitacco_save_staff_access_proposal(s,'kitchen-worker@example.invalid','Cozinha',array['orders.view','orders.prepare'],0);
  perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
  j:=public.pitacco_save_staff_access_proposal(s,'kitchen-viewer@example.invalid','Visualização',array['orders.view'],0);
@@ -39,6 +40,8 @@ begin
  assert not public.can_access_store(s);
  assert not exists(select 1 from public.orders where store_id=s);
  assert jsonb_array_length(public.pitacco_staff_workspaces())=1;
+ assert public.pitacco_staff_session_route()->>'mode'='staff';
+ assert jsonb_array_length(public.pitacco_staff_session_route()->'workspaces')=1;
  j:=public.pitacco_staff_kitchen_orders(s);
  assert jsonb_array_length(j)=2;
  assert j::text like '%Produto%' and j::text like '%Queijo%' and j::text like '%Extra crocante%' and j::text like '%Granola%' and j::text like '%Sem cebola%';
@@ -82,13 +85,17 @@ select set_config('request.jwt.claim.sub','f4100000-0000-0000-0000-000000000002'
 do $test$
 begin
  assert public.pitacco_staff_workspaces()='[]'::jsonb;
+ assert public.pitacco_staff_session_route()=jsonb_build_object('mode','staff','workspaces','[]'::jsonb);
  begin
   perform public.pitacco_staff_kitchen_orders('f4200000-0000-0000-0000-000000000001');
   raise exception 'stale revision allowed' using errcode='P0002';
  exception when insufficient_privilege then null;end;
 end $test$;
 select set_config('request.jwt.claim.sub','f4100000-0000-0000-0000-000000000003',true);
-do $test$ begin assert public.pitacco_staff_workspaces()='[]'::jsonb;end $test$;
+do $test$ begin
+ assert public.pitacco_staff_workspaces()='[]'::jsonb;
+ assert public.pitacco_staff_session_route()=jsonb_build_object('mode','staff','workspaces','[]'::jsonb);
+end $test$;
 reset role;
 do $test$
 begin
@@ -97,6 +104,8 @@ begin
  assert (select count(*) from public.operation_audit where order_id='f4400000-0000-0000-0000-000000000001' and action='preparation_changed')=1;
  assert not exists(select 1 from public.store_members where user_id in ('f4100000-0000-0000-0000-000000000002','f4100000-0000-0000-0000-000000000003'));
  assert not has_function_privilege('anon','public.pitacco_staff_kitchen_orders(uuid)','EXECUTE');
+ assert not has_function_privilege('anon','public.pitacco_staff_session_route()','EXECUTE');
+ assert not has_table_privilege('authenticated','pitacco_private.staff_restricted_identities','SELECT');
  assert not has_table_privilege('authenticated','pitacco_private.staff_access_bindings','SELECT');
 end $test$;
 rollback;

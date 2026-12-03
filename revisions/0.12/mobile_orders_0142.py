@@ -8,7 +8,8 @@ s="import {mobileDiagnosticFetch} from './mobileConnectionDiagnostics.mjs';\n"+s
 a='createClient(url,key,nativeLogin?'
 assert s.count(a)==1,'Expected shared API client'
 s=s.replace(a,"createClient(url,key,ordersAppMode()?{global:{fetch:mobileDiagnosticFetch()}}:nativeLogin?",1)
-s+="\nfunction App(){return ordersAppMode()?<MobileOrders client={supabase}/>:<MerchantApp/>;}\n"
+s="import StaffSessionGate from './StaffSessionGate.jsx';\n"+s
+s+="\nfunction App(){const legacy=()=>ordersAppMode()?<MobileOrders client={supabase}/>:<MerchantApp/>;return import.meta.env.VITE_PITACCO_STAFF_STAGING==='1'&&supabase?<StaffSessionGate client={supabase} legacy={legacy} nativeLogin={nativeLogin}/>:legacy();}\n"
 p.write_text(s,encoding='utf-8')
 p=Path('web/Operations.jsx')
 s=p.read_text(encoding='utf-8')

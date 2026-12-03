@@ -22,6 +22,18 @@ create table if not exists pitacco_private.staff_binding_audit(
 alter table pitacco_private.staff_binding_audit enable row level security;
 revoke all on pitacco_private.staff_binding_audit from public,anon,authenticated;
 
+-- Permanent restricted identity marker. Revocation does not restore legacy routing.
+create table if not exists pitacco_private.staff_restricted_identities(
+ user_id uuid primary key references auth.users(id) on delete cascade,
+ created_at timestamptz not null default now()
+);
+alter table pitacco_private.staff_restricted_identities enable row level security;
+revoke all on pitacco_private.staff_restricted_identities from public,anon,authenticated;
+insert into pitacco_private.staff_restricted_identities(user_id)
+select user_id from pitacco_private.staff_access_bindings
+union select a.user_id from pitacco_private.staff_binding_audit a join auth.users u on u.id=a.user_id
+on conflict do nothing;
+
 -- Only isolated employee accounts are eligible for this initial implementation.
 -- Existing merchant/manager memberships and platform roles must not be repurposed.
 create or replace function pitacco_private.staff_is_isolated(p_user uuid)
@@ -49,6 +61,7 @@ begin
  if target is null or target=actor or not pitacco_private.staff_is_isolated(target) then
   raise exception 'É necessária uma conta individual com e-mail confirmado, sem vínculo administrativo';
  end if;
+ insert into pitacco_private.staff_restricted_identities(user_id) values(target) on conflict do nothing;
  insert into pitacco_private.staff_access_bindings(proposal_id,user_id,proposal_revision,bound_by)
  values(profile_row.id,target,profile_row.revision,actor)
  on conflict(proposal_id) do update set user_id=excluded.user_id,proposal_revision=excluded.proposal_revision,bound_by=excluded.bound_by,bound_at=now();
@@ -192,5 +205,22 @@ end $ready$;
 
 revoke all on function public.pitacco_bind_staff_kitchen(uuid,uuid,bigint),public.pitacco_revoke_staff_kitchen(uuid,uuid,bigint),public.pitacco_staff_workspaces(),public.pitacco_staff_kitchen_orders(uuid),public.pitacco_staff_mark_own_ready(uuid,uuid) from public,anon,authenticated;
 grant execute on function public.pitacco_bind_staff_kitchen(uuid,uuid,bigint),public.pitacco_revoke_staff_kitchen(uuid,uuid,bigint),public.pitacco_staff_workspaces(),public.pitacco_staff_kitchen_orders(uuid),public.pitacco_staff_mark_own_ready(uuid,uuid) to authenticated;
+-- The shared client asks once per authenticated identity and periodically for revocation.
+-- A revoked staff account must never fall back to an ordinary merchant workspace.
+create or replace function public.pitacco_staff_session_route()
+returns jsonb language plpgsql stable security definer set search_path='' as $route$
+declare actor uuid:=auth.uid(); workspaces jsonb;
+begin
+ if actor is null or not exists(select 1 from auth.sessions s join auth.users u on u.id=s.user_id
+ where s.user_id=actor and s.id::text=auth.jwt()->>'session_id' and (u.banned_until is null or u.banned_until<=now()))
+ then raise exception 'Sessão inválida' using errcode='42501';end if;
+ if not exists(select 1 from pitacco_private.staff_restricted_identities where user_id=actor) then
+  return jsonb_build_object('mode','legacy');
+ end if;
+ workspaces:=public.pitacco_staff_workspaces();
+ return jsonb_build_object('mode','staff','workspaces',workspaces);
+end $route$;
+revoke all on function public.pitacco_staff_session_route() from public,anon,authenticated;
+grant execute on function public.pitacco_staff_session_route() to authenticated;
 notify pgrst,'reload schema';
 commit;

@@ -1,0 +1,18 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {parseStaffRoute,applyStaffRoute,readStaffRoute} from '../revisions/0.12/web/staffSessionRouting.mjs';
+const store='f4200000-0000-0000-0000-000000000001';
+test('server route distinguishes manager, worker, and revoked worker',()=>{
+ assert.deepEqual(parseStaffRoute({mode:'legacy'}),{mode:'legacy'});
+ assert.deepEqual(parseStaffRoute({mode:'staff',workspaces:[]}),{mode:'staff',workspaces:[]});
+ const staff=parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Cozinha',permissions:['orders.view','orders.prepare']}]});
+ assert.equal(staff.workspaces.length,1);
+ assert.throws(()=>applyStaffRoute(staff,{mode:'legacy'}),/inconsistente/);
+ assert.deepEqual(applyStaffRoute(staff,{mode:'staff',workspaces:[]}),{mode:'staff',workspaces:[]});
+});
+test('invalid or unknown permission data never falls back',async()=>{
+ assert.throws(()=>parseStaffRoute(null));
+ assert.throws(()=>parseStaffRoute({mode:'legacy',workspaces:[]}));
+ assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['orders.view','finance.view']}]}));
+ const client={rpc(name){assert.equal(name,'pitacco_staff_session_route');return {abortSignal:async()=>({error:Error('revoked')})}}};
+ await assert.rejects(readStaffRoute(client,new AbortController().signal),/revoked/);
+});

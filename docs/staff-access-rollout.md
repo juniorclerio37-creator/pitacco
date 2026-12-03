@@ -31,3 +31,6 @@ Projeção da cozinha inclui complementos/adicionais/modificadores, grupos/fraç
 
 ### Correção de validação da etapa 3
 A revisão fec8f02 falhou por duplicação acidental de trechos SQL na geração de funções de projeção. Reconstruído o SQL a partir da revisão anterior, com teste de unicidade das definições. Aguardando nova validação PostgreSQL.
+
+## Etapa 4 — roteamento autenticado (staging)
+A identidade restrita fica registrada mesmo após revogação. RPC pitacco_staff_session_route verifica sessão ativa e retorna legacy ou staff; revogado permanece staff com lista vazia. O shell compartilhado pode montar a área exclusiva de cozinha com VITE_PITACCO_STAFF_STAGING=1; por padrão o build de produção não altera o login. A tela de login de staging usa o SDK atual e opção de sessão Windows, não concede vínculo legado. Testes novos cobrem respostas inválidas, revogação e isolamento. Não é integração homologada: ainda necessário revisar a limpeza de estado nativo em trocas de sessão, fluxos de cadastro/convite e todas as rotas/RPCs antigos antes de ativar a configuração na produção.

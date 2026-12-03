@@ -1,0 +1,77 @@
+import React,{useEffect,useRef,useState} from 'react';
+import StaffKitchenWorkspace from './StaffKitchenWorkspace.jsx';
+import {applyStaffRoute,readStaffRoute} from './staffSessionRouting.mjs';
+import './staff-kitchen.css';
+
+// Staging only. Separate from ordinary production auth until full access audit.
+export default function StaffSessionGate({client,legacy,nativeLogin}){
+ const [identity,setIdentity]=useState(undefined),[snapshot,setSnapshot]=useState(null),[storeId,setStoreId]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
+ const scope=useRef(null),currentUid=useRef(undefined),authEpoch=useRef(0);
+ useEffect(()=>{
+  let live=true,events=0;
+  const receive=session=>{
+   if(!live)return;
+   const uid=session?.user?.id||null;
+   if(currentUid.current===uid)return;
+   currentUid.current=uid;authEpoch.current++;
+   scope.current?.controller?.abort();scope.current=null;
+   setIdentity({uid,epoch:authEpoch.current});setSnapshot(null);setStoreId('');setError('');
+  };
+  const {data:{subscription}}=client.auth.onAuthStateChange((_event,s)=>{events++;receive(s)});
+  const initialEvents=events;
+  client.auth.getSession().then(({data,error})=>{if(!live||events!==initialEvents)return;if(error){setError('Não foi possível recuperar a sessão.');return;}receive(data.session)}).catch(()=>{if(live&&events===initialEvents)setError('Não foi possível recuperar a sessão.')});
+  return()=>{live=false;subscription.unsubscribe();scope.current?.controller?.abort();scope.current=null};
+ },[client]);
+ useEffect(()=>{
+  if(!identity?.uid)return;
+  const {uid,epoch}=identity;
+  const current={uid,epoch,active:true,controller:null,route:null};scope.current=current;
+  async function resolve(){
+   if(!current.active||current.controller)return;
+   const controller=new AbortController();current.controller=controller;
+   const timeout=setTimeout(()=>controller.abort(),10000);
+   const valid=()=>current.active&&scope.current===current&&currentUid.current===uid&&authEpoch.current===epoch;
+   try{
+    const next=await readStaffRoute(client,controller.signal);
+    if(!valid()||controller.signal.aborted)return;
+    current.route=applyStaffRoute(current.route,next);
+    setSnapshot({uid,epoch,route:current.route});
+    setStoreId(old=>next.mode==='staff'?(next.workspaces.some(s=>s.store_id===old)?old:next.workspaces[0]?.store_id||''):'');
+    setError('');
+   }catch{if(valid()){setSnapshot(null);setError('Não foi possível confirmar seu acesso. Tente novamente.');}}
+   finally{clearTimeout(timeout);if(current.controller===controller)current.controller=null}
+  }
+  void resolve();
+  // For a restricted session, re-check revocation without mounting a merchant workspace.
+  const timer=setInterval(()=>{if(current.route?.mode==='staff'&&document.visibilityState!=='hidden')void resolve()},15000);
+  const visible=()=>{if(document.visibilityState!=='hidden'&&current.route?.mode==='staff')void resolve()};
+  document.addEventListener('visibilitychange',visible);
+  return()=>{current.active=false;current.controller?.abort();clearInterval(timer);document.removeEventListener('visibilitychange',visible);if(scope.current===current)scope.current=null};
+ },[client,identity,retry]);
+ async function login(e){
+  e.preventDefault();if(busy)return;setBusy(true);setError('');
+  try{const data=new FormData(e.currentTarget);const email=String(data.get('email')).trim();
+   if(nativeLogin)nativeLogin.choose(data.get('rememberLogin')==='on',email);
+   const {error}=await client.auth.signInWithPassword({email,password:String(data.get('password'))});if(error)throw error;
+  }catch{setError('Não foi possível entrar. Confira e-mail e senha.')}finally{setBusy(false)}
+ }
+ async function exit(){
+  if(busy)return;setBusy(true);setError('');
+  // Remove order data immediately, even if sign-out fails.
+  setSnapshot(null);scope.current?.controller?.abort();
+  try{const {error}=await client.auth.signOut();if(error)throw error;}catch{setError('Não foi possível sair. Tente novamente.');}finally{setBusy(false)}
+ }
+ const route=snapshot?.uid===identity?.uid&&snapshot?.epoch===identity?.epoch?snapshot.route:null;
+ if(identity?.uid&&route?.mode==='legacy')return legacy();
+ if(identity?.uid&&route?.mode==='staff'){
+  const store=route.workspaces.find(s=>s.store_id===storeId);
+  return <><div className="staff-kitchen"><div className="staff-kitchen-toolbar"><strong>Área de funcionários</strong><button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></div>
+   {route.workspaces.length>1&&<label>Estabelecimento<select value={storeId} onChange={e=>setStoreId(e.target.value)}>{route.workspaces.map(s=><option key={s.store_id} value={s.store_id}>{s.store_name}</option>)}</select></label>}
+   {!store&&<p role="alert">Nenhuma permissão ativa. Solicite acesso ao responsável pela loja.</p>}</div>
+   {store&&<StaffKitchenWorkspace key={identity.uid+':'+identity.epoch+':'+store.store_id} client={client} storeId={store.store_id} storeName={store.store_name} onExit={()=>void exit()}/>}</>;
+ }
+ return <main className="staff-kitchen staff-login"><img width="180" src="/pitacco-brand-013.svg" alt="Pitacco"/>
+ {error&&<p role="alert">{error}</p>}
+ {identity===undefined?<p role="status">Verificando sessão…</p>:!identity.uid?<form onSubmit={login}><h2>Entrar no Pitacco</h2><label>E-mail<input required type="email" name="email" autoComplete="username" defaultValue={nativeLogin?.email||''}/></label><label>Senha<input required type="password" name="password" autoComplete="current-password"/></label>{nativeLogin&&<label><input type="checkbox" name="rememberLogin" defaultChecked={nativeLogin.remember}/> Salvar login neste computador</label>}<button disabled={busy}>Entrar</button></form>:<><p role="status">Confirmando permissões…</p>{error&&<button onClick={()=>setRetry(n=>n+1)}>Tentar novamente</button>}<button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></>}
+ </main>;
+}
