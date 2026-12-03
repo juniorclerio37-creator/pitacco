@@ -187,13 +187,13 @@ test("iFood requires four digits, and its rejected code appears red without comp
 
 test("voucher na entrega exige confirmar o recebimento na maquininha antes do código iFood",async()=>{
  const body=setup();let payments=0,codes=0;
- showDeliveryFinish({delivery:{...order,source:"ifood"},payment:{state:"collect",method:"VOUCHER",amount:42.5},
+ showDeliveryFinish({delivery:{...order,source:"ifood"},payment:{state:"collect",method:"Vale-refeição — Alelo",amount:42.5},
   onConfirmPayment:async()=>{payments++;return payments===1?{state:"collect",received_by_courier:false}:{state:"paid",received_by_courier:true,method:"VOUCHER",amount:42.5}},
   onVerifyCode:async code=>{codes++;return code==="1234"}
  });
  const dlg=find(body,"#deliveryFinishDialog");
  assert.match(textOf(dlg),/pagamento em voucher na maquininha/);
- assert.match(textOf(dlg),/Voucher na entrega/);
+ assert.match(textOf(dlg),/Voucher Alelo/);
  assert.ok(find(dlg,".delivery-sheet-icon--card"));
  assert.equal(find(dlg,".verify-input"),null);
  assert.equal(codes,0);

@@ -1,5 +1,5 @@
 import {money} from "./payment-ui.mjs";
-import {voucherMethod} from "./pickup-reminder.mjs";
+import {voucherMethod,voucherLabel} from "./pickup-reminder.mjs";
 
 let activeDialog=null;
 function el(tag,cls,txt){
@@ -120,7 +120,7 @@ export async function showArrivalConfirmation({delivery,onConfirm}){
 }
 function paymentDetails(ctx,payment){
  const wrap=el("div","delivery-sheet-payment");
- const method=voucherMethod(payment?.method)?"Voucher na entrega":String(payment?.method||"Forma não informada");
+ const method=voucherMethod(payment?.method)?voucherLabel(payment.method):String(payment?.method||"Forma não informada");
  const entries=[["Forma de pagamento",method]];
  if(payment.amount!=null)entries.push(["Valor a receber",money(payment.amount)]);
  if(paymentVariant(payment)==="cash"&&payment.change_for!=null){

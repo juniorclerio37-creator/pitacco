@@ -2,9 +2,18 @@ import {money} from "./payment-ui.mjs";
 
 // O lembrete na COLETA não registra pagamento. Apenas o botão final executa
 // a coleta existente, mantendo as integrações e validações do lojista.
+export function voucherLabel(method) {
+ const original=String(method||"").trim();
+ const normalized=original.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[_-]/g," ");
+ const brands=[[/\balelo\b/,"Alelo"],[/\bvr\b/,"VR"],[/\bsodexo\b/,"Sodexo"],[/\bpluxee\b/,"Pluxee"],[/\bticket\b/,"Ticket"]];
+ const brand=brands.find(([pattern])=>pattern.test(normalized))?.[1];
+ if(brand)return "Voucher "+brand;
+ const suffix=original.replace(/^(?:meal[_ -]voucher|food[_ -]voucher|voucher|vaucher|vale[ -]?(?:alimentação|alimentacao|refeição|refeicao))\s*[:_—–-]?\s*/i,"").trim();
+ return suffix&&!/^(?:na entrega|on[_ ]delivery|entrega)$/i.test(suffix)?"Voucher "+suffix.slice(0,60):"Voucher na entrega";
+}
 export function voucherMethod(method) {
  const normalized=String(method||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[_-]/g," ");
- return /\b(voucher|vaucher|vale\s*(alimentacao|refeicao)|meal\s*voucher|food\s*voucher)\b/.test(normalized);
+ return /\b(voucher|vaucher|vale\s*(alimentacao|refeicao)|meal\s*voucher|food\s*voucher|alelo|sodexo|pluxee|ticket)\b/.test(normalized)||normalized.trim()==="vr";
 }
 export function pickupReminderType(payment) {
  if (payment?.state !== "collect") return null;
@@ -57,7 +66,7 @@ export async function showPickupReminder(payment,onConfirm){
   const cardSvg=el("span","pickup-reminder-card-icon");
   cardSvg.innerHTML='<svg viewBox="0 0 26 24" fill="none" aria-hidden="true"><rect x="2" y="4" width="22" height="16" rx="3" stroke="currentColor" stroke-width="2"/><path d="M3 9h20M6 15h6" stroke="currentColor" stroke-width="2"/></svg>';
   const label=el("span","","Forma de pagamento: ");
-  const value=el("strong","",isVoucher?"Voucher na entrega":"Cartão na entrega");
+  const value=el("strong","",isVoucher?voucherLabel(payment.method):"Cartão na entrega");
   cardRow.append(cardSvg,label,value);summary.append(cardRow);
  }else{
   summary.append(dataRow("Valor a cobrar:",payment.amount!=null?money(payment.amount):"A confirmar","is-accent"));
