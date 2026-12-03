@@ -30,6 +30,28 @@ revoke all on function pitacco_private.guard_local_service_receipt() from public
 create trigger local_service_manual_receipt_guard before insert on public.manual_payments for each row execute function pitacco_private.guard_local_service_receipt();
 create trigger local_service_ledger_receipt_guard before insert on public.store_payment_receipts for each row execute function pitacco_private.guard_local_service_receipt();
 
+-- Protect existing financial records as well as new insertions. A receipt
+-- cannot be moved into or out of a local-service order by changing its key.
+-- No receipt correction or deletion is permitted until a dedicated, audited
+-- reversal transaction is implemented. Non-local sales keep their own rules.
+create or replace function pitacco_private.guard_local_service_receipt_mutation()
+returns trigger language plpgsql security definer set search_path='' as $mutation$
+begin
+ if exists(select 1 from pitacco_private.local_service_tab_orders l where l.order_id=old.order_id) then
+  raise exception 'Recebimento de comanda exige estorno específico' using errcode='42501';
+ end if;
+ if tg_op='UPDATE' then
+  if exists(select 1 from pitacco_private.local_service_tab_orders l where l.order_id=new.order_id) then
+   raise exception 'Recebimento não pode ser transferido para uma comanda' using errcode='42501';
+  end if;
+  return new;
+ end if;
+ return old;
+end $mutation$;
+revoke all on function pitacco_private.guard_local_service_receipt_mutation() from public,anon,authenticated,service_role;
+create trigger local_service_manual_receipt_mutation_guard before update or delete on public.manual_payments for each row execute function pitacco_private.guard_local_service_receipt_mutation();
+create trigger local_service_ledger_receipt_mutation_guard before update or delete on public.store_payment_receipts for each row execute function pitacco_private.guard_local_service_receipt_mutation();
+
 -- A settled order must not be cancelled using the ordinary unpaid-order flow.
 -- A future refund/reversal procedure must explicitly reconcile the account.
 create or replace function pitacco_private.guard_local_service_paid_cancel()
