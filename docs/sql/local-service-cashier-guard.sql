@@ -1,0 +1,103 @@
+-- Staging: restrict every receipt insertion for a linked order to cashier settlement.
+begin;
+create table pitacco_private.local_service_receipt_authorizations(
+ order_id uuid primary key references pitacco_private.local_service_tab_orders(order_id),
+ store_id uuid not null,
+ tab_id uuid not null,
+ settlement_request uuid not null,
+ actor_id uuid not null,
+ amount numeric(12,2) not null check(amount>0),
+ foreign key(store_id,tab_id) references pitacco_private.local_service_tabs(store_id,id)
+);
+alter table pitacco_private.local_service_receipt_authorizations enable row level security;
+revoke all on pitacco_private.local_service_receipt_authorizations from public,anon,authenticated,service_role;
+create or replace function pitacco_private.guard_local_service_receipt()
+returns trigger language plpgsql security definer set search_path='' as $guard$
+begin
+ if not exists(select 1 from pitacco_private.local_service_tab_orders l where l.order_id=new.order_id) then return new;end if;
+ if not exists(
+ select 1 from pitacco_private.local_service_receipt_authorizations a
+ join pitacco_private.local_service_tab_orders l on l.order_id=a.order_id and l.store_id=a.store_id and l.tab_id=a.tab_id
+ join pitacco_private.local_service_tabs t on t.id=l.tab_id and t.store_id=l.store_id and t.status='open'
+ join public.orders o on o.id=l.order_id and o.store_id=l.store_id
+ where a.order_id=new.order_id and a.store_id=new.store_id and a.actor_id=auth.uid()
+ and public.is_store_manager(a.store_id) and a.amount=o.gross and a.amount=new.amount
+ and o.receipt->>'local_service_settlement'=a.settlement_request::text
+ ) then raise exception 'Receba a mesa ou comanda exclusivamente pelo fechamento no caixa' using errcode='42501';end if;
+ return new;
+end $guard$;
+revoke all on function pitacco_private.guard_local_service_receipt() from public,anon,authenticated,service_role;
+create trigger local_service_manual_receipt_guard before insert on public.manual_payments for each row execute function pitacco_private.guard_local_service_receipt();
+create trigger local_service_ledger_receipt_guard before insert on public.store_payment_receipts for each row execute function pitacco_private.guard_local_service_receipt();
+
+-- A settled order must not be cancelled using the ordinary unpaid-order flow.
+-- A future refund/reversal procedure must explicitly reconcile the account.
+create or replace function pitacco_private.guard_local_service_paid_cancel()
+returns trigger language plpgsql security definer set search_path='' as $guard$
+begin
+ if new.status='cancelled' and old.status is distinct from new.status and exists(
+ select 1 from pitacco_private.local_service_tab_orders l join pitacco_private.local_service_settlements s on s.tab_id=l.tab_id and s.store_id=l.store_id
+ where l.order_id=old.id and l.store_id=old.store_id)
+ then raise exception 'Comanda já recebida. Cancelamento exige estorno específico.' using errcode='42501';end if;
+ return new;
+end $guard$;
+revoke all on function pitacco_private.guard_local_service_paid_cancel() from public,anon,authenticated,service_role;
+create trigger local_service_paid_cancel_guard before update of status on public.orders for each row execute function pitacco_private.guard_local_service_paid_cancel();
+
+create or replace function public.pitacco_local_service_close_with_service(p_store uuid,p_tab uuid,p_request uuid,p_method text,p_expected_cents bigint,p_revision bigint,p_fingerprint text,p_include_service boolean)
+returns jsonb language plpgsql security definer set search_path='' as $close$
+declare t pitacco_private.local_service_tabs%rowtype; prior pitacco_private.local_service_settlements%rowtype; opts jsonb; rule jsonb; breakdown jsonb; o public.orders%rowtype; actor_id uuid:=auth.uid(); amount_value numeric; base_value numeric; new_amount numeric; n integer:=0; allocation numeric:=0; service_total bigint:=0; running_base bigint:=0; allocated_service bigint:=0; order_service bigint;
+begin
+ if actor_id is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_include_service is null or p_request is null or p_request='00000000-0000-0000-0000-000000000000'::uuid or p_expected_cents is null or p_expected_cents<=0 or p_revision is null or p_revision<0 or p_method is null or coalesce(p_fingerprint,'') !~ '^[0-9a-f]{64}$' then raise exception 'Dados inválidos' using errcode='22023';end if;
+ perform 1 from public.stores where id=p_store for update;
+ select * into t from pitacco_private.local_service_tabs where id=p_tab and store_id=p_store for update;
+ if not found then raise exception 'Comanda indisponível' using errcode='42501';end if;
+ select * into prior from pitacco_private.local_service_settlements where tab_id=p_tab and store_id=p_store;
+ if found then
+  if prior.request_id=p_request and prior.method=p_method and round(prior.amount*100)::bigint=p_expected_cents and prior.confirmed_by=actor_id and prior.price_revision=p_revision and prior.order_fingerprint=p_fingerprint and prior.service_included=p_include_service then
+   return jsonb_build_object('tab_id',p_tab,'status','closed','amount',prior.amount,'base_amount',prior.base_amount,'service_amount',prior.service_amount,'method',prior.method,'order_count',prior.order_count);end if;
+  raise exception 'Comanda já liquidada' using errcode='55000';
+ end if;
+ if t.status<>'open' then raise exception 'Comanda não está aberta' using errcode='55000';end if;
+ -- Lock the same payment-rule key as the existing publication RPC and the
+ -- configuration row so changes cannot race with the final price snapshot.
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_store::text||':balcao:'||p_method,0));
+ perform 1 from public.public_menu_settings where store_id=p_store for share;
+ perform 1 from public.orders x join pitacco_private.local_service_tab_orders l on l.order_id=x.id and l.store_id=x.store_id where l.store_id=p_store and l.tab_id=p_tab order by x.id for update of x;
+ opts:=public.pitacco_local_service_service_options(p_store,p_tab,p_include_service);
+ if coalesce((opts->>'blocked')::boolean,true) then raise exception 'Confira os pedidos e recebimentos antes de fechar a comanda' using errcode='55000';end if;
+ select value into rule from jsonb_array_elements(opts->'methods') where value->>'method'=p_method;
+ if rule is null or (rule->>'revision')::bigint is distinct from p_revision or (rule->>'total_cents')::bigint is distinct from p_expected_cents or opts->>'fingerprint' is distinct from p_fingerprint then
+  raise exception 'Valor final alterado; atualize a comanda' using errcode='22023';end if;
+ amount_value:=p_expected_cents::numeric/100;base_value:=(opts->>'amount')::numeric;service_total:=(opts->>'service_cents')::bigint;
+ for o in select x.* from public.orders x join pitacco_private.local_service_tab_orders l on l.order_id=x.id and l.store_id=x.store_id where l.store_id=p_store and l.tab_id=p_tab and x.status<>'cancelled' order by x.id loop
+  breakdown:=pitacco_private.payment_price_breakdown(round(o.gross*100)::bigint,0,0,p_method,(rule->>'adjustment_bps')::integer,0)||jsonb_build_object('revision',p_revision,'channel','balcao','method',p_method);
+  running_base:=running_base+round(o.gross*100)::bigint;
+  order_service:=case when p_include_service then round(running_base::numeric/10)::bigint-allocated_service else 0 end;
+  allocated_service:=allocated_service+order_service;
+  new_amount:=((breakdown->>'total_cents')::bigint+order_service)::numeric/100;
+  -- No new sale, order, stock decrement, commission entry or print request.
+  -- Use the same gross + payment_price receipt fields as regular POS.
+  update public.orders set gross=new_amount,receipt=receipt||jsonb_build_object('total',new_amount,'service_fee',order_service::numeric/100,'payment_price',case when (rule->>'adjustment_bps')::integer<>0 then breakdown else null end,'payment',p_method,'payment_method',p_method,'payment_channel','presencial','local_service_settlement',p_request,'local_service_base_total',o.gross) where id=o.id and store_id=p_store;
+  insert into pitacco_private.local_service_receipt_authorizations(order_id,store_id,tab_id,settlement_request,actor_id,amount)
+  values(o.id,p_store,p_tab,p_request,actor_id,new_amount);
+  perform public.confirm_manual_payment(o.id,o.request_id,new_amount,'Recebimento integral da comanda');
+  delete from pitacco_private.local_service_receipt_authorizations where order_id=o.id;
+  update public.orders set receipt=receipt||jsonb_build_object('payment_status','paid','payment_confirmed',true,'local_service_closed',true) where id=o.id and store_id=p_store;
+  allocation:=allocation+new_amount;n:=n+1;
+ end loop;
+ if allocation<>amount_value or allocated_service<>service_total then raise exception 'Total de recebimentos divergente' using errcode='55000';end if;
+ insert into pitacco_private.local_service_settlements(tab_id,store_id,request_id,method,amount,order_count,confirmed_by,base_amount,price_revision,order_fingerprint,service_amount,service_included) values(p_tab,p_store,p_request,p_method,amount_value,n,actor_id,base_value,p_revision,p_fingerprint,service_total::numeric/100,p_include_service);
+ update pitacco_private.local_service_tabs set status='closed',ended_at=now(),ended_by=actor_id where id=p_tab and store_id=p_store;
+ insert into public.operation_audit(store_id,actor,action,details) values(p_store,actor_id,'local_service_tab_closed',jsonb_build_object('tab_id',p_tab,'request_id',p_request,'method',p_method,'base_amount',base_value,'service_amount',service_total::numeric/100,'amount',amount_value,'price_revision',p_revision,'order_count',n));
+ return jsonb_build_object('tab_id',p_tab,'status','closed','amount',amount_value,'base_amount',base_value,'service_amount',service_total::numeric/100,'method',p_method,'order_count',n);
+end $close$;
+
+
+-- Only the latest closing RPC can authorize receipts. Older staging writers
+-- cannot be called by clients to bypass the price/fee confirmation snapshot.
+revoke all on function public.pitacco_local_service_close(uuid,uuid,uuid,text,bigint),
+ public.pitacco_local_service_close_priced(uuid,uuid,uuid,text,bigint,bigint,text) from public,anon,authenticated,service_role;
+notify pgrst,'reload schema';
+commit;
