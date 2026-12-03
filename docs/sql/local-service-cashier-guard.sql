@@ -267,6 +267,104 @@ end $decide$;
 revoke all on function public.pitacco_owner_flex_refund_reviews(uuid,integer),public.pitacco_owner_decide_flex_refund(uuid,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_flex_refund_reviews(uuid,integer),public.pitacco_owner_decide_flex_refund(uuid,text,text) to authenticated;
 
+-- Extend the private review queue to confirmed sales outside local service.
+-- Never create a commission on a merely pending/unpaid and unfulfilled order.
+alter table pitacco_private.flex_local_refund_reviews alter column tab_id drop not null, alter column product_cents drop not null;
+alter table pitacco_private.flex_local_refund_reviews add column event_kind text not null default 'tab_refund' check(event_kind in ('tab_refund','order_cancelled','order_refunded'));
+create or replace function pitacco_private.capture_flex_order_reversal()
+returns trigger language plpgsql security definer set search_path='' as $capture$
+declare c pitacco_private.commercial_contracts%rowtype; day_br date; event_at timestamptz:=clock_timestamp(); same boolean; kind text; cents bigint; reason_value text;
+begin
+ if old.source<>'proprio' or old.status<>'accepted' or exists(select 1 from pitacco_private.local_service_tab_orders l where l.order_id=old.id) then return new;end if;
+ if coalesce(old.receipt->>'is_test','false')<>'false' or coalesce(old.receipt->>'test','false')<>'false' or coalesce(old.receipt->>'ifood_test','false')<>'false' then return new;end if;
+ if new.status in ('cancelled','rejected') and old.status is distinct from new.status then kind:='order_cancelled';
+ elsif lower(coalesce(new.receipt->>'payment_status','')) in ('refunded','estornado') and lower(coalesce(old.receipt->>'payment_status','')) not in ('refunded','estornado') then kind:='order_refunded';
+ else return new;end if;
+ -- Paid POS or a fulfilled order is a realized sale. A mere cancellation
+ -- before payment/fulfillment is not a new billable event.
+ if not (coalesce(old.preparation_status,'')='completed' or lower(coalesce(old.receipt->>'payment_status','')) in ('paid','paid_manual','pago')
+  or exists(select 1 from public.manual_payments m where m.order_id=old.id and m.store_id=old.store_id)
+  or exists(select 1 from public.deliveries d where d.order_id=old.id and d.store_id=old.store_id and d.status='entregue')) then return new;end if;
+ day_br:=(old.created_at at time zone 'America/Sao_Paulo')::date;
+ select * into c from pitacco_private.commercial_contracts cc where cc.store_id=old.store_id and cc.effective_from<=day_br
+ and (cc.valid_from_at is null or cc.valid_from_at<=old.created_at) and (cc.valid_until_at is null or cc.valid_until_at>old.created_at)
+ order by cc.effective_from desc,cc.valid_from_at desc nulls last,cc.id limit 1;
+ if not found or c.plan_code<>'free' or day_br<c.effective_from+coalesce((c.terms->>'trial_days')::int,0) then return new;end if;
+ same:=day_br=(event_at at time zone 'America/Sao_Paulo')::date;
+ cents:=pitacco_private.commission_product_base_by_source(old.source,old.receipt);
+ reason_value:=left(coalesce(nullif(btrim(new.receipt->>'cancel_reason'),''),nullif(btrim(new.receipt->>'cancellation_reason'),''),nullif(btrim(new.receipt->>'refund_reason'),''),'Motivo não registrado na operação'),500);
+ insert into pitacco_private.flex_local_refund_reviews(order_id,tab_id,store_id,contract_id,sale_at,refund_at,period_end,product_cents,same_day,reason,decision,event_kind)
+ values(old.id,null,old.store_id,c.id,old.created_at,event_at,day_br-((extract(isodow from day_br)::int-3+7)%7)+7,cents,same,reason_value,case when same and cents is not null then 'auto_waived' else 'charge' end,kind)
+ on conflict(order_id) do nothing;
+ return new;
+end $capture$;
+revoke all on function pitacco_private.capture_flex_order_reversal() from public,anon,authenticated,service_role;
+create trigger capture_flex_order_reversal before update of status,receipt on public.orders for each row execute function pitacco_private.capture_flex_order_reversal();
+
+-- The existing cancellation RPC writes its reason after updating the order.
+-- Read that authoritative audit event automatically, without merchant follow-up.
+create or replace function pitacco_private.capture_flex_reversal_reason()
+returns trigger language plpgsql security definer set search_path='' as $reason$
+begin
+ if new.action='order_cancelled' and new.order_id is not null and char_length(btrim(coalesce(new.details->>'reason','')))>=3 then
+  update pitacco_private.flex_local_refund_reviews set reason=left(btrim(new.details->>'reason'),500)
+  where order_id=new.order_id and store_id=new.store_id and event_kind='order_cancelled' and reason='Motivo não registrado na operação';
+ end if;
+ return new;
+end $reason$;
+revoke all on function pitacco_private.capture_flex_reversal_reason() from public,anon,authenticated,service_role;
+create trigger capture_flex_reversal_reason after insert on public.operation_audit for each row execute function pitacco_private.capture_flex_reversal_reason();
+
+-- Generic reversed sales are removed from the mutable order scan and added
+-- once from their protected snapshot, regardless of the current order status.
+-- Older frozen periods retain their previous calculation.
+create or replace function pitacco_private.flex_has_generic_reversal(p_order uuid,p_contract uuid,p_period_end date)
+returns boolean language sql stable security definer set search_path='' as $has$
+ select not pitacco_private.flex_commission_legacy_period(p_contract,p_period_end) and exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=p_order and r.contract_id=p_contract and r.period_end=p_period_end and r.tab_id is null);
+$has$;
+revoke all on function pitacco_private.flex_has_generic_reversal(uuid,uuid,date) from public,anon,authenticated,service_role;
+
+do $patch$
+declare d text; a text; b text;
+begin
+ d:=pg_get_functiondef('pitacco_private.refresh_flex_commission_closings()'::regprocedure);
+ a:='from public.orders o where o.store_id=c.store_id';
+ b:='due:=(wed+time ''23:59'')';
+ if strpos(d,a)=0 or strpos(d,b)=0 then raise exception 'Flex generic closing anchor changed';end if;
+ d:=replace(d,a,a||' and not pitacco_private.flex_has_generic_reversal(o.id,c.id,wed)');
+ d:=replace(d,b,$add$
+   if not pitacco_private.flex_commission_legacy_period(c.id,wed) then
+    select base+coalesce(sum(r.product_cents) filter(where r.decision='charge'),0),
+    unknown+count(*) filter(where r.decision='charge' and r.product_cents is null)
+    into base,unknown from pitacco_private.flex_local_refund_reviews r
+    where r.contract_id=c.id and r.store_id=c.store_id and r.period_end=wed and r.tab_id is null and r.sale_at>=lo and r.sale_at<hi;
+   end if;
+   $add$||b);
+ execute d;
+ d:=pg_get_functiondef('pitacco_private.commercial_amount_calculate(uuid,date)'::regprocedure);
+ a:='from public.orders o where o.store_id=p_store';
+ b:='commission:=round(base::numeric*rate/10000)::bigint;';
+ if strpos(d,a)=0 or strpos(d,b)=0 then raise exception 'Flex generic preview anchor changed';end if;
+ d:=replace(d,a,a||' and not pitacco_private.flex_has_generic_reversal(o.id,c.id,period_end)');
+ d:=replace(d,b,$add$
+ if rate>0 and not pitacco_private.flex_commission_legacy_period(c.id,period_end) then
+  select base+coalesce(sum(r.product_cents) filter(where r.decision='charge'),0),
+   unknown+count(*) filter(where r.decision='charge' and r.product_cents is null),
+   count_orders+count(*) filter(where r.decision='charge')
+  into base,unknown,count_orders from pitacco_private.flex_local_refund_reviews r
+  where r.contract_id=c.id and r.store_id=p_store and r.period_end=period_end and r.tab_id is null
+  and r.sale_at>=greatest(greatest(period_start,c.effective_from,trial_end)::timestamp at time zone 'America/Sao_Paulo',c.valid_from_at)
+  and r.sale_at<least(period_end::timestamp at time zone 'America/Sao_Paulo',coalesce(c.valid_until_at,'infinity'::timestamptz)) and r.sale_at<=now();
+ end if;
+ $add$||b);
+ -- Qualify the PL/pgSQL variable where it shares the snapshot column name.
+ d:=replace(d,'r.period_end=period_end and r.tab_id','r.period_end=commercial_amount_calculate.period_end and r.tab_id');
+ -- The function block label is the function name, but period_end is local.
+ -- Avoid relying on implicit variable-conflict settings by using a labeled block.
+ d:=replace(d,'r.period_end=commercial_amount_calculate.period_end','r.period_end=(period_start+7)');
+ execute d;
+end $patch$;
+
 -- Cash-basis breakdown of closed tabs, not extra revenue. Read the immutable
 -- settlement snapshots rather than multiplying rows through the order join.
 create or replace function public.pitacco_local_service_financial_breakdown(p_store uuid,p_start date,p_end date)
