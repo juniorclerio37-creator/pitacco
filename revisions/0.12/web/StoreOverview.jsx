@@ -1,4 +1,4 @@
-import {FlexCommissionLive} from './FlexAccrual.jsx';
+import {FlexCommissionSummary} from './FlexAccrual.jsx';
 import React, {useState} from 'react';
 import {ArrowRight, Bell, Bike, CalendarDays, ChartNoAxesCombined, CheckCircle2, Clock3, Coins, CreditCard, Package, Percent, RefreshCw, ShoppingBag, Tag} from 'lucide-react';
 import {orderStage} from './orderBoard.mjs';
@@ -25,6 +25,7 @@ export default function StoreOverview({store,orders,deliveries,expenses,navigate
   const [period,setPeriod] = useState(1);
   const [mode,setMode] = useState('sales');
   const [busy,setBusy] = useState(false);
+  const [flexRevision,setFlexRevision] = useState(0);
   const now = new Date();
   const today = date.format(now);
   const first = date.format(daysBefore(now,period-1));
@@ -99,15 +100,15 @@ export default function StoreOverview({store,orders,deliveries,expenses,navigate
       </select></label>
       <button type="button" className="secondary" disabled={busy} onClick={async()=>{
         setBusy(true);
-        try{await refresh();}finally{setBusy(false);}
+        try{await refresh();}finally{setFlexRevision(n=>n+1);setBusy(false);}
       }}><RefreshCw size={15}/>{busy?'Atualizando…':'Atualizar'}</button>
     </div>
     <section className="store-summary-cards" aria-label="Indicadores da loja">
       {kpis.map(([Icon,label,value,detail,tone])=><article key={label} data-tone={tone}>
         <span className="store-stat-icon"><Icon size={21}/></span><div><span>{label}</span><strong>{value}</strong><small>{detail}</small></div>
       </article>)}
+      {client&&manager&&<FlexCommissionSummary key={store.id} client={client} storeId={store.id} revision={flexRevision}/>}
     </section>
-    {client&&manager&&<FlexCommissionLive key={store.id} client={client} storeId={store.id} dashboard/>}
     <div className="store-overview-grid store-overview-charts">
       <section className="panel"><div className="store-panel-title"><h3><ChartNoAxesCombined/> {period===1?'Movimento por hora':'Movimento por dia'}</h3>
         <div className="store-chart-switch" role="group" aria-label="Indicador do gráfico">
