@@ -423,10 +423,11 @@ export function createIfoodOrders({clientId,clientSecret,supabaseUrl,serviceKey,
     if(!uuid.test(candidate)||await rpc('pitacco_ifood_retry_authorized',{p_key:candidate})!==true){
      return reply(401,{error:'Não autorizado'});
     }
+    // Prioritize existing kitchen-ready requests before potentially slow provider polling.
+    await syncReady();
     if(shipping&&clientId&&clientSecret)await shipping.poll();
     await distributed.poll(enqueue);
     const processed=await process();
-    await syncReady();
     await autoConfirm();
     return reply(200,{processed});
    }

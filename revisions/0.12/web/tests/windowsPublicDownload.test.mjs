@@ -78,3 +78,5 @@ test('Super Admin links only verified official Android GitHub download format',a
   await assert.rejects(()=>downloadRelease(null,{...release,external_download_url:'https://evil.example/asset.apk'}),/não corresponde/);
  }finally{delete globalThis.document;}
 });
+
+test('real published version and time are taken from selected release metadata',async()=>{const installed=await discoverPublicWindowsInstaller(async()=>({ok:true,json:async()=>[{...release,name:'Pitacco Windows · v0.12.51 · 123abc456def'}]}));assert.equal(installed.version,'0.12.51');assert.equal(installed.published_at,release.published_at)});

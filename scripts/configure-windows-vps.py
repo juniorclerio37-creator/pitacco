@@ -14,10 +14,10 @@ s = p.read_text(encoding='utf-8')
 anchor = 'const useOfficial=isHostedPitacco||(nativeAvailable()&&!detectedConfig.url);'
 if s.count(anchor) != 1:
     raise SystemExit('Unexpected official Windows connection configuration')
-# Recognize a saved connection to the exact retired project; leave explicitly
-# configured custom and homologation connections intact.
+# Official native releases must use both the current endpoint and its matching key.
+# Homologation remains controlled by VITE_PITACCO_HOMOLOGACAO.
 replacement = """const retiredPitaccoProject=typeof detectedConfig.url==='string'&&detectedConfig.url.replace(/\\/$/,'')===('https://'+'mdevzehqcpcgxspwbiyz'+'.supabase.co');
-const useOfficial=isHostedPitacco||(nativeAvailable()&&(!detectedConfig.url||retiredPitaccoProject));"""
+const useOfficial=isHostedPitacco||(nativeAvailable());"""
 s = s.replace(anchor, replacement)
 if legacy_url not in s or legacy_key not in s:
     raise SystemExit('Expected legacy configuration not found')
@@ -37,7 +37,7 @@ print('Windows release configured for VPS, including previously saved official l
 # The updater compares the packaged Tauri version, not the commit ID.
 # The last successfully published installer was 0.12.49.
 import tomllib
-version = '0.12.50'
+version = '0.12.51'
 target = tuple(map(int, version.split('.')))
 def valid_previous(value, location):
     if not isinstance(value, str) or not re.fullmatch(r'\d+\.\d+\.\d+', value):
@@ -52,9 +52,13 @@ for relative in ('package.json', 'package-lock.json', 'src-tauri/tauri.conf.json
     f = Path('web') / relative
     data = json.loads(f.read_text(encoding='utf-8'))
     current = valid_previous(data.get('version'), relative)
-    if relative.endswith('tauri.conf.json') and current not in ('0.12.47', '0.12.48', '0.12.49', version):
+    if relative.endswith('tauri.conf.json') and current not in ('0.12.47', '0.12.48', '0.12.49', '0.12.50', version):
         raise SystemExit('Unexpected official installer version: ' + current)
     data['version'] = version
+    if relative.endswith('tauri.conf.json'):
+        for window in data.get('app', {}).get('windows', []):
+            if window.get('label', 'main') == 'main':
+                window['title'] = 'Pitacco Windows — v' + version
     if relative == 'package-lock.json':
         root = data.get('packages', {}).get('')
         if root is not None:

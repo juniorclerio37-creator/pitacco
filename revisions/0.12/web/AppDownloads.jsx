@@ -48,13 +48,14 @@ export default function AppDownloads({client}){
   {!releases&&<p role="status">Consultando versões oficiais…</p>}
   {[['windows','Pitacco Windows — Gestor de Pedidos','Baixar Pitacco Windows'],['android','Pitacco Entregador','Baixar para Android']].map(([app,title,action])=>{
    const row=releases?.find(release=>release.app===app);
+   const official=app==='windows'&&publicWindows&&(!row||Date.parse(publicWindows.published_at)>=Date.parse(row.published_at));
    return <section className="panel" key={app}><h3>{title}</h3>
-    {row&&<><p>Versão {row.version} · {releaseDate(row.published_at)}{row.recommended?' · Atualização recomendada':''}</p>
+    {row&&!official&&<><p>Versão {row.version} · {releaseDate(row.published_at)}{row.recommended?' · Atualização recomendada':''}</p>
      {row.notes&&<p className="release-notes">{row.notes}</p>}{row.requirements&&<p>Requisitos: {row.requirements}</p>}
      <details><summary>Verificar integridade do arquivo</summary><code>{row.sha256}</code></details>
      <button type="button" disabled={!!busy} onClick={()=>void download(row)}>{busy===row.id?'Preparando download…':action}</button></>}
-    {app==='windows'&&releases&&!row&&publicWindows&&<>
-     <p>Versão para Windows disponível para instalação · {releaseDate(publicWindows.published_at)}</p>
+    {app==='windows'&&official&&<>
+     <p>{publicWindows.version?'Versão '+publicWindows.version:'Versão não informada no catálogo'} · Publicado em {releaseDate(publicWindows.published_at)} (Brasília)</p>
      <button type="button" disabled={!!busy} onClick={()=>void downloadPublic(publicWindows)}>Baixar Pitacco Windows</button>
     </>}
     {app==='windows'&&releases&&!row&&!publicWindows&&!checkingWindows&&!error&&

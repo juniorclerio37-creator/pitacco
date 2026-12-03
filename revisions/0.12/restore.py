@@ -247,3 +247,6 @@ subprocess.run([sys.executable,'revisions/0.12/ready_confirmation.py'],check=Tru
 
 # Merchant startup: bounded reads and correct loading state.
 subprocess.run([sys.executable,'revisions/0.12/merchant_startup.py'],check=True)
+
+# Native session retention and official release identification.
+subprocess.run([sys.executable,'revisions/0.12/windows_login_release_0139.py'],check=True)
