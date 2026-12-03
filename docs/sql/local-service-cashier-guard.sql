@@ -454,13 +454,7 @@ begin
  if r.decision=p_decision and r.review_note is not distinct from btrim(p_note) then return;end if;
  update pitacco_private.flex_local_refund_reviews set decision=p_decision,reviewed_by=auth.uid(),reviewed_at=now(),review_note=btrim(p_note) where order_id=p_order;
  if invoice_value is not null then
-  select coalesce(sum(i.product_cents*(case when rr.decision='charge' then 1 else 0 end-case when i.original_decision='charge' then 1 else 0 end)),0)
-  into delta_base from pitacco_private.flex_invoice_review_items i join pitacco_private.flex_local_refund_reviews rr on rr.order_id=i.order_id where i.invoice_id=invoice_value;
-  if baseline.base_cents+delta_base<0 then raise exception 'Ajuste supera base original' using errcode='55000';end if;
-  difference:=round((baseline.base_cents+delta_base)::numeric*baseline.rate_bps/10000)::bigint-baseline.invoice_cents;
-  insert into pitacco_private.flex_invoice_review_adjustments(invoice_id,delta_cents,state,updated_by)
-  values(invoice_value,difference,case when difference=0 then 'no_difference' else 'pending_reconciliation' end,auth.uid())
-  on conflict(invoice_id) do update set delta_cents=excluded.delta_cents,state=excluded.state,updated_by=excluded.updated_by,updated_at=now();
+  difference:=pitacco_private.recalculate_flex_review_delta(invoice_value,auth.uid());
  end if;
  insert into public.operation_audit(store_id,order_id,actor,action,details) values(r.store_id,p_order,auth.uid(),'flex_refund_reviewed',jsonb_build_object('previous',r.decision,'decision',p_decision,'reason',btrim(p_note),'invoice_id',invoice_value,'adjustment_cents',difference));
 end $decide$;
@@ -616,8 +610,8 @@ grant execute on function public.pitacco_owner_flex_reversal_indicators(uuid,int
 
 -- Partial refund evidence is separate from the existing full-reversal ledger.
 -- No merchant-callable writer and no inferred product refund from gross cash.
--- This staging module calculates candidates; billing integration is gated
--- until provider/cashier provenance and mixed full/partial flows are verified.
+-- Staging billing uses only verified events. Provider/cashier provenance
+-- and mixed full/partial flows still require production validation.
 create table pitacco_private.flex_partial_refund_sales(
  order_id uuid primary key references public.orders(id) on delete restrict,
  store_id uuid not null references public.stores(id),
@@ -712,7 +706,7 @@ begin
 end $list$;
 create or replace function public.pitacco_owner_decide_flex_partial_refund(p_event uuid,p_decision text,p_note text)
 returns void language plpgsql security definer set search_path='' as $decide$
-declare e pitacco_private.flex_partial_refund_events%rowtype; s pitacco_private.flex_partial_refund_sales%rowtype;
+declare e pitacco_private.flex_partial_refund_events%rowtype; s pitacco_private.flex_partial_refund_sales%rowtype; invoice_value uuid; cycle_end date; difference bigint;
 begin
  if auth.uid() is null or not coalesce(public.pitacco_is_platform_owner(),false) or coalesce(auth.jwt()->>'aal','')<>'aal2' then raise exception 'Sem permissão ou segundo fator' using errcode='42501';end if;
  if p_decision is null or p_decision not in ('waived','charge') or char_length(btrim(coalesce(p_note,''))) not between 3 and 500 then raise exception 'Decisão inválida' using errcode='22023';end if;
@@ -722,12 +716,119 @@ begin
  select * into s from pitacco_private.flex_partial_refund_sales where order_id=e.order_id;
  if p_decision='waived' and (not e.same_day or e.product_cents is null) then raise exception 'Abatimento não elegível' using errcode='22023';end if;
  if exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=e.order_id) then raise exception 'Reversões mistas exigem conciliação específica' using errcode='55000';end if;
+ cycle_end:=(s.sale_at at time zone 'America/Sao_Paulo')::date;
+ cycle_end:=cycle_end-((extract(isodow from cycle_end)::int-3+7)%7)+7;
+ select i.id into invoice_value from pitacco_private.commercial_invoices i where i.contract_id=s.contract_id and i.kind='commission' and i.period_end=cycle_end for update;
+ if invoice_value is not null and not exists(select 1 from pitacco_private.flex_partial_invoice_items x where x.event_id=p_event and x.invoice_id=invoice_value) then raise exception 'Evento sem snapshot da fatura; conciliação manual necessária' using errcode='55000';end if;
  if e.decision=p_decision and e.review_note is not distinct from btrim(p_note) then return;end if;
  update pitacco_private.flex_partial_refund_events set decision=p_decision,review_note=btrim(p_note),reviewed_by=auth.uid(),reviewed_at=clock_timestamp() where id=p_event;
- insert into public.operation_audit(store_id,order_id,actor,action,details) values(s.store_id,s.order_id,auth.uid(),'flex_partial_refund_reviewed',jsonb_build_object('event_id',p_event,'previous',e.decision,'decision',p_decision,'reason',btrim(p_note)));
+ if invoice_value is not null then difference:=pitacco_private.recalculate_flex_review_delta(invoice_value,auth.uid());end if;
+ insert into public.operation_audit(store_id,order_id,actor,action,details) values(s.store_id,s.order_id,auth.uid(),'flex_partial_refund_reviewed',jsonb_build_object('event_id',p_event,'previous',e.decision,'decision',p_decision,'reason',btrim(p_note),'invoice_id',invoice_value,'adjustment_cents',difference));
 end $decide$;
 revoke all on function public.pitacco_owner_flex_partial_refunds(uuid,integer),public.pitacco_owner_decide_flex_partial_refund(uuid,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_flex_partial_refunds(uuid,integer),public.pitacco_owner_decide_flex_partial_refund(uuid,text,text) to authenticated;
+
+-- Verified partial events can affect only the original own-order cycle.
+-- An issued invoice freezes the exact event decisions used at issuance.
+create table pitacco_private.flex_partial_invoice_items(
+ event_id uuid primary key references pitacco_private.flex_partial_refund_events(id),
+ invoice_id uuid not null references pitacco_private.flex_invoice_review_baselines(invoice_id),
+ original_waived_cents bigint not null check(original_waived_cents>=0)
+);
+alter table pitacco_private.flex_partial_invoice_items enable row level security;
+revoke all on pitacco_private.flex_partial_invoice_items from public,anon,authenticated,service_role;
+create index flex_partial_invoice_items_invoice on pitacco_private.flex_partial_invoice_items(invoice_id);
+
+create or replace function pitacco_private.flex_partial_order_base(p_order uuid,p_contract uuid,p_period_end date)
+returns bigint language sql stable security definer set search_path='' as $base$
+ select s.original_product_cents-coalesce((
+  select sum(case when inv.id is not null then coalesce(i.original_waived_cents,0)
+                  when e.same_day and e.decision in ('auto_waived','waived') then coalesce(e.product_cents,0)
+                  else 0 end)
+  from pitacco_private.flex_partial_refund_events e
+  left join pitacco_private.flex_partial_invoice_items i on i.event_id=e.id and i.invoice_id=inv.id
+  where e.order_id=s.order_id
+ ),0)::bigint
+ from pitacco_private.flex_partial_refund_sales s
+ left join pitacco_private.commercial_invoices inv on inv.contract_id=s.contract_id and inv.kind='commission' and inv.period_end=p_period_end
+ where s.order_id=p_order and s.contract_id=p_contract
+ and (s.sale_at at time zone 'America/Sao_Paulo')::date>=p_period_end-7
+ and (s.sale_at at time zone 'America/Sao_Paulo')::date<p_period_end;
+$base$;
+revoke all on function pitacco_private.flex_partial_order_base(uuid,uuid,date) from public,anon,authenticated,service_role;
+
+create or replace function pitacco_private.flex_reviewed_local_base(p_order uuid,p_source text,p_receipt jsonb,p_contract uuid,p_period_end date)
+returns bigint language sql stable security definer set search_path='' as $base$
+ select case
+ when pitacco_private.flex_own_reversal_source(p_source) and exists(select 1 from pitacco_private.flex_partial_refund_sales s where s.order_id=p_order and s.contract_id=p_contract)
+ then case when exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=p_order) then null
+ else pitacco_private.flex_partial_order_base(p_order,p_contract,p_period_end) end
+ when exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=p_order and r.contract_id=p_contract and r.period_end=p_period_end and r.same_day and pitacco_private.flex_invoice_effective_decision(r.order_id,r.decision) in ('auto_waived','waived')) then 0
+ else pitacco_private.commission_product_base_by_source(p_source,p_receipt) end;
+$base$;
+-- Generic full reversals bypass the normal order scan. Mixed events must
+-- instead hold the cycle for reconciliation, not double-apply abatements.
+do $patch$
+declare d text; a text; b text; fn regprocedure;
+begin
+ foreach fn in array array['pitacco_private.refresh_flex_commission_closings()'::regprocedure,'pitacco_private.commercial_amount_calculate(uuid,date)'::regprocedure] loop
+  d:=pg_get_functiondef(fn);
+  a:='sum(r.product_cents) filter(where pitacco_private.flex_invoice_effective_decision(r.order_id,r.decision)=''charge'')';
+  b:='count(*) filter(where pitacco_private.flex_invoice_effective_decision(r.order_id,r.decision)=''charge'' and r.product_cents is null)';
+  if strpos(d,a)=0 or strpos(d,b)=0 then raise exception 'Partial mixed reversal anchor changed';end if;
+  d:=replace(d,a,'sum(r.product_cents) filter(where pitacco_private.flex_invoice_effective_decision(r.order_id,r.decision)=''charge'' and not exists(select 1 from pitacco_private.flex_partial_refund_sales ps where ps.order_id=r.order_id))');
+  d:=replace(d,b,'count(*) filter(where (pitacco_private.flex_invoice_effective_decision(r.order_id,r.decision)=''charge'' and r.product_cents is null) or exists(select 1 from pitacco_private.flex_partial_refund_sales ps where ps.order_id=r.order_id))');
+  execute d;
+ end loop;
+end $patch$;
+
+create or replace function pitacco_private.capture_flex_partial_invoice_items()
+returns trigger language plpgsql security definer set search_path='' as $capture$
+declare b pitacco_private.commercial_closings%rowtype; c pitacco_private.commercial_contracts%rowtype;
+begin
+ if new.kind<>'commission' or not exists(select 1 from pitacco_private.flex_invoice_review_baselines v where v.invoice_id=new.id) then return new;end if;
+ select * into b from pitacco_private.commercial_closings where contract_id=new.contract_id and kind=new.kind and period_end=new.period_end;
+ select * into c from pitacco_private.commercial_contracts where id=new.contract_id;
+ insert into pitacco_private.flex_partial_invoice_items(event_id,invoice_id,original_waived_cents)
+ select e.id,new.id,case when e.same_day and e.decision in ('auto_waived','waived') then coalesce(e.product_cents,0) else 0 end
+ from pitacco_private.flex_partial_refund_events e join pitacco_private.flex_partial_refund_sales s on s.order_id=e.order_id
+ join public.orders o on o.id=s.order_id and o.store_id=s.store_id
+ where s.contract_id=new.contract_id
+ and s.sale_at>=greatest(b.period_start::timestamp at time zone 'America/Sao_Paulo',c.valid_from_at)
+ and s.sale_at<least(new.period_end::timestamp at time zone 'America/Sao_Paulo',coalesce(c.valid_until_at,'infinity'::timestamptz))
+ and pitacco_private.flex_own_reversal_source(o.source) and o.status='accepted'
+ and coalesce(o.receipt->>'is_test','false')='false' and coalesce(o.receipt->>'test','false')='false' and coalesce(o.receipt->>'ifood_test','false')='false'
+ and (o.preparation_status='completed' or exists(select 1 from public.deliveries d where d.order_id=o.id and d.store_id=o.store_id and d.status='entregue'))
+ and not exists(select 1 from public.deliveries d where d.order_id=o.id and d.store_id=o.store_id and d.status='cancelada')
+ and not exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=o.id);
+ return new;
+end $capture$;
+revoke all on function pitacco_private.capture_flex_partial_invoice_items() from public,anon,authenticated,service_role;
+-- Alphabetical trigger order: after the original invoice baseline is captured.
+create trigger z_capture_flex_partial_invoice_items after insert on pitacco_private.commercial_invoices for each row execute function pitacco_private.capture_flex_partial_invoice_items();
+
+-- Both review RPCs must recompute ONE combined delta per source invoice.
+create or replace function pitacco_private.recalculate_flex_review_delta(p_invoice uuid,p_actor uuid)
+returns bigint language plpgsql security definer set search_path='' as $delta$
+declare v pitacco_private.flex_invoice_review_baselines%rowtype; full_delta bigint; partial_delta bigint; difference bigint;
+begin
+ select * into v from pitacco_private.flex_invoice_review_baselines where invoice_id=p_invoice;
+ if not found then raise exception 'Fatura sem base original' using errcode='55000';end if;
+ if exists(select 1 from pitacco_private.flex_partial_invoice_items i join pitacco_private.flex_partial_refund_events e on e.id=i.event_id join pitacco_private.flex_local_refund_reviews r on r.order_id=e.order_id where i.invoice_id=p_invoice)
+ or exists(select 1 from pitacco_private.flex_invoice_review_items i join pitacco_private.flex_partial_refund_sales s on s.order_id=i.order_id where i.invoice_id=p_invoice)
+ then raise exception 'Fatura com reversões mistas; conciliação específica necessária' using errcode='55000';end if;
+ select coalesce(sum(i.product_cents*(case when r.decision='charge' then 1 else 0 end-case when i.original_decision='charge' then 1 else 0 end)),0)
+ into full_delta from pitacco_private.flex_invoice_review_items i join pitacco_private.flex_local_refund_reviews r on r.order_id=i.order_id where i.invoice_id=p_invoice;
+ select coalesce(sum(i.original_waived_cents-case when e.same_day and e.decision in ('auto_waived','waived') then coalesce(e.product_cents,0) else 0 end),0)
+ into partial_delta from pitacco_private.flex_partial_invoice_items i join pitacco_private.flex_partial_refund_events e on e.id=i.event_id where i.invoice_id=p_invoice;
+ if v.base_cents+full_delta+partial_delta<0 then raise exception 'Ajuste supera base original' using errcode='55000';end if;
+ difference:=round((v.base_cents+full_delta+partial_delta)::numeric*v.rate_bps/10000)::bigint-v.invoice_cents;
+ insert into pitacco_private.flex_invoice_review_adjustments(invoice_id,delta_cents,state,updated_by)
+ values(p_invoice,difference,case when difference=0 then 'no_difference' else 'pending_reconciliation' end,p_actor)
+ on conflict(invoice_id) do update set delta_cents=excluded.delta_cents,state=excluded.state,updated_by=excluded.updated_by,updated_at=clock_timestamp();
+ return difference;
+end $delta$;
+revoke all on function pitacco_private.recalculate_flex_review_delta(uuid,uuid) from public,anon,authenticated,service_role;
 
 -- Cash-basis breakdown of closed tabs, not extra revenue. Read the immutable
 -- settlement snapshots rather than multiplying rows through the order join.
