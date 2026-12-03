@@ -457,24 +457,6 @@ begin
  insert into public.operation_audit(store_id,order_id,actor,action,details) values(r.store_id,p_order,auth.uid(),'flex_refund_reviewed',jsonb_build_object('previous',r.decision,'decision',p_decision,'reason',btrim(p_note),'invoice_id',invoice_value,'adjustment_cents',difference));
 end $decide$;
 
-create or replace function public.pitacco_owner_flex_refund_reviews(p_store uuid default null,p_page integer default 0)
-returns jsonb language plpgsql stable security definer set search_path='' as $list$
-declare result jsonb;
-begin
- if auth.uid() is null or not coalesce(public.pitacco_is_platform_owner(),false) then raise exception 'Sem permissão' using errcode='42501';end if;
- if p_page is null or p_page not between 0 and 100000 then raise exception 'Página inválida' using errcode='22023';end if;
- with rows as (
- select r.*,s.name as store_name,exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=r.contract_id and i.kind='commission' and i.period_end=r.period_end) as invoice_issued,
- exists(select 1 from pitacco_private.flex_invoice_review_items x where x.order_id=r.order_id) as invoice_reviewable,
- (select a.delta_cents from pitacco_private.flex_invoice_review_adjustments a join pitacco_private.flex_invoice_review_baselines b on b.invoice_id=a.invoice_id where b.contract_id=r.contract_id and b.period_end=r.period_end) as invoice_adjustment_cents
- from pitacco_private.flex_local_refund_reviews r join public.stores s on s.id=r.store_id where p_store is null or r.store_id=p_store
- ), page as (select * from rows order by refund_at desc,order_id limit 25 offset p_page*25)
- select jsonb_build_object('rows',coalesce((select jsonb_agg(to_jsonb(page) order by refund_at desc,order_id) from page),'[]'::jsonb),'has_more',(select count(*)>(p_page::bigint+1)*25 from rows)) into result;
- return result;
-end $list$;
-revoke all on function public.pitacco_owner_flex_refund_reviews(uuid,integer) from public,anon,authenticated,service_role;
-grant execute on function public.pitacco_owner_flex_refund_reviews(uuid,integer) to authenticated;
-
 -- Carry signed differences into a later ordinary Flex invoice on the SAME
 -- contract. Applications are immutable and counted once, including reversals
 -- of previously applied decisions. Credits that would erase the entire next
@@ -536,6 +518,36 @@ begin
  d:=replace(d,a,a||'+pitacco_private.flex_applied_cycle_adjustment(c.id,wed)');
  d:=replace(d,b,b||'''flex_adjustment_cents'',pitacco_private.flex_applied_cycle_adjustment(c.id,wed),');
  execute d;
+end $patch$;
+
+create or replace function public.pitacco_owner_flex_refund_reviews(p_store uuid default null,p_page integer default 0)
+returns jsonb language plpgsql stable security definer set search_path='' as $list$
+declare result jsonb;
+begin
+ if auth.uid() is null or not coalesce(public.pitacco_is_platform_owner(),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_page is null or p_page not between 0 and 100000 then raise exception 'Página inválida' using errcode='22023';end if;
+ with rows as (
+ select r.*,s.name as store_name,exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=r.contract_id and i.kind='commission' and i.period_end=r.period_end) as invoice_issued,
+ exists(select 1 from pitacco_private.flex_invoice_review_items x where x.order_id=r.order_id) as invoice_reviewable,
+ (select a.delta_cents from pitacco_private.flex_invoice_review_adjustments a join pitacco_private.flex_invoice_review_baselines b on b.invoice_id=a.invoice_id where b.contract_id=r.contract_id and b.period_end=r.period_end) as invoice_adjustment_cents,
+ (select coalesce(sum(x.amount_cents),0) from pitacco_private.flex_invoice_adjustment_applications x join pitacco_private.flex_invoice_review_baselines b on b.invoice_id=x.source_invoice_id where b.contract_id=r.contract_id and b.period_end=r.period_end) as invoice_applied_cents,
+ (select a.delta_cents-coalesce((select sum(x.amount_cents) from pitacco_private.flex_invoice_adjustment_applications x where x.source_invoice_id=a.invoice_id),0) from pitacco_private.flex_invoice_review_adjustments a join pitacco_private.flex_invoice_review_baselines b on b.invoice_id=a.invoice_id where b.contract_id=r.contract_id and b.period_end=r.period_end) as invoice_remaining_cents
+ from pitacco_private.flex_local_refund_reviews r join public.stores s on s.id=r.store_id where p_store is null or r.store_id=p_store
+ ), page as (select * from rows order by refund_at desc,order_id limit 25 offset p_page*25)
+ select jsonb_build_object('rows',coalesce((select jsonb_agg(to_jsonb(page) order by refund_at desc,order_id) from page),'[]'::jsonb),'has_more',(select count(*)>(p_page::bigint+1)*25 from rows)) into result;
+ return result;
+end $list$;
+revoke all on function public.pitacco_owner_flex_refund_reviews(uuid,integer) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_flex_refund_reviews(uuid,integer) to authenticated;
+
+-- Issue in chronological order so backlogged cycles cannot consume the
+-- available adjustment ahead of an earlier eligible weekly invoice.
+do $patch$
+declare d text; a text:='on conflict(contract_id,kind,period_end) do nothing';
+begin
+ d:=pg_get_functiondef('pitacco_private.issue_commercial_invoices()'::regprocedure);
+ if strpos(d,a)=0 then raise exception 'Flex invoice issuance anchor changed';end if;
+ execute replace(d,a,'order by period_end,contract_id,kind '||a);
 end $patch$;
 
 -- Cash-basis breakdown of closed tabs, not extra revenue. Read the immutable
