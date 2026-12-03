@@ -171,3 +171,20 @@ jobs:
             echo "O Pitacco Admin de homologação contém a conexão de produção." >&2
             exit 1
           fi
+      - name: Validar compilação oficial com acesso de funcionários habilitado
+        run: |
+          if PITACCO_ENABLE_STAFF_PRODUCTION=1 bash scripts/build-cloudflare.sh --homologacao; then
+            echo "A ativação oficial foi aceita no modo de homologação." >&2
+            exit 1
+          fi
+          PITACCO_ENABLE_STAFF_PRODUCTION=1 bash scripts/build-cloudflare.sh
+          test -s web/dist/app/index.html
+          test -s web/dist/cardapio/index.html
+          grep -rqF 'pitacco_staff_session_route' web/dist/assets
+          grep -rqF 'pitacco_staff_invite_status' web/dist/assets
+          if grep -rqE 'platform-owner-login|pitacco_is_platform_owner|pitacco_admin_homologation_results|pitacco_owner_set_feature|pitacco-fixture.supabase.co' web/dist/assets; then
+            echo "O pacote oficial contém código administrativo ou conexão de homologação." >&2
+            exit 1
+          fi
+          node --test tests/staff-session-routing.test.mjs tests/staff-staging-scopes.test.mjs
+
