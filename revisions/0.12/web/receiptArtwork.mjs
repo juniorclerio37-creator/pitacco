@@ -1,13 +1,13 @@
 import {receiptContact} from './receiptContact.mjs';
 import {scheduleInfo} from './scheduleInfo.mjs';
-import {clean,amount,cash,first,platformName,deliveryAddress,isPaid,collectionAtDelivery} from './approvedReceipt.mjs';
+import {clean,amount,cash,first,platformName,deliveryAddress,isPaid,collectionAtDelivery,voucherMethod,voucherLabel,terminalReminder} from './approvedReceipt.mjs';
 import {receiptQrMatrix,receiptMenuMessage} from './receiptMenuQr.mjs';
 import {receiptLogoDimensions,monochromeLogo,drawReceiptPlatformMark} from './receiptBranding.mjs';
 export const receiptFontSize=value=>['small','medium','large'].includes(value)?value:'medium';
 export function receiptPayment(r){
  const raw=first(r.payment_method,typeof r.payment==='string'?r.payment:r.payment?.method,r.payment_type);
  const m=raw.toLowerCase();
- const method=/^(cash|cod|dinheiro)$/.test(m)?'Dinheiro':/^(pix_manual|pix)$/.test(m)?'Pix':/^(card_on_delivery|cartao_entrega|cartao_na_entrega)$/.test(m)?'Cartão na entrega':raw||'Não informado';
+ const method=voucherMethod(raw)?voucherLabel(raw):/^(cash|cod|dinheiro)$/.test(m)?'Dinheiro':/^(pix_manual|pix)$/.test(m)?'Pix':/^(card_on_delivery|cartao_entrega|cartao_na_entrega)$/.test(m)?'Cartão na entrega':raw||'Não informado';
  const total=Math.round(amount(r.total??r.total_amount)*100);
  if(m==='fiado')return {state:'no_collect',method:'Sem cobrança na entrega',total};
  if(isPaid(r)||r.courier_collection?.received===true||['pago','aprovado'].includes(clean(r.payment_status).toLowerCase()))return {state:'paid',method,total,online:r.payment_online===true||r.paid_online===true||/online|gateway|marketplace|pré.pago|prepaid/i.test(first(r.payment_timing,r.payment_when,r.payment_channel))};
@@ -119,7 +119,7 @@ export function renderReceiptCanvas(job,width=80,opts={},makeCanvas=()=>document
  banner('TOTAL: '+cash(pay.total/100),base+8);
  if(pay.state==='no_collect'){banner('NÃO COBRAR NA ENTREGA',base+4,false)}
  else if(pay.state==='paid'){lines('Forma de pagamento: '+pay.method,{bold:true});banner(pay.online?'PAGO ONLINE':'PEDIDO PAGO',base+5,false);lines('NÃO COBRAR NA ENTREGA',{bold:true,align:'center'})}
- else if(pay.state==='collect'){lines('Forma de pagamento: '+pay.method,{bold:true});banner('COBRAR NA ENTREGA',base+4,false);pair('Valor a cobrar:',cash(pay.due/100),true);if(pay.method==='Dinheiro'){if(pay.given!==null){pair('Cliente entregará:',cash(pay.given/100));banner('TROCO: '+cash(pay.change/100),base+5,false)}else lines(pay.invalidChange?'Conferir valor informado para troco.':'Troco não solicitado.',{bold:true})}}
+ else if(pay.state==='collect'){lines('Forma de pagamento: '+pay.method,{bold:true});banner('COBRAR NA ENTREGA',base+4,false);pair('Valor a cobrar:',cash(pay.due/100),true);if(pay.method==='Dinheiro'){if(pay.given!==null){pair('Cliente entregará:',cash(pay.given/100));banner('TROCO: '+cash(pay.change/100),base+5,false)}else lines(pay.invalidChange?'Conferir valor informado para troco.':'Troco não solicitado.',{bold:true})}else if(terminalReminder(pay.method))lines('LEVAR MAQUININHA',{bold:true,align:'center'})}
  else{lines('Forma de pagamento: '+pay.method);banner('PAGAMENTO A CONFERIR',base+3,false)}
  if(opts.menuQr===true&&opts.menuUrl){
   let matrix=null;try{matrix=receiptQrMatrix(opts.menuUrl)}catch{}

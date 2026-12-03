@@ -86,3 +86,17 @@ test('iFood phone and localizer print on both paper widths and expired contact i
  job.receipt.customer.phone.localizerExpiration='2000-01-01T00:00:00Z';assert.doesNotMatch(approvedReceipt(job,width),/08001234567|123456/);
  }
 });
+
+test('voucher collection prints actual brand and machine reminder without altering receipt width',()=>{
+ for(const width of [58,80])for(const [method,brand] of [['voucher_alelo','Alelo'],['voucher_vr','VR'],['voucher_pluxee','Pluxee'],['voucher_ticket','Ticket'],['voucher_sodexo','Sodexo']]){
+ const r={source:'proprio',items:[],total:42.9,payment_method:method};
+ const printed=approvedReceipt({receipt:r},width);
+ assert.match(printed,new RegExp('Voucher '+brand));assert.match(printed,/COBRAR NA ENTREGA/);assert.match(printed,/LEVAR MAQUININHA/);assert.doesNotMatch(printed,/PAGAMENTO A CONFERIR|ATENÇÃO, ENTREGADOR/);
+ assert.ok(printed.split('\n').every(line=>line.length<=(width===58?30:44)));
+ const paid=approvedReceipt({receipt:{...r,payment_confirmed:true}},width);assert.match(paid,/NAO COBRAR NA ENTREGA/);assert.doesNotMatch(paid,/LEVAR MAQUININHA/);
+ }
+ const offline=approvedReceipt({receipt:{source:'ifood',items:[],total:42.9,payment_method:'Voucher — VR',payment_on_delivery:true,amount_to_collect:17.5}},80);
+ assert.match(offline,/Voucher VR/);assert.match(offline,/Valor a cobrar:.*17,50/);assert.match(offline,/LEVAR MAQUININHA/);
+ const unknown=approvedReceipt({receipt:{source:'ifood',items:[],total:42.9,payment_method:'Voucher — VR',payment_status:'pending'}},80);
+ assert.match(unknown,/PAGAMENTO A CONFERIR/);assert.doesNotMatch(unknown,/LEVAR MAQUININHA/);
+});
