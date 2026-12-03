@@ -99,6 +99,9 @@ for (const file of ['checkout-variants.test.sql','fideliza-runtime.test.sql','fi
 await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-access-proposals.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('staff-access-proposals.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS staff access proposal isolation and audit');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-kitchen-access.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('staff-kitchen-access.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS staff kitchen capability isolation and revocation');
 await db.exec('update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton');
 await db.exec(await fs.readFile(new URL('mandatory-plan.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS SQL regression mandatory-plan.test.sql');
