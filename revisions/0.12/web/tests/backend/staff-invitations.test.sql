@@ -11,7 +11,7 @@ select set_config('request.jwt.claim.sub','f5100000-0000-0000-0000-000000000001'
 do $test$
 declare s uuid:='f5200000-0000-0000-0000-000000000001'; j jsonb; p uuid; old_code text; new_code text; unverified_code text;
 begin
- j:=public.pitacco_save_staff_access_proposal(s,'invite-worker@example.invalid','Funcionário',array['orders.view','orders.prepare'],0);
+ j:=public.pitacco_save_staff_access_proposal(s,'invite-worker@example.invalid','Funcionário',array['orders.create'],0);
  p:=(j->>'id')::uuid;
  old_code:=public.pitacco_issue_staff_invite(s,p,1)->>'code';
  new_code:=public.pitacco_issue_staff_invite(s,p,1)->>'code';
@@ -48,6 +48,7 @@ begin
  exception when insufficient_privilege then null;end;
  assert public.pitacco_claim_staff_invite(code)->>'status'='claimed';
  assert public.pitacco_staff_session_route()->>'mode'='staff';
+ assert public.pitacco_staff_session_route()->'workspaces'->0->'permissions'='["orders.create"]'::jsonb;
  assert not public.can_access_store(s);
  begin
   perform public.pitacco_claim_staff_invite(code);

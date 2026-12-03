@@ -765,7 +765,8 @@ begin;
 insert into auth.users(id,email,email_confirmed_at) values
  ('a1100000-0000-0000-0000-000000000001','create-owner@example.invalid',now()),
  ('a1100000-0000-0000-0000-000000000002','create-worker@example.invalid',now()),
- ('a1100000-0000-0000-0000-000000000003','create-reader@example.invalid',now());
+ ('a1100000-0000-0000-0000-000000000003','create-reader@example.invalid',now()),
+ ('a1100000-0000-0000-0000-000000000004','create-only@example.invalid',now());
 insert into public.stores(id,name) values ('a1200000-0000-0000-0000-000000000001','Create A'),('a1200000-0000-0000-0000-000000000002','Create B');
 insert into public.store_members(store_id,user_id,role) values ('a1200000-0000-0000-0000-000000000001','a1100000-0000-0000-0000-000000000001','gestor');
 insert into public.public_menu_settings(store_id,slug,enabled,delivery_enabled,pickup_enabled,delivery_fee,payment_methods) values
@@ -783,6 +784,8 @@ begin
  perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
  j:=public.pitacco_save_staff_access_proposal(s,'create-reader@example.invalid','Consulta',array['orders.view'],0);
  perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'create-only@example.invalid','Garçom',array['orders.create'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
 end $test$;
 select set_config('request.jwt.claim.sub','a1100000-0000-0000-0000-000000000003',true);
 do $test$ declare s uuid:='a1200000-0000-0000-0000-000000000001'; begin
@@ -792,6 +795,26 @@ do $test$ declare s uuid:='a1200000-0000-0000-0000-000000000001'; begin
  raise exception 'unauthorized cart' using errcode='P0002';exception when insufficient_privilege then null;end;
  begin perform public.pitacco_staff_pause_store(s,0,true);
  raise exception 'unauthorized pause' using errcode='P0002';exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claim.sub','a1100000-0000-0000-0000-000000000004',true);
+do $test$ declare s uuid:='a1200000-0000-0000-0000-000000000001'; o uuid; j jsonb;
+begin
+ j:=public.pitacco_staff_session_route();
+ assert j->>'mode'='staff' and jsonb_array_length(j->'workspaces')=1;
+ assert j->'workspaces'->0->'permissions'='["orders.create"]'::jsonb;
+ assert jsonb_array_length(public.pitacco_staff_read_module(s,'orders.create',0))=2;
+ o:=public.pitacco_staff_create_pickup_cart(s,'a1400000-0000-0000-0000-000000000003','[{"product_id":"a1300000-0000-0000-0000-000000000001","quantity":1}]','Cliente','21999990001','');
+ assert o is not null;
+ assert not public.can_access_store(s) and not public.is_store_manager(s);
+ assert not exists(select 1 from public.orders where store_id=s);
+ begin perform public.pitacco_staff_kitchen_orders(s);raise exception 'create-only read' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_order_history(s);raise exception 'create-only history' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_mark_own_ready(s,o);raise exception 'create-only prepare' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_cancel_order(s,o,'Teste de autorização');raise exception 'create-only cancel' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_confirm_cash(s,o,gen_random_uuid(),20,'Teste de autorização');raise exception 'create-only cash' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_read_module(s,'finance.view',0);raise exception 'create-only finance' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_read_module(s,'customers.view',0);raise exception 'create-only CRM' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_flex_store_live(s);raise exception 'create-only Flex' using errcode='P0002';exception when insufficient_privilege then null;end;
 end $test$;
 select set_config('request.jwt.claim.sub','a1100000-0000-0000-0000-000000000002',true);
 do $test$ declare s uuid:='a1200000-0000-0000-0000-000000000001'; a uuid:='a1400000-0000-0000-0000-000000000001'; p uuid:='a1300000-0000-0000-0000-000000000001'; o uuid; rev integer;
@@ -825,7 +848,7 @@ reset role;
 do $test$ begin
  assert (select count(*)=1 and min(gross)=40 from public.orders where store_id='a1200000-0000-0000-0000-000000000001' and request_id='a1400000-0000-0000-0000-000000000001');
  assert (select count(*)=1 and min(gross)=50 from public.orders where store_id='a1200000-0000-0000-0000-000000000001' and request_id='a1400000-0000-0000-0000-000000000002');
- assert (select count(*)=1 from public.operation_audit where store_id='a1200000-0000-0000-0000-000000000001' and action='staff_pickup_cart_created');
+ assert (select count(*)=1 from public.operation_audit where store_id='a1200000-0000-0000-0000-000000000001' and action='staff_pickup_cart_created' and order_id=(select id from public.orders where store_id='a1200000-0000-0000-0000-000000000001' and request_id='a1400000-0000-0000-0000-000000000002'));
  assert (select count(*)=7 from public.pitacco_opening_periods where store_id='a1200000-0000-0000-0000-000000000001');
  assert not has_function_privilege('authenticated','pitacco_private.staff_checkout_core(uuid,uuid,text,text,text,text,jsonb,text,text,text,uuid,uuid)','EXECUTE');
 end $test$;

@@ -114,7 +114,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view','couriers.manage','store.settings','loyalty.manage','integrations.manage','staff.manage']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage','cash.manage','couriers.manage','orders.create','store.settings','customers.manage','loyalty.manage','integrations.manage','staff.manage']::text[]) then
+ if not (profile_row.permissions && array['orders.view','orders.create','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view','couriers.manage','store.settings','loyalty.manage','integrations.manage','staff.manage']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage','cash.manage','couriers.manage','orders.create','store.settings','customers.manage','loyalty.manage','integrations.manage','staff.manage']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -166,7 +166,7 @@ returns jsonb language sql stable security definer set search_path='' as $worksp
  from pitacco_private.staff_access_bindings b
  join pitacco_private.staff_access_proposals p on p.id=b.proposal_id and p.revision=b.proposal_revision
  join public.stores s on s.id=p.store_id
- where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view') or pitacco_private.staff_has_capability(p.store_id,'catalog.view') or pitacco_private.staff_has_capability(p.store_id,'inventory.view') or pitacco_private.staff_has_capability(p.store_id,'customers.view') or pitacco_private.staff_has_capability(p.store_id,'reports.view') or pitacco_private.staff_has_capability(p.store_id,'cash.view') or pitacco_private.staff_has_capability(p.store_id,'finance.view') or pitacco_private.staff_has_capability(p.store_id,'couriers.manage') or pitacco_private.staff_has_capability(p.store_id,'store.settings') or pitacco_private.staff_has_capability(p.store_id,'loyalty.manage') or pitacco_private.staff_has_capability(p.store_id,'integrations.manage') or pitacco_private.staff_has_capability(p.store_id,'staff.manage'))
+ where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.create') or pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view') or pitacco_private.staff_has_capability(p.store_id,'catalog.view') or pitacco_private.staff_has_capability(p.store_id,'inventory.view') or pitacco_private.staff_has_capability(p.store_id,'customers.view') or pitacco_private.staff_has_capability(p.store_id,'reports.view') or pitacco_private.staff_has_capability(p.store_id,'cash.view') or pitacco_private.staff_has_capability(p.store_id,'finance.view') or pitacco_private.staff_has_capability(p.store_id,'couriers.manage') or pitacco_private.staff_has_capability(p.store_id,'store.settings') or pitacco_private.staff_has_capability(p.store_id,'loyalty.manage') or pitacco_private.staff_has_capability(p.store_id,'integrations.manage') or pitacco_private.staff_has_capability(p.store_id,'staff.manage'))
 $workspaces$;
 
 -- Project preparation details, never the full receipt or modifier objects.
@@ -507,7 +507,7 @@ begin
   from (select id,name,active,available from public.couriers where store_id=p_store and fleet_type='propria' order by name,id limit 50 offset p_offset) c;
 
  when 'orders.create' then
-  if not coalesce(pitacco_private.staff_has_capability(p_store,'orders.view'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+  -- The module gate above checks orders.create without exposing order lists.
   select coalesce(jsonb_agg(jsonb_build_object('id',p.id,'name',p.name,'price',p.price) order by p.name,p.id),'[]'::jsonb) into result
   from (select p.id,p.name,p.price from public.products p where p.store_id=p_store and p.menu_active
   and not exists(select 1 from public.product_option_groups g where g.store_id=p_store and g.product_id=p.id and g.enabled)
@@ -855,7 +855,7 @@ declare def text:=pg_get_functiondef('public.pitacco_merchant_create_checkout(uu
 begin
  if strpos(def,'FUNCTION public.pitacco_merchant_create_checkout(')=0 or strpos(def,gate)=0 then raise exception 'Unexpected merchant checkout definition';end if;
  def:=replace(def,'FUNCTION public.pitacco_merchant_create_checkout(','FUNCTION pitacco_private.staff_checkout_core(');
- def:=replace(def,gate,$g$auth.uid() is null or not coalesce(pitacco_private.staff_has_capability(p_store,'orders.view'),false) or not coalesce(pitacco_private.staff_has_capability(p_store,'orders.create'),false)$g$);
+ def:=replace(def,gate,$g$auth.uid() is null or not coalesce(pitacco_private.staff_has_capability(p_store,'orders.create'),false)$g$);
  execute def;
 end $staff_create_install$;
 revoke all on function pitacco_private.staff_checkout_core(uuid,uuid,text,text,text,text,jsonb,text,text,text,uuid,uuid) from public,anon,authenticated,service_role;
@@ -866,8 +866,7 @@ begin
  if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
  perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
  where p.store_id=p_store and b.user_id=actor_id for share of p,b;
- if not coalesce(pitacco_private.staff_has_capability(p_store,'orders.view'),false)
- or not coalesce(pitacco_private.staff_has_capability(p_store,'orders.create'),false)
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'orders.create'),false)
  then raise exception 'Sem permissão' using errcode='42501';end if;
  if p_request is null or p_request='00000000-0000-0000-0000-000000000000'::uuid or p_product is null or p_quantity is null or p_quantity not between 1 and 20
  or char_length(customer_value) not between 2 and 120 or coalesce(phone_value,'') !~ '^[1-9][0-9](9[0-9]{8}|[2-9][0-9]{7})$' or char_length(notes_value)>240
@@ -1018,8 +1017,7 @@ begin
  if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
  perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
  where p.store_id=p_store and b.user_id=actor_id for share of p,b;
- if not coalesce(pitacco_private.staff_has_capability(p_store,'orders.view'),false)
- or not coalesce(pitacco_private.staff_has_capability(p_store,'orders.create'),false)
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'orders.create'),false)
  then raise exception 'Sem permissão' using errcode='42501';end if;
  if p_request is null or p_request='00000000-0000-0000-0000-000000000000'::uuid
  or char_length(customer_value) not between 2 and 120 or coalesce(phone_value,'') !~ '^[1-9][0-9](9[0-9]{8}|[2-9][0-9]{7})$'

@@ -9,7 +9,7 @@ function Modifiers({items,depth=0}){
 export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,permissions=[]}){
  const [snapshot,setSnapshot]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
  const scope=useRef(null),action=useRef(null);
- const [selectedView,setSelectedView]=useState('kitchen');
+ const [selectedView,setSelectedView]=useState(()=>permissions.includes('orders.create')&&!permissions.includes('orders.view')?'orders.create':'kitchen');
  const ordersAllowed=permissions.includes('orders.view');
  const deliveryAllowed=permissions.includes('delivery.view');
  const assignAllowed=deliveryAllowed&&permissions.includes('delivery.assign'),manageDeliveryAllowed=deliveryAllowed&&permissions.includes('delivery.manage');
@@ -137,7 +137,7 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
   setCart(items=>{const existing=items.find(x=>x.id===row.id);if(existing)return items.map(x=>x.id===row.id?{...x,quantity:Math.min(20,x.quantity+1)}:x);return items.length>=20?items:[...items,{id:row.id,name:row.name,price:row.price,quantity:1}]});
  }
  async function createPickup(event){
-  event.preventDefault();if(busy||action.current||!permissions.includes('orders.create')||!ordersAllowed)return;
+  event.preventDefault();if(busy||action.current||!permissions.includes('orders.create'))return;
   let items;try{items=normalizeStaffCart(cart)}catch(e){setError(e.message);return}
   const customer=customerDraft.customer.trim(),phone=customerDraft.phone.trim(),notes=customerDraft.notes.trim();
   if(customer.length<2||customer.length>120||!(/^[0-9]{10,13}$/).test(phone.replace(/[^0-9]/g,''))||notes.length>240){setError('Confira os dados do cliente.');return}

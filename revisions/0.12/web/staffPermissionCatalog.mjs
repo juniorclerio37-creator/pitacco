@@ -128,9 +128,6 @@ export const staffPermissionGroups=[
 ];
 export const staffPermissions=staffPermissionGroups.flatMap(g=>g.entries);
 export const staffDependencies={
-  "orders.create": [
-    "orders.view"
-  ],
   "orders.accept": [
     "orders.view"
   ],
@@ -169,6 +166,7 @@ export const staffDependencies={
   ]
 };
 export const staffTemplates=[
+  {id:"somente-novo-pedido",label:"Somente novo pedido",permissions:["orders.create"]},
   {
     "id": "cozinha",
     "label": "Cozinha",

@@ -50,7 +50,6 @@ begin
  if email_value is null or email_value !~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$' or length(email_value)>320 or name_value is null or length(name_value) not between 1 and 120 then raise exception 'Nome ou e-mail inválido' using errcode='22023';end if;
  if p_permissions is null or cardinality(p_permissions)>64 or exists(select 1 from unnest(p_permissions) v where v is null or not(v=any(pitacco_private.staff_proposed_permission_ids()))) then raise exception 'Permissão inválida' using errcode='22023';end if;
  select coalesce(array_agg(distinct v order by v),'{}'::text[]) into normalized from unnest(p_permissions) v;
- if 'orders.create'=any(normalized) and not (array['orders.view']::text[]<@normalized) then raise exception 'Permissão de visualização obrigatória' using errcode='22023';end if;
  if 'orders.accept'=any(normalized) and not (array['orders.view']::text[]<@normalized) then raise exception 'Permissão de visualização obrigatória' using errcode='22023';end if;
  if 'orders.prepare'=any(normalized) and not (array['orders.view']::text[]<@normalized) then raise exception 'Permissão de visualização obrigatória' using errcode='22023';end if;
  if 'orders.cancel'=any(normalized) and not (array['orders.view']::text[]<@normalized) then raise exception 'Permissão de visualização obrigatória' using errcode='22023';end if;

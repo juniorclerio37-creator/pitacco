@@ -46,7 +46,7 @@ test('product availability and expense entry have independent read dependencies'
 
 test('cash operations require cash view, courier roster is independent',()=>{assert.equal(canInviteStaff({...row,permissions:['cash.view','cash.manage']}),true);assert.equal(canInviteStaff({...row,permissions:['cash.manage']}),false);assert.equal(canInviteStaff({...row,permissions:['couriers.manage']}),true);});
 
-test('creation and store pause permissions are independently controlled',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.create']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.create']}),false);assert.equal(canInviteStaff({...row,permissions:['store.settings']}),true);});
+test('creation and store pause permissions are independently controlled',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.create']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.create']}),true);assert.equal(canInviteStaff({...row,permissions:['store.settings']}),true);});
 
 test('customer management requires customer view; loyalty is independent',()=>{assert.equal(canInviteStaff({...row,permissions:['customers.view','customers.manage']}),true);assert.equal(canInviteStaff({...row,permissions:['customers.manage']}),false);assert.equal(canInviteStaff({...row,permissions:['loyalty.manage']}),true);});
 
