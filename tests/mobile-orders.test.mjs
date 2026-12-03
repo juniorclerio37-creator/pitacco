@@ -355,3 +355,26 @@ test('Bluetooth picker asks for nearby permission, then native activation and li
  assert.match(ui,/Dispositivos Bluetooth pareados/);
  assert.match(ui,/Nenhum dispositivo pareado/);
 });
+
+test('Wi-Fi discovery is explicit, bounded to active private Wi-Fi subnet, and does not print',()=>{
+ const root='../pedidos/android-app/app/src/main/';
+ const java=readFileSync(new URL(root+'java/br/com/pitacco/pedidos/MainActivity.java',import.meta.url),'utf8');
+ const engine=readFileSync(new URL(root+'java/br/com/pitacco/pedidos/PrintEngine.java',import.meta.url),'utf8');
+ const manifest=readFileSync(new URL(root+'AndroidManifest.xml',import.meta.url),'utf8');
+ const ui=readFileSync(new URL('../revisions/0.12/web/MobilePrinterSetup.jsx',import.meta.url),'utf8');
+ const discovery=engine.slice(engine.indexOf('private JSONArray discoverWifi()'),engine.indexOf(' synchronized Object run('));
+ assert.match(java,/"discoverWifi"\.equals\(command\)/);
+ assert.match(manifest,/android.permission.ACCESS_NETWORK_STATE/);
+ assert.match(discovery,/getActiveNetwork\(\)/);
+ assert.match(discovery,/TRANSPORT_WIFI/);
+ assert.match(discovery,/TRANSPORT_VPN/);
+ assert.match(discovery,/Math.max\(24,selected.getPrefixLength\(\)\)/);
+ assert.match(discovery,/if\(!localIp\(address\)\)continue/);
+ assert.match(discovery,/network.getSocketFactory\(\).createSocket\(\)/);
+ assert.match(discovery,/InetSocketAddress\(address,9100\),400/);
+ assert.match(discovery,/invokeAll\(tasks,14000,/);
+ assert.doesNotMatch(discovery,/getOutputStream|transmit\(|save\(|setRoute/);
+ assert.match(ui,/mobileCall\('discoverWifi'\)/);
+ assert.match(ui,/Possíveis impressoras Wi-Fi/);
+ assert.match(ui,/IP manual/);
+});

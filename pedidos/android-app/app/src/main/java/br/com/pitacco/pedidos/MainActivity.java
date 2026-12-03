@@ -85,7 +85,7 @@ public final class MainActivity extends Activity {
       response.put("data",push.run(command,input.optJSONObject("args")));response.put("ok",true);
      }else{
      // No automatic order spool: only explicit manual copy and local configuration.
-     if(!java.util.Arrays.asList("device","paired","routes","setRoute","test","manualCopy").contains(command)&&!java.util.Arrays.asList("jobStatus","prepare","send").contains(command))throw new IllegalStateException("Impressão automática Android ainda não habilitada.");
+     if(!"discoverWifi".equals(command)&&!java.util.Arrays.asList("device","paired","routes","setRoute","test","manualCopy").contains(command)&&!java.util.Arrays.asList("jobStatus","prepare","send").contains(command))throw new IllegalStateException("Impressão automática Android ainda não habilitada.");
      if("paired".equals(command))throw new IllegalStateException("Use o seletor de impressoras Bluetooth.");
      response.put("data",engine.run(command,input.optJSONObject("args")));response.put("ok",true);
      }

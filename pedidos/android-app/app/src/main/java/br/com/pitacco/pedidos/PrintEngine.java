@@ -65,8 +65,55 @@ final class PrintEngine {
    try(BluetoothSocket socket=target.createRfcommSocketToServiceRecord(SPP)){socket.connect();OutputStream out=socket.getOutputStream();out.write(bytes);out.flush();}
   }
  }
+ // Explicit user-initiated discovery only; never print or change a saved route.
+ // Use the active Wi-Fi network, not cellular, VPN or arbitrary addresses.
+ private JSONArray discoverWifi()throws Exception{
+  android.net.ConnectivityManager cm=(android.net.ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);
+  android.net.Network network=cm==null?null:cm.getActiveNetwork();
+  android.net.NetworkCapabilities caps=network==null?null:cm.getNetworkCapabilities(network);
+  if(caps==null||!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)||caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN))
+   throw new IllegalStateException("Conecte o celular ao mesmo Wi-Fi da impressora e tente novamente. Se necessário, use o IP manual.");
+  android.net.LinkProperties link=cm.getLinkProperties(network);
+  if(link==null)throw new IllegalStateException("Não foi possível identificar a rede Wi-Fi.");
+  android.net.LinkAddress selected=null;
+  for(android.net.LinkAddress candidate:link.getLinkAddresses()){
+   if(candidate.getAddress() instanceof java.net.Inet4Address&&localIp(candidate.getAddress().getHostAddress())&&candidate.getPrefixLength()>=8&&candidate.getPrefixLength()<=30){selected=candidate;break;}
+  }
+  if(selected==null)throw new IllegalStateException("Rede IPv4 local indisponível. Informe o IP manualmente.");
+  byte[] ip=selected.getAddress().getAddress();
+  long own=0;for(byte octet:ip)own=(own<<8)|(octet&255);
+  // Even on larger networks, never search more than the current /24.
+  int prefix=Math.max(24,selected.getPrefixLength());
+  long mask=(0xffffffffL<<(32-prefix))&0xffffffffL;
+  long first=(own&mask)+1,last=(own|(~mask&0xffffffffL))-1;
+  java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newFixedThreadPool(12);
+  java.util.List<java.util.concurrent.Callable<String>> tasks=new java.util.ArrayList<>();
+  for(long host=first;host<=last;host++){
+   if(host==own)continue;
+   final long value=host;
+   final String address=((value>>24)&255)+"."+((value>>16)&255)+"."+((value>>8)&255)+"."+(value&255);
+   if(!localIp(address))continue;
+   tasks.add(()->{
+    // TCP connection only: no payload, no port enumeration, no printing.
+    try(Socket socket=network.getSocketFactory().createSocket()){
+     socket.connect(new InetSocketAddress(address,9100),400);return address;
+    }catch(java.io.IOException|SecurityException e){return null;}
+   });
+  }
+  JSONArray found=new JSONArray();
+  try{
+   for(java.util.concurrent.Future<String> probe:pool.invokeAll(tasks,14000,java.util.concurrent.TimeUnit.MILLISECONDS)){
+    if(probe.isCancelled())continue;
+    String address=probe.get();
+    if(address!=null)found.put(new JSONObject().put("address",address).put("name","Possível impressora"));
+   }
+  }finally{pool.shutdownNow();}
+  if(!network.equals(cm.getActiveNetwork()))throw new IllegalStateException("A rede mudou durante a busca. Tente novamente.");
+  return found;
+ }
  synchronized Object run(String command,JSONObject args)throws Exception{
   if(args==null)args=new JSONObject();
+  if("discoverWifi".equals(command))return discoverWifi();
   if("device".equals(command)){String id=settings.getString("device","");if(id.isEmpty()){id=UUID.randomUUID().toString();save(settings,"device",id);}return id;}
   if("paired".equals(command)){JSONArray result=new JSONArray();BluetoothAdapter a=adapter();if(a==null||!a.isEnabled())throw new IllegalStateException("Bluetooth desligado ou indisponível. Ative-o para listar impressoras.");for(BluetoothDevice d:a.getBondedDevices())result.put(new JSONObject().put("name",d.getName()).put("address",d.getAddress()));return result;}
   String store=uuid(args,"storeId");
