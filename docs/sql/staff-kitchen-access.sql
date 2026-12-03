@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view']::text[]) then
+ if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -196,6 +196,13 @@ begin
  'id',o.id,'number',left(coalesce(nullif(o.receipt->>'display_number',''),o.id::text),80),
  'source',o.source,'stage',o.preparation_status,'created_at',o.created_at,
  'scheduled_release_at',o.scheduled_release_at,'status',o.status,
+ 'can_accept',o.source='proprio' and o.status='pending' and o.receipt is not null and o.scheduled_for is null
+ and lower(coalesce(o.receipt->>'payment',''))<>'fiado' and pitacco_private.staff_has_capability(p_store,'orders.accept'),
+ 'can_reject',o.source='proprio' and o.status='pending' and o.scheduled_for is null
+ and lower(coalesce(o.receipt->>'payment',''))<>'fiado' and pitacco_private.staff_has_capability(p_store,'orders.accept')
+ and not exists(select 1 from public.manual_payments m where m.order_id=o.id)
+ and not exists(select 1 from public.store_payment_receipts r where r.order_id=o.id)
+ and not exists(select 1 from public.deliveries d where d.order_id=o.id),
  'can_cancel',o.source='proprio' and o.status in ('pending','accepted')
  and pitacco_private.staff_has_capability(p_store,'orders.cancel')
  and not exists(select 1 from public.deliveries d where d.order_id=o.id and d.store_id=p_store and (d.status in ('retirada','entregue') or (d.logistics_provider='marketplace' and d.status<>'cancelada'))),
@@ -206,9 +213,9 @@ begin
  from jsonb_array_elements(case when jsonb_typeof(o.receipt->'items')='array' then o.receipt->'items' else '[]'::jsonb end) with ordinality x(i,ord)
  where jsonb_typeof(i)='object'),'[]'::jsonb)
  ) order by o.created_at,o.id)
- from (select id,receipt,source,status,preparation_status,created_at,scheduled_release_at from public.orders
+ from (select id,receipt,source,status,preparation_status,created_at,scheduled_release_at,scheduled_for from public.orders
  where store_id=p_store and preparation_status in ('preparing','ready')
- and (status='accepted' or (status='pending' and source='proprio' and pitacco_private.staff_has_capability(p_store,'orders.cancel')))
+ and (status='accepted' or (status='pending' and source='proprio' and (pitacco_private.staff_has_capability(p_store,'orders.cancel') or pitacco_private.staff_has_capability(p_store,'orders.accept'))))
  and not exists(select 1 from public.deliveries d where d.order_id=orders.id and d.status in ('retirada','entregue','cancelada'))
  order by created_at,id limit 100) o
  ),'[]'::jsonb);
@@ -441,6 +448,60 @@ begin
 end $staff_stock$;
 revoke all on function public.pitacco_staff_stock_movement(uuid,uuid,uuid,numeric,text) from public,anon,authenticated;
 grant execute on function public.pitacco_staff_stock_movement(uuid,uuid,uuid,numeric,text) to authenticated;
+
+
+-- Reuse the current canonical acceptance routine, not a new printer or checkout.
+-- Only the private authorization entrypoint differs; legacy and automatic paths stay intact.
+do $staff_accept_install$
+declare def text:=pg_get_functiondef('pitacco_private.accept_own_with_schedule(uuid,boolean)'::regprocedure);
+ signature text:='FUNCTION pitacco_private.accept_own_with_schedule(p_order uuid, p_manual boolean)';
+ permission_anchor constant text:=$a$if not (public.can_access_store(o.store_id) or coalesce(auth.jwt()->>'role','') = 'service_role') then raise exception 'Sem permissão para aceitar o pedido'; end if;$a$;
+ source_anchor constant text:=$a$if o.source <> 'proprio' then$a$;
+ guard constant text:=$g$if auth.uid() is null or o.store_id is distinct from p_store
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'orders.view'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'orders.accept'),false)
+ or o.scheduled_for is not null or lower(coalesce(o.receipt->>'payment',''))='fiado'
+ then raise exception 'Pedido indisponível para aceite por funcionário' using errcode='42501';end if;$g$;
+begin
+ if strpos(def,signature)=0 or strpos(def,source_anchor)=0 then raise exception 'Unexpected acceptance definition';end if;
+ def:=replace(def,signature,'FUNCTION pitacco_private.staff_accept_own_core(p_order uuid, p_manual boolean, p_store uuid)');
+ -- The historical test fixture does not include this legacy permission check.
+ if strpos(def,permission_anchor)>0 then def:=replace(def,permission_anchor,guard);
+ else def:=replace(def,source_anchor,guard||E'\n '||source_anchor);end if;
+ execute def;
+end $staff_accept_install$;
+revoke all on function pitacco_private.staff_accept_own_core(uuid,boolean,uuid) from public,anon,authenticated,service_role;
+create or replace function public.pitacco_staff_decide_order(p_store uuid,p_order uuid,p_decision text,p_reason text default null)
+returns void language plpgsql security definer set search_path='' as $staff_decide$
+declare target public.orders%rowtype; actor_id uuid:=auth.uid(); reason_value text:=public.dg_clean_text(btrim(coalesce(p_reason,'')));
+begin
+ if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=actor_id for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'orders.accept'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'orders.view'),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_decision is null or p_decision not in ('accept','reject') then raise exception 'Decisão inválida' using errcode='22023';end if;
+ select * into target from public.orders where id=p_order and store_id=p_store for update;
+ if not found or target.source is distinct from 'proprio' or target.scheduled_for is not null
+ or lower(coalesce(target.receipt->>'payment',''))='fiado'
+ then raise exception 'Pedido indisponível para decisão por funcionário' using errcode='42501';end if;
+ if p_decision='accept' then
+  perform pitacco_private.staff_accept_own_core(p_order,true,p_store);
+  return;
+ end if;
+ if char_length(reason_value) not between 3 and 240 then raise exception 'Informe o motivo da recusa' using errcode='22023';end if;
+ if target.status='rejected' then return;end if;
+ if target.status<>'pending' or exists(select 1 from public.manual_payments where order_id=p_order)
+ or exists(select 1 from public.store_payment_receipts where order_id=p_order)
+ or exists(select 1 from public.deliveries where order_id=p_order)
+ then raise exception 'O pedido não pode ser recusado';end if;
+ update public.orders set status='rejected' where id=p_order and store_id=p_store;
+ insert into public.operation_audit(store_id,order_id,actor,action,details)
+ values(p_store,p_order,actor_id,'order_rejected',jsonb_build_object('reason',reason_value,'access','staff'));
+end $staff_decide$;
+revoke all on function public.pitacco_staff_decide_order(uuid,uuid,text,text) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_decide_order(uuid,uuid,text,text) to authenticated;
 
 notify pgrst,'reload schema';
 commit;

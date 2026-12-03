@@ -61,3 +61,12 @@ export async function registerStaffStockMovement(client,storeId,ingredientId,att
  const {error}=await client.rpc('pitacco_staff_stock_movement',{p_store:storeId,p_ingredient:ingredientId,p_attempt:attempt,p_quantity:value,p_reason:clean});
  if(error)throw error;
 }
+
+export async function decideStaffOrder(client,storeId,row,decision,reason=''){
+ const clean=String(reason??'').trim();
+ if(row?.source!=='proprio'||typeof row.id!=='string'||row.status!=='pending'||
+ (decision==='accept'?row.can_accept!==true:decision==='reject'?row.can_reject!==true||clean.length<3||clean.length>240:true))
+ throw Error('Decisão indisponível.');
+ const {error}=await client.rpc('pitacco_staff_decide_order',{p_store:storeId,p_order:row.id,p_decision:decision,p_reason:clean||null});
+ if(error)throw error;
+}

@@ -24,7 +24,7 @@ test('history can be invited independently of preparation',()=>{
  assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.history','orders.reprint']}),false);
 });
 
-test('cancel permission can be invited without granting accept or print',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel','orders.accept']}),false);});
+test('cancel permission can be invited without granting accept or print',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel','orders.reprint']}),false);});
 
 test('delivery-only invitations are allowed, not assignment or order mutations',()=>{
  assert.equal(canInviteStaff({...row,permissions:['delivery.view']}),true);
@@ -35,3 +35,5 @@ test('delivery-only invitations are allowed, not assignment or order mutations',
 test('independent read permissions may be invited but edits stay unavailable',()=>{for(const p of ['catalog.view','inventory.view','customers.view','reports.view'])assert.equal(canInviteStaff({...row,permissions:[p]}),true);assert.equal(canInviteStaff({...row,permissions:['inventory.view','inventory.manage']}),true);assert.equal(canInviteStaff({...row,permissions:['inventory.manage']}),false);});
 
 test('cash and finance read access does not enable payments or expense writes',()=>{for(const p of ['cash.view','finance.view'])assert.equal(canInviteStaff({...row,permissions:[p]}),true);assert.equal(canInviteStaff({...row,permissions:['finance.view','finance.manage']}),false);});
+
+test('accept permission does not enable creation or reprint',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.accept']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.accept']}),false);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.accept','orders.create']}),false);});

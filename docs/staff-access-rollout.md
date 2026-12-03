@@ -61,3 +61,6 @@ Corrigida a expressão regular da consulta de clientes que tinha introduzido um 
 
 ## Etapa 13 — consultas financeiras e de caixa (staging)
 Corrigido erro de sintaxe do relatório de vendas (alias reservado day, agora sale_date). Duas novas capacidades independentes: cash.view (recebimentos registrados por dia, não saldo físico do caixa) e finance.view (resumo de vendas, taxas, recebimentos, despesas e acertos de entregadores nos últimos 30 dias, sem dados de clientes, credenciais ou descrições privadas). Sem lançamento, edição, baixa, lucro detalhado, ajuste de saldo ou acesso ao gateway. Testes de isolamento e permissão adicionados. A revisão anterior falhou no SQL antes de executar os testes de novas funções; esta revisão aguarda CI. Não ativar produção.
+
+## Etapa 14 — aceite e recusa próprios imediatos (staging)
+Capacidade orders.accept, dependente de orders.view. Reutilização da definição canônica de aceite com autorização privada restrita; impressão, estoque e demais efeitos da rotina original são preservados, sem novos dispositivos ou fluxos automáticos. Recusa somente pendente e sem pagamento/entrega registrados, com motivo e auditoria. Agendados, fiado e marketplace ficam fora desta primeira implementação; ainda exigem integração específica. Testes de permissão, escopo, repetição e auditoria adicionados; CI pendente. Não ativar produção.

@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries,staffReadModules,readStaffModule,registerStaffStockMovement} from './staffKitchenClient.mjs';
+import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries,staffReadModules,readStaffModule,registerStaffStockMovement,decideStaffOrder} from './staffKitchenClient.mjs';
 import './staff-kitchen.css';
 // Staged component; mount only after verified staff-identity routing.
 function Modifiers({items,depth=0}){
@@ -13,6 +13,8 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
  const ordersAllowed=permissions.includes('orders.view');
  const deliveryAllowed=permissions.includes('delivery.view');
  const cancelAllowed=permissions.includes('orders.cancel');
+ const acceptAllowed=permissions.includes('orders.accept');
+ const [rejectTarget,setRejectTarget]=useState(null),[rejectReason,setRejectReason]=useState('');
  const [cancelTarget,setCancelTarget]=useState(null),[cancelReason,setCancelReason]=useState('');
  const historyAllowed=permissions.includes('orders.history');
  const available=[...(ordersAllowed?[{id:'kitchen',label:'Pedidos'}]:[]),...(ordersAllowed&&historyAllowed?[{id:'history',label:'Histórico'}]:[]),...(deliveryAllowed?[{id:'delivery',label:'Entregas'}]:[]),...staffReadModules.filter(m=>permissions.includes(m.id))];
@@ -25,7 +27,7 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
  const history=workspaceKey==='history',delivery=workspaceKey==='delivery';
  useEffect(()=>{
   const current={storeId,active:true,request:null};scope.current=current;
-  setSnapshot(null);setError('');setBusy(false);setCancelTarget(null);setCancelReason('');action.current=null;
+  setSnapshot(null);setError('');setBusy(false);setCancelTarget(null);setCancelReason('');setRejectTarget(null);setRejectReason('');action.current=null;
   async function read(){
    if(!current.active||current.request||document.visibilityState==='hidden')return;
    const controller=new AbortController();current.request=controller;
@@ -58,18 +60,18 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
   }catch{if(scope.current===current)setError('Movimentação não confirmada. Confira os dados e tente novamente sem alterá-los.')}
   finally{if(scope.current===current&&action.current===ticket){action.current=null;setBusy(false)}}
  }
- async function ready(row,reason){
+ async function ready(row,reason,decision){
   const current=scope.current;
   if(!current||!current.active||current.storeId!==storeId||action.current)return;
   const ticket={};action.current=ticket;setBusy(true);
-  try{if(reason===undefined)await markStaffKitchenReady(client,storeId,row);else await cancelStaffOrder(client,storeId,row,reason);if(scope.current===current){setSnapshot(null);setRetry(n=>n+1)}}
+  try{if(decision)await decideStaffOrder(client,storeId,row,decision,reason);else if(reason===undefined)await markStaffKitchenReady(client,storeId,row);else await cancelStaffOrder(client,storeId,row,reason);if(scope.current===current){setSnapshot(null);setRetry(n=>n+1)}}
   catch{if(scope.current===current){setSnapshot(null);setError('Não foi possível concluir a ação. Atualize a lista e confira as permissões.');}}
   finally{if(scope.current===current&&action.current===ticket){action.current=null;setBusy(false)}}
  }
  const rows=snapshot?.storeId===storeId&&snapshot.workspaceKey===workspaceKey&&snapshot.page===page?snapshot.rows:null;
  return <main className="staff-kitchen" aria-label="Área restrita de operação">
- <div className="staff-kitchen-heading"><div><img src="/pitacco-windows-icon.svg" alt="Pitacco"/><div><strong>{storeName}</strong><small>{module||deliveryAllowed?'Operação · acesso individual':historyAllowed||cancelAllowed?'Pedidos · acesso individual':'Cozinha · acesso individual'}</small></div></div><button className="secondary" onClick={onExit}>Sair</button></div>
- <div className="staff-kitchen-toolbar"><h2>{module?module.label:delivery?'Entregas em andamento':history?'Histórico de pedidos':cancelAllowed?'Pedidos em andamento':'Pedidos em preparo'}</h2><button className="secondary" disabled={busy} onClick={()=>setRetry(n=>n+1)}>Atualizar</button></div>
+ <div className="staff-kitchen-heading"><div><img src="/pitacco-windows-icon.svg" alt="Pitacco"/><div><strong>{storeName}</strong><small>{module||deliveryAllowed?'Operação · acesso individual':historyAllowed||cancelAllowed||acceptAllowed?'Pedidos · acesso individual':'Cozinha · acesso individual'}</small></div></div><button className="secondary" onClick={onExit}>Sair</button></div>
+ <div className="staff-kitchen-toolbar"><h2>{module?module.label:delivery?'Entregas em andamento':history?'Histórico de pedidos':cancelAllowed||acceptAllowed?'Pedidos em andamento':'Pedidos em preparo'}</h2><button className="secondary" disabled={busy} onClick={()=>setRetry(n=>n+1)}>Atualizar</button></div>
  {available.length>1&&<div className="staff-kitchen-toolbar" aria-label="Áreas autorizadas">
  {available.map(m=><button key={m.id} className="secondary" disabled={busy} aria-pressed={workspaceKey===m.id} onClick={()=>{setStockTarget(null);setPage(0);setSelectedView(m.id)}}>{m.label}</button>)}
  </div>}
@@ -85,6 +87,10 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
  {history&&<p>{new Date(row.created_at).toLocaleString('pt-BR')}</p>}
  {!history&&row.items.map((item,i)=><div key={i} className="staff-kitchen-item"><strong>{item.quantity} × {item.name}</strong><Modifiers items={item.options}/>{item.notes&&<p>Observação: {item.notes}</p>}</div>)}
  {!history&&row.can_mark_ready===true&&row.stage==='preparing'&&<button disabled={busy} onClick={()=>{if(window.confirm('Confirmar que este pedido está pronto?'))void ready(row)}}>Marcar pronto</button>}
+ {!history&&acceptAllowed&&row.can_accept===true&&<button disabled={busy} onClick={()=>{if(window.confirm('Aceitar este pedido?'))void ready(row,undefined,'accept')}}>Aceitar pedido</button>}
+ {!history&&acceptAllowed&&row.can_reject===true&&<button className="secondary" disabled={busy} onClick={()=>{setRejectTarget(row.id);setRejectReason('')}}>Recusar pedido</button>}
+ {!history&&acceptAllowed&&rejectTarget===row.id&&row.can_reject===true&&<form onSubmit={e=>{e.preventDefault();if(!busy&&rejectReason.trim().length>=3&&window.confirm('Confirmar recusa do pedido?')){void ready(row,rejectReason,'reject');setRejectTarget(null)}}}>
+ <label>Motivo da recusa<textarea required minLength={3} maxLength={240} value={rejectReason} onChange={e=>setRejectReason(e.target.value)}/></label><button type="submit" disabled={busy||rejectReason.trim().length<3}>Confirmar recusa</button><button type="button" className="secondary" onClick={()=>setRejectTarget(null)}>Voltar</button></form>}
  {!history&&cancelAllowed&&row.can_cancel===true&&<button className="secondary" disabled={busy} onClick={()=>{setCancelTarget(row.id);setCancelReason('')}}>Cancelar pedido</button>}
  {!history&&cancelAllowed&&cancelTarget===row.id&&row.can_cancel===true&&<form onSubmit={e=>{e.preventDefault();if(!busy&&cancelReason.trim().length>=3&&window.confirm('Confirmar cancelamento? Pagamentos já registrados exigem revisão do gestor.')){void ready(row,cancelReason);setCancelTarget(null)}}}>
  <label>Motivo do cancelamento<textarea required minLength={3} maxLength={240} value={cancelReason} onChange={e=>setCancelReason(e.target.value)}/></label>

@@ -451,3 +451,55 @@ begin
 end $test$;
 reset role;
 rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('fb100000-0000-0000-0000-000000000001','accept-owner@example.invalid',now()),
+ ('fb100000-0000-0000-0000-000000000002','accept-worker@example.invalid',now()),
+ ('fb100000-0000-0000-0000-000000000003','accept-reader@example.invalid',now());
+insert into public.stores(id,name) values ('fb200000-0000-0000-0000-000000000001','Accept A'),('fb200000-0000-0000-0000-000000000002','Accept B');
+insert into public.store_members(store_id,user_id,role) values ('fb200000-0000-0000-0000-000000000001','fb100000-0000-0000-0000-000000000001','gestor');
+insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt) values
+ ('fb300000-0000-0000-0000-000000000001','fb200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','pending','preparing','{"logistics":"retirada","payment":"dinheiro","items":[{"name":"Teste","quantity":1}]}'),
+ ('fb300000-0000-0000-0000-000000000002','fb200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','pending','preparing','{"logistics":"retirada","payment":"dinheiro"}'),
+ ('fb300000-0000-0000-0000-000000000003','fb200000-0000-0000-0000-000000000002','Delivery próprio',20,'proprio','pending','preparing','{"logistics":"retirada"}'),
+ ('fb300000-0000-0000-0000-000000000004','fb200000-0000-0000-0000-000000000001','iFood',20,'ifood','pending','preparing','{}'),
+ ('fb300000-0000-0000-0000-000000000005','fb200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','pending','preparing','{"payment":"fiado"}');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','fb100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='fb200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'accept-worker@example.invalid','Atendimento',array['orders.view','orders.accept'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'accept-reader@example.invalid','Consulta',array['orders.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+end $test$;
+select set_config('request.jwt.claim.sub','fb100000-0000-0000-0000-000000000003',true);
+do $test$ begin
+ begin perform public.pitacco_staff_decide_order('fb200000-0000-0000-0000-000000000001','fb300000-0000-0000-0000-000000000001','accept',null);
+ raise exception 'unauthorized accept' using errcode='P0002';exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claim.sub','fb100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='fb200000-0000-0000-0000-000000000001'; o uuid; j jsonb;
+begin
+ j:=public.pitacco_staff_kitchen_orders(s);
+ assert exists(select 1 from jsonb_array_elements(j) v where v->>'id'='fb300000-0000-0000-0000-000000000001' and (v->>'can_accept')::boolean);
+ foreach o in array array['fb300000-0000-0000-0000-000000000003'::uuid,'fb300000-0000-0000-0000-000000000004'::uuid,'fb300000-0000-0000-0000-000000000005'::uuid] loop
+ begin perform public.pitacco_staff_decide_order(s,o,'accept',null);
+ raise exception 'unauthorized order accept' using errcode='P0002';exception when insufficient_privilege then null;end;
+ end loop;
+ perform public.pitacco_staff_decide_order(s,'fb300000-0000-0000-0000-000000000001','accept',null);
+ perform public.pitacco_staff_decide_order(s,'fb300000-0000-0000-0000-000000000001','accept',null);
+ perform public.pitacco_staff_decide_order(s,'fb300000-0000-0000-0000-000000000002','reject','Indisponível');
+ perform public.pitacco_staff_decide_order(s,'fb300000-0000-0000-0000-000000000002','reject','Indisponível');
+ assert not public.is_store_manager(s);
+end $test$;
+reset role;
+do $test$ begin
+ assert (select status='accepted' and accepted_by='fb100000-0000-0000-0000-000000000002' from public.orders where id='fb300000-0000-0000-0000-000000000001');
+ assert (select status='rejected' from public.orders where id='fb300000-0000-0000-0000-000000000002');
+ assert (select count(*)=1 from public.operation_audit where order_id='fb300000-0000-0000-0000-000000000001' and action='accepted');
+ assert (select count(*)=1 from public.operation_audit where order_id='fb300000-0000-0000-0000-000000000002' and action='order_rejected');
+ assert not has_function_privilege('authenticated','pitacco_private.staff_accept_own_core(uuid,boolean,uuid)','EXECUTE');
+end $test$;
+rollback;
