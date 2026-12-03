@@ -47,7 +47,7 @@ export const staffReadModules=[
  {id:'finance.view',label:'Financeiro',fields:['id','metric','entries','amount']},
  {id:'cash.manage',label:'Receber na retirada',fields:['id','number','amount']},
  {id:'couriers.manage',label:'Entregadores',fields:['id','name','active','available']},
- {id:'orders.create',label:'Novo pedido',fields:['id','name','price']},
+ {id:'orders.create',label:'Novo pedido',fields:['id','name','price','option_groups']},
  {id:'store.settings',label:'Funcionamento',fields:['id','name','paused','revision','accepts_scheduled']},
  {id:'customers.manage',label:'Observações de clientes',fields:['id','name','phone','note','revision']},
  {id:'loyalty.manage',label:'Fideliza+',fields:['id','name','title','active']},
@@ -161,12 +161,14 @@ export function normalizeStaffCart(items){
  if(!Array.isArray(items)||items.length<1||items.length>20)throw Error('Selecione de 1 a 20 produtos.');
  const seen=new Set();let units=0;
  const normalized=items.map(row=>{
-  const product_id=String(row?.id??row?.product_id??''),quantity=Number(row?.quantity);
-  if(!product_id||seen.has(product_id)||!Number.isInteger(quantity)||quantity<1||quantity>20)throw Error('Produto ou quantidade inválida.');
-  seen.add(product_id);units+=quantity;return {product_id,quantity};
+  const product_id=String(row?.id??row?.product_id??''),quantity=Number(row?.quantity),raw=row?.options??[];
+  if(!Array.isArray(raw)||raw.length>100||raw.some(x=>typeof x!=='string'||!x)||new Set(raw).size!==raw.length)throw Error('Complementos inválidos.');
+  const options=[...raw].sort(),key=JSON.stringify([product_id,options]);
+  if(!product_id||seen.has(key)||!Number.isInteger(quantity)||quantity<1||quantity>20)throw Error('Produto ou quantidade inválida.');
+  seen.add(key);units+=quantity;return {product_id,quantity,...(options.length?{options}:{})};
  });
  if(units>100)throw Error('Limite de 100 unidades por pedido.');
- return normalized.sort((a,b)=>a.product_id.localeCompare(b.product_id));
+ return normalized.sort((a,b)=>a.product_id.localeCompare(b.product_id)||JSON.stringify(a.options??[]).localeCompare(JSON.stringify(b.options??[])));
 }
 export async function createStaffPickupCart(client,storeId,request,items,customer,phone,notes){
  const normalized=normalizeStaffCart(items),name=String(customer??'').trim(),tel=String(phone??'').replace(/[^0-9]/g,''),note=String(notes??'').trim();
@@ -175,4 +177,19 @@ export async function createStaffPickupCart(client,storeId,request,items,custome
  if(error)throw error;
  if(typeof data!=='string')throw Error('Pedido não confirmado.');
  return data;
+}
+
+export function staffVariant(row,chosen=[]){
+ if(!row||!Array.isArray(row.option_groups)||!Array.isArray(chosen)||new Set(chosen).size!==chosen.length)throw Error('Produto indisponível.');
+ const allowed=new Map();
+ for(const group of row.option_groups){
+  if(!Array.isArray(group.options))throw Error('Complementos indisponíveis.');
+  const count=group.options.filter(o=>chosen.includes(o.id)).length;
+  if(count<Number(group.min)||count>Number(group.max))throw Error('Confira a quantidade de escolhas em '+group.name+'.');
+  for(const o of group.options)allowed.set(o.id,o);
+ }
+ if(chosen.some(id=>!allowed.has(id)))throw Error('Complemento indisponível.');
+ const options=[...chosen].sort(),price=Number(row.price)+options.reduce((n,id)=>n+Number(allowed.get(id).price),0);
+ if(!Number.isFinite(price)||price<0)throw Error('Preço indisponível.');
+ return {key:JSON.stringify([row.id,options]),id:row.id,name:row.name,price,options,names:options.map(id=>allowed.get(id).name),quantity:1};
 }

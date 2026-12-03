@@ -58,3 +58,5 @@ test('staff cart strips client prices and normalizes order for idempotency',asyn
  assert.throws(()=>normalizeStaffCart([{id:'a',quantity:1},{id:'a',quantity:2}]));
  assert.throws(()=>normalizeStaffCart([{id:'a',quantity:21}]));
 });
+
+test('ordinary variants remain distinct and do not transmit prices',async()=>{const {staffVariant}=await import('../revisions/0.12/web/staffKitchenClient.mjs');const p={id:'p',name:'Açaí',price:20,option_groups:[{id:'g',name:'Adicionais',min:1,max:1,options:[{id:'a',name:'Morango',price:2},{id:'b',name:'Leite',price:3}]}]};assert.throws(()=>staffVariant(p,[]));assert.throws(()=>staffVariant(p,['a','b']));const a=staffVariant(p,['a']),b=staffVariant(p,['b']);assert.notEqual(a.key,b.key);assert.equal(a.price,22);assert.deepEqual(normalizeStaffCart([b,a]),[{product_id:'p',quantity:1,options:['a']},{product_id:'p',quantity:1,options:['b']}]);assert.throws(()=>normalizeStaffCart([a,a]));});
