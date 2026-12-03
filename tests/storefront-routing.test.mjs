@@ -20,7 +20,7 @@ test('store slugs are served at the public domain without redirecting the browse
 });
 
 test('marketing, legacy menu, assets and the application keep their existing routes',async()=>{
- for(const path of ['/', '/cadastro/', '/produtos', '/cardapio/?loja=acaidolinho', '/assets/file.js','/acompanhar/?token=fixture']){
+ for(const path of ['/', '/cadastro/', '/baixar-windows', '/baixar-windows/', '/assets/app-releases-public.mjs', '/produtos', '/cardapio/?loja=acaidolinho', '/assets/file.js','/acompanhar/?token=fixture']){
   assert.equal(assetPath('https://pitacco.com.br'+path),path);
  }
  assert.equal(await (await assetPath('https://app.pitacco.com.br/app/?aba=Produtos')).text(),'/app/?aba=Produtos');
