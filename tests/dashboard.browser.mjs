@@ -1726,7 +1726,7 @@ try {
        await merchantNavigate('Cardápio','Itens do cardápio');
        await page.locator('.catalog-product-panel').waitFor();
        await merchantNavigate('Cardápio','Itens pausados');
-       await page.getByRole('heading',{name:'Itens pausados',exact:true}).waitFor();
+       await page.locator('.catalog-product-panel').getByRole('heading',{name:'Itens pausados',exact:true}).waitFor();
        for(const hidden of ['Entregas','Financeiro','Operação','Integrações']){
          assert.equal(await nativeMenu.getByRole('button',{name:hidden,exact:true}).count(),0);
        }
