@@ -200,3 +200,20 @@ test('merchant dispatcher only claims merchant queue and confirms exact event',a
  assert.deepEqual(await res.json(),{processed:1,sent:1,retry:0});
  assert.ok(calls.every(p=>!p.includes('courier')));
 });
+
+test('merchant registration is scoped and canceled registration is revoked',async()=>{
+ const {registerMobilePush}=await import('../revisions/0.12/web/mobilePushRegistration.mjs');
+ const ids=Array.from({length:5},(_,i)=>'a0000000-0000-0000-0000-00000000000'+(i+1));
+ const [storeId,userId,deviceId,nonce,reg]=ids;
+ let active=true;const calls=[];
+ const client={rpc:async(n,args)=>{calls.push(n);if(n==='is_store_manager')return {data:true};if(n==='pitacco_register_merchant_push'){active=false;return {data:{registration_id:reg,expires_ms:1000}}}assert.deepEqual(args,{p_device:deviceId,p_registration:reg});return {data:null}}};
+ const call=async(n)=>{calls.push(n);if(n==='pushState')return {};if(n==='pushPrepare')return {deviceId,nonce,token:'token'};throw Error('Unexpected activation')};
+ await assert.rejects(registerMobilePush({client,call,storeId,userId,isActive:()=>active}),/Registro indisponível/);
+ assert.deepEqual(calls,['pushState','is_store_manager','pushPrepare','pitacco_register_merchant_push','pitacco_unregister_merchant_push']);
+});
+test('foreground queue honors the shared native deduplication claim',async()=>{
+ const {mobileOrderAudio}=await import('../revisions/0.12/web/mobileOrderAudio.mjs');const played=[];
+ const q=mobileOrderAudio({claim:async row=>row.id!=='already-pushed',play:async kind=>played.push(kind)});
+ q.announce([{id:'already-pushed'},{id:'new'}]);await q.test();
+ assert.deepEqual(played,['bell','voice','bell','voice']);
+});

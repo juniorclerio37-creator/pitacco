@@ -26,7 +26,7 @@ public final class MerchantOrderMessagingService extends FirebaseMessagingServic
  static final String PREFS="merchant-order-push";
  static final String CHANNEL="pitacco_merchant_orders_v1";
  private static final long MAX_AGE=10*60*1000L;
- private static final Object LOCK=new Object();
+ static final Object LOCK=new Object();
  @Override public void onMessageReceived(RemoteMessage message){
   if(message.getNotification()!=null)return; // data-only: no double system notification
   deliver(this,message.getData());
@@ -34,9 +34,30 @@ public final class MerchantOrderMessagingService extends FirebaseMessagingServic
  @Override public void onNewToken(String token){
   // A token refresh invalidates the old registration. A future authenticated
   // registration handshake must confirm the new token before enabling alerts.
-  synchronized(LOCK){getSharedPreferences(PREFS,MODE_PRIVATE).edit().remove("registration").remove("expires").commit();}
+  synchronized(LOCK){
+   SharedPreferences p=getSharedPreferences(PREFS,MODE_PRIVATE);
+   String digest=MerchantPushRegistration.hash(token);
+   SharedPreferences.Editor edit=p.edit();
+   if(!digest.equals(p.getString("token_hash","")))edit.remove("registration").remove("expires");
+   if(!digest.equals(p.getString("pending_hash","")))edit.remove("pending_nonce").remove("pending_until");
+   edit.commit();
+  }
  }
  private static boolean validUuid(String s){try{return s!=null&&UUID.fromString(s).toString().equals(s);}catch(Exception e){return false;}}
+ // Foreground audio and FCM use the same persistent ledger, even if push
+ // is not enabled. Keep only a short deduplication window; no receipt data.
+ static boolean claimForeground(Context c,String store,String order){
+  synchronized(LOCK){
+   if(!validUuid(store)||!validUuid(order))return false;
+   SharedPreferences prefs=c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
+   long now=System.currentTimeMillis();
+   String key="seen:"+store+":"+order;
+   if(prefs.contains(key))return false;
+   SharedPreferences.Editor edit=prefs.edit();
+   for(Map.Entry<String,?> e:prefs.getAll().entrySet())if(e.getKey().startsWith("seen:")&&e.getValue() instanceof Long&&(Long)e.getValue()<now-2*24*60*60*1000L)edit.remove(e.getKey());
+   return edit.putLong(key,now).commit();
+  }
+ }
  static boolean deliver(Context c,Map<String,String> data){
   synchronized(LOCK){
    if(!"merchant_order_arrival_v1".equals(data.get("kind")))return false;
@@ -46,8 +67,7 @@ public final class MerchantOrderMessagingService extends FirebaseMessagingServic
    try{created=Long.parseLong(data.get("created_ms"));}catch(Exception e){return false;}
    if(created>now+60000||created<now-MAX_AGE)return false;
    SharedPreferences prefs=c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
-   // These fields are intentionally never set by a public WebView command.
-   // Until the server registration handshake exists, delivery fails closed.
+   // The authenticated registration handshake sets a short-lived local scope.
    if(!store.equals(prefs.getString("store",""))||!registration.equals(prefs.getString("registration",""))||prefs.getLong("expires",0)<=now)return false;
    if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return false;
    NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);

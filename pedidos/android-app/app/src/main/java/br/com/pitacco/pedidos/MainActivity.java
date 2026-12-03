@@ -44,6 +44,7 @@ public final class MainActivity extends Activity {
    @Override public void onReceivedSslError(WebView view,SslErrorHandler handler,android.net.http.SslError error){handler.cancel();}
   });
   PrintEngine engine=new PrintEngine(this);
+  MerchantPushRegistration push=new MerchantPushRegistration(this,engine);
   WebViewCompat.addWebMessageListener(web,"PitaccoPedidosNative",Collections.singleton(ORIGIN),(view,message,source,isMainFrame,reply)->{
    if(!isMainFrame||!trusted(source)||!START.equals(view.getUrl()))return;
    final String data=message.getData();
@@ -52,6 +53,13 @@ public final class MainActivity extends Activity {
     JSONObject response=new JSONObject();try{
      JSONObject input=new JSONObject(data);response.put("id",input.getString("id"));
      String command=input.getString("command");
+     if(java.util.Arrays.asList("pushState","pushClear","pushPrepare","pushActivate","claimAlert").contains(command)){
+      if("pushPrepare".equals(command)&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+       runOnUiThread(()->requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},53));
+       throw new IllegalStateException("Autorize notificações e toque em ativar novamente.");
+      }
+      response.put("data",push.run(command,input.optJSONObject("args")));response.put("ok",true);
+     }else{
      // No automatic order spool: only explicit manual copy and local configuration.
      if(!java.util.Arrays.asList("device","paired","routes","setRoute","test","manualCopy").contains(command))throw new IllegalStateException("Impressão automática Android ainda não habilitada.");
      if("paired".equals(command)&&Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){
@@ -59,6 +67,7 @@ public final class MainActivity extends Activity {
       throw new IllegalStateException("Autorize Dispositivos próximos e tente novamente.");
      }
      response.put("data",engine.run(command,input.optJSONObject("args")));response.put("ok",true);
+     }
     }catch(Exception e){try{response.put("ok",false);response.put("error",e.getMessage()==null?"Operação indisponível":e.getMessage());}catch(Exception ignored){}}
     runOnUiThread(()->{try{reply.postMessage(response.toString());}catch(Exception ignored){}});
    });
