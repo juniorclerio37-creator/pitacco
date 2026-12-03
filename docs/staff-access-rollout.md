@@ -130,3 +130,6 @@ Novo modo balcão em dinheiro pago no ato, checkbox Sem cliente exclusivo do bal
 
 ## Etapa 35 — pagamentos presenciais na venda rápida (staging)
 A etapa 34 passou no Control Center, PostgreSQL e APK. A venda sem cliente passa a consultar métodos PDV habilitados e ajustes de preço ativos do balcão, sem expor custos internos. Dinheiro, crédito, débito, Pix manual/maquininha e vouchers habilitados. Recebimento externo integral confirmado pelo atendente, sem simular Pix online. Total e revisão conferidos antes do pagamento e aceite. Balcão identificado e retirada ainda em dinheiro. Testes desta revisão pendentes; nenhuma publicação.
+
+## Etapa 36 — avanço automático de complementos em toda a operação
+Cardápio público V2 já possui avanço de grupo ao atingir máximo, inclusive testes browser para pizza, seleção parcial, troca de rádio, remoção e último grupo. Acrescentado helper compartilhado aos componentes MerchantNewOrder (web/Windows/Pitacco Pedidos), PizzaBuilder e ao formulário restrito legado enquanto aguarda substituição. Não avança na remoção, seleção parcial ou último grupo; respeita redução de movimento e rola dentro do modal. Testes unitários e de integração de código adicionados; CI pendente. A migração da interface de garçom ao Novo Pedido compartilhado, Sem cliente do lojista e mesas/comandas ainda não estão concluídas. Sem publicação.
