@@ -1,3 +1,4 @@
+import LocalServiceHistory from './LocalServiceHistory.jsx';
 import {operationRequestId} from './operationRequestId.mjs';
 import React,{useEffect,useState,useRef} from 'react';
 import {Utensils,RefreshCw} from 'lucide-react';
@@ -7,6 +8,7 @@ export default function LocalServiceOverview({client,storeId,onClose,onSettings}
  const [overview,setOverview]=useState(null),[selected,setSelected]=useState(null),[detail,setDetail]=useState(null),[offset,setOffset]=useState(0),[attempt,setAttempt]=useState(0),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const active=useRef(false),lock=useRef(false),closeAttempt=useRef(null);
  const [closeOptions,setCloseOptions]=useState(null),[method,setMethod]=useState(''),[received,setReceived]=useState(false),[closed,setClosed]=useState(null);
+ const [historyOpen,setHistoryOpen]=useState(false);
  const selectedRule=closeOptions?.methods?.find(m=>m.method===method);
  const labels={dinheiro:'Dinheiro',cartao_credito:'Crédito',cartao_debito:'Débito',pix_manual:'Pix manual',pix_maquininha:'Pix na maquininha',voucher_alelo:'Alelo',voucher_pluxee:'Pluxee / Sodexo',voucher_vr:'VR',voucher_ticket:'Ticket'};
  useEffect(()=>{active.current=true;return()=>{active.current=false}},[]);
@@ -28,9 +30,10 @@ export default function LocalServiceOverview({client,storeId,onClose,onSettings}
  async function confirmClose(){if(lock.current||!received||!selectedRule||closeOptions?.blocked||closeOptions?.tab!==selected)return;const cents=Number(selectedRule.total_cents);const payload={p_store:storeId,p_tab:selected,p_method:method,p_expected_cents:cents,p_revision:selectedRule.revision,p_fingerprint:closeOptions.fingerprint};const key=JSON.stringify(payload);if(closeAttempt.current&&closeAttempt.current.key!==key){setError('Confira a tentativa anterior antes de alterar o pagamento.');return}if(!closeAttempt.current)closeAttempt.current={key,id:operationRequestId()};lock.current=true;setBusy(true);setError('');try{const {data,error}=await client.rpc('pitacco_local_service_close_priced',{...payload,p_request:closeAttempt.current.id});if(error)throw error;if(data?.status!=='closed')throw Error('Fechamento não confirmado.');if(active.current){setClosed(data);setSelected(null);setCloseOptions(null);setReceived(false);closeAttempt.current=null;setAttempt(n=>n+1)}}catch(e){if(active.current){if(e.code==='22023'){closeAttempt.current=null;setReceived(false);setCloseOptions(null);setError('A conta ou forma de pagamento mudou. Confira o novo valor e o recebimento antes de confirmar novamente.')}else setError(e.message||'Fechamento não confirmado. Repita a mesma solicitação.')}}finally{lock.current=false;if(active.current)setBusy(false)}}
  function choose(t){if(!t.tab_id||closeAttempt.current)return;setCloseOptions(null);setReceived(false);setClosed(null);setSelected(t.tab_id);setOffset(0);setError('')}
  const all=overview?[...overview.tables,...overview.standalone]:[];
+ if(historyOpen)return <LocalServiceHistory key={storeId} client={client} storeId={storeId} onBack={()=>{setHistoryOpen(false);setAttempt(n=>n+1)}}/>;
  return <section className="panel" aria-label="Gerenciar mesas e comandas">
  <div className="line"><h3><Utensils size={20}/> Mesas e comandas</h3><button type="button" className="secondary" onClick={onClose} disabled={busy}>Voltar ao Novo Pedido</button></div>
- <div className="line"><button type="button" className="secondary" onClick={onSettings} disabled={busy}>Configurar</button><button type="button" className="secondary" disabled={busy||!!closeAttempt.current} onClick={()=>{setCloseOptions(null);setReceived(false);setAttempt(n=>n+1)}}><RefreshCw size={16}/> Atualizar</button></div>
+ <div className="line"><button type="button" className="secondary" onClick={onSettings} disabled={busy}>Configurar</button><button type="button" className="secondary" disabled={busy||!!closeAttempt.current} onClick={()=>{setSelected(null);setCloseOptions(null);setReceived(false);setHistoryOpen(true)}}>Histórico</button><button type="button" className="secondary" disabled={busy||!!closeAttempt.current} onClick={()=>{setCloseOptions(null);setReceived(false);setAttempt(n=>n+1)}}><RefreshCw size={16}/> Atualizar</button></div>
  {error&&<p role="alert">{error}</p>}{closed&&<p role="status">Comanda fechada · {money(closed.amount)} recebidos. Mesa liberada.</p>}
  {overview&&!overview.enabled&&<p>Atendimento local desativado nesta loja. Habilite na configuração.</p>}
  {overview?.enabled&&<><p>{all.filter(t=>t.tab_id).length} comandas abertas · {overview.tables.filter(t=>!t.tab_id).length} mesas livres</p>
