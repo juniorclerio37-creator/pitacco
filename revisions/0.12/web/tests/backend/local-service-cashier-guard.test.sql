@@ -274,3 +274,48 @@ begin
  assert (pitacco_private.commercial_amount_calculate(s,today_br)->>'base_cents')::bigint=expected_base-5000;
 end $generic_flex$;
 rollback;
+
+-- Issued invoice: post-issuance decisions change only the signed difference.
+begin;
+do $issued_review$
+declare s uuid; u uuid:=gen_random_uuid(); c uuid; inv uuid; offer jsonb; wed date; sale_day timestamptz; a uuid; b uuid; j jsonb;
+begin
+ insert into auth.users(id,email,email_confirmed_at) values(u,'issued-flex-review@example.invalid',now());
+ insert into public.stores(name) values('Issued Flex adjustment fixture') returning id into s;
+ insert into pitacco_private.platform_owner(user_id,login_name_hash) values(u,sha256(convert_to(u::text,'UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
+ select x into strict offer from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x->>'code'='free';
+ wed:=(now() at time zone 'America/Sao_Paulo')::date-((extract(isodow from now() at time zone 'America/Sao_Paulo')::int-3+7)%7);
+ sale_day:=(wed-1)::timestamp at time zone 'America/Sao_Paulo';
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,valid_from_at,terms,assigned_by) values(s,'2026-11-24-v4','free',wed-14,(wed-14)::timestamp at time zone 'America/Sao_Paulo',offer,u) returning id into c;
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values(s,'Delivery próprio',100,'accepted','proprio','completed',sale_day,'{"subtotal":100,"discount":0}') ;
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values(s,'Delivery próprio',50,'cancelled','proprio','completed',sale_day,'{"subtotal":50,"discount":0}') returning id into a;
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values(s,'Delivery próprio',0.25,'cancelled','proprio','completed',sale_day,'{"subtotal":0.25,"discount":0}') returning id into b;
+ insert into pitacco_private.flex_local_refund_reviews(order_id,store_id,contract_id,sale_at,refund_at,period_end,product_cents,same_day,reason,decision,event_kind) values
+ (a,s,c,sale_day,sale_day+interval '1 hour',wed,5000,true,'Fixture','auto_waived','order_cancelled'),
+ (b,s,c,sale_day,sale_day+interval '1 hour',wed,25,true,'Fixture','auto_waived','order_cancelled');
+ perform pitacco_private.refresh_flex_commission_closings();
+ assert (select amount_cents=200 from pitacco_private.commercial_closings where contract_id=c and period_end=wed);
+ insert into pitacco_private.commercial_invoices(contract_id,kind,period_end,amount_cents,due_at,grace_until)
+ select contract_id,kind,period_end,amount_cents,due_at,grace_until from pitacco_private.commercial_closings where contract_id=c and period_end=wed returning id into inv;
+ assert (select base_cents=10000 and invoice_cents=200 from pitacco_private.flex_invoice_review_baselines where invoice_id=inv);
+ assert (select count(*)=2 from pitacco_private.flex_invoice_review_items where invoice_id=inv);
+ perform set_config('request.jwt.claim.sub',u::text,true);
+ perform set_config('request.jwt.claims','{"aal":"aal2"}',true);
+ perform public.pitacco_owner_decide_flex_refund(a,'charge','Restabelecer comissão');
+ assert (select delta_cents=100 and state='pending_reconciliation' from pitacco_private.flex_invoice_review_adjustments where invoice_id=inv);
+ perform public.pitacco_owner_decide_flex_refund(a,'charge','Restabelecer comissão');
+ assert (select count(*)=1 and max(delta_cents)=100 from pitacco_private.flex_invoice_review_adjustments where invoice_id=inv);
+ perform public.pitacco_owner_decide_flex_refund(b,'charge','Revisão com arredondamento');
+ assert (select delta_cents=101 from pitacco_private.flex_invoice_review_adjustments where invoice_id=inv);
+ perform pitacco_private.refresh_flex_commission_closings();
+ assert (select amount_cents=200 from pitacco_private.commercial_invoices where id=inv);
+ assert (select amount_cents=200 from pitacco_private.commercial_closings where contract_id=c and period_end=wed);
+ assert (pitacco_private.commercial_amount_calculate(s,wed-1)->>'commission_cents')::bigint=200;
+ perform public.pitacco_owner_decide_flex_refund(a,'waived','Abatimento confirmado');
+ assert (select delta_cents=1 from pitacco_private.flex_invoice_review_adjustments where invoice_id=inv);
+ perform public.pitacco_owner_decide_flex_refund(b,'waived','Abatimento confirmado');
+ assert (select delta_cents=0 and state='no_difference' from pitacco_private.flex_invoice_review_adjustments where invoice_id=inv);
+ assert (select count(*)=1 from pitacco_private.commercial_invoices where contract_id=c and period_end=wed);
+ assert not has_table_privilege('authenticated','pitacco_private.flex_invoice_review_adjustments','insert');
+end $issued_review$;
+rollback;
