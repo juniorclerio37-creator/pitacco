@@ -1,3 +1,4 @@
+import LocalServiceSettings from './LocalServiceSettings.jsx';
 import {advanceOptionGroup} from './optionGroupAdvance.mjs';
 import {operationRequestId} from './operationRequestId.mjs';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
@@ -15,6 +16,7 @@ export default function MerchantNewOrder({client,storeId,onNavigate,waiter=false
  const [menu,setMenu]=useState(null),[loyalty,setLoyalty]=useState(false),[fiado,setFiado]=useState([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[result,setResult]=useState(null);
  const [name,setName]=useState(''),[phone,setPhone]=useState(''),[search,setSearch]=useState(''),[customers,setCustomers]=useState([]),[type,setType]=useState('balcao'),[payment,setPayment]=useState(''),[notes,setNotes]=useState(''),[change,setChange]=useState(''),[coupon,setCoupon]=useState(''),[credit,setCredit]=useState(''),[cart,setCart]=useState([]),[product,setProduct]=useState(null),[chosen,setChosen]=useState([]),[quantity,setQuantity]=useState(1),[quote,setQuote]=useState(null),[quoting,setQuoting]=useState(false);
  const [manualDiscount,setManualDiscount]=useState(''),[pdvMethods,setPdvMethods]=useState([]),[received,setReceived]=useState(false);
+ const [localSettingsOpen,setLocalSettingsOpen]=useState(false);
  const [noCustomer,setNoCustomer]=useState(false),[anonymousMethods,setAnonymousMethods]=useState([]),[identifiedCash,setIdentifiedCash]=useState(false);
  const anonymous=type==='balcao'&&noCustomer;
  const [pdvPriceRules,setPdvPriceRules]=useState({}),[pricePreview,setPricePreview]=useState(null),[previewError,setPreviewError]=useState('');
@@ -170,8 +172,10 @@ export default function MerchantNewOrder({client,storeId,onNavigate,waiter=false
  if(loading)return <section className="panel">Carregando cardápio da loja…</section>;
  if(!menu)return <section className="panel"><h3>Novo Pedido</h3><p role="alert">{error}</p>{!waiter&&<button onClick={()=>onNavigate('Cozinha e expedição')}>Ir ao lançamento manual existente</button>}</section>;
  if(result)return <section className="panel" role="status"><h3>Pedido enviado com sucesso!</h3><p>#{result.order_id.slice(0,8)} · {money(result.total)}</p><p>O pedido já está no sistema da loja e seguirá o fluxo de aceite, impressão e preparo.</p><button type="button" onClick={()=>{request.current=id();editVersion.current++;setResult(null);setCart([]);setProduct(null);setChosen([]);setQuantity(1);setName('');setPhone('');setSearch('');setCustomers([]);setNoCustomer(waiter);if(waiter)setPayment(anonymousMethods[0]?.method||'');setCustomerOpen(true);setCartOpen(false);setNotes('');setChange('');setCoupon('');setCredit('');setManualDiscount('');setReceived(false);setFields(emptyAddress());setPoint(null);setQuote(null);setSuggestion(null);setError('')}}>Novo pedido</button>{!waiter&&<button onClick={()=>onNavigate('Pedidos')}>Abrir pedidos</button>}</section>;
+ if(!waiter&&localSettingsOpen)return <LocalServiceSettings key={storeId} client={client} storeId={storeId} onClose={()=>setLocalSettingsOpen(false)}/>;
  return <section className="mn-pos mn-pos-v2" aria-label="Novo pedido">
  <div className="mn-pos-hero"><div className="mn-pos-hero-icon"><ShoppingCart size={34}/><Plus size={16}/></div><div><h2>Novo Pedido</h2><p>Lance uma venda no sistema de forma rápida e completa.</p></div><div className="mn-pos-hero-art" aria-hidden="true"><ShoppingBag size={64}/></div></div>
+ {!waiter&&<button type="button" className="secondary" disabled={busy} onClick={()=>setLocalSettingsOpen(true)}>Configurar mesas e comandas</button>}
  {error&&<p role="alert" className="notice error">{error}</p>}
  <form onSubmit={submit}><fieldset disabled={busy} className="mn-pos-fieldset">
  <section className="mn-pos-service" aria-label="Tipo de atendimento"><h3><Store size={19}/> Tipo de atendimento</h3><div className="mn-pos-modes">{[['balcao','Balcão',Store,menu.store.pickup_enabled],['entrega','Entrega',Bike,menu.store.delivery_enabled],['retirada','Retirada',ShoppingBag,menu.store.pickup_enabled]].filter(([value])=>!waiter||value==='balcao').map(([value,label,Icon,enabled])=><button key={value} type="button" className={'mn-pos-mode '+(type===value?'selected':'')} aria-pressed={type===value} disabled={!enabled} onClick={()=>selectType(value)}><Icon size={22}/>{label}</button>)}{!waiter&&<button type="button" className="mn-pos-mode" disabled title="Agendamento de venda direta ainda indisponível"><CalendarDays size={22}/>Agendado <small>Indisponível</small></button>}</div></section>
