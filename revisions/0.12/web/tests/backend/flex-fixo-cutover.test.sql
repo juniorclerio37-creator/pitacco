@@ -71,3 +71,40 @@ begin
  assert not has_function_privilege('authenticated','pitacco_private.commission_product_base_by_source(text,jsonb)','execute');
 end $test$;
 rollback;
+
+-- Exact weekly boundary, São Paulo local time: [Wednesday 00:00, Wednesday 00:00).
+begin;
+do $week_boundary$
+declare s uuid; c uuid; u uuid:=gen_random_uuid(); offer jsonb; wed date; boundary timestamptz; previous jsonb; current_week jsonb; new_order uuid; first_order uuid;
+begin
+ wed:=(now() at time zone 'America/Sao_Paulo')::date-((extract(isodow from now() at time zone 'America/Sao_Paulo')::int-3+7)%7);
+ boundary:=wed::timestamp at time zone 'America/Sao_Paulo';
+ insert into public.stores(name) values('Flex weekly boundary fixture') returning id into s;
+ select x into offer from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x->>'code'='free';
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,valid_from_at,terms,assigned_by)
+ values(s,'2026-11-24-v4','free',wed-7,(wed-7)::timestamp at time zone 'America/Sao_Paulo',offer,u) returning id into c;
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt)
+ values(s,'Delivery próprio',100,'accepted','proprio','completed',boundary-interval '1 microsecond','{"subtotal":100,"discount":10,"delivery_fee":15,"tip":5}')
+ returning id into first_order;
+ previous:=pitacco_private.commercial_amount_calculate(s,wed-1);
+ current_week:=pitacco_private.commercial_amount_calculate(s,wed);
+ assert (previous->>'period_start')::date=wed-7 and (previous->>'period_end_exclusive')::date=wed;
+ assert (previous->>'due_at')::timestamptz=(wed+time '23:59') at time zone 'America/Sao_Paulo';
+ assert (previous->>'grace_until')::timestamptz=(wed+2+time '23:59') at time zone 'America/Sao_Paulo';
+ assert (previous->>'base_cents')::bigint=9000 and (previous->>'commission_cents')::bigint=180;
+ assert (current_week->>'period_start')::date=wed and (current_week->>'period_end_exclusive')::date=wed+7;
+ assert (current_week->>'commission_cents')::bigint=0,'new week begins at zero independently of old payment';
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt)
+ values(s,'Delivery próprio',50,'accepted','proprio','ready',boundary,'{"subtotal":50,"discount":0}') returning id into new_order;
+ current_week:=pitacco_private.commercial_amount_calculate(s,wed);
+ assert (current_week->>'commission_cents')::bigint=0 and (current_week->>'unfinished_orders')::bigint=1;
+ update public.orders set preparation_status='completed' where id=new_order;
+ current_week:=pitacco_private.commercial_amount_calculate(s,wed);
+ assert (current_week->>'commission_cents')::bigint=100 and (current_week->>'eligible_orders')::bigint=1,'new eligible sale updates accrued commission';
+ previous:=pitacco_private.commercial_amount_calculate(s,wed-1);
+ assert (previous->>'commission_cents')::bigint=180 and (previous->>'eligible_orders')::bigint=1,'no double count across midnight';
+ perform pitacco_private.run_commercial_billing();
+ assert (select amount_cents=180 from pitacco_private.commercial_invoices where contract_id=c and kind='commission' and period_end=wed);
+ assert not exists(select 1 from pitacco_private.commercial_invoices where contract_id=c and kind='commission' and period_end>wed),'no premature invoice for current week';
+end $week_boundary$;
+rollback;

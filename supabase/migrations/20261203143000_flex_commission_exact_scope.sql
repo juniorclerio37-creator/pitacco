@@ -60,6 +60,8 @@ begin
  execute d;
 
  select pg_get_functiondef('pitacco_private.commercial_amount_calculate(uuid,date)'::regprocedure) into d;
+ -- Function bodies can contain CRLF when the fixture is loaded on Windows.
+ d:=replace(d,E'\r\n',E'\n');
  if strpos(d,base_call)=0 then raise exception 'Flex preview base changed';end if;
  d:=replace(d,base_call,'(case when pitacco_private.flex_commission_legacy_period(c.id,period_end) then pitacco_private.commission_product_base(o.receipt) else pitacco_private.commission_product_base_by_source(o.source,o.receipt) end)');
  anchor:='o.created_at>=greatest(period_start,c.effective_from,trial_end)::timestamp at time zone ''America/Sao_Paulo''';
