@@ -7,9 +7,10 @@ import './merchant-integration-hub.css';
 
 const labels={available:'Disponível para conectar',active:'Ativa',connected:'Conectada',attention:'Precisa de atenção',paused:'Pausada',pending:'Aguardando autorização',unknown:'Status não verificado'};
 const categories=['Todos','Marketplaces','Logística','Pagamentos','Comunicação'];
+const capabilityLabels={'payment.pix_online':'Pix online','payment.card_online':'Cartão online','delivery.quote':'Cotação de entrega','delivery.dispatch':'Solicitação de entregador','delivery.track':'Acompanhamento','delivery.cancel':'Cancelamento de entrega','marketplace.orders':'Sincronização de pedidos','communication.messages':'Mensagens'};
 const normalize=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 export default function MerchantIntegrationHub({client,storeId,storeName,manager}){
- const [rows,setRows]=useState([]),[ifood,setIfood]=useState('unknown'),[query,setQuery]=useState(''),[category,setCategory]=useState('Todos'),[selected,setSelected]=useState(''),[loading,setLoading]=useState(false),[error,setError]=useState(false);
+ const [capabilities,setCapabilities]=useState([]),[rows,setRows]=useState([]),[ifood,setIfood]=useState('unknown'),[query,setQuery]=useState(''),[category,setCategory]=useState('Todos'),[selected,setSelected]=useState(''),[loading,setLoading]=useState(false),[error,setError]=useState(false);
  const generation=useRef(0),detail=useRef(null),refreshRef=useRef(null);
  useEffect(()=>{
   let live=true,running=false;
@@ -17,11 +18,12 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
    if(!manager||!live||running)return;
    running=true;const seq=++generation.current;setLoading(true);
    try{
-    const [links,release,requests,catalog]=await Promise.all([
+    const [links,release,requests,catalog,available]=await Promise.all([
      client.rpc('pitacco_ifood_connections',{p_store:storeId}),
      client.rpc('pitacco_ifood_linking_status'),
      client.rpc('pitacco_ifood_central_requests',{p_store:storeId}),
-     client.rpc('pitacco_merchant_integration_catalog',{p_store:storeId})
+     client.rpc('pitacco_merchant_integration_catalog',{p_store:storeId}),
+     client.rpc('pitacco_merchant_integration_capabilities',{p_store:storeId})
     ]);
     if(!live||seq!==generation.current)return;
     if(links.error||release.error||requests.error||!Array.isArray(links.data)||!Array.isArray(requests.data)||typeof release.data!=='boolean'){
@@ -32,10 +34,11 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
     }
     // Missing/unavailable registry means no new providers, not a fictional release.
     setRows(catalog.error?[]:merchantIntegrationCatalog(catalog.data).filter(r=>r.provider!=='ifood'));
-   }catch{if(live&&seq===generation.current){setRows([]);setIfood('unknown');setError(true)}}
+    setCapabilities(catalog.error||available.error||!Array.isArray(available.data)?[]:available.data.filter(x=>x&&Object.hasOwn(capabilityLabels,x.capability)).map(x=>({provider:x.provider,capability:x.capability})));
+   }catch{if(live&&seq===generation.current){setRows([]);setCapabilities([]);setIfood('unknown');setError(true)}}
    finally{running=false;if(live&&seq===generation.current)setLoading(false)}
   };
-  setRows([]);setIfood('unknown');setSelected('');setQuery('');setCategory('Todos');setError(false);refreshRef.current=refresh;
+  setRows([]);setCapabilities([]);setIfood('unknown');setSelected('');setQuery('');setCategory('Todos');setError(false);refreshRef.current=refresh;
   if(manager)void refresh();
   const timer=manager?setInterval(()=>{if(document.visibilityState==='visible')void refresh()},30000):null;
   const focus=()=>{if(document.visibilityState==='visible')void refresh()};
@@ -46,6 +49,7 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
  const list=[{provider:'ifood',state:ifood},...rows].flatMap(r=>{const p=integrationCatalog.find(p=>p.id===r.provider);return p?[{...p,state:r.state}]:[]});
  const visible=list.filter(p=>(category==='Todos'||p.group===category)&&normalize(p.name+' '+p.description).includes(normalize(query.trim())));
  const current=list.find(p=>p.id===selected);
+ const currentCapabilities=current?.state==='active'?capabilities.filter(c=>c.provider===current.id):[];
  function open(id){setSelected(id);requestAnimationFrame(()=>detail.current?.scrollIntoView({block:'nearest'}))}
  return <section className="mih-shell" aria-label="Integrações da loja">
   <header className="mih-hero"><div><span className="mih-kicker"><Plug size={16}/> CENTRAL DE INTEGRAÇÕES</span><h2>Conecte sua loja.</h2><p>Gerencie os parceiros disponíveis para {storeName||'seu estabelecimento'}, no seu ritmo.</p></div><button type="button" className="secondary" disabled={loading} onClick={()=>void refreshRef.current?.()}><RefreshCw size={16}/>{loading?'Consultando…':'Atualizar'}</button></header>
@@ -55,7 +59,7 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
   <div className="mih-filter" aria-label="Categorias de integração">{categories.map(c=><button type="button" key={c} aria-pressed={category===c} onClick={()=>{setCategory(c);setSelected('')}}>{c}</button>)}</div>
   {visible.length===0&&<p>Nenhuma integração disponível nesta categoria ou busca.</p>}
   <div className="mih-grid">{visible.map(p=><button type="button" key={p.id} className="mih-provider" aria-expanded={p.id===selected} onClick={()=>open(p.id)}><span className="mih-mark" style={{background:p.color}}>{p.mark}</span><strong>{p.name}</strong><small>{p.description}</small><span className={'mih-state '+(p.state==='active'?'mih-active':'')}>{labels[p.state]||labels.unknown}</span><span className="mih-action">{p.state==='available'?'Conectar':'Gerenciar'}<ArrowRight size={15}/></span></button>)}</div>
-  {current&&<div ref={detail} className="mih-detail"><div className="mih-detail-heading"><h3>{current.name}</h3><button type="button" className="secondary" onClick={()=>setSelected('')}>Fechar</button></div>{current.id==='ifood'?<IfoodConnections key={storeId} client={client} storeId={storeId} canRead={manager}/>:<p>O serviço foi informado pelo servidor. O assistente específico ainda precisa ser disponibilizado; não envie credenciais fora do fluxo oficial.</p>}</div>}
+  {current&&<div ref={detail} className="mih-detail"><div className="mih-detail-heading"><h3>{current.name}</h3><button type="button" className="secondary" onClick={()=>setSelected('')}>Fechar</button></div>{current.id==='ifood'?<IfoodConnections key={storeId} client={client} storeId={storeId} canRead={manager}/>:<><p>O serviço foi informado pelo servidor. O assistente específico ainda precisa ser disponibilizado; não envie credenciais fora do fluxo oficial.</p>{currentCapabilities.length>0&&<section aria-label="Capacidades verificadas da conexão"><h4>Recursos autorizados nesta loja</h4><ul>{currentCapabilities.map(c=><li key={c.capability}>{capabilityLabels[c.capability]}</li>)}</ul><p>As áreas de operação precisam utilizar esta mesma autorização antes de iniciar novas transações.</p></section>}</>}</div>}
   <footer className="mih-security"><ShieldCheck size={20}/><div><strong>Você decide quais serviços utilizar.</strong><p>Novos parceiros aparecem após a liberação oficial. Suas conexões não ativam outras lojas.</p></div></footer>
  </section>
 }
