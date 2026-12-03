@@ -308,3 +308,15 @@ test('mobile sync errors clear after successful polling without clearing action 
  assert.match(ui,/sync\?\.storeId===storeId&&sync.error/);
  assert.ok(ui.includes('Os dados exibidos podem estar desatualizados.'));
 });
+
+test('companion diagnostics identify the failed route without leaking credentials or request data',async()=>{
+ const {mobileDiagnosticFetch,mobileConnectionSnapshot}=await import('../revisions/0.12/web/mobileConnectionDiagnostics.mjs');
+ const wrapped=mobileDiagnosticFetch(async()=>{throw TypeError('secret-token')});
+ await assert.rejects(wrapped('https://api.pitacco.com.br/rest/v1/rpc/pitacco_daily_operational_orders?secret=hidden',{method:'POST',headers:{Authorization:'Bearer secret-token'},body:'private customer'}));
+ const row=mobileConnectionSnapshot()[0];
+ assert.equal(row.endpoint,'api.pitacco.com.br/rest/v1/rpc/pitacco_daily_operational_orders');
+ assert.equal(row.result,'Falha de transporte (sem resposta HTTP)');
+ assert.doesNotMatch(JSON.stringify(row),/secret|private customer/);
+ const response=await mobileDiagnosticFetch(async()=>new Response('',{status:503}))('https://api.pitacco.com.br/rest/v1/orders');
+ assert.equal(response.status,503);assert.equal(mobileConnectionSnapshot()[0].result,'HTTP 503');
+});

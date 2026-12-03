@@ -4,6 +4,10 @@ p=Path('web/src.jsx')
 s=p.read_text(encoding='utf-8')
 assert s.count('function App(){')==1
 s="import MobileOrders,{ordersAppMode} from './MobileOrders.jsx';\n"+s.replace('function App(){','function MerchantApp(){',1)
+s="import {mobileDiagnosticFetch} from './mobileConnectionDiagnostics.mjs';\n"+s
+a='createClient(url,key)'
+assert s.count(a)==1,'Expected shared API client'
+s=s.replace(a,"createClient(url,key,ordersAppMode()?{global:{fetch:mobileDiagnosticFetch()}}:{})",1)
 s+="\nfunction App(){return ordersAppMode()?<MobileOrders client={supabase}/>:<MerchantApp/>;}\n"
 p.write_text(s,encoding='utf-8')
 p=Path('web/Operations.jsx')

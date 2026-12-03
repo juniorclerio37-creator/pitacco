@@ -1766,6 +1766,8 @@ try {
     }
     if(width===375||width===768){
       // Verify the companion's responsive layout against the same tenant fixture.
+      // Earlier scenarios deliberately reject the original fixture; seed a new active state for this test.
+      pendingOrder.status='pending';pendingOrder.created_at=new Date().toISOString();
       await page.goto(dashboard+'/app/?pitacco_pedidos=1');
       const mobile=page.locator('.pitacco-mobile-orders');
       await mobile.getByRole('button',{name:'Configurações',exact:true}).waitFor();

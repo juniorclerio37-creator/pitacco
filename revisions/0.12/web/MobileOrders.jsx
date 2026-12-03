@@ -1,6 +1,7 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Moon,Sun,LogOut,Settings,ArrowLeft,ShoppingBag,X,Monitor,Volume2} from 'lucide-react';
 import Operations from './Operations.jsx';
+import {subscribeMobileConnection,mobileConnectionSnapshot} from './mobileConnectionDiagnostics.mjs';
 import {useMobileOrderAlerts} from './MobileOrderAlerts.jsx';
 import {useStoreManagerAccess} from './storeAccess.mjs';
 import './mobile-orders.css';
@@ -58,6 +59,7 @@ export default function MobileOrders({client}){
  <MobileAutoPrintPanel key={storeId+':'+uid} client={client} storeId={storeId} storeName={activeStore?.name||''} storeLogoPath={logoPath} open={toolsOpen}/>
  </>}
  {uid&&<><a className="orders-settings-row" href="/app/"><Monitor size={20}/><span><strong>Painel web</strong><small>Abrir painel completo</small></span></a><button type="button" className="orders-settings-row orders-exit" aria-label="Sair da conta" onClick={()=>void signOut()}><LogOut size={20}/><span><strong>Sair da conta</strong></span></button></>}
+ {toolsOpen&&<MobileConnectionDiagnostics/>}
  {error&&toolsOpen&&<p role="alert">{error}</p>}
  </div></dialog>
  {error&&<p role="alert">{error}</p>}
@@ -78,4 +80,12 @@ function AutomationStatus({client,storeId}){
  const bound=status?.printer_computer_bound===true;
  const message=error?'Não foi possível verificar o dispositivo responsável. Automação Android bloqueada.':!status?'Verificando dispositivo responsável…':bound?'Impressão automática: Windows vinculado'+(status.bound_computer_connected?' (online).':' (offline). Não haverá transferência automática.') :status.status==='connected'?'Windows conectado. Automação Android bloqueada.':'Nenhum computador de impressão vinculado. Automação Android ainda indisponível.';
  return <details className="orders-mobile-notice" aria-label="Dispositivo responsável pela automação"><summary>{message}</summary><p>Aceite automático é uma política única da loja, configurável aqui quando nenhum Windows estiver vinculado ou conectado. A fila automática do Android depende de autorização explícita no servidor e vínculo exclusivo. A segunda via é manual e independente.</p></details>
+}
+
+function MobileConnectionDiagnostics(){
+ const rows=useSyncExternalStore(subscribeMobileConnection,mobileConnectionSnapshot);
+ return <details className="orders-mobile-notice"><summary>Diagnóstico da conexão</summary>
+ <p>Últimas falhas desta sessão. Nenhum token, senha, corpo de pedido ou dado de cliente é registrado.</p>
+ {rows.length===0?<p>Nenhuma falha de API registrada nesta sessão.</p>:<ol>{rows.map((row,i)=><li key={i}><strong>{row.result}</strong><br/>{row.method} {row.endpoint}<br/>{new Date(row.at).toLocaleTimeString('pt-BR')} · {row.ms} ms</li>)}</ol>}
+ </details>;
 }
