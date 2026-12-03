@@ -4,7 +4,7 @@ const storefrontHosts = new Set(['pitacco.com.br', 'www.pitacco.com.br']);
 const reserved = new Set([
   'www', 'app', 'entregador', 'pitacco', 'admin', 'api', 'mail', 'cadastro',
   'privacidade', 'termos', 'sistema', 'configuracao', 'produtos', 'complementos',
-  'cardapio', 'pedidos', 'aceite', 'acompanhar', 'identidade', 'assets',
+  'cardapio', 'pedidos', 'aceite', 'acompanhar', 'identidade', 'assets', 'baixar-windows',
 ]);
 
 export default {

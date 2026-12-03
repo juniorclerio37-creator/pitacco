@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Baixe o instalador oficial do Pitacco Windows para gerenciar pedidos, impressão e entregas.">
+<meta property="og:title" content="Baixar Pitacco Windows"><meta property="og:description" content="Instalador oficial do gestor de pedidos Pitacco."><meta property="og:url" content="https://pitacco.com.br/baixar-windows/">
+<link rel="canonical" href="https://pitacco.com.br/baixar-windows/">
+<title>Baixar Pitacco Windows | Pitacco</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 system-ui,sans-serif;background:#f7f7fb;color:#20182c}header{max-width:960px;margin:auto;padding:24px 20px}header a{font-weight:800;font-size:1.4rem;text-decoration:none;color:#20182c}header img{width:120px;max-height:48px;object-fit:contain;vertical-align:middle}main{max-width:960px;margin:0 auto;padding:16px 20px 48px}.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,1fr);gap:28px;align-items:center;background:white;border:1px solid #e6e3ec;border-radius:24px;padding:32px;box-shadow:0 10px 40px #1e142b0b}.art{display:grid;place-items:center;min-height:220px;border-radius:20px;background:linear-gradient(135deg,#fff1e5,#ffd7b3);color:#a9440a}.art svg{width:70%;max-width:210px;height:auto}h1{font-size:clamp(1.8rem,4vw,2.7rem);line-height:1.12;margin:.25em 0}h2{font-size:1.1rem;margin:.5em 0}p{margin:.7em 0;color:#56566a}.platform{font-size:.8rem;font-weight:700;color:#a83b05;background:#fff0e2;border-radius:30px;padding:5px 12px;display:inline-block}.meta{background:#f6f5fa;border-radius:12px;padding:12px;margin:16px 0}.meta p{margin:0;overflow-wrap:anywhere}.download,button{display:flex;justify-content:center;align-items:center;width:100%;min-height:50px;border:0;border-radius:12px;background:#c4510b;color:white;font:inherit;font-weight:700;padding:13px;text-decoration:none;cursor:pointer}.download[hidden],button[hidden]{display:none}.download:hover,button:hover{background:#a94005}.download:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #e99954;outline-offset:4px}.help{margin-top:20px;padding:22px;border:1px solid #e6e3ec;border-radius:16px;background:white}.help ol{padding-left:24px;margin:0}.help li{margin:8px 0}footer{padding-top:18px;font-size:.85rem;color:#56566a}a{color:#9f3b06}#retry{background:#f4ede8;color:#833306}@media(max-width:680px){header{padding:16px 18px}main{padding:8px 16px 32px}.hero{grid-template-columns:1fr;padding:20px;gap:18px}.art{min-height:132px}.art svg{max-width:130px}.help{padding:18px}}
+</style>
+</head>
+<body><header><a href="https://pitacco.com.br/" aria-label="Pitacco — página inicial"><img src="/pitacco-brand-013.svg" alt="Pitacco"></a></header>
+<main><section class="hero" aria-labelledby="title">
+<div class="art" aria-hidden="true"><svg viewBox="0 0 160 116" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round"><rect x="8" y="7" width="144" height="88" rx="9"/><path d="M63 95v12m34-12v12m-52 1h70"/><path fill="currentColor" stroke="none" d="M48 30l29-4v26H48zm34-5l30-4v31H82zM48 57h29v26l-29-4zm34 0h30v31l-30-4z"/></svg></div>
+<div><span class="platform">Windows · x64</span><h1 id="title">Pitacco Windows</h1><p>Gestor de pedidos para computadores. Receba pedidos, acompanhe o preparo, imprima comandas e gerencie a operação.</p>
+<div class="meta" aria-live="polite"><p id="version">Consultando versão oficial…</p><p id="publication"></p></div>
+<a id="download" class="download" hidden download="Pitacco-Windows-Setup.exe" rel="noopener noreferrer">Baixar Pitacco Windows</a><button id="retry" type="button" hidden>Tentar novamente</button>
+<noscript><p>Ative o JavaScript para consultar o instalador oficial atualizado.</p></noscript></div></section>
+<section class="help"><h2>Como instalar</h2><ol><li>Abra esta página em um computador Windows de 64 bits.</li><li>Baixe o instalador oficial e execute o arquivo baixado.</li><li>Entre com as credenciais fornecidas pelo estabelecimento. Baixar o aplicativo não concede acesso a pedidos ou dados da loja.</li></ol><p>Recebeu este link no celular? Abra-o no computador onde deseja instalar o aplicativo.</p></section>
+<footer>Download oficial do Pitacco · <a href="https://pitacco.com.br/">Conheça o Pitacco</a></footer>
+</main><script type="module">
+import {discoverPublicWindowsInstaller,releaseDate} from '/assets/app-releases-public.mjs';
+const version=document.getElementById('version'),publication=document.getElementById('publication'),download=document.getElementById('download'),retry=document.getElementById('retry');
+async function load(){download.hidden=true;download.removeAttribute('href');retry.hidden=true;version.textContent='Consultando versão oficial…';publication.textContent='';try{const r=await discoverPublicWindowsInstaller();if(!r)throw Error('Instalador indisponível');version.textContent=r.version?'Versão '+r.version:'Versão não informada';publication.textContent=r.published_at&&Number.isFinite(Date.parse(r.published_at))?'Publicado em '+releaseDate(r.published_at)+' (Brasília)':'Data de publicação indisponível';download.href=r.url;download.hidden=false;}catch{version.textContent='Não foi possível consultar o instalador oficial.';retry.hidden=false;}}
+retry.addEventListener('click',load);load();
+</script></body></html>

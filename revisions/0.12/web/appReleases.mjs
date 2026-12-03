@@ -1,5 +1,6 @@
 export const RELEASE_BUCKET = 'pitacco-installers';
 export const RELEASE_LIMIT = 50 * 1024 * 1024;
+export const WINDOWS_DOWNLOAD_PAGE = 'https://pitacco.com.br/baixar-windows/';
 export const COURIER_APP_URL = 'https://entregador.pitacco.com.br/';
 export const releasePath = release => release.id + '/' + release.filename;
 export const releaseDate = value => value ? new Intl.DateTimeFormat('pt-BR', {
@@ -65,8 +66,7 @@ export async function discoverPublicWindowsInstaller(request = fetch) {
     const asset = release.assets?.find(item=>item.name===WINDOWS_ASSET);
     if(!asset?.browser_download_url || asset.size<=0)continue;
     const url = asset.browser_download_url;
-    if(!url.startsWith('https://github.com/juniorclerio37-creator/pitacco/releases/download/')
-      || !url.endsWith('/'+WINDOWS_ASSET))continue;
+    if(url!==`https://github.com/juniorclerio37-creator/pitacco/releases/download/${release.tag_name}/${WINDOWS_ASSET}`)continue;
     const titleVersion=/^Pitacco Windows · v([0-9]+\.[0-9]+\.[0-9]+)(?: · [a-f0-9]{12})?$/.exec(release.name||'')?.[1]||null;
     const manifest=release.assets?.find(a=>a.name==='latest.json'&&a.browser_download_url===url.replace(/Pitacco-Windows-Setup[.]exe$/,'latest.json'));
     let version=titleVersion;
@@ -99,7 +99,7 @@ export async function discoverPublicOrdersApk(request=fetch){
   const match=/^pitacco-pedidos-v(\d+\.\d+\.\d+)-[a-f0-9]{12}$/.exec(r.tag_name||'');
   if(!match||r.draft||r.prerelease)continue;
   const filename='Pitacco-Pedidos-'+match[1]+'.apk',url='https://github.com/juniorclerio37-creator/pitacco/releases/download/'+r.tag_name+'/'+filename;
-  if(r.assets?.some(a=>a.name===filename&&a.browser_download_url===url&&a.size>0))return {url,version:match[1],filename};
+  if(r.assets?.some(a=>a.name===filename&&a.browser_download_url===url&&a.size>0))return {url,version:match[1],filename,published_at:r.published_at||r.created_at||null};
  }
  return null;
 }
