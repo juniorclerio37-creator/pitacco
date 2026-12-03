@@ -72,6 +72,7 @@ final class PrintEngine {
   String store=uuid(args,"storeId");
   if("routes".equals(command))return routes(store);
   if("setRoute".equals(command)){JSONObject r=routes(store);r.put(sector(args),validateRoute(args.getString("type"),args.getString("address")));save(settings,"routes:"+store,r.toString());return r;}
+  if("test".equals(command)){transmit(routes(store).getJSONObject(sector(args)),raster(args.getString("raster")));return "submitted";}
   String job=uuid(args,"jobId"),key=store+"_"+job;
   String state=status(key);
   if("jobStatus".equals(command))return state;
