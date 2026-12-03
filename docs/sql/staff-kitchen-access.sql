@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not ('orders.view'=any(profile_row.permissions)) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history']::text[]) then
+ if not ('orders.view'=any(profile_row.permissions)) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -195,23 +195,27 @@ begin
  select jsonb_agg(jsonb_build_object(
  'id',o.id,'number',left(coalesce(nullif(o.receipt->>'display_number',''),o.id::text),80),
  'source',o.source,'stage',o.preparation_status,'created_at',o.created_at,
- 'scheduled_release_at',o.scheduled_release_at,
- 'can_mark_ready',o.source='proprio' and o.preparation_status='preparing' and (o.scheduled_release_at is null or o.scheduled_release_at<=now())
+ 'scheduled_release_at',o.scheduled_release_at,'status',o.status,
+ 'can_cancel',o.source='proprio' and o.status in ('pending','accepted')
+ and pitacco_private.staff_has_capability(p_store,'orders.cancel')
+ and not exists(select 1 from public.deliveries d where d.order_id=o.id and d.store_id=p_store and (d.status in ('retirada','entregue') or (d.logistics_provider='marketplace' and d.status<>'cancelada'))),
+ 'can_mark_ready',o.source='proprio' and o.status='accepted' and o.preparation_status='preparing' and (o.scheduled_release_at is null or o.scheduled_release_at<=now())
  and not exists(select 1 from public.deliveries d where d.order_id=o.id and d.status in ('retirada','entregue','cancelada'))
  and pitacco_private.staff_has_capability(p_store,'orders.prepare'),
  'items',coalesce((select jsonb_agg(pitacco_private.staff_kitchen_item(i) order by ord)
  from jsonb_array_elements(case when jsonb_typeof(o.receipt->'items')='array' then o.receipt->'items' else '[]'::jsonb end) with ordinality x(i,ord)
  where jsonb_typeof(i)='object'),'[]'::jsonb)
  ) order by o.created_at,o.id)
- from (select id,receipt,source,preparation_status,created_at,scheduled_release_at from public.orders
- where store_id=p_store and status='accepted' and preparation_status in ('preparing','ready')
+ from (select id,receipt,source,status,preparation_status,created_at,scheduled_release_at from public.orders
+ where store_id=p_store and preparation_status in ('preparing','ready')
+ and (status='accepted' or (status='pending' and source='proprio' and pitacco_private.staff_has_capability(p_store,'orders.cancel')))
  and not exists(select 1 from public.deliveries d where d.order_id=orders.id and d.status in ('retirada','entregue','cancelada'))
  order by created_at,id limit 100) o
  ),'[]'::jsonb);
 end $orders$;
 
 -- Narrow preparation transition only; retain the original manager RPC unchanged.
--- iFood/partner actions, acceptance, cancellation, completion and printing remain denied.
+-- iFood/partner actions, acceptance, completion and printing remain denied here.
 create or replace function public.pitacco_staff_mark_own_ready(p_store uuid,p_order uuid)
 returns void language plpgsql security definer set search_path='' as $ready$
 declare target public.orders%rowtype; actor uuid:=auth.uid();
@@ -276,6 +280,41 @@ begin
 end $staff_history$;
 revoke all on function public.pitacco_staff_order_history(uuid) from public,anon,authenticated;
 grant execute on function public.pitacco_staff_order_history(uuid) to authenticated;
+
+
+-- Cancellation: clone the current audited manager routine into a private entrypoint,
+-- replacing only its authorization and adding a conservative no-collection guard.
+-- Fail closed on an unexpected legacy definition; never grant manager membership.
+do $staff_cancel_install$
+declare def text:=pg_get_functiondef('public.pitacco_cancel_active_order(uuid,text)'::regprocedure);
+ signature text:='FUNCTION public.pitacco_cancel_active_order(p_order uuid, p_reason text)';
+ gate text:='id=p_order and public.is_store_manager(store_id)';
+begin
+ if strpos(def,signature)=0 or strpos(def,gate)=0
+ or strpos(def,'perform 1 from public.deliveries where order_id=o.id and store_id=o.store_id for update;')=0
+ then raise exception 'Unexpected legacy cancellation definition';end if;
+ def:=replace(def,signature,'FUNCTION pitacco_private.staff_cancel_order_core(p_store uuid, p_order uuid, p_reason text)');
+ def:=replace(def,gate,'id=p_order and store_id=p_store and pitacco_private.staff_has_capability(p_store,''orders.cancel'') and pitacco_private.staff_has_capability(p_store,''orders.view'')');
+ def:=replace(def,'perform 1 from public.deliveries where order_id=o.id and store_id=o.store_id for update;',
+ 'perform 1 from public.deliveries where order_id=o.id and store_id=o.store_id for update;
+ if exists(select 1 from public.deliveries where order_id=o.id and store_id=o.store_id and status=''retirada'') then raise exception ''Pedido já coletado; solicite revisão do gestor'';end if;');
+ execute def;
+end $staff_cancel_install$;
+revoke all on function pitacco_private.staff_cancel_order_core(uuid,uuid,text) from public,anon,authenticated,service_role;
+create or replace function public.pitacco_staff_cancel_order(p_store uuid,p_order uuid,p_reason text)
+returns void language plpgsql security definer set search_path='' as $staff_cancel$
+begin
+ if auth.uid() is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ -- Same lock order as preparation, before touching the order; revoke/edit serialize.
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=auth.uid() for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'orders.cancel'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'orders.view'),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform pitacco_private.staff_cancel_order_core(p_store,p_order,p_reason);
+end $staff_cancel$;
+revoke all on function public.pitacco_staff_cancel_order(uuid,uuid,text) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_cancel_order(uuid,uuid,text) to authenticated;
 
 notify pgrst,'reload schema';
 commit;

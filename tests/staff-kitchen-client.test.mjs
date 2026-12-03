@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {readStaffKitchen,markStaffKitchenReady,readStaffHistory} from '../revisions/0.12/web/staffKitchenClient.mjs';
+import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder} from '../revisions/0.12/web/staffKitchenClient.mjs';
 test('staff kitchen uses restricted RPCs only',async()=>{
  const calls=[];const row={id:'o',number:'A1',stage:'preparing',items:[],can_mark_ready:true};
  const client={rpc(name,args){calls.push([name,args]);return name==='pitacco_staff_kitchen_orders'?{abortSignal:async()=>({data:[row],error:null})}:Promise.resolve({error:null})},from(){throw Error('raw table access forbidden')}};
@@ -18,3 +18,5 @@ test('history uses a dedicated RPC and projects only permitted fields',async()=>
  const rows=await readStaffHistory(client,'s',new AbortController().signal);
  assert.equal(rows.length,1);assert.equal(Object.hasOwn(rows[0],'phone'),false);
 });
+
+test('staff cancellation uses dedicated RPC and requires explicit capability and reason',async()=>{const calls=[];const client={rpc:async(name,args)=>{calls.push([name,args]);return {error:null}}};const row={id:'o',source:'proprio',can_cancel:true};await assert.rejects(cancelStaffOrder(client,'s',{...row,can_cancel:false},'Motivo'));await assert.rejects(cancelStaffOrder(client,'s',{...row,source:'ifood'},'Motivo'));await assert.rejects(cancelStaffOrder(client,'s',row,'x'));await cancelStaffOrder(client,'s',row,'Cliente solicitou');assert.deepEqual(calls,[['pitacco_staff_cancel_order',{p_store:'s',p_order:'o',p_reason:'Cliente solicitou'}]]);});

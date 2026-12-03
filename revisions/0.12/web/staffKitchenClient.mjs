@@ -21,3 +21,10 @@ export async function readStaffHistory(client,storeId,signal){
  id:row.id,number:row.number,source:row.source,status:row.status,stage:row.stage,created_at:row.created_at
  }));
 }
+
+export async function cancelStaffOrder(client,storeId,row,reason){
+ const clean=String(reason??'').trim();
+ if(row?.can_cancel!==true||row.source!=='proprio'||typeof row.id!=='string'||clean.length<3||clean.length>240)throw Error('Cancelamento indisponível.');
+ const {error}=await client.rpc('pitacco_staff_cancel_order',{p_store:storeId,p_order:row.id,p_reason:clean});
+ if(error)throw error;
+}

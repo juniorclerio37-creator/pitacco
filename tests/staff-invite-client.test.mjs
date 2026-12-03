@@ -23,3 +23,5 @@ test('history can be invited independently of preparation',()=>{
  assert.equal(canInviteStaff({...row,permissions:['orders.history']}),false);
  assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.history','orders.reprint']}),false);
 });
+
+test('cancel permission can be invited without granting accept or print',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel','orders.accept']}),false);});

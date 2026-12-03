@@ -175,3 +175,58 @@ begin
  assert not has_table_privilege('authenticated','pitacco_private.staff_access_bindings','SELECT');
 end $test$;
 rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('f6100000-0000-0000-0000-000000000001','cancel-owner@example.invalid',now()),
+ ('f6100000-0000-0000-0000-000000000002','cancel-worker@example.invalid',now()),
+ ('f6100000-0000-0000-0000-000000000003','cancel-viewer@example.invalid',now());
+insert into public.stores(id,name) values ('f6200000-0000-0000-0000-000000000001','Staff cancel A'),('f6200000-0000-0000-0000-000000000002','Staff cancel B');
+insert into public.store_members(store_id,user_id,role) values ('f6200000-0000-0000-0000-000000000001','f6100000-0000-0000-0000-000000000001','gestor');
+insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt) values
+ ('f6400000-0000-0000-0000-000000000001','f6200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','pending','preparing','{}'),
+ ('f6400000-0000-0000-0000-000000000002','f6200000-0000-0000-0000-000000000002','Delivery próprio',20,'proprio','pending','preparing','{}'),
+ ('f6400000-0000-0000-0000-000000000003','f6200000-0000-0000-0000-000000000001','iFood',20,'ifood','accepted','preparing','{}');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','f6100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='f6200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'cancel-worker@example.invalid','Cancelamento',array['orders.view','orders.cancel'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'cancel-viewer@example.invalid','Consulta',array['orders.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+end $test$;
+select set_config('request.jwt.claim.sub','f6100000-0000-0000-0000-000000000003',true);
+do $test$ begin
+ assert jsonb_array_length(public.pitacco_staff_kitchen_orders('f6200000-0000-0000-0000-000000000001'))=1;
+ begin
+ perform public.pitacco_staff_cancel_order('f6200000-0000-0000-0000-000000000001','f6400000-0000-0000-0000-000000000001','Teste');
+ raise exception 'unauthorized cancellation' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claim.sub','f6100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='f6200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_staff_kitchen_orders(s);
+ assert jsonb_array_length(j)=2;
+ assert exists(select 1 from jsonb_array_elements(j) v where v->>'id'='f6400000-0000-0000-0000-000000000001' and (v->>'can_cancel')::boolean and not(v->>'can_mark_ready')::boolean);
+ begin
+ perform public.pitacco_staff_cancel_order(s,'f6400000-0000-0000-0000-000000000002','Teste');
+ raise exception 'cross-store cancellation' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+ perform public.pitacco_staff_cancel_order(s,'f6400000-0000-0000-0000-000000000003','Teste');
+ raise exception 'marketplace cancellation' using errcode='P0002';
+ exception when raise_exception then if sqlerrm<>'Use o cancelamento oficial da plataforma' then raise;end if;end;
+ perform public.pitacco_staff_cancel_order(s,'f6400000-0000-0000-0000-000000000001','Cliente solicitou');
+ perform public.pitacco_staff_cancel_order(s,'f6400000-0000-0000-0000-000000000001','Cliente solicitou');
+end $test$;
+reset role;
+do $test$ begin
+ assert (select status='cancelled' from public.orders where id='f6400000-0000-0000-0000-000000000001');
+ assert (select status='pending' from public.orders where id='f6400000-0000-0000-0000-000000000002');
+ assert (select count(*)=1 from public.operation_audit where order_id='f6400000-0000-0000-0000-000000000001' and actor='f6100000-0000-0000-0000-000000000002' and action='order_cancelled');
+ assert not has_function_privilege('authenticated','pitacco_private.staff_cancel_order_core(uuid,uuid,text)','EXECUTE');
+ assert not has_function_privilege('anon','public.pitacco_staff_cancel_order(uuid,uuid,text)','EXECUTE');
+end $test$;
+rollback;

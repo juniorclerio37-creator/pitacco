@@ -21,3 +21,5 @@ test('history permission is recognized without enabling financial or print actio
  assert.equal(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Atendimento',permissions:['orders.view','orders.history']}]}).workspaces.length,1);
  assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['orders.history']}]}));
 });
+
+test('cancel capability is independent of prepare',()=>{assert.equal(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Atendimento',permissions:['orders.view','orders.cancel']}]}).workspaces.length,1);assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['orders.cancel']}]}));});
