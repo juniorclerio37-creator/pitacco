@@ -118,7 +118,7 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
   if(ok){expenseAttempt.current=null;setExpenseOpen(false)}
  }
  async function receiveCash(event,row){
-  event.preventDefault();if(busy||action.current||!permissions.includes('cash.manage')||!permissions.includes('cash.view'))return;
+  event.preventDefault();if(busy||action.current||!permissions.includes('cash.manage'))return;
   const reference=String(new FormData(event.currentTarget).get('reference')).trim();
   if(!window.confirm('Confirme apenas se recebeu integralmente o valor em dinheiro na retirada.'))return;
   const payload=JSON.stringify([storeId,row.id,row.amount,reference]);

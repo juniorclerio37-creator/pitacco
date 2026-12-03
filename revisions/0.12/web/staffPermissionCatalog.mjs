@@ -33,12 +33,8 @@ export const staffPermissionGroups=[
         "label": "Emitir segunda via"
       },
       {
-        "id": "cash.view",
-        "label": "Caixa / Balcão"
-      },
-      {
         "id": "cash.manage",
-        "label": "Operar caixa e recebimentos"
+        "label": "Recebimentos pendentes"
       }
     ]
   },
@@ -56,72 +52,6 @@ export const staffPermissionGroups=[
       {
         "id": "delivery.manage",
         "label": "Gerenciar entregas e ocorrências"
-      },
-      {
-        "id": "couriers.manage",
-        "label": "Gerenciar entregadores"
-      }
-    ]
-  },
-  {
-    "label": "Cardápio e clientes",
-    "entries": [
-      {
-        "id": "catalog.view",
-        "label": "Visualizar cardápio"
-      },
-      {
-        "id": "catalog.manage",
-        "label": "Editar produtos e cardápio"
-      },
-      {
-        "id": "inventory.view",
-        "label": "Visualizar estoque"
-      },
-      {
-        "id": "inventory.manage",
-        "label": "Gerenciar estoque"
-      },
-      {
-        "id": "customers.view",
-        "label": "Consultar clientes"
-      },
-      {
-        "id": "customers.manage",
-        "label": "Gerenciar clientes"
-      },
-      {
-        "id": "loyalty.manage",
-        "label": "Gerenciar Fideliza+"
-      }
-    ]
-  },
-  {
-    "label": "Administração",
-    "entries": [
-      {
-        "id": "finance.view",
-        "label": "Financeiro e faturamento"
-      },
-      {
-        "id": "finance.manage",
-        "label": "Lançamentos e despesas"
-      },
-      {
-        "id": "reports.view",
-        "label": "Relatórios de vendas"
-      },
-      {
-        "id": "store.settings",
-        "label": "Configurações da loja"
-      },
-      {
-        "id": "integrations.manage",
-        "label": "Integrações"
-      },
-      {
-        "id": "staff.manage",
-        "label": "Gerenciar funcionários"
       }
     ]
   }
@@ -143,30 +73,21 @@ export const staffDependencies={
   "orders.reprint": [
     "orders.view"
   ],
-  "cash.manage": [
-    "cash.view"
-  ],
   "delivery.assign": [
     "delivery.view"
   ],
   "delivery.manage": [
     "delivery.view"
-  ],
-  "catalog.manage": [
-    "catalog.view"
-  ],
-  "inventory.manage": [
-    "inventory.view"
-  ],
-  "customers.manage": [
-    "customers.view"
-  ],
-  "finance.manage": [
-    "finance.view"
   ]
 };
 export const staffTemplates=[
-  {id:"somente-novo-pedido",label:"Somente novo pedido",permissions:["orders.create"]},
+  {
+    "id": "somente-novo-pedido",
+    "label": "Somente novo pedido",
+    "permissions": [
+      "orders.create"
+    ]
+  },
   {
     "id": "cozinha",
     "label": "Cozinha",
@@ -177,14 +98,18 @@ export const staffTemplates=[
   },
   {
     "id": "atendimento",
-    "label": "Atendimento",
+    "label": "Operação completa",
     "permissions": [
       "orders.view",
       "orders.create",
       "orders.accept",
       "orders.prepare",
+      "orders.cancel",
+      "orders.history",
       "orders.reprint",
-      "cash.view",
+      "delivery.view",
+      "delivery.assign",
+      "delivery.manage",
       "cash.manage"
     ]
   },
@@ -192,19 +117,9 @@ export const staffTemplates=[
     "id": "expedicao",
     "label": "Expedição",
     "permissions": [
-      "orders.view",
-      "orders.prepare",
       "delivery.view",
-      "delivery.assign"
-    ]
-  },
-  {
-    "id": "financeiro",
-    "label": "Financeiro",
-    "permissions": [
-      "finance.view",
-      "finance.manage",
-      "reports.view"
+      "delivery.assign",
+      "delivery.manage"
     ]
   },
   {
@@ -232,23 +147,10 @@ export function toggleStaffPermission(values,id,enabled){
  'orders.cancel':'Cancelamento de pedido próprio elegível, com motivo.',
  'orders.history':'Histórico resumido de 30 dias.',
  'orders.reprint':'Segunda via de pedido próprio na fila existente.',
- 'cash.view':'Resumo de recebimentos registrados, não saldo físico.',
  'cash.manage':'Confirmar dinheiro recebido na retirada presencial.',
  'delivery.view':'Entregas em andamento, sem dados pessoais.',
  'delivery.assign':'Alocar e realocar frota própria antes da coleta.',
  'delivery.manage':'Retirar entregador e retomar alocação automática.',
- 'couriers.manage':'Consultar frota própria e editar nome de exibição.',
- 'catalog.view':'Consultar produtos, preços e disponibilidade.',
- 'catalog.manage':'Publicar e ocultar produtos.',
- 'inventory.view':'Consultar saldos e mínimos de insumos.',
- 'inventory.manage':'Entradas e saídas manuais de insumos.',
- 'customers.view':'Nome e telefone dos clientes próprios.',
- 'customers.manage':'Observações operacionais de clientes próprios.',
- 'loyalty.manage':'Consultar e suspender cupons públicos.',
- 'finance.view':'Resumo financeiro de 30 dias.',
- 'finance.manage':'Registrar despesas, sem estorno ou exclusão.',
- 'reports.view':'Vendas brutas e quantidade de pedidos por dia.',
- 'store.settings':'Pausar e retomar cardápio digital.',
- 'integrations.manage':'Consultar situação e encerrar solicitação iFood não analisada.',
- 'staff.manage':'Revogar acesso operacional; somente gestor concede permissões.'
  };
+
+export function isStaffOperationalPermissions(values){return Array.isArray(values)&&values.length>0&&values.length<=staffPermissions.length&&new Set(values).size===values.length&&values.every(v=>staffPermissions.some(p=>p.id===v)&&(staffDependencies[v]||[]).every(d=>values.includes(d)));}

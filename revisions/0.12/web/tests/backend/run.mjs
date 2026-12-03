@@ -105,7 +105,10 @@ await db.exec(await fs.readFile(new URL('staff-kitchen-access.test.sql',fixtureD
 console.log('PASS staff kitchen capability isolation and revocation');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-invitations.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('staff-invitations.test.sql',fixtureDirectory),'utf8'));
-console.log('PASS staff invitation replay, verified email, and cancellation');
+console.log('PASS staff invitation replay, verified email, and cancellation (historical staging baseline)');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-orders-only-scope.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('staff-orders-only-scope.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS final staff operational-only authorization');
 await db.exec('update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton');
 await db.exec(await fs.readFile(new URL('mandatory-plan.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS SQL regression mandatory-plan.test.sql');
