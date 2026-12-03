@@ -359,7 +359,7 @@ begin
   into base,unknown,count_orders from pitacco_private.flex_local_refund_reviews r
   where r.contract_id=c.id and r.store_id=p_store and r.period_end=period_end and r.tab_id is null
   and r.sale_at>=greatest(greatest(period_start,c.effective_from,trial_end)::timestamp at time zone 'America/Sao_Paulo',c.valid_from_at)
-  and r.sale_at<least(period_end::timestamp at time zone 'America/Sao_Paulo',coalesce(c.valid_until_at,'infinity'::timestamptz)) and r.sale_at<=now();
+  and r.sale_at<least((period_start+7)::timestamp at time zone 'America/Sao_Paulo',coalesce(c.valid_until_at,'infinity'::timestamptz)) and r.sale_at<=now();
  end if;
  $add$||b);
  -- Qualify the PL/pgSQL variable where it shares the snapshot column name.
