@@ -387,41 +387,7 @@ begin
  select * into c from pitacco_private.commercial_contracts where id=new.contract_id;
  if not found or c.plan_code<>'free' then return new;end if;
  select * into b from pitacco_private.commercial_closings where contract_id=new.contract_id and kind=new.kind and period_end=new.period_end;
- if b.state is distinct from 'calculated' or b.amount_cents is distinct from new.amount_cents or coalesce(b.details->>'base_cents','') !~ '^[0-9]+, not extra revenue. Read the immutable
--- settlement snapshots rather than multiplying rows through the order join.
-create or replace function public.pitacco_local_service_financial_breakdown(p_store uuid,p_start date,p_end date)
-returns jsonb language plpgsql stable security definer set search_path='' as $report$
-declare result jsonb; lower_bound timestamptz; upper_bound timestamptz;
-begin
- if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501';end if;
- if p_start is null or p_end is null or not isfinite(p_start) or not isfinite(p_end) or p_end<p_start or p_end-p_start>366 then raise exception 'Informe um período válido de até 367 dias' using errcode='22023';end if;
- lower_bound:=p_start::timestamp at time zone 'America/Sao_Paulo';
- upper_bound:=(p_end+1)::timestamp at time zone 'America/Sao_Paulo';
- with settled as (
-  select s.amount,coalesce(s.base_amount,s.amount) as base,s.service_amount,
-   s.amount-coalesce(s.base_amount,s.amount)-s.service_amount as adjustment
-  from pitacco_private.local_service_settlements s
-  join pitacco_private.local_service_tabs t on t.id=s.tab_id and t.store_id=s.store_id
-  where s.store_id=p_store and t.status='closed' and s.confirmed_at>=lower_bound and s.confirmed_at<upper_bound
- )
- select jsonb_build_object('closed_count',count(*),'base_amount',coalesce(sum(base),0),
- 'service_amount',coalesce(sum(service_amount),0),'service_count',count(*) filter(where service_amount>0),
- 'payment_increase',coalesce(sum(greatest(adjustment,0)),0),'increase_count',count(*) filter(where adjustment>0),
- 'payment_discount',coalesce(sum(greatest(-adjustment,0)),0),'discount_count',count(*) filter(where adjustment<0),
- 'received_amount',coalesce(sum(amount),0)) into result from settled;
- -- Refunds are cash outflows on their own confirmation date, not a rewrite
- -- of the historical receipt. Net can be negative on refund-only days.
- return result||(select jsonb_build_object('refund_count',count(*),'refund_amount',coalesce(sum(r.amount),0),
- 'net_received_amount',(result->>'received_amount')::numeric-coalesce(sum(r.amount),0))
- from pitacco_private.local_service_refunds r where r.store_id=p_store and r.confirmed_at>=lower_bound and r.confirmed_at<upper_bound);
-end $report$;
-revoke all on function public.pitacco_local_service_financial_breakdown(uuid,date,date) from public,anon,authenticated,service_role;
-grant execute on function public.pitacco_local_service_financial_breakdown(uuid,date,date) to authenticated;
-create index local_service_settlement_financial_period on pitacco_private.local_service_settlements(store_id,confirmed_at);
-
-notify pgrst,'reload schema';
-commit;
- then return new;end if;
+ if b.state is distinct from 'calculated' or b.amount_cents is distinct from new.amount_cents or coalesce(b.details->>'base_cents','') !~ '^[0-9]+$' then return new;end if;
  base_value:=(b.details->>'base_cents')::bigint;rate_value:=(c.terms->>'commission_basis_points')::int;
  if rate_value is null or rate_value not between 1 and 10000 or round(base_value::numeric*rate_value/10000)::bigint<>new.amount_cents then return new;end if;
  insert into pitacco_private.flex_invoice_review_baselines values(new.id,c.id,new.period_end,base_value,rate_value,new.amount_cents);
