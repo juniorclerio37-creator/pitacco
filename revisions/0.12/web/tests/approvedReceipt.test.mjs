@@ -114,6 +114,6 @@ test('counter and pickup receipts never instruct courier collection; only confir
 test('paid counter receipt retains selected payment method without delivery instruction',()=>{
  for(const width of [58,80]){
  const s=approvedReceipt({receipt:{source:'balcao',sale_mode:'balcao',payment_method:'voucher_alelo',payment_status:'paid',total:42.9,items:[]}},width);
- assert.match(s,/Voucher Alelo/);assert.match(s,/PEDIDO PAGO/);assert.doesNotMatch(s,/LEVAR MAQUININHA|NAO COBRAR NA ENTREGA/);
+ assert.match(s,/Voucher\s+Alelo/);assert.match(s,/PEDIDO PAGO/);assert.doesNotMatch(s,/LEVAR MAQUININHA|NAO COBRAR NA ENTREGA/);
  }
 });

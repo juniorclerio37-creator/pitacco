@@ -10,6 +10,6 @@ test('kitchen receipt includes preparation only at either paper width',()=>{
   assert.doesNotMatch(text,/CLIENTE_PRIVADO|ENDERECO_PRIVADO|123456789|Voucher|Alelo|R\$|Troco|ENTREGA|PAGAMENTO|TOTAL|42,90/);
   assert.ok(text.split('\n').every(x=>x.length<=(width===58?30:44)));
   assert.equal(approvedReceipt(job,width),text);
-  assert.match(approvedReceipt({...job,sector:'balcao'},width),/Voucher Alelo/);
+  assert.match(approvedReceipt({...job,sector:'balcao'},width),/Voucher\s+Alelo/);
  }
 });

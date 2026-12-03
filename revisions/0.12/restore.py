@@ -261,3 +261,6 @@ s=p.read_text(encoding='utf-8')
 old='<Pedidos merchantLayout={!desktop} client={client}'
 assert s.count(old)==1, 'Windows new order header mount anchor changed'
 p.write_text(s.replace(old,"<Pedidos onNewOrder={desktop&&manager?()=>onNavigate('Novo Pedido'):undefined} merchantLayout={!desktop} client={client}",1),encoding='utf-8')
+
+# Never resume old automatic print jobs before verifying their current order status.
+subprocess.run([sys.executable,'revisions/0.12/print_current_orders_0141.py'],check=True)

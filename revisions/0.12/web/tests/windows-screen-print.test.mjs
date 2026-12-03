@@ -121,11 +121,11 @@ test('merchant Windows order alert controls belong to settings, not the Pedidos 
  assert.match(operations,/alertLevelRef\.current=alertLevel/);
  assert.match(operations,/voiceLevelRef\.current=voiceLevel/);
  assert.match(operations,/invoke\('play_order_alert_combo'/);
- assert.match(operations,/notify_new_order/);
+ assert.match(operations,/announce_order_arrivals/);
  assert.match(rust,/fn play_order_alert_combo\(/);
  assert.match(rust,/std::thread::spawn\(move \|\|/);
- assert.match(rust,/PlaySoundA\(bell_wav\.as_ptr\(\)/);
- assert.match(rust,/PlaySoundA\(voice_wav\.as_ptr\(\)/);
+ assert.match(rust,/PlaySoundA\(bell\.as_ptr\(\)/);
+ assert.match(rust,/PlaySoundA\(voice\.as_ptr\(\)/);
  assert.match(rust,/play_order_alert_combo,save_order_voice/);
 });
 
@@ -198,14 +198,15 @@ test('native Windows order alarm continues without visible or foreground WebView
  assert.match(rust,/fn stop_background_order_watch/);
  assert.match(rust,/PITACCO_BACKGROUND_WATCH/);
  assert.match(rust,/reqwest::blocking::Client/);
- assert.match(rust,/play_order_alert_combo\(Some\(cfg\.level\)/);
- assert.match(rust,/get_webview_window\("main"\)/);
+ assert.match(rust,/announce_order_arrivals\(app\.clone\(\),watched_store\.clone\(\),fresh,Some\(cfg\.level\)/);
+ assert.match(rust,/PITACCO_ANNOUNCED_ORDERS/);
  assert.match(rust,/fn notify_new_order/);
  assert.match(operations,/pitacco_windows_watch_start/);
  assert.match(operations,/pitacco_windows_watch_stop/);
  assert.match(operations,/invoke\('start_background_order_watch'/);
  assert.match(operations,/invoke\('stop_background_order_watch'/);
- assert.match(operations,/document\.hasFocus\(\)/);
+ assert.match(operations,/invoke\('announce_order_arrivals'/);
+ assert.match(rust,/PITACCO_ORDER_AUDIO_QUEUE/);
  assert.match(cargo,/reqwest = /);
  assert.match(migration,/public\.is_store_manager\(p_store\)/);
  assert.match(migration,/extensions\.digest\(p_token,'sha256'\)/);
@@ -380,3 +381,5 @@ test('approved native card design preserves details, separate reprint and all or
  assert.ok(css.includes('border-left:5px solid #fa790d'));
  assert.ok(css.includes('minmax(210px,1.28fr)'));
 });
+
+test('Windows only resumes server-authorized persisted jobs; manual reprint remains available',()=>{const operations=readFileSync(new URL('../Operations.jsx',import.meta.url),'utf8');const native=readFileSync(new URL('../src-tauri/src/queue.rs',import.meta.url),'utf8');assert.match(operations,/pitacco_windows_print_authorized_ids/);assert.match(operations,/authorize_current_print_jobs/);assert.match(native,/CURRENT_PRINT_AUTH/);assert.match(native,/ids.contains\(&job.id\)/);assert.match(operations,/rpc\('reprint_order'/);});
