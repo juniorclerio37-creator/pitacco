@@ -143,7 +143,7 @@ begin
  then raise exception 'Sem permissão' using errcode='42501';end if;
  if p_request is null or p_request='00000000-0000-0000-0000-000000000000'::uuid
  or char_length(customer_value) not between 2 and 120 or coalesce(phone_value,'') !~ '^[1-9][0-9](9[0-9]{8}|[2-9][0-9]{7})$'
- or char_length(notes_value)>240 or jsonb_typeof(p_items) is distinct from 'array'
+ or char_length(notes_value)>240 or jsonb_typeof(p_items) is distinct from 'array' or octet_length(p_items::text)>100000
  then raise exception 'Dados inválidos' using errcode='22023';end if;
  item_count:=jsonb_array_length(p_items);
  if item_count not between 1 and 20 then raise exception 'Quantidade de produtos inválida' using errcode='22023';end if;

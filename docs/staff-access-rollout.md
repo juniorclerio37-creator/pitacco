@@ -115,3 +115,6 @@ Os dois jobs PostgreSQL da etapa 29 passaram. A etapa 28 teve uma falha independ
 
 ## Etapa 31 — complementos comuns no carrinho (staging)
 PostgreSQL da etapa 30 aprovado. Overlay docs/sql/staff-order-modifiers.sql obrigatório após staff-orders-only-scope.sql. Catálogo estritamente de venda com grupos habilitados, opções disponíveis e preços, sem custos; produtos de montagem especial pizza/combos estruturados excluídos nesta etapa. Variações por combinação, limites mínimos/máximos e checkout canônico com preços do servidor; rejeita opções alheias ou indisponíveis, duplicidade e preço injetado. Testes novos de total R$68, reordenação idempotente, escopo e limites; CI pendente. Retirada em dinheiro continua única modalidade; demais formas, pagamento no ato/posterior e mesas pendentes. Não ativar produção.
+
+### Revisão complementar da etapa 31
+Mantida a revisão de complementos já registrada (60f85e9). Adicionado limite de tamanho da carga, teste explícito de complemento de outra loja, mensagens de recuperação que não pressupõem acesso ao histórico e aviso de limite de carrinho. A revisão anterior teve falha na instalação do Chromium (código 100), não evidência de falha de negócio; CI desta revisão ainda pendente. Nenhum deploy.
