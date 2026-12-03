@@ -1,0 +1,19 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {normalizeStaffCode,canInviteStaff,claimStaffInvite,issueStaffInvite,staffJoinPath} from '../revisions/0.12/web/staffInviteClient.mjs';
+const code='ab'.repeat(24),row={id:'proposal',revision:2,status:'pending',permissions:['orders.view','orders.prepare']};
+test('only supported permission sets can issue invitations',async()=>{
+ assert.equal(canInviteStaff(row),true);assert.equal(canInviteStaff({...row,permissions:['orders.view','finance.view']}),false);
+ assert.equal(canInviteStaff({...row,status:'cancelled'}),false);
+ const calls=[];const client={rpc:async(name,args)=>{calls.push([name,args]);return {data:{code,expires_at:'2026-12-05T00:00:00Z'}}}};
+ assert.equal((await issueStaffInvite(client,'store',row)).code,code);
+ await assert.rejects(issueStaffInvite(client,'store',{...row,permissions:['finance.view']}),/disponíveis/);
+ assert.equal(calls.length,1);assert.equal(calls[0][1].p_revision,2);
+});
+test('claim sends code only in authenticated RPC body',async()=>{
+ assert.equal(normalizeStaffCode(' '+code.toUpperCase()+' '),code);
+ assert.throws(()=>normalizeStaffCode('invalid'));
+ assert.equal(staffJoinPath,'/app/?pitacco_staff_join=1');
+ const client={rpc:async(name,args)=>{assert.equal(name,'pitacco_claim_staff_invite');assert.deepEqual(args,{p_code:code});return {data:{status:'claimed'}}}};
+ assert.equal((await claimStaffInvite(client,code)).status,'claimed');
+ await assert.rejects(claimStaffInvite({rpc:async()=>({error:Error('denied')})},code),/resgatar/);
+});

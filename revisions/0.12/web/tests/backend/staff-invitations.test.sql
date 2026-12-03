@@ -16,6 +16,7 @@ begin
  old_code:=public.pitacco_issue_staff_invite(s,p,1)->>'code';
  new_code:=public.pitacco_issue_staff_invite(s,p,1)->>'code';
  assert old_code<>new_code and length(new_code)=48;
+ assert exists(select 1 from jsonb_array_elements(public.pitacco_staff_invite_status(s)) v where v->>'proposal_id'=p::text and v->>'state'='invited' and not(v?'code') and not(v?'token_hash'));
  perform set_config('test.staff_invite_code',new_code,true);
  perform set_config('test.staff_old_code',old_code,true);
  perform set_config('test.staff_proposal',p::text,true);
@@ -57,7 +58,9 @@ select set_config('request.jwt.claim.sub','f5100000-0000-0000-0000-000000000001'
 do $test$
 declare s uuid:='f5200000-0000-0000-0000-000000000001'; p uuid:=current_setting('test.staff_proposal')::uuid;
 begin
- perform public.pitacco_revoke_staff_kitchen(s,p,1);
+ assert exists(select 1 from jsonb_array_elements(public.pitacco_staff_invite_status(s)) v where v->>'proposal_id'=p::text and v->>'state'='bound');
+ perform public.pitacco_revoke_staff_access(s,p,1);
+ assert exists(select 1 from jsonb_array_elements(public.pitacco_staff_invite_status(s)) v where v->>'proposal_id'=p::text and v->>'state'='pending');
  perform set_config('test.staff_cancel_code',public.pitacco_issue_staff_invite(s,p,1)->>'code',true);
  perform public.pitacco_cancel_staff_invite(s,p,1);
  perform set_config('test.staff_changed_code',public.pitacco_issue_staff_invite(s,p,1)->>'code',true);

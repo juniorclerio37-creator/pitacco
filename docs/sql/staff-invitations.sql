@@ -30,7 +30,7 @@ begin
  then raise exception 'Este perfil já possui vínculo ativo';end if;
  token:=encode(extensions.gen_random_bytes(24),'hex');
  insert into pitacco_private.staff_invitations(proposal_id,proposal_revision,token_hash,issued_by,expires_at)
- values(p.id,p.revision,extensions.digest(token,'sha256'),actor,expiry)
+ values(p.id,p.revision,pg_catalog.sha256(pg_catalog.convert_to(token,'UTF8')),actor,expiry)
  on conflict(proposal_id) do update set proposal_revision=excluded.proposal_revision,token_hash=excluded.token_hash,
  issued_by=excluded.issued_by,issued_at=now(),expires_at=excluded.expires_at,claimed_at=null,claimed_by=null;
  insert into pitacco_private.staff_access_proposal_audit(store_id,proposal_id,actor_id,action,revision,permissions)
@@ -48,7 +48,7 @@ begin
  and (u.banned_until is null or u.banned_until<=now());
  if email_value is null or not pitacco_private.staff_is_isolated(actor)
  then raise exception 'Convite inválido ou indisponível' using errcode='42501';end if;
- h:=extensions.digest(p_code,'sha256');
+ h:=pg_catalog.sha256(pg_catalog.convert_to(p_code,'UTF8'));
  select proposal_id into target from pitacco_private.staff_invitations where token_hash=h;
  if target is null then raise exception 'Convite inválido ou indisponível' using errcode='42501';end if;
  -- Match the lock order used by issuing, editing, and revoking a profile.
@@ -81,5 +81,30 @@ end $cancel$;
 
 revoke all on function public.pitacco_issue_staff_invite(uuid,uuid,bigint),public.pitacco_claim_staff_invite(text),public.pitacco_cancel_staff_invite(uuid,uuid,bigint) from public,anon,authenticated;
 grant execute on function public.pitacco_issue_staff_invite(uuid,uuid,bigint),public.pitacco_claim_staff_invite(text),public.pitacco_cancel_staff_invite(uuid,uuid,bigint) to authenticated;
+-- Manager-facing status; never return invitation hashes or codes from a listing.
+create or replace function public.pitacco_staff_invite_status(p_store uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $status$
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501';end if;
+ return coalesce((select jsonb_agg(jsonb_build_object('proposal_id',p.id,'revision',p.revision,
+ 'state',case when p.status='cancelled' then 'cancelled'
+ when b.proposal_revision=p.revision and b.user_id is not null then 'bound'
+ when i.proposal_revision=p.revision and i.claimed_at is null and i.expires_at>now() then 'invited'
+ else 'pending' end,
+ 'expires_at',case when i.proposal_revision=p.revision and i.claimed_at is null and i.expires_at>now() then i.expires_at end))
+ from pitacco_private.staff_access_proposals p
+ left join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ left join pitacco_private.staff_invitations i on i.proposal_id=p.id
+ where p.store_id=p_store),'[]'::jsonb);
+end $status$;
+create or replace function public.pitacco_revoke_staff_access(p_store uuid,p_proposal uuid,p_revision bigint)
+returns void language plpgsql security definer set search_path='' as $revoke$
+begin
+ -- Both operations lock the same profile within the same transaction.
+ perform public.pitacco_revoke_staff_kitchen(p_store,p_proposal,p_revision);
+ perform public.pitacco_cancel_staff_invite(p_store,p_proposal,p_revision);
+end $revoke$;
+revoke all on function public.pitacco_staff_invite_status(uuid),public.pitacco_revoke_staff_access(uuid,uuid,bigint) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_invite_status(uuid),public.pitacco_revoke_staff_access(uuid,uuid,bigint) to authenticated;
 notify pgrst,'reload schema';
 commit;
