@@ -30,7 +30,6 @@ jobs:
     env:
       PITACCO_WEB_ONLY: '1'
       DATABASE_URL: postgres://postgres:isolated-ci-password@localhost:5432/postgres
-      CI_PG_CONTAINER: ${{ job.services.postgres.id }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -46,6 +45,8 @@ jobs:
           node --test tests/staff-homologation-bundle.test.mjs
           node scripts/staff-homologation-bundle.mjs > /tmp/staff-rehearsal.sql
       - name: Restore schema only into isolated empty rehearsal database
+        env:
+          CI_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           test -n "$CI_PG_CONTAINER"
@@ -53,6 +54,8 @@ jobs:
           docker exec "$CI_PG_CONTAINER" pg_dump -U postgres -d postgres --schema-only --no-owner > /tmp/staff-baseline.sql
           docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_staff_homolog -v ON_ERROR_STOP=1 < /tmp/staff-baseline.sql
       - name: Verify wrong database rejected, run actual rehearsal, confirm rollback
+        env:
+          CI_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           if docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < /tmp/staff-rehearsal.sql > /tmp/staff-wrong-db.log 2>&1; then
