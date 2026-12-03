@@ -19,6 +19,12 @@ update public.public_menu_settings set pdv_payment_methods=array['dinheiro','car
 insert into pitacco_private.payment_pricing_drafts(store_id,channel,method,adjustment_bps,active_adjustment_bps,active_revision) values
  ('a7200000-0000-0000-0000-000000000001','balcao','cartao_credito',300,300,1),
  ('a7200000-0000-0000-0000-000000000001','cardapio','cartao_credito',500,500,1);
+-- Enable the real loyalty engine for the named-counter regression.
+insert into public.loyalty_programs(store_id,points_enabled,points_per_real,min_points_to_redeem,points_reward_cents,
+ orders_enabled,orders_required,orders_reward_cents,cashback_enabled,cashback_percent,cashback_max_redeem_percent,
+ referrals_enabled,referral_reward_cents,referral_welcome_cents,campaigns_enabled)
+ values('a7200000-0000-0000-0000-000000000001',true,1,100,1000,true,1,500,true,10,100,true,300,200,true);
+
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000001',true);
 
@@ -51,12 +57,6 @@ begin
  assert (select count(*)=2 from public.orders where store_id=s and receipt->>'merchant_sale_mode'='balcao');
  assert (select count(*)=2 from public.manual_payments where store_id=s);
 end $test$;
-
--- Enable the real loyalty engine for the named-counter regression.
-insert into public.loyalty_programs(store_id,points_enabled,points_per_real,min_points_to_redeem,points_reward_cents,
- orders_enabled,orders_required,orders_reward_cents,cashback_enabled,cashback_percent,cashback_max_redeem_percent,
- referrals_enabled,referral_reward_cents,referral_welcome_cents,campaigns_enabled)
- values('a7200000-0000-0000-0000-000000000001',true,1,100,1000,true,1,500,true,10,100,true,300,200,true);
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000002',true);
@@ -98,6 +98,11 @@ begin
   perform pitacco_private.loyalty_refresh_order(o.id);
   assert pitacco_private.loyalty_balance(s,c,'points')=22 and pitacco_private.loyalty_balance(s,c,'cashback')=220 and pitacco_private.loyalty_balance(s,c,'orders')=1,'Repeated processing cannot duplicate benefits';
   assert (select count(*)=3 from public.loyalty_ledger where order_id=o.id and event_type='earn');
+ end loop;
+ -- Complete the anonymous paid sale as well while the program is active.
+ for o in select * from public.orders where store_id=s and receipt->>'no_customer'='true' loop
+  update public.orders set status='accepted',preparation_status='completed' where id=o.id;
+  perform pitacco_private.loyalty_refresh_order(o.id);
  end loop;
  assert not exists(select 1 from public.loyalty_ledger l join public.orders x on x.id=l.order_id where x.store_id=s and x.receipt->>'no_customer'='true');
  assert not exists(select 1 from pitacco_private.loyalty_customers where store_id=s and phone='21999990005'),'Rejected checkout must not create loyalty account';
