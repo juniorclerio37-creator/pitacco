@@ -84,3 +84,22 @@ test('test printing uses saved width, enforced by native printer bridge',()=>{
  const native=readFileSync(new URL('../pedidos/android-app/app/src/main/java/br/com/pitacco/pedidos/PrintEngine.java',import.meta.url),'utf8');
  assert.match(native,/"test"\.equals\(command\)[\s\S]*?route.optInt\("width",80\)[\s\S]*?Largura da comanda divergente/);
 });
+
+test('mobile acceptance is a central policy, never an additional consumer',async()=>{
+ const {acceptanceControl,changeMobileAcceptance}=await import('../revisions/0.12/web/mobileAcceptance.mjs');
+ const rows=[{source:'proprio',enabled:true,mode:'manual'}];
+ for(const connection of [null,{status:'offline',printer_computer_bound:true},{status:'connected',printer_computer_bound:false},{status:'unknown',printer_computer_bound:false}]){
+  assert.equal(acceptanceControl(connection,rows).editable,false);
+ }
+ assert.deepEqual(acceptanceControl({status:'not_detected',printer_computer_bound:false},rows),{editable:true,mode:'manual'});
+ const calls=[];let connection={status:'not_detected',printer_computer_bound:false};
+ const query={select(){return this},async eq(k,v){assert.equal(k,'store_id');assert.equal(v,'s');return {data:rows}}};
+ const client={from:()=>query,rpc:async(n,args)=>{calls.push(n);if(n==='is_store_manager')return {data:true};if(n==='pitacco_windows_connection')return {data:connection};assert.equal(n,'pitacco_set_global_acceptance_mode');assert.deepEqual(args,{p_store:'s',p_automatic:true});rows[0].mode='automatic';return {data:null}}};
+ assert.equal((await changeMobileAcceptance({client,storeId:'s',automatic:true,isActive:()=>true})).mode,'automatic');
+ assert.deepEqual(calls,['is_store_manager','pitacco_windows_connection','pitacco_set_global_acceptance_mode','pitacco_windows_connection']);
+ connection={status:'offline',printer_computer_bound:true};calls.length=0;
+ await assert.rejects(changeMobileAcceptance({client,storeId:'s',automatic:true,isActive:()=>true}),/reservado ao Windows/);
+ assert.deepEqual(calls,['is_store_manager','pitacco_windows_connection']);
+ const code=readFileSync(new URL('../revisions/0.12/web/mobileAcceptance.mjs',import.meta.url),'utf8');
+ assert.doesNotMatch(code,/claim_print_jobs|accept_order|pitacco_switch_print_device|pitacco_set_auto_print/);
+});

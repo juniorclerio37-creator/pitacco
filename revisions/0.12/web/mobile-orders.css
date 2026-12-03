@@ -23,3 +23,5 @@
 .pitacco-mobile-orders .pedidos-tabs button,.pitacco-mobile-orders .pedidos-tabs input{min-height:40px;padding:6px 9px}
 .pitacco-mobile-orders .windows-order-create{background:#A94B1B;color:#fff}
 .pitacco-mobile-orders .orders-mobile-store{margin:5px 0}
+
+.orders-mobile-acceptance{padding:8px;margin:0 0 8px;border:1px solid var(--mobile-line);border-radius:8px}.orders-mobile-acceptance p{margin:5px 0;font-size:13px}.orders-mobile-acceptance small{display:block;margin-top:5px;line-height:1.4}.orders-mobile-acceptance button{min-height:40px}

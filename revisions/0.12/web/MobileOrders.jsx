@@ -5,6 +5,7 @@ import {useStoreManagerAccess} from './storeAccess.mjs';
 import './mobile-orders.css';
 import MobilePrinterSetup from './MobilePrinterSetup.jsx';
 import MobileManualCopy from './MobileManualCopy.jsx';
+import MobileAcceptance from './MobileAcceptance.jsx';
 import {mobileNative} from './mobilePrintBridge.mjs';
 import {validReceiptLogoPath} from './receiptBranding.mjs';
 export const ordersAppMode=()=>new URLSearchParams(location.search).get('pitacco_pedidos')==='1';
@@ -32,7 +33,7 @@ export default function MobileOrders({client}){
  {!client?<p role="alert">Conexão indisponível.</p>:session===undefined?<p role="status">Conectando…</p>:!uid?<form className="panel orders-mobile-login" onSubmit={login}><h2>Entre na sua loja</h2><label>E-mail<input name="email" type="email" autoComplete="username" required/></label><label>Senha<input name="password" type="password" autoComplete="current-password" required/></label><button disabled={busy}>{busy?'Entrando…':'Entrar'}</button></form>:<>
  <label className="orders-mobile-store">Estabelecimento<select value={storeId} onChange={e=>select(e.target.value)}><option value="">Selecione a loja</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
  {storeId&&access.manager&&<div className="orders-mobile-tools"><AutomationStatus key={storeId} client={client} storeId={storeId}/><button type="button" className="secondary" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)}>Configurações</button></div>}
- {storeId&&access.manager&&toolsOpen&&<section className="orders-device-panel" aria-label="Configurações do aparelho"><MobilePrinterSetup key={storeId} storeId={storeId}/><button type="button" className="secondary" onClick={alerts.test}>Testar sino + voz</button><p>O teste de áudio não gera pedido nem impressão.</p></section>}
+ {storeId&&access.manager&&toolsOpen&&<section className="orders-device-panel" aria-label="Configurações do aparelho"><MobileAcceptance key={storeId+":acceptance"} client={client} storeId={storeId}/><MobilePrinterSetup key={storeId} storeId={storeId}/><button type="button" className="secondary" onClick={alerts.test}>Testar sino + voz</button><p>O teste de áudio não gera pedido nem impressão.</p></section>}
  {storeId&&access.status==='error'&&<button onClick={access.retry}>Tentar verificar acesso novamente</button>}
  {storeId&&access.status==='loading'&&<p role="status">Verificando acesso…</p>}
  {storeId&&access.status==='ready'&&!access.manager&&<p role="alert">Solicite acesso de gestor à loja.</p>}
@@ -47,5 +48,5 @@ function AutomationStatus({client,storeId}){
  useEffect(()=>{let live=true,running=false;async function read(){if(running)return;running=true;try{const {data,error}=await client.rpc('pitacco_windows_connection',{p_store:storeId});if(error||!data||typeof data.printer_computer_bound!=='boolean')throw Error('Vínculo não confirmado');if(live){setStatus(data);setError(false)}}catch{if(live){setStatus(null);setError(true)}}finally{running=false}}void read();const interval=setInterval(read,15000);return()=>{live=false;clearInterval(interval)}},[client,storeId]);
  const bound=status?.printer_computer_bound===true;
  const message=error?'Não foi possível verificar o dispositivo responsável. Automação Android bloqueada.':!status?'Verificando dispositivo responsável…':bound?'Impressão automática: Windows vinculado'+(status.bound_computer_connected?' (online).':' (offline). Não haverá transferência automática.') :status.status==='connected'?'Windows conectado. Automação Android bloqueada.':'Nenhum computador de impressão vinculado. Automação Android ainda indisponível.';
- return <details className="orders-mobile-notice" aria-label="Dispositivo responsável pela automação"><summary>{message}</summary><p>Aceite automático é uma política da loja. Este dispositivo não assume nem imprime automaticamente nesta versão. A segunda via é manual e independente.</p></details>
+ return <details className="orders-mobile-notice" aria-label="Dispositivo responsável pela automação"><summary>{message}</summary><p>Aceite automático é uma política única da loja, configurável aqui quando nenhum Windows estiver vinculado ou conectado. Este dispositivo não consome a fila automática de impressão. A segunda via é manual e independente.</p></details>
 }
