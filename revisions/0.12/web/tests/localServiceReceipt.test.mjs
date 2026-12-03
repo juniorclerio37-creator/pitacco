@@ -1,0 +1,7 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {approvedReceipt} from '../approvedReceipt.mjs';
+import {kitchenReceiptText} from '../kitchenReceipt.mjs';
+const job={order_id:'12345678-abcd',receipt:{merchant_sale_mode:'mesa',local_service_kind:'mesa',local_service_label:'07',logistics:'retirada',payment:'a_definir',payment_status:'pending',customer:'Venda de balcão',delivery_fee:0,total:22,items:[{name:'Açaí',quantity:1,modifiers:[{name:'Morango'}]}]}};
+test('mesa is identifiable on both paper widths without a delivery payment instruction',()=>{for(const width of [58,80]){const s=approvedReceipt(job,width);assert.match(s,/MESA: 07/);assert.match(s,/PAGAMENTO AO FINAL DA COMANDA/);assert.doesNotMatch(s,/COBRAR NA ENTREGA|a_definir|PEDIDO PAGO|Valor da entrega:/);const k=kitchenReceiptText({...job,sector:'pitacco_cozinha'},width);assert.match(k,/MESA: 07/);assert.match(k,/Morango/);assert.doesNotMatch(k,/PAGAMENTO|Cliente|22,00|Entrega|RETIRADA/)}});
+test('standalone tab and paid reprint preserve identity',()=>{const r={...job.receipt,local_service_kind:'comanda',local_service_label:'015',payment:'dinheiro',payment_status:'paid',payment_confirmed:true};const s=approvedReceipt({...job,receipt:r});assert.match(s,/COMANDA: 015/);assert.match(s,/PEDIDO PAGO/);assert.doesNotMatch(s,/COBRAR NA ENTREGA|PAGAMENTO AO FINAL/);assert.match(kitchenReceiptText({...job,receipt:r}),/COMANDA: 015/)});

@@ -19,6 +19,17 @@ update public.public_menu_settings set pdv_payment_methods=array['dinheiro','car
 insert into pitacco_private.payment_pricing_drafts(store_id,channel,method,adjustment_bps,active_adjustment_bps,active_revision) values
  ('a7200000-0000-0000-0000-000000000001','balcao','cartao_credito',300,300,1),
  ('a7200000-0000-0000-0000-000000000001','cardapio','cartao_credito',500,500,1);
+insert into public.pitacco_ingredients(id,store_id,name,unit,minimum) values
+ ('a7700000-0000-0000-0000-000000000001','a7200000-0000-0000-0000-000000000001','Polpa','g',0),
+ ('a7700000-0000-0000-0000-000000000002','a7200000-0000-0000-0000-000000000001','Morango','g',0);
+insert into public.pitacco_stock_movements(store_id,ingredient_id,quantity,reason) values
+ ('a7200000-0000-0000-0000-000000000001','a7700000-0000-0000-0000-000000000001',1000,'Estoque teste'),
+ ('a7200000-0000-0000-0000-000000000001','a7700000-0000-0000-0000-000000000002',500,'Estoque teste');
+insert into public.pitacco_recipe_lines(store_id,product_id,ingredient_id,quantity) values ('a7200000-0000-0000-0000-000000000001','a7300000-0000-0000-0000-000000000001','a7700000-0000-0000-0000-000000000001',200);
+insert into public.pitacco_option_recipe_lines(store_id,option_id,ingredient_id,quantity) values ('a7200000-0000-0000-0000-000000000001','a7500000-0000-0000-0000-000000000001','a7700000-0000-0000-0000-000000000002',50);
+insert into public.pitacco_ingredient_unit_costs(store_id,ingredient_id,cost_per_unit) values
+ ('a7200000-0000-0000-0000-000000000001','a7700000-0000-0000-0000-000000000001',0.015),
+ ('a7200000-0000-0000-0000-000000000001','a7700000-0000-0000-0000-000000000002',0.04);
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000001',true);
 
@@ -140,5 +151,13 @@ begin
  assert (select count(*)=2 and sum(amount)=66.66 from pitacco_private.local_service_settlements where store_id=s);
  assert (select count(*)=3 from public.print_jobs where store_id=s);
  assert exists(select 1 from public.orders where store_id=s and gross=22.66 and receipt->'payment_price'->>'adjustment_cents'='66' and receipt->>'payment_confirmed'='true');
+end $test$;
+do $test$ declare s uuid:='a7200000-0000-0000-0000-000000000001';
+begin
+ assert (select balance=400 from public.pitacco_ingredients where id='a7700000-0000-0000-0000-000000000001');
+ assert (select balance=350 from public.pitacco_ingredients where id='a7700000-0000-0000-0000-000000000002');
+ assert (select count(*)=6 from public.pitacco_stock_movements where store_id=s and order_id is not null);
+ assert (select count(*)=3 and sum(calculated_cost)=15 from public.pitacco_order_material_cost_summary where store_id=s);
+ assert (select sum(pitacco_private.commission_product_base_by_source(source,receipt))=6600 from public.orders where store_id=s);
 end $test$;
 rollback;
