@@ -1,0 +1,52 @@
+import React,{useEffect,useState} from 'react';
+import {Search,ArrowUpRight,ArrowRight,RefreshCw,Plug,ShieldCheck,FlaskConical,Globe,Info} from 'lucide-react';
+import {integrationCatalog,integrationGroups,filterIntegrations,integrationStatus} from './integrationCatalog.mjs';
+import './integration-hub.css';
+
+export default function ControlIntegrationHub({client,children}){
+ const [query,setQuery]=useState(''),[group,setGroup]=useState('Todos'),[selected,setSelected]=useState(null);
+ const [linking,setLinking]=useState(null),[loading,setLoading]=useState(false),[error,setError]=useState(false),[refresh,setRefresh]=useState(0);
+ useEffect(()=>{
+  let alive=true;setLoading(true);setError(false);
+  client.rpc('pitacco_ifood_linking_status').then(({data,error})=>{
+   if(!alive)return;
+   if(error||typeof data!=='boolean'){setLinking(null);setError(true);}else setLinking(data);
+  }).catch(()=>{if(alive){setLinking(null);setError(true)}}).finally(()=>{if(alive)setLoading(false)});
+  return()=>{alive=false};
+ },[client,refresh]);
+ const visible=filterIntegrations(query,group),provider=integrationCatalog.find(p=>p.id===selected);
+ const openTool=p=>{const el=document.getElementById(p.target);if(el){el.scrollIntoView({block:'start'});el.focus({preventScroll:true});}};
+ return <section className="ih-shell" aria-label="Central de integrações">
+  <header className="ih-hero">
+   <div><span className="ih-eyebrow"><Plug size={15}/> PITACCO INTEGRATION HUB</span><h1>Suas integrações, em um só lugar.</h1><p>Encontre os parceiros, acompanhe a situação e acesse as ferramentas de configuração e homologação existentes.</p></div>
+   <button type="button" className="ih-refresh" disabled={loading} onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={16}/>{loading?'Consultando…':'Atualizar situação'}</button>
+  </header>
+  <div className="ih-metrics">
+   <article><Plug size={19}/><div><small>Serviços no catálogo</small><strong>{integrationCatalog.length}</strong></div></article>
+   <article><ShieldCheck size={19}/><div><small>iFood · vínculo comercial</small><strong className="ih-word">{loading?'Consultando…':linking===true?'Liberado':linking===false?'Pausado':'Não verificado'}</strong></div></article>
+   <article><FlaskConical size={19}/><div><small>Ferramentas existentes</small><strong>{integrationCatalog.filter(p=>p.target).length}</strong></div></article>
+  </div>
+  {error&&<p role="status" className="ih-info"><Info size={16}/> Não foi possível consultar a liberação do iFood. Nenhuma configuração foi alterada.</p>}
+  <div className="ih-toolbar">
+   <label className="ih-search"><Search size={18}/><input type="search" placeholder="Buscar integração..." aria-label="Buscar integração" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+   <div className="ih-filters" aria-label="Categorias">{['Todos',...integrationGroups].map(g=><button type="button" key={g} aria-pressed={g===group} onClick={()=>{setGroup(g);setSelected(null)}}>{g}</button>)}</div>
+  </div>
+  {visible.length===0&&<p role="status" className="ih-empty">Nenhum serviço encontrado. Altere a busca ou a categoria.</p>}
+  {integrationGroups.map(g=>{
+   const entries=visible.filter(p=>p.group===g);if(!entries.length)return null;
+   return <section key={g} className="ih-category"><h2>{g}<span>{entries.length}</span></h2><div className="ih-grid">{entries.map(p=><button type="button" key={p.id} className="ih-provider" aria-expanded={p.id===selected} onClick={()=>setSelected(v=>v===p.id?null:p.id)}>
+    <div className="ih-provider-top"><span className="ih-mark" style={{background:p.color}}>{p.mark}</span><ArrowRight size={18}/></div>
+    <strong>{p.name}</strong><span className="ih-description">{p.description}</span>
+    <span className={'ih-status '+(p.id==='ifood'&&linking===true?'ih-live':'')}><i/>{integrationStatus(p,linking)}</span>
+   </button>)}</div></section>
+  })}
+  {provider&&<section className="ih-detail" aria-label={'Detalhes de '+provider.name}>
+   <div className="ih-detail-head"><span className="ih-mark" style={{background:provider.color}}>{provider.mark}</span><div><h2>{provider.name}</h2><p>{provider.scope}</p></div><button type="button" className="secondary" onClick={()=>setSelected(null)}>Fechar</button></div>
+   <div className="ih-environments"><article><FlaskConical size={20}/><div><strong>Teste / homologação</strong><p>{provider.target?'Acesse as ferramentas existentes e confira o ambiente indicado antes de executar.':'O conector precisa de implementação e validação no ambiente de teste.'}</p></div></article><article><Globe size={20}/><div><strong>Produção</strong><p>{provider.id==='ifood'?'A conexão existente não será modificada pelo catálogo.':'A situação comercial deve ser confirmada pelo conector; este catálogo não habilita serviços.'}</p></div></article></div>
+   <div className="ih-detail-actions">{provider.target&&<button type="button" onClick={()=>openTool(provider)}>Abrir ferramentas existentes <ArrowRight size={16}/></button>}{provider.docs&&<a href={provider.docs} target="_blank" rel="noopener noreferrer">Documentação oficial <ArrowUpRight size={15}/></a>}</div>
+   {!provider.target&&<p className="ih-info"><Info size={16}/> Ainda não há ferramenta específica conectada a este cartão. Nenhuma credencial é solicitada nesta etapa.</p>}
+  </section>}
+  <div className="ih-tools-head"><h2>Ferramentas de integrações e homologação</h2><p>As conexões, evidências e ações anteriores continuam disponíveis abaixo.</p></div>
+  {children}
+ </section>;
+}
