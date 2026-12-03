@@ -257,3 +257,16 @@ test('VPS Firebase RPC envelope unwraps only the configured merchant project',as
  assert.throws(()=>managedFirebaseAccount({account:{...account,private_key:''}}),/configuration/);
  assert.throws(()=>managedFirebaseAccount({account:null}),/configuration/);
 });
+
+test('merchant launcher uses the approved Windows shopping bag, not the courier motorcycle',()=>{
+ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
+ const root='pedidos/android-app/app/src/main/';
+ const icon=read(root+'res/drawable/ic_pitacco.xml');
+ const windows=read('revisions/0.12/web/public/pitacco-windows-icon.svg');
+ const courier=read('entregador/android-app/app/src/main/res/drawable/ic_pitacco.xml');
+ for(const match of windows.matchAll(/<path\b[^>]*\bd="([^"]+)"/g))assert.ok(icon.includes('android:pathData="'+match[1]+'"'));
+ assert.match(icon,/#FF4554/);assert.match(icon,/#C61D36/);
+ assert.notEqual(icon,courier);
+ assert.match(read(root+'AndroidManifest.xml'),/android:icon="@drawable\/ic_pitacco"/);
+ assert.match(read(root+'java/br/com/pitacco/pedidos/MerchantOrderMessagingService.java'),/setSmallIcon\(R.drawable.ic_order_notification\)/);
+});

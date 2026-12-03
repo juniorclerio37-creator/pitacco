@@ -1,0 +1,11 @@
+<!-- Monochrome shopping bag for Android's notification mask. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
+        android:strokeWidth="8" android:strokeLineJoin="round"
+        android:pathData="M20 34H80L85 90H15ZM35 34V23C35 3 65 3 65 23V34"/>
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
+        android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M32 60L44 72L69 47"/>
+</vector>
