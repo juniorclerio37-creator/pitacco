@@ -30,7 +30,7 @@ test('delivery-only account can enter its authorized workspace without orders ac
  assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['delivery.view','orders.cancel']}]}));
 });
 
-test('independent read modules do not require orders access or grant writes',()=>{for(const p of ['catalog.view','inventory.view','customers.view','reports.view'])assert.deepEqual(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Consultas',permissions:[p]}]}).workspaces[0].permissions,[p]);assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['catalog.view','catalog.manage']}]}));});
+test('independent read modules do not require orders access or grant writes',()=>{for(const p of ['catalog.view','inventory.view','customers.view','reports.view'])assert.deepEqual(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Consultas',permissions:[p]}]}).workspaces[0].permissions,[p]);assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['catalog.manage']}]}));});
 
 test('finance and cash read-only workspaces are independent',()=>{for(const p of ['cash.view','finance.view'])assert.deepEqual(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Consulta',permissions:[p]}]}).workspaces[0].permissions,[p]);assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Caixa',permissions:['cash.view','cash.manage']}]}));});
 

@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage']::text[]) then
+ if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -612,6 +612,59 @@ begin
 end $staff_dispatch$;
 revoke all on function public.pitacco_staff_dispatch_couriers(uuid),public.pitacco_staff_dispatch_action(uuid,uuid,uuid,uuid,text,boolean) from public,anon,authenticated;
 grant execute on function public.pitacco_staff_dispatch_couriers(uuid),public.pitacco_staff_dispatch_action(uuid,uuid,uuid,uuid,text,boolean) to authenticated;
+
+
+-- Narrow product availability operation. No product creation, cost, price,
+-- complement, inventory recipe, or photo changes are granted by this RPC.
+create or replace function public.pitacco_staff_product_visibility(p_store uuid,p_product uuid,p_expected boolean,p_active boolean)
+returns void language plpgsql security definer set search_path='' as $staff_product_visibility$
+declare actor_id uuid:=auth.uid(); target public.products%rowtype;
+begin
+ if actor_id is null or p_expected is null or p_active is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=actor_id for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'catalog.view'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'catalog.manage'),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ select * into target from public.products where id=p_product and store_id=p_store for update;
+ if not found then raise exception 'Produto indisponível' using errcode='42501';end if;
+ if target.menu_active is distinct from p_expected then raise exception 'Produto alterado; atualize o cardápio' using errcode='40001';end if;
+ if target.menu_active=p_active then return;end if;
+ update public.products set menu_active=p_active where id=p_product and store_id=p_store;
+ insert into public.operation_audit(store_id,actor,action,details)
+ values(p_store,actor_id,'staff_product_visibility',jsonb_build_object('product',p_product,'from',p_expected,'to',p_active));
+end $staff_product_visibility$;
+-- Expense entry only. No financial adjustment, deletion, reimbursement,
+-- subscription action or payment receipt is exposed here.
+create or replace function public.pitacco_staff_record_expense(p_store uuid,p_attempt uuid,p_description text,p_amount numeric)
+returns void language plpgsql security definer set search_path='' as $staff_expense$
+declare actor_id uuid:=auth.uid(); description_value text:=btrim(coalesce(p_description,'')); existing public.expenses%rowtype;
+begin
+ if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=actor_id for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'finance.view'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'finance.manage'),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_attempt is null or p_amount is null or p_amount='NaN'::numeric or p_amount<=0 or p_amount>1000000
+ or round(p_amount,2)<>p_amount or char_length(description_value) not between 3 and 240
+ then raise exception 'Despesa inválida' using errcode='22023';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_attempt::text,881926));
+ select * into existing from public.expenses where id=p_attempt;
+ if found then
+  if existing.store_id=p_store and existing.description=description_value and existing.amount=p_amount
+  and exists(select 1 from public.operation_audit a where a.store_id=p_store and a.actor=actor_id and a.action='staff_expense_recorded' and a.details->>'expense'=p_attempt::text)
+  then return;end if;
+  raise exception 'Solicitação indisponível' using errcode='42501';
+ end if;
+ if exists(select 1 from public.operation_audit a where a.store_id=p_store and a.action='staff_expense_recorded' and a.details->>'expense'=p_attempt::text)
+ then raise exception 'Solicitação já utilizada; solicite revisão do gestor' using errcode='42501';end if;
+ insert into public.expenses(id,store_id,description,amount) values(p_attempt,p_store,description_value,p_amount);
+ insert into public.operation_audit(store_id,actor,action,details)
+ values(p_store,actor_id,'staff_expense_recorded',jsonb_build_object('expense',p_attempt,'amount',p_amount));
+end $staff_expense$;
+revoke all on function public.pitacco_staff_product_visibility(uuid,uuid,boolean,boolean),public.pitacco_staff_record_expense(uuid,uuid,text,numeric) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_product_visibility(uuid,uuid,boolean,boolean),public.pitacco_staff_record_expense(uuid,uuid,text,numeric) to authenticated;
 
 notify pgrst,'reload schema';
 commit;

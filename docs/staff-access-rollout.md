@@ -70,3 +70,6 @@ Corrigido o teste de aceite: cria uma conta de fiado válida e uma reserva manua
 
 ## Etapa 16 — operações de expedição (staging)
 Adicionadas delivery.assign (alocar/realocar) e delivery.manage (retirar entregador e retomar alocação automática). Dependem de delivery.view. Utilizam as rotinas de rota existentes em entradas privadas autorizadas, confirmam desvios, respeitam capacidade, pedido pronto, situação anterior, coleta, provedor e vínculo com loja. Apenas frota própria da mesma loja e pedidos próprios; não inclui ocorrências completas, marketplace ou alteração de estado pelo entregador. Testes de separação de funções e fluxo adicionados. CI pendente. Não ativar produção.
+
+## Etapa 17 — disponibilidade e despesas (staging)
+Adicionadas implementações parciais de catalog.manage e finance.manage com dependência da consulta correspondente. Controle de publicação do produto com verificação do estado anterior e auditoria, sem editar preço, custo, grupos ou fotos. Registro de despesas com valor, descrição, autor e UUID de tentativa, usando a tabela existente. Não permite edição/exclusão de despesas, estorno ou baixa financeira. Testes adicionados; CI pendente. Não ativar produção.

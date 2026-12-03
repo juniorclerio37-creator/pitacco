@@ -34,10 +34,12 @@ test('delivery-only invitations are allowed, not assignment or order mutations',
 
 test('independent read permissions may be invited but edits stay unavailable',()=>{for(const p of ['catalog.view','inventory.view','customers.view','reports.view'])assert.equal(canInviteStaff({...row,permissions:[p]}),true);assert.equal(canInviteStaff({...row,permissions:['inventory.view','inventory.manage']}),true);assert.equal(canInviteStaff({...row,permissions:['inventory.manage']}),false);});
 
-test('cash and finance read access does not enable payments or expense writes',()=>{for(const p of ['cash.view','finance.view'])assert.equal(canInviteStaff({...row,permissions:[p]}),true);assert.equal(canInviteStaff({...row,permissions:['finance.view','finance.manage']}),false);});
+test('cash and finance read access does not enable payments or expense writes',()=>{for(const p of ['cash.view','finance.view'])assert.equal(canInviteStaff({...row,permissions:[p]}),true);assert.equal(canInviteStaff({...row,permissions:['finance.view','finance.manage']}),true);assert.equal(canInviteStaff({...row,permissions:['finance.manage']}),false);});
 
 test('accept permission does not enable creation or reprint',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.accept']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.accept']}),false);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.accept','orders.create']}),false);});
 
 test('reprint does not enable order creation or device configuration',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.reprint']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.reprint']}),false);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.reprint','store.settings']}),false);});
 
 test('dispatch actions require delivery view and do not grant courier administration',()=>{assert.equal(canInviteStaff({...row,permissions:['delivery.view','delivery.manage']}),true);assert.equal(canInviteStaff({...row,permissions:['delivery.manage']}),false);assert.equal(canInviteStaff({...row,permissions:['delivery.view','couriers.manage']}),false);});
+
+test('product availability and expense entry have independent read dependencies',()=>{for(const [read,write] of [['catalog.view','catalog.manage'],['finance.view','finance.manage']]){assert.equal(canInviteStaff({...row,permissions:[read,write]}),true);assert.equal(canInviteStaff({...row,permissions:[write]}),false);}});

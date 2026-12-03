@@ -606,3 +606,54 @@ do $test$ begin
  assert not has_function_privilege('authenticated','pitacco_private.staff_assign_route(uuid,uuid,boolean,boolean,uuid)','EXECUTE');
 end $test$;
 rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('fe100000-0000-0000-0000-000000000001','adminwrite-owner@example.invalid',now()),
+ ('fe100000-0000-0000-0000-000000000002','adminwrite-worker@example.invalid',now()),
+ ('fe100000-0000-0000-0000-000000000003','adminwrite-reader@example.invalid',now());
+insert into public.stores(id,name) values ('fe200000-0000-0000-0000-000000000001','Admin Write A'),('fe200000-0000-0000-0000-000000000002','Admin Write B');
+insert into public.store_members(store_id,user_id,role) values ('fe200000-0000-0000-0000-000000000001','fe100000-0000-0000-0000-000000000001','gestor');
+insert into public.products(id,store_id,name,price,cost,menu_active) values
+ ('fe300000-0000-0000-0000-000000000001','fe200000-0000-0000-0000-000000000001','A',20,5,true),
+ ('fe300000-0000-0000-0000-000000000002','fe200000-0000-0000-0000-000000000002','B',30,10,true);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','fe100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='fe200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'adminwrite-worker@example.invalid','Operações',array['catalog.view','catalog.manage','finance.view','finance.manage'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'adminwrite-reader@example.invalid','Consulta',array['catalog.view','finance.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+end $test$;
+select set_config('request.jwt.claim.sub','fe100000-0000-0000-0000-000000000003',true);
+do $test$ declare s uuid:='fe200000-0000-0000-0000-000000000001'; begin
+ begin perform public.pitacco_staff_product_visibility(s,'fe300000-0000-0000-0000-000000000001',true,false);
+ raise exception 'unauthorized catalog write' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_record_expense(s,gen_random_uuid(),'Compra',12);
+ raise exception 'unauthorized expense' using errcode='P0002';exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claim.sub','fe100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='fe200000-0000-0000-0000-000000000001'; a uuid:='fe400000-0000-0000-0000-000000000001'; p uuid:='fe300000-0000-0000-0000-000000000001';
+begin
+ perform public.pitacco_staff_product_visibility(s,p,true,false);
+ begin perform public.pitacco_staff_product_visibility(s,p,true,true);
+ raise exception 'stale product update' using errcode='P0002';exception when serialization_failure then null;end;
+ begin perform public.pitacco_staff_product_visibility(s,'fe300000-0000-0000-0000-000000000002',true,false);
+ raise exception 'cross-store product' using errcode='P0002';exception when insufficient_privilege then null;end;
+ perform public.pitacco_staff_record_expense(s,a,'Compra',12.50);
+ perform public.pitacco_staff_record_expense(s,a,'Compra',12.50);
+ begin perform public.pitacco_staff_record_expense(s,a,'Compra',15);
+ raise exception 'mismatched expense' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_record_expense('fe200000-0000-0000-0000-000000000002',gen_random_uuid(),'Compra',12);
+ raise exception 'cross-store expense' using errcode='P0002';exception when insufficient_privilege then null;end;
+ assert not public.is_store_manager(s);
+end $test$;
+reset role;
+do $test$ begin
+ assert (select not menu_active and price=20 and cost=5 from public.products where id='fe300000-0000-0000-0000-000000000001');
+ assert (select menu_active from public.products where id='fe300000-0000-0000-0000-000000000002');
+ assert (select count(*)=1 from public.expenses where id='fe400000-0000-0000-0000-000000000001' and amount=12.50);
+ assert (select count(*)=2 from public.operation_audit where actor='fe100000-0000-0000-0000-000000000002' and action in ('staff_product_visibility','staff_expense_recorded'));
+end $test$;
+rollback;
