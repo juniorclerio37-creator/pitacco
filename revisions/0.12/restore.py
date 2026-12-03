@@ -270,3 +270,6 @@ subprocess.run([sys.executable,'revisions/0.12/windows_brand_compact_0142.py'],c
 
 # Companion app overlay after the Windows-only brand and authenticated spooler health.
 subprocess.run([sys.executable,'revisions/0.12/mobile_orders_0142.py'],check=True)
+
+# Read-only metadata for current Windows printer health (no queue or spooler mutation).
+subprocess.run([sys.executable,'revisions/0.12/windows_print_indicator_0143.py'],check=True)
