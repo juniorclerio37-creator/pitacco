@@ -178,7 +178,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
    {boardGroups.map(group=><section className="pedidos-stage-column" data-stage={group.id} key={group.id}>
     {showWindowsBoard&&!mobileLayout&&<header className="pedidos-stage-title"><strong>{group.label}</strong><span>{group.items.length}</span></header>}
     {(group.id==='ready'||(mobileLayout&&group.id==='mobile'&&(filter==='all'||filter==='ready')&&groupEligible.length>=2))&&client&&storeId&&!groupMode&&<button type="button" className="group-orders-start secondary" disabled={busy||groupEligible.length<2} onClick={()=>{setGroupNotice('');setGroupMode(true);setGroupIds([])}}>{popupLayout&&<Plus size={16} aria-hidden="true"/>}Agrupar pedidos</button>}
-    {showWindowsBoard&&!mobileLayout&&group.items.length===0&&<p className="pedidos-stage-empty">{popupLayout?<EmptyStage id={group.id}/>:"Nenhum pedido nesta etapa"}</p>}
+    {showWindowsBoard&&group.items.length===0&&!mobileLayout&&<p className="pedidos-stage-empty">{popupLayout?<EmptyStage id={group.id}/>:"Nenhum pedido nesta etapa"}</p>}
     {group.items.map(o=>{
    const delivery=deliveriesByOrder.get(o.id);
    const source=sourceLabel(o.source)||o.channel||'Loja';
