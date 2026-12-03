@@ -1,4 +1,4 @@
-import {sealCredentials} from '../_shared/integration-credential-crypto.mjs';
+import {sealCredentials,openCredentials} from '../_shared/integration-credential-crypto.mjs';
 import {probe99Entrega} from '../_shared/integration-99entrega-auth.mjs';
 const originAllowed='https://admin.pitacco.com.br';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -26,6 +26,23 @@ export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,ke
   if(!auth||!/^Bearer [^\s]+$/.test(auth)||auth==='Bearer '+serviceKey)return reply(401,{error:'Sessão administrativa necessária.'});
   let input;
   try{input=await readBounded(request)}catch{return reply(400,{error:'Solicitação inválida.'})}
+  if(input?.action==='retest_99entrega_sandbox'){
+   if(Object.keys(input).some(k=>!['action','expected_revision'].includes(k))||!Number.isSafeInteger(input.expected_revision)||input.expected_revision<1)return reply(400,{error:'Revisão inválida.'});
+   try{
+    const claimResponse=await rpc('pitacco_99entrega_vault_retest_claim',{p_expected_revision:input.expected_revision},auth,publicKey);
+    if(!claimResponse.ok)return reply(403,{error:'Autorização indisponível. Confirme o segundo fator e aguarde antes de tentar novamente.'});
+    const claim=await claimResponse.json();
+    if(!uuid.test(claim?.claim||'')||claim.revision!==input.expected_revision)return reply(503,{error:'Autorização indisponível.'});
+    const read=await rpc('pitacco_99entrega_vault_retest_read',{p_claim:claim.claim},'Bearer '+serviceKey,serviceKey);
+    if(!read.ok)return reply(409,{error:'Credencial indisponível. Atualize a situação.'});
+    const envelope=await read.json();
+    if(envelope?.revision!==claim.revision||envelope.key_id!==keyId)return reply(409,{error:'Revisão ou chave de criptografia indisponível.'});
+    const fields=await openCredentials(envelope,{provider:'99entrega',environment:'sandbox',storeId:null,revision:claim.revision},async()=>masterKey);
+    let probe;
+    try{probe=await probe99Entrega(fields,{fetcher})}catch{return reply(422,{error:'Não foi possível validar a autenticação na 99Entrega.'})}
+    return reply(200,{configured:true,revision:claim.revision,authenticated:true,scope:probe.scope,expires_at:probe.expires_at,environment_verified:false,homologated:false});
+   }catch{return reply(503,{error:'Teste de conexão indisponível.'})}
+  }
   if(!input||Object.getPrototypeOf(input)!==Object.prototype||Object.keys(input).some(k=>!['action','expected_revision','client_id','client_secret'].includes(k))||input.action!=='save_99entrega_sandbox'||!Number.isSafeInteger(input.expected_revision)||input.expected_revision<0||typeof input.client_id!=='string'||!input.client_id.length||input.client_id.length>512||typeof input.client_secret!=='string'||!input.client_secret.length||input.client_secret.length>2048)return reply(400,{error:'Confira as credenciais e a revisão.'});
   try{
    // PostgREST validates the original signed JWT; the RPC independently checks owner,
