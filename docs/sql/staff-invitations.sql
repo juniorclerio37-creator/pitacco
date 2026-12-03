@@ -44,7 +44,7 @@ declare actor uuid:=auth.uid(); email_value text; h bytea; target uuid; p pitacc
 begin
  if actor is null or p_code is null or p_code!~'^[a-f0-9]{48}$' then raise exception 'Convite inválido ou indisponível' using errcode='42501';end if;
  select lower(btrim(u.email)) into email_value from auth.users u join auth.sessions s on s.user_id=u.id
- where u.id=actor and u.email_confirmed_at is not null and s.id::text=auth.jwt()->>'session_id'
+ where u.id=actor and u.email_confirmed_at is not null and s.id::text=auth.jwt()->>'session_id' and (s.not_after is null or s.not_after>now())
  and (u.banned_until is null or u.banned_until<=now());
  if email_value is null or not pitacco_private.staff_is_isolated(actor)
  then raise exception 'Convite inválido ou indisponível' using errcode='42501';end if;

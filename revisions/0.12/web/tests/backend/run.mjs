@@ -77,6 +77,7 @@ console.log('PASS migration ready-confirmation.sql');
 // Isolated auth fixtures model a real signed session for privileged admin mutations.
 await db.exec(`
  alter table auth.sessions add column if not exists updated_at timestamptz default now();
+ alter table auth.sessions add column if not exists not_after timestamptz;
  create function pg_temp.fixture_user_session() returns trigger language plpgsql as $fixture$ begin insert into auth.sessions(id,user_id) values(new.id,new.id) on conflict do nothing;return new;end $fixture$;
  create trigger fixture_user_session after insert on auth.users for each row execute function pg_temp.fixture_user_session();
  create or replace function auth.jwt() returns jsonb language sql stable as $fixture$ select jsonb_build_object('session_id',auth.uid(),'aal','aal2')||coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb $fixture$;

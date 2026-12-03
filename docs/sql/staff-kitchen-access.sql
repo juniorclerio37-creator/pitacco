@@ -51,12 +51,39 @@ revoke all on function pitacco_private.staff_guard_legacy_membership() from publ
 drop trigger if exists staff_guard_legacy_membership on public.store_members;
 create trigger staff_guard_legacy_membership before insert or update on public.store_members
 for each row execute function pitacco_private.staff_guard_legacy_membership();
+-- Courier identity and platform owner membership are also privileged models.
+-- All three use the same user-scoped transaction lock as the staff marker.
+drop trigger if exists staff_guard_courier_identity on public.couriers;
+create trigger staff_guard_courier_identity before insert or update of user_id on public.couriers
+for each row execute function pitacco_private.staff_guard_legacy_membership();
+drop trigger if exists staff_guard_platform_identity on pitacco_private.platform_owner;
+create trigger staff_guard_platform_identity before insert or update of user_id on pitacco_private.platform_owner
+for each row execute function pitacco_private.staff_guard_legacy_membership();
+
+create or replace function pitacco_private.staff_guard_profile_role()
+returns trigger language plpgsql security definer set search_path='' as $staff_profile_guard$
+begin
+ if new.role is distinct from 'lojista' then
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(new.id::text,731026));
+  if exists(select 1 from pitacco_private.staff_restricted_identities r where r.user_id=new.id) then
+   raise exception 'Conta de funcionário não pode receber outro papel' using errcode='42501';
+  end if;
+ end if;
+ return new;
+end $staff_profile_guard$;
+revoke all on function pitacco_private.staff_guard_profile_role() from public,anon,authenticated,service_role;
+drop trigger if exists staff_guard_profile_role on public.profiles;
+create trigger staff_guard_profile_role before insert or update of role on public.profiles
+for each row execute function pitacco_private.staff_guard_profile_role();
 
 create or replace function pitacco_private.staff_guard_restricted_identity()
 returns trigger language plpgsql security definer set search_path='' as $staff_identity_guard$
 begin
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(new.user_id::text, 731026));
- if exists(select 1 from public.store_members m where m.user_id=new.user_id) then
+ if exists(select 1 from public.store_members m where m.user_id=new.user_id)
+ or exists(select 1 from public.couriers c where c.user_id=new.user_id)
+ or exists(select 1 from pitacco_private.platform_owner o where o.user_id=new.user_id)
+ or not exists(select 1 from public.profiles p where p.id=new.user_id and p.role='lojista') then
   raise exception 'Conta administrativa não pode receber vínculo restrito' using errcode='42501';
  end if;
  return new;
@@ -72,6 +99,8 @@ create or replace function pitacco_private.staff_is_isolated(p_user uuid)
 returns boolean language sql stable security definer set search_path='' as $isolation$
  select exists(select 1 from public.profiles p where p.id=p_user and p.role='lojista')
  and not exists(select 1 from public.store_members m where m.user_id=p_user)
+ and not exists(select 1 from public.couriers c where c.user_id=p_user)
+ and not exists(select 1 from pitacco_private.platform_owner o where o.user_id=p_user)
  and not exists(select 1 from pitacco_private.store_member_invites i join auth.users u on lower(btrim(u.email))=i.email where u.id=p_user and i.claimed_at is null)
 $isolation$;
 revoke all on function pitacco_private.staff_is_isolated(uuid) from public,anon,authenticated;
@@ -124,7 +153,7 @@ returns boolean language sql stable security definer set search_path='' as $allo
  select 1 from pitacco_private.staff_access_bindings b
  join pitacco_private.staff_access_proposals p on p.id=b.proposal_id and p.revision=b.proposal_revision
  join auth.users u on u.id=b.user_id and lower(btrim(u.email))=p.email
- join auth.sessions s on s.user_id=u.id and s.id::text=auth.jwt()->>'session_id'
+ join auth.sessions s on s.user_id=u.id and s.id::text=auth.jwt()->>'session_id' and (s.not_after is null or s.not_after>now())
  where b.user_id=auth.uid() and p.store_id=p_store and p.status='pending'
  and p_capability=any(p.permissions) and u.email_confirmed_at is not null
  and (u.banned_until is null or u.banned_until<=now()))
