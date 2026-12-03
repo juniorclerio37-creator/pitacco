@@ -29,7 +29,7 @@ p=Path("web/src-tauri/src/main.rs")
 s=p.read_text(encoding="utf-8")
 anchor="notify_new_order,play_order_alert,play_order_bell,play_order_alert_combo"
 assert s.count(anchor)==1, "Tauri registry changed"
-s=s.replace(anchor,"notify_new_order,start_background_order_watch,stop_background_order_watch,update_background_order_sound,announce_order_arrivals,play_order_alert,play_order_bell,play_order_alert_combo",1)
+s=s.replace(anchor,"notify_new_order,start_background_order_watch,stop_background_order_watch,windows_alert_health,update_background_order_sound,announce_order_arrivals,play_order_alert,play_order_bell,play_order_alert_combo",1)
 rust=r'''
 // Both the live WebView and native watcher use the same per-store ID ledger.
 static PITACCO_ANNOUNCED_ORDERS:std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String,std::collections::HashSet<String>>>>=std::sync::OnceLock::new();
@@ -56,6 +56,7 @@ struct PitaccoBackgroundWatcher{
  store:String,
  stop:std::sync::Arc<std::sync::atomic::AtomicBool>,
  audio:std::sync::Arc<std::sync::Mutex<PitaccoBackgroundAudio>>,
+ last_success:std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
 }
 static PITACCO_BACKGROUND_WATCH:std::sync::OnceLock<std::sync::Mutex<Option<PitaccoBackgroundWatcher>>> =
  std::sync::OnceLock::new();
@@ -90,7 +91,8 @@ fn start_background_order_watch(
  let stop=Arc::new(AtomicBool::new(false));
  let audio=Arc::new(Mutex::new(config));
  let watched_store=store_id.clone();
- let watcher=PitaccoBackgroundWatcher{store:store_id,stop:stop.clone(),audio:audio.clone()};
+ let last_success=Arc::new(Mutex::new(None));
+ let watcher=PitaccoBackgroundWatcher{store:store_id,stop:stop.clone(),audio:audio.clone(),last_success:last_success.clone()};
  std::thread::spawn(move||{
   use std::collections::HashSet;
   let client=match reqwest::blocking::Client::builder()
@@ -123,6 +125,7 @@ fn start_background_order_watch(
      warned=false;
      if let Ok(data)=response.json::<serde_json::Value>(){
       if let Some(rows)=data.as_array(){
+       if !stop.load(Ordering::SeqCst){if let Ok(mut stamp)=last_success.lock(){*stamp=Some(std::time::Instant::now());}}
        let current:HashSet<String>=rows.iter().filter_map(|o|o.get("id")
         .and_then(|id|id.as_str()).map(str::to_owned)).collect();
        if !stop.load(Ordering::SeqCst){
@@ -188,6 +191,16 @@ fn update_background_order_sound(level:Option<u8>,voice_level:Option<u8>,bell:Op
  }
  Ok(())
 }
+#[tauri::command]
+fn windows_alert_health(store_id:String)->Result<String,String>{
+ let Some(state)=PITACCO_BACKGROUND_WATCH.get() else{return Ok("inactive".into())};
+ let guard=state.lock().map_err(|_|"Monitor indisponível".to_string())?;
+ let Some(watcher)=guard.as_ref() else{return Ok("inactive".into())};
+ if watcher.store!=store_id||watcher.stop.load(std::sync::atomic::Ordering::SeqCst){return Ok("inactive".into());}
+ let stamp=watcher.last_success.lock().map_err(|_|"Monitor indisponível".to_string())?;
+ Ok(match stamp.as_ref(){Some(t) if t.elapsed().as_secs()<=35=>"active",Some(_)=>"stale",None=>"checking"}.into())
+}
+
 #[tauri::command]
 fn stop_background_order_watch(store_id:String)->Result<(),String>{
  let Some(state)=PITACCO_BACKGROUND_WATCH.get() else{return Ok(())};
