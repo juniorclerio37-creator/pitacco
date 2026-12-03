@@ -135,7 +135,7 @@ try {
             browser_download_url:'https://github.com/juniorclerio37-creator/pitacco/releases/download/pitacco-windows-123abc456def/Pitacco-Windows-Setup.exe'}]
         }]});
       }
-      if (origin === dashboard && (pathname === '/app/' || /^\/(assets\/[A-Za-z0-9_.-]+|pitacco-brand-013\.svg)$/.test(pathname))) {
+      if (origin === dashboard && (pathname === '/app/' || /^\/(assets\/[A-Za-z0-9_.-]+|pitacco-brand-013\.svg|pitacco-windows-icon\.svg)$/.test(pathname))) {
         const file = pathname === '/app/' ? '/app/index.html' : pathname;
         const contentType = { html:'text/html', js:'text/javascript', css:'text/css', svg:'image/svg+xml' }[file.split('.').at(-1)];
         return route.fulfill({ contentType, body: await readFile(new URL('../web/dist' + file, import.meta.url)) });
@@ -1763,6 +1763,39 @@ try {
       assert.equal(await page.locator('.mn-new-order').count(),0);
       await page.waitForFunction(id=>window.activeNativeStore===id,store.id);
       console.log('PASS Windows dedicated menu workspaces without duplicated controls or interrupted native printer context');
+    }
+    if(width===375||width===768){
+      // Verify the companion's responsive layout against the same tenant fixture.
+      await page.goto(dashboard+'/app/?pitacco_pedidos=1');
+      const mobile=page.locator('.pitacco-mobile-orders');
+      await mobile.getByRole('button',{name:'Configurações',exact:true}).waitFor();
+      if(await mobile.getByRole('button',{name:'Entrar',exact:true}).isVisible()){
+        await mobile.locator('input[name=email]').fill(user.email);
+        await mobile.locator('input[name=password]').fill('senha-de-teste');
+        await mobile.getByRole('button',{name:'Entrar',exact:true}).click();
+      }
+      const board=mobile.locator('.mobile-order-board');
+      await board.waitFor();
+      await board.locator('.pedidos-card').first().waitFor();
+      const gear=mobile.getByRole('button',{name:'Configurações',exact:true});
+      assert.equal(await mobile.locator('.orders-settings-dialog').isVisible(),false);
+      assert.equal(await mobile.getByRole('button',{name:'Sair da conta',exact:true}).isVisible(),false);
+      assert.equal(await board.locator('.pedidos-kpis').isVisible(),false);
+      assert.equal(await board.locator('.pedidos-stage-empty').count(),0);
+      const grid=board.locator('.mobile-order-grid');
+      assert.equal(await grid.evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),width===375?1:2);
+      assert.ok(await mobile.evaluate(el=>el.scrollWidth<=el.clientWidth+2),'Companion must not scroll horizontally');
+      await gear.click();
+      const dialog=mobile.getByRole('dialog',{name:'Configurações'});
+      await dialog.waitFor();
+      await dialog.getByRole('button',{name:'Sair da conta',exact:true}).waitFor();
+      await dialog.getByRole('button',{name:'Fechar configurações'}).click();
+      await dialog.waitFor({state:'hidden'});
+      await board.getByRole('button',{name:'Novo Pedido',exact:true}).click();
+      await mobile.getByRole('button',{name:'Voltar aos pedidos'}).waitFor();
+      await mobile.getByRole('button',{name:'Voltar aos pedidos'}).click();
+      await board.waitFor();
+      console.log('PASS mobile orders-only grid and hidden gear settings at '+width+'px');
     }
     assert.deepEqual(errors, []);
     await page.close();

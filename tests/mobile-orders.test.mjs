@@ -67,7 +67,8 @@ test('native manual copies have isolated persistent deduplication',()=>{
 test('mobile device settings are on demand and shop branding is tenant scoped',()=>{
  const source=readFileSync(new URL('../revisions/0.12/web/MobileOrders.jsx',import.meta.url),'utf8');
  assert.match(source,/access.manager&&validReceiptLogoPath\(storeId,activeStore\?\.logo_path\)/);
- assert.match(source,/access.manager&&toolsOpen&&<section/);
+ assert.match(source,/\{storeId&&access\.manager&&<>[\s\S]*?\{toolsOpen&&<>[\s\S]*?<section className="orders-device-panel"/);
+ assert.match(source,/<dialog ref=\{dialog\}/);
  assert.match(source,/storeLogoPath=\{logoPath\}/);
  assert.doesNotMatch(source,/claim_print_jobs|pitacco_switch_print_device/);
 });

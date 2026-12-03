@@ -30,8 +30,8 @@ s=s.replace(a,"{manager&&!desktop&&!ordersOnly&&['Painel','Pedidos'].includes(vi
 a="{!(desktop&&view==='Pedidos')&&<div className=\"connection-bar\">"
 assert s.count(a)==1,'Connection banner changed'
 s=s.replace(a,"{!ordersOnly&&!(desktop&&view==='Pedidos')&&<div className=\"connection-bar\">",1)
-a=' return <section hidden={!visible}'
-assert s.count(a)==1,'Operations root changed'
+a=' const rpc=async(name,args)=>'
+assert s.count(a)==1,'Operations RPC anchor changed'
 s=s.replace(a," useEffect(()=>{if(ordersOnly)onMobileStatus?.({storeId,status})},[ordersOnly,onMobileStatus,storeId,status]);\n"+a,1)
 p.write_text(s,encoding='utf-8')
 p=Path('web/Pedidos.jsx')
