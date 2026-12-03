@@ -105,6 +105,16 @@ begin
   insert into pitacco_private.local_service_receipt_authorizations(order_id,store_id,tab_id,settlement_request,actor_id,amount)
   values(o.id,p_store,p_tab,p_request,actor_id,new_amount);
   perform public.confirm_manual_payment(o.id,o.request_id,new_amount,'Recebimento integral da comanda');
+  -- confirm_manual_payment writes manual_payments only; the payment ledger
+  -- is a separate physical receipt record. Keep both in this transaction.
+  -- Use the original order request, unique within this store; any collision
+  -- or previous payment aborts the entire settlement rather than duplicating it.
+  if exists(select 1 from public.store_payment_receipts where order_id=o.id) then
+   raise exception 'Pedido já possui recebimento financeiro' using errcode='55000';
+  end if;
+  insert into public.store_payment_receipts(store_id,order_id,amount,method,reference,recorded_by,request_id)
+  values(p_store,o.id,new_amount,case when p_method in ('dinheiro','cartao_credito','cartao_debito') then p_method when p_method in ('pix','pix_manual','pix_maquininha') then 'pix' else 'outro' end,
+   'Recebimento integral da comanda',actor_id,o.request_id);
   delete from pitacco_private.local_service_receipt_authorizations where order_id=o.id;
   update public.orders set receipt=receipt||jsonb_build_object('payment_status','paid','payment_confirmed',true,'local_service_closed',true) where id=o.id and store_id=p_store;
   allocation:=allocation+new_amount;n:=n+1;
