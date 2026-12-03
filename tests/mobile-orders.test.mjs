@@ -233,7 +233,10 @@ test('Independent Android printing has no claim or repeating poll with all secto
  const sql=read('docs/sql/device-print-independent.sql');
  assert.match(sql,/enabled boolean not null default false/);
  assert.match(sql,/unique\(source_job_id,device_id\)/);
- assert.match(sql,/r.enabled and new.created_at>=r.enabled_since/);
+ assert.match(sql,/r.enabled and new.accepted_at>=r.enabled_since/);
+ assert.match(sql,/after insert or update of status,receipt,accepted_at,preparation_status on public.orders/);
+ assert.match(sql,/references pitacco_private.device_print_sources\(id\)/);
+ assert.doesNotMatch(sql,/join public.print_jobs|pitacco_private.print_job_is_current\(j\)|after insert on public.print_jobs/);
  const setup=read('revisions/0.12/web/MobilePrinterSetup.jsx');
  assert.match(setup,/p_enabled:false,p_test_confirmed:false/);
  assert.match(setup,/pitacco-print-route-changed/);
