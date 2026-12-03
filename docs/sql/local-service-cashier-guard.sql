@@ -121,5 +121,33 @@ end $close$;
 -- cannot be called by clients to bypass the price/fee confirmation snapshot.
 revoke all on function public.pitacco_local_service_close(uuid,uuid,uuid,text,bigint),
  public.pitacco_local_service_close_priced(uuid,uuid,uuid,text,bigint,bigint,text) from public,anon,authenticated,service_role;
+-- Cash-basis breakdown of closed tabs, not extra revenue. Read the immutable
+-- settlement snapshots rather than multiplying rows through the order join.
+create or replace function public.pitacco_local_service_financial_breakdown(p_store uuid,p_start date,p_end date)
+returns jsonb language plpgsql stable security definer set search_path='' as $report$
+declare result jsonb; lower_bound timestamptz; upper_bound timestamptz;
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_start is null or p_end is null or not isfinite(p_start) or not isfinite(p_end) or p_end<p_start or p_end-p_start>366 then raise exception 'Informe um período válido de até 367 dias' using errcode='22023';end if;
+ lower_bound:=p_start::timestamp at time zone 'America/Sao_Paulo';
+ upper_bound:=(p_end+1)::timestamp at time zone 'America/Sao_Paulo';
+ with settled as (
+  select s.amount,coalesce(s.base_amount,s.amount) as base,s.service_amount,
+   s.amount-coalesce(s.base_amount,s.amount)-s.service_amount as adjustment
+  from pitacco_private.local_service_settlements s
+  join pitacco_private.local_service_tabs t on t.id=s.tab_id and t.store_id=s.store_id
+  where s.store_id=p_store and t.status='closed' and s.confirmed_at>=lower_bound and s.confirmed_at<upper_bound
+ )
+ select jsonb_build_object('closed_count',count(*),'base_amount',coalesce(sum(base),0),
+ 'service_amount',coalesce(sum(service_amount),0),'service_count',count(*) filter(where service_amount>0),
+ 'payment_increase',coalesce(sum(greatest(adjustment,0)),0),'increase_count',count(*) filter(where adjustment>0),
+ 'payment_discount',coalesce(sum(greatest(-adjustment,0)),0),'discount_count',count(*) filter(where adjustment<0),
+ 'received_amount',coalesce(sum(amount),0)) into result from settled;
+ return result;
+end $report$;
+revoke all on function public.pitacco_local_service_financial_breakdown(uuid,date,date) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_local_service_financial_breakdown(uuid,date,date) to authenticated;
+create index local_service_settlement_financial_period on pitacco_private.local_service_settlements(store_id,confirmed_at);
+
 notify pgrst,'reload schema';
 commit;
