@@ -258,6 +258,10 @@ begin
  perform public.pitacco_owner_decide_flex_refund(r.order_id,'charge','Teste revisão');
  assert pitacco_private.flex_reviewed_local_base(r.order_id,'proprio',receipt_value,r.contract_id,r.period_end)=2200, 'cashier assertion 67: pitacco_private.flex_reviewed_local_base(r.order_id,''proprio'',receipt_value,r.contract_id,r.period_end)=2200';
  perform public.pitacco_owner_decide_flex_refund(r.order_id,'waived','Teste revisão final');
+ assert not exists(select 1 from public.operation_audit where store_id=s and action in ('flex_refund_reviewed','flex_partial_refund_reviewed')), 'Owner decisions must not appear in merchant audit';
+ assert (select count(*)=2 from pitacco_private.subscription_admin_audit a where a.store_id=s and a.action='flex_refund_reviewed' and a.details->>'order_id'=r.order_id::text), 'Both decisions must remain in private audit';
+ assert not has_table_privilege('authenticated','pitacco_private.subscription_admin_audit','select'), 'Merchant role cannot read private audit';
+ assert not has_table_privilege('authenticated','pitacco_private.subscription_admin_audit','insert'), 'Merchant role cannot write private audit';
  assert pitacco_private.flex_reviewed_local_base(r.order_id,'proprio',receipt_value,r.contract_id,r.period_end)=0, 'cashier assertion 68: pitacco_private.flex_reviewed_local_base(r.order_id,''proprio'',receipt_value,r.contract_id,r.period_end)=0';
 end $flex_review$;
 rollback;
@@ -465,6 +469,8 @@ begin
  begin perform public.pitacco_owner_decide_flex_partial_refund(later,'waived','Não elegível');raise exception 'Late waiver accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
  begin perform public.pitacco_owner_decide_flex_partial_refund(unknown_id,'waived','Não elegível');raise exception 'Unknown waiver accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
  perform public.pitacco_owner_decide_flex_partial_refund(e,'charge','Manter comissão');
+ assert not exists(select 1 from public.operation_audit where store_id=s and action='flex_partial_refund_reviewed'), 'Partial decisions must not appear in merchant audit';
+ assert exists(select 1 from pitacco_private.subscription_admin_audit a where a.store_id=s and a.action='flex_partial_refund_reviewed' and a.details->>'event_id'=e::text), 'Partial decision must have private audit record';
  j:=public.pitacco_owner_flex_partial_refunds(s,0);
  assert (select bool_and((v->>'candidate_product_base_cents')::bigint=10000) from jsonb_array_elements(j->'rows') v), 'cashier assertion 119: (select bool_and((v->>''candidate_product_base_cents'')::bigint=10000) from jsonb_array_elements(j->''rows'') v)';
  assert (pitacco_private.commercial_amount_calculate(s,wed-1)->>'commission_cents')::bigint=200, 'cashier assertion 120: (pitacco_private.commercial_amount_calculate(s,wed-1)->>''commission_cents'')::bigint=200';
