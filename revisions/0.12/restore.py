@@ -237,8 +237,8 @@ printing.write_text(content,encoding='utf-8')
 # iFood readiness remains a local kitchen step until the official event returns.
 p=pathlib.Path('web/Pedidos.jsx')
 s=p.read_text(encoding='utf-8')
-old='{stage(o)===\'ready\'&&delivery?.logistics_provider===\'marketplace\'&&<span role="status">Aguardando coleta pelo parceiro</span>}'
-new='{stage(o)===\'ready\'&&o.source===\'ifood\'&&o.receipt?.ifood_status===\'CONFIRMED\'&&<span role="status">Aguardando confirmação de pronto pelo iFood</span>}{stage(o)===\'ready\'&&delivery?.logistics_provider===\'marketplace\'&&(o.source!==\'ifood\'||o.receipt?.ifood_status!==\'CONFIRMED\')&&<span role="status">Aguardando coleta pelo parceiro</span>}'
+old='{stage(o)===\'ready\'&&delivery?.logistics_provider===\'marketplace\'&&<span className="pedidos-partner-wait" role="status">{popupLayout&&<Truck size={17} aria-hidden="true"/>}Aguardando coleta pelo parceiro</span>}'
+new='{stage(o)===\'ready\'&&o.source===\'ifood\'&&o.receipt?.ifood_status===\'CONFIRMED\'&&<span role="status">Aguardando confirmação de pronto pelo iFood</span>}{stage(o)===\'ready\'&&delivery?.logistics_provider===\'marketplace\'&&(o.source!==\'ifood\'||o.receipt?.ifood_status!==\'CONFIRMED\')&&<span className="pedidos-partner-wait" role="status">{popupLayout&&<Truck size={17} aria-hidden="true"/>}Aguardando coleta pelo parceiro</span>}'
 assert s.count(old)==1, 'iFood ready badge anchor changed'
 p.write_text(s.replace(old,new),encoding='utf-8')
 
