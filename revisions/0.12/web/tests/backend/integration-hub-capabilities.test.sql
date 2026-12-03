@@ -16,10 +16,13 @@ do $test$ declare j jsonb;begin
  assert jsonb_array_length(j)=3;
  assert j @> '[{"provider":"pagbank","capability":"payment.pix_online"},{"provider":"99entrega","capability":"delivery.dispatch"},{"provider":"99entrega","capability":"delivery.quote"}]'::jsonb;
  begin perform public.pitacco_merchant_integration_capabilities('f5200000-0000-0000-0000-000000000002');raise exception 'cross tenant access';exception when insufficient_privilege then null;end;
- assert not has_table_privilege('authenticated','pitacco_private.integration_store_connection','update');
- assert not has_function_privilege('anon','public.pitacco_merchant_integration_capabilities(uuid)','execute');
+ begin perform 1 from pitacco_private.integration_store_connection;raise exception 'private table readable';exception when insufficient_privilege then null;end;
 end $test$;
 reset role;
+do $acl$ begin
+ assert not has_table_privilege('authenticated','pitacco_private.integration_store_connection','update');
+ assert not has_function_privilege('anon','public.pitacco_merchant_integration_capabilities(uuid)','execute');
+end $acl$;
 update pitacco_private.integration_provider_release set platform_enabled=false where provider='99entrega';
 update pitacco_private.integration_store_connection set store_enabled=false where provider='pagbank' and store_id='f5200000-0000-0000-0000-000000000001';
 set local role authenticated;
