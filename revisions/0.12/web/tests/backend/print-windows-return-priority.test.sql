@@ -28,14 +28,17 @@ declare s uuid:='f3200000-0000-0000-0000-000000000001'; a uuid:='f3300000-0000-0
 begin
  perform public.pitacco_windows_ping(s,w);
  assert public.pitacco_windows_connection(s)->>'status'='connected';
- assert (select count(*)=1 and bool_and(id=j1) from public.claim_print_jobs(s,a));
+ assert (select count(*)=1 and bool_and(id=j1) from public.claim_print_jobs(s,a)), 'Returning Windows must stop new Android claims';
  assert public.pitacco_android_begin_print(s,a,j1);
  assert not public.pitacco_android_begin_print(s,a,j1);
  begin perform public.pitacco_switch_print_device(s,w);raise exception 'Unsafe transfer' using errcode='P0002';exception when raise_exception then null;end;
  perform public.ack_print_job(j1,a,'submitted',null);
  assert public.pitacco_switch_print_device(s,w)='switched';
  assert public.pitacco_windows_connection(s)->>'print_device_platform'='windows';
- assert (select count(*)=1 and bool_and(id=j2) from public.claim_print_jobs(s,w));
+ -- The accepted order can also have automatic sector jobs created by
+ -- existing triggers. Validate our explicit kitchen job and exclude the
+ -- already submitted Android job without assuming the total queue size.
+ assert (select coalesce(bool_or(id=j2 and device_id=w and state='claimed'),false) and not coalesce(bool_or(id=j1),false) from public.claim_print_jobs(s,w)), 'Windows must claim pending kitchen job and never replay submitted Android job';
  begin perform public.claim_print_jobs(s,a);raise exception 'Old Android still authorized' using errcode='P0002';exception when raise_exception then null;end;
 end $test$;
 reset role;
