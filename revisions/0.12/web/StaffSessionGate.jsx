@@ -5,7 +5,7 @@ import StaffKitchenWorkspace from './StaffKitchenWorkspace.jsx';
 import {applyStaffRoute,readStaffRoute,staffRouteSurface} from './staffSessionRouting.mjs';
 import './staff-kitchen.css';
 
-// Staging only. Separate from ordinary production auth until full access audit.
+// Restricted session routing; enabled only in explicitly approved builds.
 export default function StaffSessionGate({client,legacy,nativeLogin,ordersDevice=false}){
  const [identity,setIdentity]=useState(undefined),[snapshot,setSnapshot]=useState(null),[storeId,setStoreId]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
  const scope=useRef(null),currentUid=useRef(undefined),authEpoch=useRef(0),restrictedRoute=useRef(null),exitBlocked=useRef(false);
@@ -78,6 +78,6 @@ export default function StaffSessionGate({client,legacy,nativeLogin,ordersDevice
  }
  return <main className="staff-kitchen staff-login"><img width="180" src="/pitacco-brand-013.svg" alt="Pitacco"/>
  {error&&<p role="alert">{error}</p>}
- {identity===undefined?<p role="status">Verificando sessão…</p>:!identity.uid?<form onSubmit={login}><h2>Entrar no Pitacco</h2><label>E-mail<input required type="email" name="email" autoComplete="username" defaultValue={nativeLogin?.email||''}/></label><label>Senha<input required type="password" name="password" autoComplete="current-password"/></label>{nativeLogin&&<label><input type="checkbox" name="rememberLogin" defaultChecked={nativeLogin.remember}/> Salvar login neste computador</label>}<button disabled={busy}>Entrar</button></form>:<><p role="status">{signOutBlocked?'Sessão bloqueada neste dispositivo. Conclua a saída.':'Confirmando permissões…'}</p>{error&&!signOutBlocked&&<button onClick={()=>setRetry(n=>n+1)}>Tentar novamente</button>}<button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></>}
+ {identity===undefined?<p role="status">Verificando sessão…</p>:!identity.uid?<form onSubmit={login}><h2>Entrar no Pitacco</h2><label>E-mail<input required type="email" name="email" autoComplete="username" defaultValue={nativeLogin?.email||''}/></label><label>Senha<input required type="password" name="password" autoComplete="current-password"/></label>{nativeLogin&&<label><input type="checkbox" name="rememberLogin" defaultChecked={nativeLogin.remember}/> Salvar login neste computador</label>}<button disabled={busy}>Entrar</button>{!ordersDevice&&!nativeLogin&&<p>É lojista e ainda não tem conta? <a href="https://pitacco.com.br/cadastro/">Criar uma conta</a></p>}</form>:<><p role="status">{signOutBlocked?'Sessão bloqueada neste dispositivo. Conclua a saída.':'Confirmando permissões…'}</p>{error&&!signOutBlocked&&<button onClick={()=>setRetry(n=>n+1)}>Tentar novamente</button>}<button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></>}
  </main>;
 }
