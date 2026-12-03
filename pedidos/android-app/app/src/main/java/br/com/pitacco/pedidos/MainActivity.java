@@ -25,10 +25,9 @@ public final class MainActivity extends Activity {
   super.onCreate(saved);
   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
   if(!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)){
-   TextView message=new TextView(this);message.setText("Atualize o Android System WebView para utilizar o Pitacco Pedidos.");setContentView(message);return;
+   TextView message=new TextView(this);message.setText("Atualize o Android System WebView para utilizar o Pitacco Pedidos.");setContentView(safeContent(message));return;
   }
-  web=new WebView(this);setContentView(web);
-  if(Build.VERSION.SDK_INT>=35)web.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});
+  web=new WebView(this);setContentView(safeContent(web));
   WebSettings settings=web.getSettings();
   settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
   settings.setJavaScriptCanOpenWindowsAutomatically(false);
@@ -79,6 +78,46 @@ public final class MainActivity extends Activity {
    });
   });
   web.loadUrl(START);
+ }
+ // Keep the actual WebView viewport below the Android status bar and camera cutout.
+ // A parent container, not WebView's own padding, controls the available content rectangle.
+ private android.widget.FrameLayout safeContent(android.view.View content){
+  final int chromeColor=android.graphics.Color.rgb(246,247,250);
+  android.view.Window window=getWindow();
+  android.widget.FrameLayout root=new android.widget.FrameLayout(this);
+  root.setBackgroundColor(chromeColor);
+  root.addView(content,new android.widget.FrameLayout.LayoutParams(-1,-1));
+  window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+  if(Build.VERSION.SDK_INT>=30){
+   window.setDecorFitsSystemWindows(false);
+   window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+   window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+   window.setNavigationBarContrastEnforced(false);
+   android.view.WindowInsetsController controller=window.getInsetsController();
+   if(controller!=null){
+    int light=android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+     |android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+    controller.setSystemBarsAppearance(light,light);
+   }
+   root.setOnApplyWindowInsetsListener((v,insets)->{
+    android.graphics.Insets safe=insets.getInsets(android.view.WindowInsets.Type.systemBars()
+     |android.view.WindowInsets.Type.displayCutout()
+     |android.view.WindowInsets.Type.ime());
+    v.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+    return android.view.WindowInsets.CONSUMED;
+   });
+   root.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener(){
+    @Override public void onViewAttachedToWindow(android.view.View view){view.requestApplyInsets();}
+    @Override public void onViewDetachedFromWindow(android.view.View view){}
+   });
+  }else{
+   // Android 8–10: retain normal decor fitting and resize behavior.
+   window.setStatusBarColor(chromeColor);
+   window.setNavigationBarColor(chromeColor);
+   window.getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+    |android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+  }
+  return root;
  }
  private static boolean trusted(Uri u){return u!=null&&"https".equals(u.getScheme())&&"app.pitacco.com.br".equals(u.getHost())&&(u.getPort()==-1||u.getPort()==443)&&u.getUserInfo()==null;}
  @Override public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else super.onBackPressed();}

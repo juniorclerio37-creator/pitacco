@@ -320,3 +320,20 @@ test('companion diagnostics identify the failed route without leaking credential
  const response=await mobileDiagnosticFetch(async()=>new Response('',{status:503}))('https://api.pitacco.com.br/rest/v1/orders');
  assert.equal(response.status,503);assert.equal(mobileConnectionSnapshot()[0].result,'HTTP 503');
 });
+
+test('merchant native viewport reserves system bars, display cutout and keyboard outside WebView',()=>{
+ const root='../pedidos/android-app/app/src/main/';
+ const java=readFileSync(new URL(root+'java/br/com/pitacco/pedidos/MainActivity.java',import.meta.url),'utf8');
+ const manifest=readFileSync(new URL(root+'AndroidManifest.xml',import.meta.url),'utf8');
+ assert.match(java,/setContentView\(safeContent\(web\)\)/);
+ assert.match(java,/root\.addView\(content,new android\.widget\.FrameLayout\.LayoutParams\(-1,-1\)\)/);
+ assert.match(java,/window\.setDecorFitsSystemWindows\(false\)/);
+ assert.match(java,/root\.setOnApplyWindowInsetsListener/);
+ for(const type of ['systemBars','displayCutout','ime'])assert.ok(java.includes('WindowInsets.Type.'+type+'()'));
+ assert.match(java,/v\.setPadding\(safe.left,safe.top,safe.right,safe.bottom\)/);
+ assert.match(java,/return android\.view\.WindowInsets\.CONSUMED/);
+ assert.match(java,/onViewAttachedToWindow[\s\S]*?view\.requestApplyInsets\(\)/);
+ assert.doesNotMatch(java,/web\.setOnApplyWindowInsetsListener/);
+ assert.match(java,/APPEARANCE_LIGHT_STATUS_BARS/);
+ assert.match(manifest,/android:windowSoftInputMode="adjustResize"/);
+});
