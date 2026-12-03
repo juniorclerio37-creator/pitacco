@@ -1,10 +1,10 @@
 import React,{useEffect,useRef,useState} from 'react';
 import StaffKitchenWorkspace from './StaffKitchenWorkspace.jsx';
-import {applyStaffRoute,readStaffRoute} from './staffSessionRouting.mjs';
+import {applyStaffRoute,readStaffRoute,staffRouteSurface} from './staffSessionRouting.mjs';
 import './staff-kitchen.css';
 
 // Staging only. Separate from ordinary production auth until full access audit.
-export default function StaffSessionGate({client,legacy,nativeLogin}){
+export default function StaffSessionGate({client,legacy,nativeLogin,ordersDevice=false}){
  const [identity,setIdentity]=useState(undefined),[snapshot,setSnapshot]=useState(null),[storeId,setStoreId]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
  const scope=useRef(null),currentUid=useRef(undefined),authEpoch=useRef(0),restrictedRoute=useRef(null),exitBlocked=useRef(false);
  const [signOutBlocked,setSignOutBlocked]=useState(false);
@@ -64,8 +64,10 @@ export default function StaffSessionGate({client,legacy,nativeLogin}){
   try{const {error}=await client.auth.signOut();if(error)throw error;}catch{setError('Não foi possível sair. Tente novamente.');}finally{setBusy(false)}
  }
  const route=!signOutBlocked&&snapshot&&identity&&snapshot.uid===identity.uid&&snapshot.epoch===identity.epoch?snapshot.route:null;
- if(identity?.uid&&route?.mode==='legacy')return legacy();
- if(identity?.uid&&route?.mode==='staff'){
+ const surface=identity?.uid?staffRouteSurface(route,ordersDevice):'pending';
+ if(surface==='legacy')return legacy();
+ if(surface==='blocked-device')return <main className="staff-kitchen staff-login"><img width="180" src="/pitacco-brand-013.svg" alt="Pitacco"/><h2>Acesso de funcionário</h2><p role="alert">Use o aplicativo Pitacco Pedidos instalado no celular ou tablet Android para trabalhar. Este painel não oferece acesso operacional de funcionário.</p><p>Entre no aplicativo com o mesmo e-mail e senha cadastrados.</p>{error&&<p role="alert">{error}</p>}<button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></main>;
+ if(surface==='staff'){
   const store=route.workspaces.find(s=>s.store_id===storeId);
   return <><div className="staff-kitchen"><div className="staff-kitchen-toolbar"><strong>Área de funcionários</strong><button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></div>
    {route.workspaces.length>1&&<label>Estabelecimento<select value={storeId} onChange={e=>setStoreId(e.target.value)}>{route.workspaces.map(s=><option key={s.store_id} value={s.store_id}>{s.store_name}</option>)}</select></label>}

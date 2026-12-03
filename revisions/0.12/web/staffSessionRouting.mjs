@@ -22,3 +22,11 @@ export function applyStaffRoute(previous,next){
  if(previous?.mode==='staff'&&next.mode==='legacy')throw Error('Identidade de funcionário inconsistente.');
  return next;
 }
+
+// This is a presentation gate, not device attestation. The backend independently
+// checks the restricted identity, live session, store and exact capability.
+export function staffRouteSurface(route,ordersDevice){
+ if(route?.mode==='legacy')return 'legacy';
+ if(route?.mode==='staff')return ordersDevice===true?'staff':'blocked-device';
+ return 'pending';
+}

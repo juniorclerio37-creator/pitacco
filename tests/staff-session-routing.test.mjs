@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {parseStaffRoute,applyStaffRoute,readStaffRoute} from '../revisions/0.12/web/staffSessionRouting.mjs';
+import {parseStaffRoute,applyStaffRoute,readStaffRoute,staffRouteSurface} from '../revisions/0.12/web/staffSessionRouting.mjs';
 const store='f4200000-0000-0000-0000-000000000001';
 test('server route distinguishes manager, worker, and revoked worker',()=>{
  assert.deepEqual(parseStaffRoute({mode:'legacy'}),{mode:'legacy'});
@@ -43,3 +43,15 @@ test('dispatch assignment and management are independently scoped',()=>{for(cons
 test('creation-only route never requires or grants order list permission',()=>{const route=parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Garçom',permissions:['orders.create']}]});assert.deepEqual(route.workspaces[0].permissions,['orders.create']);for(const p of ['orders.accept','orders.prepare','orders.history','orders.cancel','orders.reprint'])assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Garçom',permissions:['orders.create',p]}]}));});
 
 test('administrative or legacy mixed profiles fail closed, cash receipts are independent',()=>{for(const p of ['cash.view','finance.view','finance.manage','reports.view','catalog.view','catalog.manage','inventory.view','inventory.manage','customers.view','customers.manage','loyalty.manage','couriers.manage','store.settings','integrations.manage','staff.manage'])assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['orders.create',p]}]}));assert.deepEqual(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Caixa',permissions:['cash.manage']}]}).workspaces[0].permissions,['cash.manage']);});
+
+test('restricted employee never mounts a merchant workspace outside installed Android orders surface',()=>{
+ const route=parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Atendimento',permissions:['orders.create']}]});
+ assert.equal(staffRouteSurface(route,false),'blocked-device');
+ assert.equal(staffRouteSurface(route,undefined),'blocked-device');
+ assert.equal(staffRouteSurface(route,'true'),'blocked-device');
+ assert.equal(staffRouteSurface(route,true),'staff');
+ assert.equal(staffRouteSurface({mode:'staff',workspaces:[]},false),'blocked-device');
+ assert.equal(staffRouteSurface({mode:'legacy'},false),'legacy');
+ assert.equal(staffRouteSurface({mode:'legacy'},true),'legacy');
+ assert.equal(staffRouteSurface(null,true),'pending');
+});
