@@ -36,6 +36,17 @@ function validDocument(raw){const d=String(raw).replace(/\D/g,'');if(![11,14].in
 function notify(message){$('notice').textContent=message;$('notice').classList.remove('hidden')}
 function busy(id,value){$(id).disabled=value}
 function showCompletion(authenticated){$('confirmation').classList.add('hidden');$('notice').classList.add('hidden');$('signup').classList.add('hidden');$('login').classList.remove('hidden');$('completionFields').classList.toggle('hidden',!authenticated);$('loginCredentials').classList.toggle('hidden',authenticated);$('loginEmail').required=!authenticated;$('loginPassword').required=!authenticated;$('completeStore').required=authenticated;$('completeDocument').required=authenticated;$('completePlan').required=authenticated;$('completePlan').value=pendingPlan;$('completeStore').value=pendingName;$('completeDocument').value=pendingDocument;$('loginBtn').textContent=authenticated?'Concluir cadastro da loja':'Entrar e concluir'}
+async function preventDuplicateRegistration(){
+ const {data,error}=await client.rpc('pitacco_signup_account_state');
+ if(error||!data?.state)throw Error('Não foi possível verificar o vínculo deste e-mail. Tente novamente.');
+ if(data.state==='available')return false;
+ clearPending();showLogin();
+ $('loginTitle').textContent='Este e-mail já possui cadastro';
+ $('loginIntro').textContent='Entre na sua conta existente. Cada e-mail pode cadastrar somente um estabelecimento.';
+ if(data.state==='linked'){notify('Sua conta já está vinculada a uma loja. Acesse o painel existente.');}
+ else notify('Este e-mail não está disponível para novo cadastro. Acesse sua conta ou entre em contato com o suporte.');
+ return true;
+}
 async function registerStore(name){const {data:identity,error:identityError}=await client.auth.getUser();if(identityError||!identity.user?.email_confirmed_at)throw Error('Confirme seu e-mail antes de concluir o cadastro.');if(pendingEmail&&emailKey(identity.user.email)!==emailKey(pendingEmail))throw Error('Entre com a mesma conta usada no cadastro.');if(!validDocument(pendingDocument))throw Error('Informe um CNPJ da empresa ou CPF do responsável válido para concluir o cadastro.');if(!['free','complete'].includes(pendingPlan))throw Error('Selecione seu plano para concluir o cadastro.');const {data,error}=await client.rpc('pitacco_register_store_plan',{p_name:name,p_document:pendingDocument,p_plan:pendingPlan,p_revision:'2026-11-24-v4'});if(error)throw error;const registered=Array.isArray(data)?data[0]:data;if(!registered?.store_id)throw Error('O servidor não confirmou a criação da loja. Tente concluir o cadastro novamente.');if(registered?.store_id){try{await client.functions.invoke('pitacco-asaas-commercial-pix',{body:{action:'register_customer',store_id:registered.store_id,document:pendingDocument}})}catch{ /* Registration remains valid; Pitacco manages the internal payer registration. Do not request provider credentials or fiscal documents in the subscription checkout. */ }}clearPending();notify('Loja cadastrada! Vamos configurar seu estabelecimento...');window.location.assign('/configuracao/')}
 $('signupForm').addEventListener('submit',async e=>{
  e.preventDefault();busy('signupBtn',true);$('notice').classList.add('hidden');
@@ -59,6 +70,7 @@ $('loginForm').addEventListener('submit',async e=>{
   if(!session)throw Error('Entre na sua conta para concluir o cadastro.');
   const {data:identity,error:identityError}=await client.auth.getUser();
   if(identityError||!identity.user?.email_confirmed_at){await client.auth.signOut({scope:'local'});throw Error('Confirme seu e-mail antes de entrar.');}
+  if(await preventDuplicateRegistration())return;
   if((pendingName||pendingDocument)&&(!pendingEmail||emailKey(identity.user.email)!==emailKey(pendingEmail))){clearPending();showCompletion(true);notify('Confira os dados do estabelecimento para esta conta.');return;}
   pendingPlan=$('completePlan').value||pendingPlan;pendingName=$('completeStore').value.trim()||pendingName;pendingDocument=$('completeDocument').value.replace(/\D/g,'')||pendingDocument;
   if(!['free','complete'].includes(pendingPlan)||pendingName.length<3||!validDocument(pendingDocument)){showCompletion(true);notify('Informe os dados do estabelecimento e confirme o plano para continuar.');return;}
@@ -78,7 +90,7 @@ $('loginForm').addEventListener('submit',async e=>{
   history.replaceState(null,'',location.pathname);
   showLogin(true);return;
  }
- if(session){const {data:identity,error}=await client.auth.getUser();if(error||!identity.user?.email_confirmed_at)throw Error('Não foi possível verificar a sessão.');if((pendingName||pendingDocument)&&(!pendingEmail||emailKey(pendingEmail)!==emailKey(identity.user.email)))clearPending();showCompletion(true);notify('Você já está autenticado. Confira os dados do estabelecimento para concluir o cadastro.');}
+ if(session){const {data:identity,error}=await client.auth.getUser();if(error||!identity.user?.email_confirmed_at)throw Error('Não foi possível verificar a sessão.');if(await preventDuplicateRegistration())return;if((pendingName||pendingDocument)&&(!pendingEmail||emailKey(pendingEmail)!==emailKey(identity.user.email)))clearPending();showCompletion(true);notify('Você já está autenticado. Confira os dados do estabelecimento para concluir o cadastro.');}
  else if(pendingEmail||requestedConfirmation)showConfirmation();
 }catch(err){notify('Não foi possível verificar a confirmação. Tente novamente.')}})();
 </script></body></html>
