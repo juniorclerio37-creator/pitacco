@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder} from './staffKitchenClient.mjs';
+import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries} from './staffKitchenClient.mjs';
 import './staff-kitchen.css';
 // Staged component; mount only after verified staff-identity routing.
 function Modifiers({items,depth=0}){
@@ -9,12 +9,14 @@ function Modifiers({items,depth=0}){
 export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,permissions=[]}){
  const [snapshot,setSnapshot]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
  const scope=useRef(null),action=useRef(null);
- const [historySelected,setHistorySelected]=useState(false);
+ const [selectedView,setSelectedView]=useState('kitchen');
+ const ordersAllowed=permissions.includes('orders.view');
+ const deliveryAllowed=permissions.includes('delivery.view');
  const cancelAllowed=permissions.includes('orders.cancel');
  const [cancelTarget,setCancelTarget]=useState(null),[cancelReason,setCancelReason]=useState('');
  const historyAllowed=permissions.includes('orders.history');
- const history=historyAllowed&&historySelected;
- const workspaceKey=history?'history':'kitchen';
+ const workspaceKey=selectedView==='history'&&historyAllowed&&ordersAllowed?'history':selectedView==='delivery'&&deliveryAllowed?'delivery':ordersAllowed?'kitchen':'delivery';
+ const history=workspaceKey==='history',delivery=workspaceKey==='delivery';
  useEffect(()=>{
   const current={storeId,active:true,request:null};scope.current=current;
   setSnapshot(null);setError('');setBusy(false);setCancelTarget(null);setCancelReason('');action.current=null;
@@ -23,7 +25,7 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
    const controller=new AbortController();current.request=controller;
    const timeout=setTimeout(()=>controller.abort(),10000);
    try{
-    const rows=await (history?readStaffHistory:readStaffKitchen)(client,storeId,controller.signal);
+    const rows=await (delivery?readStaffDeliveries:history?readStaffHistory:readStaffKitchen)(client,storeId,controller.signal);
     if(current.active&&scope.current===current&&!controller.signal.aborted){setSnapshot({storeId,workspaceKey,rows});setError('')}
    }catch{
     if(current.active&&scope.current===current){setSnapshot(null);setError('Acesso ou conexão indisponível. Confirme suas permissões.')}
@@ -43,15 +45,19 @@ export default function StaffKitchenWorkspace({client,storeId,storeName,onExit,p
   finally{if(scope.current===current&&action.current===ticket){action.current=null;setBusy(false)}}
  }
  const rows=snapshot?.storeId===storeId&&snapshot.workspaceKey===workspaceKey?snapshot.rows:null;
- return <main className="staff-kitchen" aria-label="Área restrita de pedidos">
- <div className="staff-kitchen-heading"><div><img src="/pitacco-windows-icon.svg" alt="Pitacco"/><div><strong>{storeName}</strong><small>{historyAllowed||cancelAllowed?'Pedidos · acesso individual':'Cozinha · acesso individual'}</small></div></div><button className="secondary" onClick={onExit}>Sair</button></div>
- <div className="staff-kitchen-toolbar"><h2>{history?'Histórico de pedidos':cancelAllowed?'Pedidos em andamento':'Pedidos em preparo'}</h2><button className="secondary" disabled={busy} onClick={()=>setRetry(n=>n+1)}>Atualizar</button></div>
- {historyAllowed&&<div className="staff-kitchen-toolbar" aria-label="Visualização de pedidos"><button className="secondary" disabled={busy} aria-pressed={!history} onClick={()=>setHistorySelected(false)}>Em preparo</button><button className="secondary" disabled={busy} aria-pressed={history} onClick={()=>setHistorySelected(true)}>Histórico</button></div>}
+ return <main className="staff-kitchen" aria-label="Área restrita de operação">
+ <div className="staff-kitchen-heading"><div><img src="/pitacco-windows-icon.svg" alt="Pitacco"/><div><strong>{storeName}</strong><small>{deliveryAllowed?'Operação · acesso individual':historyAllowed||cancelAllowed?'Pedidos · acesso individual':'Cozinha · acesso individual'}</small></div></div><button className="secondary" onClick={onExit}>Sair</button></div>
+ <div className="staff-kitchen-toolbar"><h2>{delivery?'Entregas em andamento':history?'Histórico de pedidos':cancelAllowed?'Pedidos em andamento':'Pedidos em preparo'}</h2><button className="secondary" disabled={busy} onClick={()=>setRetry(n=>n+1)}>Atualizar</button></div>
+ {(historyAllowed||deliveryAllowed)&&<div className="staff-kitchen-toolbar" aria-label="Áreas autorizadas">
+ {ordersAllowed&&<button className="secondary" disabled={busy} aria-pressed={workspaceKey==='kitchen'} onClick={()=>setSelectedView('kitchen')}>Pedidos</button>}
+ {ordersAllowed&&historyAllowed&&<button className="secondary" disabled={busy} aria-pressed={history} onClick={()=>setSelectedView('history')}>Histórico</button>}
+ {deliveryAllowed&&<button className="secondary" disabled={busy} aria-pressed={delivery} onClick={()=>setSelectedView('delivery')}>Entregas</button>}
+ </div>}
  {history&&<p>Últimos 30 dias · até 100 pedidos finalizados, cancelados ou recusados.</p>}
  {error&&<p role="alert">{error}</p>}
  {!rows&&!error&&<p role="status">Consultando pedidos autorizados…</p>}
- {rows&&!rows.length&&<p>{history?'Nenhum pedido no histórico.':'Nenhum pedido em preparo ou pronto.'}</p>}
- <div className="staff-kitchen-grid">{rows?.map(row=><article key={row.id} className="staff-kitchen-card">
+ {rows&&!rows.length&&<p>{delivery?'Nenhuma entrega em andamento.':history?'Nenhum pedido no histórico.':'Nenhum pedido em preparo ou pronto.'}</p>}
+ <div className="staff-kitchen-grid">{delivery?rows?.map(row=><article key={row.id} className="staff-kitchen-card"><div className="staff-kitchen-toolbar"><h3>#{row.number}</h3><span>{{pendente:'Aguardando',atribuida:'Alocada',aceita:'Aceita',retirada:'Em entrega'}[row.status]||'Em andamento'}</span></div><p>{row.provider==='marketplace'?'Entrega parceira':'Entrega própria'} · {row.assigned?'Entregador alocado':'Sem entregador alocado'}</p><small>{row.source==='ifood'?'iFood':row.source==='proprio'?'Pedido próprio':row.source}</small></article>):rows?.map(row=><article key={row.id} className="staff-kitchen-card">
  <div className="staff-kitchen-toolbar"><h3>#{row.number}</h3><span>{history?(row.status==='cancelled'?'Cancelado':row.status==='rejected'?'Recusado':'Concluído'):row.status==='pending'?'Em análise':row.stage==='ready'?'Pronto':'Em preparo'}</span></div>
  {row.scheduled_release_at&&<p>Preparo liberado em: {new Date(row.scheduled_release_at).toLocaleString('pt-BR')}</p>}
  {history&&<p>{new Date(row.created_at).toLocaleString('pt-BR')}</p>}

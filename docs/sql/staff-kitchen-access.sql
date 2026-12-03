@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not ('orders.view'=any(profile_row.permissions)) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel']::text[]) then
+ if not (profile_row.permissions && array['orders.view','delivery.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -137,7 +137,7 @@ returns jsonb language sql stable security definer set search_path='' as $worksp
  from pitacco_private.staff_access_bindings b
  join pitacco_private.staff_access_proposals p on p.id=b.proposal_id and p.revision=b.proposal_revision
  join public.stores s on s.id=p.store_id
- where b.user_id=auth.uid() and pitacco_private.staff_has_capability(p.store_id,'orders.view')
+ where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view'))
 $workspaces$;
 
 -- Project preparation details, never the full receipt or modifier objects.
@@ -315,6 +315,28 @@ begin
 end $staff_cancel$;
 revoke all on function public.pitacco_staff_cancel_order(uuid,uuid,text) from public,anon,authenticated;
 grant execute on function public.pitacco_staff_cancel_order(uuid,uuid,text) to authenticated;
+
+
+-- Dispatch read-only workspace: intentionally no addresses, customer details,
+-- location, payment, courier contact, or ability to change delivery state.
+create or replace function public.pitacco_staff_delivery_board(p_store uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $staff_deliveries$
+begin
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'delivery.view'),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ return coalesce((
+ select jsonb_agg(jsonb_build_object('id',d.id,'order_id',d.order_id,
+ 'number',left(coalesce(nullif(o.receipt->>'display_number',''),d.order_id::text),80),
+ 'status',d.status,'source',d.source,'provider',d.logistics_provider,
+ 'assigned',d.courier_id is not null,'updated_at',d.updated_at) order by d.updated_at desc,d.id)
+ from (select id,order_id,status,source,logistics_provider,courier_id,updated_at
+ from public.deliveries where store_id=p_store and status not in ('entregue','cancelada')
+ order by updated_at desc,id limit 100) d
+ join public.orders o on o.id=d.order_id and o.store_id=p_store
+ ),'[]'::jsonb);
+end $staff_deliveries$;
+revoke all on function public.pitacco_staff_delivery_board(uuid) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_delivery_board(uuid) to authenticated;
 
 notify pgrst,'reload schema';
 commit;

@@ -28,3 +28,12 @@ export async function cancelStaffOrder(client,storeId,row,reason){
  const {error}=await client.rpc('pitacco_staff_cancel_order',{p_store:storeId,p_order:row.id,p_reason:clean});
  if(error)throw error;
 }
+
+export async function readStaffDeliveries(client,storeId,signal){
+ const {data,error}=await client.rpc('pitacco_staff_delivery_board',{p_store:storeId}).abortSignal(signal);
+ if(error)throw error;
+ if(!Array.isArray(data))throw Error('Entregas indisponíveis.');
+ return data.filter(row=>row&&typeof row.id==='string'&&typeof row.number==='string'&&typeof row.status==='string'&&!['entregue','cancelada'].includes(row.status)).map(row=>({
+ id:row.id,order_id:row.order_id,number:row.number,status:row.status,source:row.source,provider:row.provider,assigned:row.assigned===true,updated_at:row.updated_at
+ }));
+}

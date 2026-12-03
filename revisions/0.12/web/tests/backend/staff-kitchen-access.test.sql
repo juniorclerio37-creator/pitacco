@@ -230,3 +230,59 @@ do $test$ begin
  assert not has_function_privilege('anon','public.pitacco_staff_cancel_order(uuid,uuid,text)','EXECUTE');
 end $test$;
 rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('f7100000-0000-0000-0000-000000000001','dispatch-owner@example.invalid',now()),
+ ('f7100000-0000-0000-0000-000000000002','dispatch-worker@example.invalid',now()),
+ ('f7100000-0000-0000-0000-000000000003','dispatch-kitchen@example.invalid',now());
+insert into public.stores(id,name) values ('f7200000-0000-0000-0000-000000000001','Dispatch A'),('f7200000-0000-0000-0000-000000000002','Dispatch B');
+insert into public.store_members(store_id,user_id,role) values ('f7200000-0000-0000-0000-000000000001','f7100000-0000-0000-0000-000000000001','gestor');
+insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt) values
+ ('f7400000-0000-0000-0000-000000000001','f7200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','ready','{"display_number":"DEL-A"}'),
+ ('f7400000-0000-0000-0000-000000000002','f7200000-0000-0000-0000-000000000002','Delivery próprio',20,'proprio','accepted','ready','{"display_number":"DEL-B"}'),
+ ('f7400000-0000-0000-0000-000000000003','f7200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','completed','{"display_number":"DEL-DONE"}');
+insert into public.deliveries(id,store_id,order_id,customer_name,address,status,source,logistics_provider) values
+ ('f7500000-0000-0000-0000-000000000001','f7200000-0000-0000-0000-000000000001','f7400000-0000-0000-0000-000000000001','PRIVATE_NAME','PRIVATE_ADDRESS','pendente','proprio','loja'),
+ ('f7500000-0000-0000-0000-000000000002','f7200000-0000-0000-0000-000000000002','f7400000-0000-0000-0000-000000000002','OTHER','OTHER','pendente','proprio','loja'),
+ ('f7500000-0000-0000-0000-000000000003','f7200000-0000-0000-0000-000000000001','f7400000-0000-0000-0000-000000000003','PRIVATE_NAME','PRIVATE_ADDRESS','cancelada','proprio','loja');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','f7100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='f7200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'dispatch-worker@example.invalid','Expedição',array['delivery.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'dispatch-kitchen@example.invalid','Cozinha',array['orders.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+end $test$;
+select set_config('request.jwt.claim.sub','f7100000-0000-0000-0000-000000000003',true);
+do $test$ begin
+ begin
+ perform public.pitacco_staff_delivery_board('f7200000-0000-0000-0000-000000000001');
+ raise exception 'unauthorized delivery read' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claim.sub','f7100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='f7200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ assert jsonb_array_length(public.pitacco_staff_workspaces())=1;
+ assert public.pitacco_staff_session_route()->>'mode'='staff';
+ assert not public.can_access_store(s);
+ j:=public.pitacco_staff_delivery_board(s);
+ assert jsonb_array_length(j)=1 and j->0->>'number'='DEL-A';
+ assert not(j->0?'address') and not(j->0?'customer_name') and j::text not like '%PRIVATE%';
+ assert not exists(select 1 from public.deliveries where store_id=s);
+ begin
+ perform public.pitacco_staff_kitchen_orders(s);
+ raise exception 'delivery-only worker read kitchen' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+ perform public.pitacco_staff_delivery_board('f7200000-0000-0000-0000-000000000002');
+ raise exception 'cross-store delivery read' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+do $test$ begin
+ assert not has_function_privilege('anon','public.pitacco_staff_delivery_board(uuid)','EXECUTE');
+end $test$;
+rollback;

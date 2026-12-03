@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder} from '../revisions/0.12/web/staffKitchenClient.mjs';
+import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries} from '../revisions/0.12/web/staffKitchenClient.mjs';
 test('staff kitchen uses restricted RPCs only',async()=>{
  const calls=[];const row={id:'o',number:'A1',stage:'preparing',items:[],can_mark_ready:true};
  const client={rpc(name,args){calls.push([name,args]);return name==='pitacco_staff_kitchen_orders'?{abortSignal:async()=>({data:[row],error:null})}:Promise.resolve({error:null})},from(){throw Error('raw table access forbidden')}};
@@ -20,3 +20,9 @@ test('history uses a dedicated RPC and projects only permitted fields',async()=>
 });
 
 test('staff cancellation uses dedicated RPC and requires explicit capability and reason',async()=>{const calls=[];const client={rpc:async(name,args)=>{calls.push([name,args]);return {error:null}}};const row={id:'o',source:'proprio',can_cancel:true};await assert.rejects(cancelStaffOrder(client,'s',{...row,can_cancel:false},'Motivo'));await assert.rejects(cancelStaffOrder(client,'s',{...row,source:'ifood'},'Motivo'));await assert.rejects(cancelStaffOrder(client,'s',row,'x'));await cancelStaffOrder(client,'s',row,'Cliente solicitou');assert.deepEqual(calls,[['pitacco_staff_cancel_order',{p_store:'s',p_order:'o',p_reason:'Cliente solicitou'}]]);});
+
+test('dispatch reads only its dedicated projection and never raw tables',async()=>{
+ const client={rpc(name,args){assert.equal(name,'pitacco_staff_delivery_board');assert.deepEqual(args,{p_store:'s'});return {abortSignal:async()=>({data:[{id:'d',number:'10',status:'pendente',assigned:false,address:'secret'},{id:'x',number:'11',status:'cancelada'}]})}},from(){throw Error('raw access forbidden')}};
+ const rows=await readStaffDeliveries(client,'s',new AbortController().signal);
+ assert.equal(rows.length,1);assert.equal(rows[0].assigned,false);assert.equal(Object.hasOwn(rows[0],'address'),false);
+});

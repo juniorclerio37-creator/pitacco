@@ -25,3 +25,9 @@ test('history can be invited independently of preparation',()=>{
 });
 
 test('cancel permission can be invited without granting accept or print',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel','orders.accept']}),false);});
+
+test('delivery-only invitations are allowed, not assignment or order mutations',()=>{
+ assert.equal(canInviteStaff({...row,permissions:['delivery.view']}),true);
+ assert.equal(canInviteStaff({...row,permissions:['delivery.view','delivery.assign']}),false);
+ assert.equal(canInviteStaff({...row,permissions:['delivery.view','orders.cancel']}),false);
+});
