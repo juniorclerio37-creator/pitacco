@@ -121,6 +121,66 @@ end $close$;
 -- cannot be called by clients to bypass the price/fee confirmation snapshot.
 revoke all on function public.pitacco_local_service_close(uuid,uuid,uuid,text,bigint),
  public.pitacco_local_service_close_priced(uuid,uuid,uuid,text,bigint,bigint,text) from public,anon,authenticated,service_role;
+-- Staging: record a completed EXTERNAL full refund; never initiate a transfer.
+-- The original receipts, consumption, stock and settlement remain immutable.
+create table pitacco_private.local_service_refunds(
+ tab_id uuid primary key references pitacco_private.local_service_settlements(tab_id) on delete restrict,
+ store_id uuid not null,
+ request_id uuid not null unique,
+ amount numeric(12,2) not null check(amount>0),
+ method text not null,
+ reason text not null check(char_length(reason) between 3 and 500),
+ external_reference text not null check(char_length(external_reference) between 1 and 160),
+ confirmed_by uuid not null references auth.users(id),
+ confirmed_at timestamptz not null default now(),
+ foreign key(store_id,tab_id) references pitacco_private.local_service_tabs(store_id,id) on delete restrict
+);
+alter table pitacco_private.local_service_refunds enable row level security;
+revoke all on pitacco_private.local_service_refunds from public,anon,authenticated,service_role;
+create index local_service_refund_period on pitacco_private.local_service_refunds(store_id,confirmed_at);
+create or replace function public.pitacco_local_service_record_refund(p_store uuid,p_tab uuid,p_request uuid,p_expected_cents bigint,p_reason text,p_reference text,p_confirmed boolean)
+returns jsonb language plpgsql security definer set search_path='' as $refund$
+declare s pitacco_private.local_service_settlements%rowtype; r pitacco_private.local_service_refunds%rowtype; actor_id uuid:=auth.uid(); reason_value text:=btrim(coalesce(p_reason,'')); reference_value text:=btrim(coalesce(p_reference,'')); manual_total numeric; ledger_total numeric; manual_count bigint; ledger_count bigint;
+begin
+ if actor_id is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_confirmed is distinct from true or p_request is null or p_request='00000000-0000-0000-0000-000000000000'::uuid or p_expected_cents is null or p_expected_cents<=0 or char_length(reason_value) not between 3 and 500 or char_length(reference_value) not between 1 and 160 then
+  raise exception 'Confirme a devolução integral já realizada e informe motivo e comprovante' using errcode='22023';end if;
+ perform 1 from public.stores where id=p_store for update;
+ perform 1 from pitacco_private.local_service_tabs where store_id=p_store and id=p_tab and status='closed' for update;
+ if not found then raise exception 'Comanda liquidada indisponível' using errcode='42501';end if;
+ select * into s from pitacco_private.local_service_settlements where store_id=p_store and tab_id=p_tab for update;
+ if not found then raise exception 'Recebimento indisponível' using errcode='55000';end if;
+ if round(s.amount*100)::bigint<>p_expected_cents then raise exception 'Valor de devolução divergente' using errcode='22023';end if;
+ select * into r from pitacco_private.local_service_refunds where store_id=p_store and tab_id=p_tab;
+ if found then
+  if r.request_id is distinct from p_request or r.confirmed_by is distinct from actor_id or r.reason is distinct from reason_value or r.external_reference is distinct from reference_value then
+   raise exception 'Comanda já possui estorno registrado' using errcode='55000';end if;
+ else
+  perform 1 from public.orders o join pitacco_private.local_service_tab_orders l on l.order_id=o.id and l.store_id=o.store_id where l.store_id=p_store and l.tab_id=p_tab order by o.id for update of o;
+  select coalesce(sum(m.amount),0),count(*) into manual_total,manual_count from public.manual_payments m join pitacco_private.local_service_tab_orders l on l.order_id=m.order_id and l.store_id=m.store_id where l.store_id=p_store and l.tab_id=p_tab;
+  select coalesce(sum(m.amount),0),count(*) into ledger_total,ledger_count from public.store_payment_receipts m join pitacco_private.local_service_tab_orders l on l.order_id=m.order_id and l.store_id=m.store_id where l.store_id=p_store and l.tab_id=p_tab;
+  if manual_total<>s.amount or ledger_total<>s.amount or manual_count<>s.order_count or ledger_count<>s.order_count then raise exception 'Recebimentos divergentes; confira o caixa antes de registrar o estorno' using errcode='55000';end if;
+  insert into pitacco_private.local_service_refunds(tab_id,store_id,request_id,amount,method,reason,external_reference,confirmed_by) values(p_tab,p_store,p_request,s.amount,s.method,reason_value,reference_value,actor_id) returning * into r;
+  insert into public.operation_audit(store_id,actor,action,details) values(p_store,actor_id,'local_service_refund_recorded',jsonb_build_object('tab_id',p_tab,'request_id',p_request,'amount',r.amount,'method',r.method,'reason',r.reason,'external_reference',r.external_reference));
+ end if;
+ return jsonb_build_object('tab_id',r.tab_id,'status','refunded','amount',r.amount,'method',r.method,'reason',r.reason,'external_reference',r.external_reference,'confirmed_at',r.confirmed_at);
+end $refund$;
+revoke all on function public.pitacco_local_service_record_refund(uuid,uuid,uuid,bigint,text,text,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_local_service_record_refund(uuid,uuid,uuid,bigint,text,text,boolean) to authenticated;
+
+create or replace function public.pitacco_local_service_refund_status(p_store uuid,p_tab uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $status$
+declare r pitacco_private.local_service_refunds%rowtype;
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if not exists(select 1 from pitacco_private.local_service_settlements where store_id=p_store and tab_id=p_tab) then raise exception 'Recebimento indisponível' using errcode='42501';end if;
+ select * into r from pitacco_private.local_service_refunds where store_id=p_store and tab_id=p_tab;
+ if not found then return jsonb_build_object('status','not_refunded');end if;
+ return jsonb_build_object('tab_id',r.tab_id,'status','refunded','amount',r.amount,'method',r.method,'reason',r.reason,'external_reference',r.external_reference,'confirmed_at',r.confirmed_at);
+end $status$;
+revoke all on function public.pitacco_local_service_refund_status(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_local_service_refund_status(uuid,uuid) to authenticated;
+
 -- Cash-basis breakdown of closed tabs, not extra revenue. Read the immutable
 -- settlement snapshots rather than multiplying rows through the order join.
 create or replace function public.pitacco_local_service_financial_breakdown(p_store uuid,p_start date,p_end date)
@@ -143,7 +203,11 @@ begin
  'payment_increase',coalesce(sum(greatest(adjustment,0)),0),'increase_count',count(*) filter(where adjustment>0),
  'payment_discount',coalesce(sum(greatest(-adjustment,0)),0),'discount_count',count(*) filter(where adjustment<0),
  'received_amount',coalesce(sum(amount),0)) into result from settled;
- return result;
+ -- Refunds are cash outflows on their own confirmation date, not a rewrite
+ -- of the historical receipt. Net can be negative on refund-only days.
+ return result||(select jsonb_build_object('refund_count',count(*),'refund_amount',coalesce(sum(r.amount),0),
+ 'net_received_amount',(result->>'received_amount')::numeric-coalesce(sum(r.amount),0))
+ from pitacco_private.local_service_refunds r where r.store_id=p_store and r.confirmed_at>=lower_bound and r.confirmed_at<upper_bound);
 end $report$;
 revoke all on function public.pitacco_local_service_financial_breakdown(uuid,date,date) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_local_service_financial_breakdown(uuid,date,date) to authenticated;
