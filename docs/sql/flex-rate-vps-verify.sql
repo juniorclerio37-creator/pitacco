@@ -6,13 +6,15 @@
 \else
  \set apply 0
 \endif
-begin;
+begin isolation level repeatable read;
 set local lock_timeout='3s';
 set local statement_timeout='60s';
 select pg_advisory_xact_lock(hashtextextended('pitacco-commercial-closing-v1',0));
--- No external callbacks, billing run, simulated sales, rate changes or invoice writes.
+-- Compare the internal canonical calculations directly. The public notice RPC
+-- requires an authenticated store session; the operator has no such session.
+-- No identity simulation, changed grants, billing run, rate changes or invoice writes.
 create temporary table flex_before on commit drop as
-select s.id as store_id,pitacco_private.flex_live_snapshot(s.id) as snapshot
+select s.id as store_id,jsonb_build_object('preview',pitacco_private.commercial_amount_calculate(s.id,null),'gate',pitacco_private.control_store_order_gate(s.id)) as snapshot
 from public.stores s
 where exists(select 1 from pitacco_private.commercial_contracts c where c.store_id=s.id);
 create temporary table flex_invoice_before on commit drop as
@@ -25,7 +27,7 @@ join pitacco_private.plan_catalog_versions v on v.revision=s.revision where s.si
 \ir flex-rate-history.sql
 do $verify$
 begin
- if exists(select 1 from pg_temp.flex_before b where pitacco_private.flex_live_snapshot(b.store_id) is distinct from b.snapshot) then
+ if exists(select 1 from pg_temp.flex_before b where jsonb_build_object('preview',pitacco_private.commercial_amount_calculate(b.store_id,null),'gate',pitacco_private.control_store_order_gate(b.store_id)) is distinct from b.snapshot) then
   raise exception 'Existing preview or commercial gate changed; abort deployment';
  end if;
  if exists(select 1 from pg_temp.flex_invoice_before b full join pitacco_private.commercial_invoices i on b.id=i.id where b.value is distinct from to_jsonb(i)) then
