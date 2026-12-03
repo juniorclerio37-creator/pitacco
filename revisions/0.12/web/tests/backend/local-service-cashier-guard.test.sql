@@ -443,3 +443,33 @@ begin
  assert (select sum(amount)=110 from public.store_payment_receipts where order_id=o);
 end $flex_partial$;
 rollback;
+
+-- Marketplace cancellations are NOT part of the own-order anti-abuse policy,
+-- regardless of who delivers the order or the time of cancellation.
+begin;
+do $flex_marketplace_scope$
+declare s uuid; u uuid:=gen_random_uuid(); c uuid; offer jsonb; today_br date:=(now() at time zone 'America/Sao_Paulo')::date; o uuid; sale_at_value timestamptz; p jsonb;
+begin
+ assert pitacco_private.flex_own_reversal_source('proprio');
+ assert not pitacco_private.flex_own_reversal_source('ifood');
+ assert not pitacco_private.flex_own_reversal_source('99food');
+ assert not pitacco_private.flex_own_reversal_source('99 Food');
+ assert not pitacco_private.flex_own_reversal_source('keeta');
+ assert not pitacco_private.flex_own_reversal_source(null);
+ assert not has_function_privilege('authenticated','pitacco_private.flex_own_reversal_source(text)','execute');
+ insert into auth.users(id,email) values(u,'marketplace-flex-scope@example.invalid');
+ insert into public.stores(name) values('Marketplace exclusion fixture') returning id into s;
+ select x into strict offer from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x->>'code'='free';
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,valid_from_at,terms,assigned_by) values(s,'2026-11-24-v4','free',today_br-14,(today_br-14)::timestamp at time zone 'America/Sao_Paulo',offer,u) returning id into c;
+ sale_at_value:=(today_br-1)::timestamp at time zone 'America/Sao_Paulo';
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values(s,'iFood',100,'accepted','ifood','completed',sale_at_value,'{"subtotal":100,"discount":0,"payment_status":"paid","logistics":"loja"}') returning id into o;
+ update public.orders set status='cancelled' where id=o;
+ assert not exists(select 1 from pitacco_private.flex_local_refund_reviews where order_id=o);
+ begin perform pitacco_private.record_verified_flex_partial_refund(o,'verified_provider','marketplace-exclusion',now(),1000,1000,'Estorno marketplace');raise exception 'Marketplace refund accepted by own policy' using errcode='P0002';exception when invalid_parameter_value then null;end;
+ assert not exists(select 1 from pitacco_private.flex_partial_refund_sales where order_id=o);
+ p:=pitacco_private.commercial_amount_calculate(s,today_br-1);
+ assert (p->>'base_cents')::bigint=0 and (p->>'commission_cents')::bigint=0,'cancelled marketplace must not be restored to accrual';
+ perform pitacco_private.refresh_flex_commission_closings();
+ assert not exists(select 1 from pitacco_private.commercial_closings where contract_id=c and kind='commission' and amount_cents>0);
+end $flex_marketplace_scope$;
+rollback;
