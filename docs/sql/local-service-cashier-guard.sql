@@ -359,7 +359,7 @@ create table pitacco_private.flex_invoice_review_baselines(
  contract_id uuid not null references pitacco_private.commercial_contracts(id),
  period_end date not null, base_cents bigint not null check(base_cents>=0),
  rate_bps integer not null check(rate_bps between 1 and 10000),
- invoice_cents bigint not null check(invoice_cents>0),
+ invoice_cents bigint not null check(invoice_cents>=0),
  unique(contract_id,period_end)
 );
 create table pitacco_private.flex_invoice_review_items(
@@ -389,8 +389,8 @@ begin
  select * into b from pitacco_private.commercial_closings where contract_id=new.contract_id and kind=new.kind and period_end=new.period_end;
  if b.state is distinct from 'calculated' or b.amount_cents is distinct from new.amount_cents or coalesce(b.details->>'base_cents','') !~ '^[0-9]+$' then return new;end if;
  base_value:=(b.details->>'base_cents')::bigint;rate_value:=(c.terms->>'commission_basis_points')::int;
- if rate_value is null or rate_value not between 1 and 10000 or round(base_value::numeric*rate_value/10000)::bigint<>new.amount_cents then return new;end if;
- insert into pitacco_private.flex_invoice_review_baselines values(new.id,c.id,new.period_end,base_value,rate_value,new.amount_cents);
+ if rate_value is null or rate_value not between 1 and 10000 or round(base_value::numeric*rate_value/10000)::bigint+coalesce((b.details->>'flex_adjustment_cents')::bigint,0)<>new.amount_cents then return new;end if;
+ insert into pitacco_private.flex_invoice_review_baselines values(new.id,c.id,new.period_end,base_value,rate_value,round(base_value::numeric*rate_value/10000)::bigint);
  insert into pitacco_private.flex_invoice_review_items(order_id,invoice_id,original_decision,product_cents)
  select r.order_id,new.id,r.decision,r.product_cents
  from pitacco_private.flex_local_refund_reviews r join public.orders o on o.id=r.order_id and o.store_id=r.store_id
@@ -474,6 +474,69 @@ begin
 end $list$;
 revoke all on function public.pitacco_owner_flex_refund_reviews(uuid,integer) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_flex_refund_reviews(uuid,integer) to authenticated;
+
+-- Carry signed differences into a later ordinary Flex invoice on the SAME
+-- contract. Applications are immutable and counted once, including reversals
+-- of previously applied decisions. Credits that would erase the entire next
+-- invoice remain pending for a later cycle; no zero-value invoice is created.
+create table pitacco_private.flex_invoice_adjustment_applications(
+ source_invoice_id uuid not null references pitacco_private.flex_invoice_review_adjustments(invoice_id),
+ target_invoice_id uuid not null references pitacco_private.commercial_invoices(id) deferrable initially deferred,
+ contract_id uuid not null references pitacco_private.commercial_contracts(id),
+ target_period_end date not null,
+ amount_cents bigint not null check(amount_cents<>0),
+ applied_at timestamptz not null default now(),
+ primary key(source_invoice_id,target_invoice_id),
+ check(source_invoice_id<>target_invoice_id)
+);
+alter table pitacco_private.flex_invoice_adjustment_applications enable row level security;
+revoke all on pitacco_private.flex_invoice_adjustment_applications from public,anon,authenticated,service_role;
+create index flex_adjustment_target_cycle on pitacco_private.flex_invoice_adjustment_applications(contract_id,target_period_end);
+create or replace function pitacco_private.flex_applied_cycle_adjustment(p_contract uuid,p_period_end date)
+returns bigint language sql stable security definer set search_path='' as $sum$
+ select coalesce(sum(a.amount_cents),0)::bigint from pitacco_private.flex_invoice_adjustment_applications a where a.contract_id=p_contract and a.target_period_end=p_period_end;
+$sum$;
+revoke all on function pitacco_private.flex_applied_cycle_adjustment(uuid,date) from public,anon,authenticated,service_role;
+create or replace function pitacco_private.apply_flex_invoice_adjustments()
+returns trigger language plpgsql security definer set search_path='' as $apply$
+declare c pitacco_private.commercial_contracts%rowtype; b pitacco_private.commercial_closings%rowtype; rows_value jsonb; delta bigint;
+begin
+ if new.kind<>'commission' then return new;end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pitacco-commercial-closing-v1',0));
+ if exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=new.contract_id and i.kind=new.kind and i.period_end=new.period_end) then return new;end if;
+ select * into c from pitacco_private.commercial_contracts where id=new.contract_id;
+ if not found or c.plan_code<>'free' or pitacco_private.flex_commission_legacy_period(c.id,new.period_end) then return new;end if;
+ select * into b from pitacco_private.commercial_closings where contract_id=c.id and kind=new.kind and period_end=new.period_end for update;
+ if not found or b.state<>'calculated' or b.amount_cents is distinct from new.amount_cents or new.amount_cents<=0 then return new;end if;
+ -- Only decisions recorded before this weekly cutoff are eligible.
+ with pending as (
+ select a.invoice_id,a.delta_cents-coalesce((select sum(x.amount_cents) from pitacco_private.flex_invoice_adjustment_applications x where x.source_invoice_id=a.invoice_id),0) as remaining
+ from pitacco_private.flex_invoice_review_adjustments a join pitacco_private.flex_invoice_review_baselines v on v.invoice_id=a.invoice_id
+ where v.contract_id=c.id and v.period_end<new.period_end and a.updated_at<new.period_end::timestamp at time zone 'America/Sao_Paulo'
+ )
+ select coalesce(jsonb_agg(to_jsonb(p) order by p.invoice_id),'[]'::jsonb),coalesce(sum(p.remaining),0) into rows_value,delta from pending p where p.remaining<>0;
+ if jsonb_array_length(rows_value)=0 or new.amount_cents+delta<=0 then return new;end if;
+ insert into pitacco_private.flex_invoice_adjustment_applications(source_invoice_id,target_invoice_id,contract_id,target_period_end,amount_cents)
+ select (v->>'invoice_id')::uuid,new.id,c.id,new.period_end,(v->>'remaining')::bigint from jsonb_array_elements(rows_value) v;
+ new.amount_cents:=new.amount_cents+delta;
+ update pitacco_private.commercial_closings set amount_cents=new.amount_cents,details=details||jsonb_build_object('flex_adjustment_cents',delta) where contract_id=c.id and kind=new.kind and period_end=new.period_end;
+ return new;
+end $apply$;
+revoke all on function pitacco_private.apply_flex_invoice_adjustments() from public,anon,authenticated,service_role;
+create trigger apply_flex_invoice_adjustments before insert on pitacco_private.commercial_invoices for each row execute function pitacco_private.apply_flex_invoice_adjustments();
+
+-- Preserve the applied adjustment during subsequent closing refreshes.
+do $patch$
+declare d text; a text; b text;
+begin
+ d:=pg_get_functiondef('pitacco_private.refresh_flex_commission_closings()'::regprocedure);
+ a:='round(base::numeric*(c.terms->>''commission_basis_points'')::int/10000)::bigint';
+ b:='''base_cents'',base,';
+ if strpos(d,a)=0 or strpos(d,b)=0 then raise exception 'Flex carry-forward closing anchor changed';end if;
+ d:=replace(d,a,a||'+pitacco_private.flex_applied_cycle_adjustment(c.id,wed)');
+ d:=replace(d,b,b||'''flex_adjustment_cents'',pitacco_private.flex_applied_cycle_adjustment(c.id,wed),');
+ execute d;
+end $patch$;
 
 -- Cash-basis breakdown of closed tabs, not extra revenue. Read the immutable
 -- settlement snapshots rather than multiplying rows through the order join.
