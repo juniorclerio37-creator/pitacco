@@ -250,3 +250,6 @@ subprocess.run([sys.executable,'revisions/0.12/merchant_startup.py'],check=True)
 
 # Native session retention and official release identification.
 subprocess.run([sys.executable,'revisions/0.12/windows_login_release_0139.py'],check=True)
+
+# Optional independent kitchen printing.
+subprocess.run([sys.executable,'revisions/0.12/kitchen_print_0140.py'],check=True)

@@ -74,3 +74,14 @@ test('counter and pickup payment never add a machine reminder or collection inst
   assert.doesNotMatch(unknown,/LEVAR MAQUININHA|COBRAR NA ENTREGA|PEDIDO PAGO/);
  }
 });
+
+test('kitchen artwork never renders regular receipt data even with logo and QR enabled',()=>{
+ for(const width of [58,80]){
+ const r={...receipt,source:'proprio',payment_method:'voucher_alelo',address:'ENDERECO_PRIVADO',notes:'Troco para: R$ 50',items:[{name:'Açaí',quantity:2,modifiers:[{name:'Banana',quantity:1,price:5}],notes:'Sem granola'}]};
+ const out=renderReceiptCanvas({sector:'pitacco_cozinha',receipt:r},width,{menuQr:true,menuUrl:'https://pitacco.com.br/loja',printLogo:true},fake).log.map(x=>x.s).join(' ');
+ assert.match(out,/COZINHA/);assert.match(out,/2x Açaí/);assert.match(out,/1x Banana/);assert.match(out,/Sem granola/);
+ assert.doesNotMatch(out,/R\$|Voucher|Cliente|ENTREGA|PAGAMENTO|CARDÁPIO|ENDERECO_PRIVADO|Troco/);
+ const counter=renderReceiptCanvas({receipt:{...r,sale_mode:'balcao',payment_status:'paid'}},width,{},fake).log.map(x=>x.s).join(' ');
+ assert.match(counter,/Voucher Alelo/);assert.match(counter,/PEDIDO PAGO/);assert.doesNotMatch(counter,/LEVAR MAQUININHA|NÃO COBRAR NA ENTREGA/);
+ }
+});
