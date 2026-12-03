@@ -41,3 +41,9 @@ Não executar este roteiro diretamente em produção. Não instalar print-window
 - Não usar APK oficial assinado para este ensaio: ele aponta para produção. Usar artefato Pitacco-Pedidos-Android-teste após preparar o domínio isolado.
 
 Liberação final depende do ensaio VPS, revisão de acesso e evidência física. Sem alteração de produção.
+
+## Verificação 03/12 — ambiente real
+O operador confirmou inventário somente leitura no PostgreSQL 17.6: 15 dependências presentes, seis objetos de staging ausentes. Não reaplicar o histórico de taxas. A revisão 5690343 corrigiu o conflito de fechamento Flex e passou no PostgreSQL 17, com alíquotas de 2%, 3% e 4%. A homologação em navegador/Windows ainda estava em andamento na última consulta.
+
+### Gerador de ensaio único (não instala)
+`node scripts/staff-homologation-bundle.mjs > /tmp/pitacco-staff-rehearsal.sql` gera um script de ensaio com uma transação e ROLLBACK final. Só admite banco chamado `pitacco_staff_homolog`, com esquema compatível, baseline Flex e nenhuma linha de lojas, pedidos ou usuários. A conexão deve ser para uma instância PostgreSQL isolada, sem serviços, jobs, webhooks ou integrações da produção; o nome do banco por si só não prova isolamento. Executar com psql -X -v ON_ERROR_STOP=1. Não executar no serviço db oficial. O gerador não cria a instância nem restaura o esquema. Após PASS e rollback, ainda são necessários ensaio com dados exclusivamente fictícios, testes físicos e aprovação de publicação. Nenhuma credencial ou cópia de clientes deve ser incluída.
