@@ -4,6 +4,7 @@ import {money} from "./payment-ui.mjs";
 // a coleta existente, mantendo as integrações e validações do lojista.
 export function voucherLabel(method) {
  const original=String(method||"").trim();
+ if(original.includes(" / "))return original.split(" / ").map(voucherLabel).join(" / ");
  const normalized=original.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[_-]/g," ");
  const brands=[[/\balelo\b/,"Alelo"],[/\bvr\b/,"VR"],[/\bsodexo\b/,"Sodexo"],[/\bpluxee\b/,"Pluxee"],[/\bticket\b/,"Ticket"]];
  const brand=brands.find(([pattern])=>pattern.test(normalized))?.[1];

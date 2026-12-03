@@ -41,7 +41,7 @@ test("não registra coleta antes do consentimento no modal; mantém RPC do lojis
  assert.match(html,/collectButton\.setAttribute\("aria-label","Coletar pedido"\)/);
 });
 
-test("voucher displays the machine reminder and correct payment label",()=>{assert.match(moduleCode,/Voucher na entrega/);assert.match(moduleCode,/maquininha habilitada para voucher/);assert.match(moduleCode,/isVoucher\?"/);});
+test("voucher displays the machine reminder and correct payment label",()=>{assert.match(moduleCode,/Voucher na entrega/);assert.match(moduleCode,/maquininha habilitada para voucher/);assert.match(moduleCode,/isVoucher\?voucherLabel\(payment.method\)/);});
 
 test("preserva bandeira de voucher selecionada, sem inventar bandeira",()=>{
  for(const [method,expected] of [["voucher_alelo","Voucher Alelo"],["Vale-refeição — VR","Voucher VR"],["MEAL_VOUCHER — SODEXO","Voucher Sodexo"],["Vale-refeição — Pluxee","Voucher Pluxee"],["voucher_ticket","Voucher Ticket"],["Voucher Ben","Voucher Ben"],["VOUCHER","Voucher na entrega"]]){

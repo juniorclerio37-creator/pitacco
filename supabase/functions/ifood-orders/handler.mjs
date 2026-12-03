@@ -30,6 +30,21 @@ async function readBody(request) {
  return all;
 }
 
+// Keep only the confirmed offline voucher amount. Never charge the prepaid
+// portion of a split payment or infer payment due from the brand alone.
+export function ifoodVoucherPayment(payments){
+ const methods=Array.isArray(payments?.methods)?payments.methods:[];
+ const voucher=m=>["MEAL_VOUCHER","FOOD_VOUCHER","VOUCHER"].includes(String(m?.method||"").trim().toUpperCase());
+ const paid=m=>m?.type==="ONLINE"&&m?.prepaid!==false||m?.prepaid===true&&m?.type!=="OFFLINE";
+ const unpaid=m=>m?.type==="OFFLINE"&&m?.prepaid!==true||m?.prepaid===false&&m?.type!=="ONLINE";
+ const due=methods.filter(unpaid);
+ if(!due.length||!due.every(voucher)||!methods.every(m=>paid(m)||unpaid(m)))return {};
+ if(!due.every(m=>typeof m.value==="number"&&Number.isFinite(m.value)&&m.value>0&&m.currency==="BRL"))return {};
+ const amount=Math.round(due.reduce((sum,m)=>sum+m.value,0)*100)/100;
+ if(typeof payments.pending==="number"&&Math.abs(payments.pending-amount)>0.005)return {};
+ const labels=[...new Set(due.map(m=>"Voucher"+(text(m.card?.brand,45)?" — "+text(m.card?.brand,45):"")))];
+ return {payment_method:labels.join(" / "),payment_on_delivery:true,collect_on_delivery:true,amount_to_collect:amount};
+}
 function normalizeOrder(order,event) {
  if(order?.id!==event.external_order_id||order?.merchant?.id!==event.merchant_id||
    typeof order.isTest!=='boolean'||!iso(order.createdAt)||!Array.isArray(order.items)||
@@ -73,7 +88,8 @@ function normalizeOrder(order,event) {
   delivery_fee_customer:Math.max(0,Math.round((originalDeliveryFee-deliveryDiscount)*100)/100),
   discount:money(order.total.benefits),total:order.total.orderAmount,
   payment:methods.map(m=>text(m.method,50)).filter(Boolean).join(' / '),
-  payment_status:methods.length&&methods.every(m=>m.prepaid===true)?'paid':'pending',
+  payment_status:methods.length&&methods.every(m=>m.prepaid===true||m.type==='ONLINE'&&m.prepaid!==false)?'paid':'pending',
+  ...(order.orderType==='DELIVERY'&&delivery.deliveredBy==='MERCHANT'?ifoodVoucherPayment(order.payments):{}),
   provider_delivery_due_at:iso(order.schedule?.deliveryDateTimeEnd)||iso(delivery.deliveryDateTime),
   delivery_location:typeof address.coordinates?.latitude==='number'&&typeof address.coordinates?.longitude==='number'&&Math.abs(address.coordinates.latitude)<=90&&Math.abs(address.coordinates.longitude)<=180?{latitude:address.coordinates.latitude,longitude:address.coordinates.longitude}:null,
   provider_scheduled_for:iso(order.schedule?.deliveryDateTimeStart),
