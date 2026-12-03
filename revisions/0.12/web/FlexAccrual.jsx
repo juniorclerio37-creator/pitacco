@@ -5,7 +5,7 @@ const date=v=>new Date(v).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})
 const day=v=>String(v||'').slice(0,10).split('-').reverse().join('/');
 const endDay=v=>{const d=new Date(v+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-1);return day(d.toISOString())};
 const statusLabel={none:'Sem vencimentos em atraso',due_today:'Vence hoje',grace:'Em tolerância',overdue:'Vencida',blocked:'Bloqueada',plan_required:'Escolha de plano',activation_pending:'Ativação pendente'};
-function useAccrual(client,storeId,owner,page=0){
+function useAccrual(client,storeId,owner,page=0,externalRevision=0){
  const [snapshot,setSnapshot]=useState(null),[error,setError]=useState(false),[revision,refresh]=useState(0);
  const scope=JSON.stringify([storeId,owner,page]);
  useEffect(()=>{
@@ -33,22 +33,28 @@ function useAccrual(client,storeId,owner,page=0){
   document.addEventListener('visibilitychange',visible);window.addEventListener('focus',visible);
   void request();
   return()=>{live=false;clearTimeout(debounce);clearInterval(timer);document.removeEventListener('visibilitychange',visible);window.removeEventListener('focus',visible);if(channel)void client.removeChannel(channel)};
- },[client,storeId,owner,page,scope,revision]);
+ },[client,storeId,owner,page,scope,revision,externalRevision]);
  const current=snapshot?.scope===scope?snapshot:null;
  return {snapshot:current,error,refresh:()=>refresh(x=>x+1)};
 }
 function Amount({p}){return p?.commission_cents==null?'Em conciliação':money(p.commission_cents)}
 function Gate({gate,notice}){if(typeof gate?.orders_blocked!=='boolean')return <span>Situação indisponível</span>;return <><span>{gate?.orders_blocked?'Pedidos bloqueados':'Pedidos liberados'}</span>{gate?.manual_blocked&&<small> · Suspensão administrativa</small>}{gate?.financial_blocked&&<small> · {statusLabel[notice?.notice_stage]||'Restrição comercial'}</small>}</>}
 function Fresh({snapshot,error,refresh}){return <div className="line"><small>{error?'Falha na atualização; '+(snapshot?'último valor consultado pode estar desatualizado.':'valor indisponível.'):snapshot?'Atualizado '+date(snapshot.at)+' · eventos e consulta de segurança a cada 30s':'Consultando comissão…'}</small><button type="button" className="secondary" aria-label="Atualizar comissão" onClick={refresh}><RefreshCw size={15}/></button></div>}
-export function FlexCommissionLive({client,storeId,dashboard=false}){
+const commissionRate=p=>(Number(p.commission_basis_points)/100).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%';
+export function FlexCommissionSummary({client,storeId,revision=0}){
+ const {snapshot,error}=useAccrual(client,storeId,false,0,revision),p=snapshot?.data?.preview;
+ if(!p||p.status==='unassigned'||Number(p.commission_basis_points)<=0)return null;
+ return <article data-tone="purple" aria-label="Comissão Flex"><span className="store-stat-icon"><Receipt size={21}/></span><div><span>Comissão Flex</span><strong>{error?'Indisponível':<Amount p={p}/>}</strong><small>{error?'—':commissionRate(p)}</small></div></article>;
+}
+export function FlexCommissionLive({client,storeId}){
  const {snapshot,error,refresh}=useAccrual(client,storeId,false),r=snapshot?.data,p=r?.preview;
  if(p&&!error&&(p.status==='unassigned'||Number(p.commission_basis_points)<=0))return null;
- return <section className={dashboard?'panel':'sub-card'} aria-label="Comissão Flex acumulada">
+ return <section className="sub-card" aria-label="Comissão Flex acumulada">
   <h3><Receipt size={19}/> Comissão Flex acumulada</h3>
   <p>Quarta-feira 00h00 a terça-feira 23h59 · vencimento quarta-feira · 48h de tolerância.</p>
   {p&&<><div className="line"><b>Comissão da semana</b><strong><Amount p={p}/></strong></div>
   <div className="line"><b>Base de produtos e complementos</b><span>{money(p.base_cents)}</span></div>
-  <div className="line"><b>Taxa contratada</b><span>{Number(p.commission_basis_points)/100}%</span></div>
+  <div className="line"><b>Taxa contratada</b><span>{commissionRate(p)}</span></div>
   <div className="line"><b>Pedidos elegíveis</b><span>{p.eligible_orders}</span></div>
   <div className="line"><b>Período</b><span>{day(p.period_start)} a {endDay(p.period_end_exclusive)}</span></div>
   <div className="line"><b>Vencimento</b><span>{date(p.due_at)}</span></div>
@@ -67,7 +73,7 @@ export function OwnerFlexAccrual({client,storeId=null,onStore}){
   {p&&<><div className="line"><b>Comissão acumulada</b><strong>{p.total_cents==null?'Em conciliação':money(p.total_cents)}</strong></div>
   <div className="line"><b>Total conhecido</b><span>{money(p.known_total_cents)} · {p.store_count} loja(s) Flex</span></div>
   {p.unresolved_stores>0&&<p role="status">{p.unresolved_stores} loja(s) com apuração pendente.</p>}
-  <div style={{overflowX:'auto'}}><table><thead><tr><th>Estabelecimento</th><th>Base</th><th>Comissão</th><th>Pedidos</th><th>Vencimento</th><th>Situação</th></tr></thead><tbody>{p.rows.map(r=><tr key={r.store_id}><td>{onStore?<button className="secondary" onClick={()=>onStore(r.store_id)}>{r.name}</button>:r.name}</td><td>{money(r.preview.base_cents)}</td><td><Amount p={r.preview}/></td><td>{r.preview.eligible_orders}</td><td>{date(r.preview.due_at)}</td><td><Gate gate={r.gate} notice={r.notice}/></td></tr>)}</tbody></table></div>
+  <div style={{overflowX:'auto'}}><table><thead><tr><th>Estabelecimento</th><th>Base</th><th>Taxa</th><th>Comissão</th><th>Pedidos</th><th>Vencimento</th><th>Situação</th></tr></thead><tbody>{p.rows.map(r=><tr key={r.store_id}><td>{onStore?<button className="secondary" onClick={()=>onStore(r.store_id)}>{r.name}</button>:r.name}</td><td>{money(r.preview.base_cents)}</td><td>{commissionRate(r.preview)}</td><td><Amount p={r.preview}/></td><td>{r.preview.eligible_orders}</td><td>{date(r.preview.due_at)}</td><td><Gate gate={r.gate} notice={r.notice}/></td></tr>)}</tbody></table></div>
   {!p.rows.length&&<p>Nenhuma loja Flex vigente nesta seleção.</p>}
   <div className="line"><button className="secondary" disabled={page===0} onClick={()=>setPage(x=>x-1)}>Anterior</button><button className="secondary" disabled={!p.has_more} onClick={()=>setPage(x=>x+1)}>Próxima</button></div></>}
   <Fresh snapshot={snapshot} error={error} refresh={refresh}/>

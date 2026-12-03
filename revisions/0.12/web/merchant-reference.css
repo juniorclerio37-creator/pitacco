@@ -230,3 +230,15 @@
  .menu-studio-list,.menu-studio-editor {grid-template-columns:minmax(0,1fr)}
  .menu-studio-editor>aside.panel {position:static!important}
 }
+
+/* The reference layout's padding shorthand used to override the mobile
+   navigation clearance. Keep the entire last card above the fixed bar.
+   Scoped to the merchant browser shell; native Windows is unaffected. */
+@media(max-width:800px){
+ .app.pitacco-mobile-workspace.store-reference-layout:has(.mn-mobile-bar)>main.pitacco-workspace{
+  padding-bottom:calc(100px + env(safe-area-inset-bottom, 0px))!important;
+ }
+ .app.pitacco-mobile-workspace.store-reference-layout:has(.mn-mobile-bar)>main.pitacco-workspace :is(button,a,input,select,textarea,summary){
+  scroll-margin-bottom:calc(100px + env(safe-area-inset-bottom, 0px));
+ }
+}

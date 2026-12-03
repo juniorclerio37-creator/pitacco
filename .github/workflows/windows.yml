@@ -270,10 +270,38 @@ jobs:
       - run: node web/tests/backend/concurrency.mjs
 
 
+  # A web-only release must not displace the signed Windows installer.
+  # Publishing requires an actual change to the native Windows version.
+  native-release-check:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.version.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify native version change
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "$BEFORE^{commit}"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Restore scripts define the packaged native version.
+          git diff --name-only "$BEFORE" "$GITHUB_SHA" > /tmp/changed-files
+          if grep -Eq '^revisions/0\.12/(configure_windows_updater\.py|restore\.py|.*[Ww]indows.*\.py|.*[Tt]auri.*\.py)$|^(source|updates)/' /tmp/changed-files; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
   publish-installer:
     name: Publicar instalador Windows para os lojistas
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [build, postgres]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.native-release-check.outputs.changed == 'true' }}
+    needs: [build, postgres, native-release-check]
     runs-on: ubuntu-latest
     permissions:
       contents: write
