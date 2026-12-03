@@ -2,7 +2,8 @@ import React,{useEffect,useRef,useState} from 'react';
 import {mobileOrderAudio} from './mobileOrderAudio.mjs';
 import {mobileCall,mobileNative} from './mobilePrintBridge.mjs';
 const sources={bell:new URL('./mobile-order-audio/bell.wav',import.meta.url).href,voice:new URL('./mobile-order-audio/voice.ogg',import.meta.url).href};
-export function useMobileOrderAlerts(storeId){
+export function useMobileOrderAlerts(storeId,enabled=true){
+ const enabledRef=useRef(enabled);enabledRef.current=enabled;
  const queue=useRef(null),player=useRef(null),[error,setError]=useState('');
  useEffect(()=>{
   setError('');
@@ -15,5 +16,5 @@ export function useMobileOrderAlerts(storeId){
   queue.current=current;
   return()=>{current.close();queue.current=null;player.current?.pause()};
  },[storeId]);
- return {error,announce:rows=>queue.current?.announce(rows),test:()=>{setError('');void queue.current?.test().catch(()=>{})}};
+ return {error,announce:rows=>{if(enabledRef.current)queue.current?.announce(rows)},test:()=>{setError('');void queue.current?.test().catch(()=>{})}};
 }

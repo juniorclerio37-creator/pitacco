@@ -69,7 +69,7 @@ function DeliveryBadge({order,delivery}){
  const {type,label}=deliveryType(order,delivery);
  return <span className="pedidos-delivery-badge" data-delivery={type}>{type==='pickup'?<ShoppingBag size={15} aria-hidden="true"/>:<Bike size={15} aria-hidden="true"/>}{label}</span>;
 }
-export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers=[],badges=[],stage,onAccept,onAcceptIfood,onGetIfoodReasons,onRejectIfood,onDecision,onReady,onPickup,onConclude,onDetail,onAssign,onReprint,busy=false,actionError,merchantLayout=false,popupLayout=false,manualPrint=false,onNewOrder,acceptMode='manual',dispatchMode='manual'}){
+export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers=[],badges=[],stage,onAccept,onAcceptIfood,onGetIfoodReasons,onRejectIfood,onDecision,onReady,onPickup,onConclude,onDetail,onAssign,onReprint,busy=false,actionError,merchantLayout=false,popupLayout=false,mobileLayout=false,manualPrint=false,onNewOrder,acceptMode='manual',dispatchMode='manual'}){
  const [filter,setFilter]=useState('all'),[search,setSearch]=useState(''),[selected,setSelected]=useState(null),[decision,setDecision]=useState(null);
  const [layout,setLayout]=useState('columns');
  const [groupMode,setGroupMode]=useState(false),[groupIds,setGroupIds]=useState([]),[groupOpen,setGroupOpen]=useState(false),[groupNotice,setGroupNotice]=useState('');
@@ -145,14 +145,17 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const auxiliaryStages=[['historical','Outros']];
  const showWindowsBoard=filter==='all';
  const visibleStages=stages.filter(([key])=>!['rejected','scheduled'].includes(key)&&(popupLayout||['completed','cancelled'].includes(key)));
- const boardGroups=showWindowsBoard?
-  [...boardStages,...historyBoardStages,...auxiliaryStages.filter(([key])=>filtered.some(o=>stage(o)===key))].map(([id,label])=>({
+ if(mobileLayout)visibleStages.splice(4,0,['scheduled','Agendados']);
+ const rawBoardGroups=showWindowsBoard?
+  [...boardStages,...historyBoardStages,...(mobileLayout?[['scheduled','Agendados']]:[]),...auxiliaryStages.filter(([key])=>filtered.some(o=>stage(o)===key))].map(([id,label])=>({
    id,label,items:filtered.filter(o=>boardStage(o)===id).sort(byPriority)
   })):
   [{id:'all',label:'',items:[...filtered].sort(byPriority)}];
 
- return <div className={"pitacco-pedidos windows-cards-only"+(popupLayout?"":" web-compact-orders")} data-layout={!popupLayout&&client&&storeId?layout:"columns"}>
-  <header className="pedidos-heading"><div><h2>Pedidos</h2><p>Acompanhe e processe os pedidos da sua loja.</p></div><span>Pedidos sincronizados com a loja</span>{popupLayout&&onNewOrder&&<button type="button" className="windows-order-create" onClick={onNewOrder}><Plus size={21} aria-hidden="true"/> Novo Pedido</button>}</header>
+ const boardGroups=mobileLayout?[{id:'mobile',label:'',items:[...filtered].sort(byPriority)}]:rawBoardGroups;
+ const activeCount=dailyOrders.filter(o=>!terminal.has(stage(o))).length;
+ return <div className={"pitacco-pedidos windows-cards-only"+(popupLayout?"":" web-compact-orders")+(mobileLayout?" mobile-order-board":"")} data-layout={!popupLayout&&client&&storeId?layout:"columns"}>
+  <header className="pedidos-heading"><div><h2>Pedidos</h2>{mobileLayout?<p className="mobile-order-summary">{activeCount} {activeCount===1?'pedido em andamento':'pedidos em andamento'}</p>:<p>Acompanhe e processe os pedidos da sua loja.</p>}</div><span>Pedidos sincronizados com a loja</span>{popupLayout&&onNewOrder&&<button type="button" className="windows-order-create" onClick={onNewOrder}><Plus size={21} aria-hidden="true"/> Novo Pedido</button>}</header>
   {!popupLayout&&client&&storeId&&<nav className="pedidos-layout-switch" aria-label="Visualização dos pedidos">
    <button type="button" className={layout==='columns'?'active':''} aria-pressed={layout==='columns'} onClick={()=>setLayout('columns')}>Colunas</button>
    <button type="button" className={layout==='routes'?'active':''} aria-pressed={layout==='routes'} onClick={()=>setLayout('routes')}>Roteirização</button>
@@ -163,17 +166,19 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
    <Icon size={23} aria-hidden="true"/><span><strong>{counts[key]}</strong>{label}</span>
   </button>)}<div className="pedidos-kpi"><TrendingUp size={23} aria-hidden="true"/><span><strong>{brl(total)}</strong>Total registrado*</span></div></div>:
   <div className="pedidos-kpis">{stages.map(([key,label])=><button key={key} className={'pedidos-kpi '+(filter===key?'selected':'')} onClick={()=>setFilter(key)}><strong>{counts[key]}</strong><span>{label}</span></button>)}<div className="pedidos-kpi"><strong>{brl(total)}</strong><span>Total registrado*</span></div></div>}
-  <div className="pedidos-tabs" aria-label="Filtrar pedidos por situação"><button type="button" aria-pressed={filter==='all'} className={filter==='all'?'selected':''} onClick={()=>setFilter('all')}>{popupLayout?'Em andamento':'Pedidos'}</button>{visibleStages.map(([key,label])=><button type="button" key={key} data-order-filter={key} aria-pressed={filter===key} className={filter===key?'selected':''} onClick={()=>setFilter(key)}>{key==='completed'?'Concluídos':label} ({counts[key]})</button>)}<input aria-label="Buscar pedido, cliente ou item" placeholder="Buscar nome, telefone ou código…" value={search} onChange={e=>setSearch(e.target.value)}/></div>
+  {mobileLayout&&<div className="mobile-order-search"><label><span>Buscar pedidos</span><input aria-label="Buscar pedido, cliente ou item" placeholder="Nome, telefone ou código" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>}
+  <div className="pedidos-tabs" aria-label="Filtrar pedidos por situação"><button type="button" aria-pressed={filter==='all'} className={filter==='all'?'selected':''} onClick={()=>setFilter('all')}>{popupLayout?'Em andamento':'Pedidos'}</button>{visibleStages.map(([key,label])=><button type="button" key={key} data-order-filter={key} aria-pressed={filter===key} className={filter===key?'selected':''} onClick={()=>setFilter(key)}>{key==='completed'?'Concluídos':label} ({counts[key]})</button>)}{!mobileLayout&&<input aria-label="Buscar pedido, cliente ou item" placeholder="Buscar nome, telefone ou código…" value={search} onChange={e=>setSearch(e.target.value)}/>}</div>
   {!!lateOrders.length&&<div className="order-deadline-alert" role="alert"><strong>{lateOrders.length} {lateOrders.length===1?'pedido em atraso':'pedidos em atraso'}</strong> · {lateOrders.map(o=>'#'+number(o)).join(', ')}</div>}
   {groupNotice&&<p role="status" className="notice">{groupNotice}</p>}
   {groupMode&&<div className="group-order-toolbar"><strong>{groupedOrders.length} pedidos selecionados</strong><span>Marque pedidos prontos de entrega própria.</span><button type="button" className="secondary" onClick={clearGroup}>Cancelar</button><button type="button" className="primary" disabled={groupedOrders.length<2||busy} onClick={()=>setGroupOpen(true)}>Selecionar entregador</button></div>}
   {groupOpen&&<GroupDeliveryDialog key={storeId} client={client} storeId={storeId} orders={groupedOrders} deliveryIds={groupedOrders.map(o=>deliveriesByOrder.get(o.id).id)} onClose={()=>setGroupOpen(false)} onSuccess={count=>{clearGroup();setGroupNotice(count+' pedidos agrupados. Aguardando coleta e saída do entregador.')}}/>}
-  <div className="pedidos-split"><div className={"pedidos-list"+(showWindowsBoard?" pedidos-kanban":"")} aria-label={showWindowsBoard?(popupLayout?"Quadro de pedidos em andamento":"Quadro de pedidos"):undefined}>
+  <div className="pedidos-split"><div className={"pedidos-list"+(showWindowsBoard&&!mobileLayout?" pedidos-kanban":mobileLayout?" mobile-order-grid":"")} aria-label={showWindowsBoard?(popupLayout?"Quadro de pedidos em andamento":"Quadro de pedidos"):undefined}>
    {!showWindowsBoard&&filtered.length===0&&<p className="pedidos-list-empty" role="status">{filter==='completed'?'Nenhum pedido concluído encontrado.':filter==='cancelled'?'Nenhum pedido cancelado ou recusado encontrado.':'Nenhum pedido encontrado.'}</p>}
+   {mobileLayout&&showWindowsBoard&&filtered.length===0&&<div className="mobile-order-empty" role="status"><ShoppingBag size={34} strokeWidth={1.6}/><strong>Nenhum pedido em andamento</strong><span>Novos pedidos aparecerão aqui.</span></div>}
    {boardGroups.map(group=><section className="pedidos-stage-column" data-stage={group.id} key={group.id}>
-    {showWindowsBoard&&<header className="pedidos-stage-title"><strong>{group.label}</strong><span>{group.items.length}</span></header>}
-    {group.id==='ready'&&client&&storeId&&!groupMode&&<button type="button" className="group-orders-start secondary" disabled={busy||groupEligible.length<2} onClick={()=>{setGroupNotice('');setGroupMode(true);setGroupIds([])}}>{popupLayout&&<Plus size={16} aria-hidden="true"/>}Agrupar pedidos</button>}
-    {showWindowsBoard&&group.items.length===0&&<p className="pedidos-stage-empty">{popupLayout?<EmptyStage id={group.id}/>:"Nenhum pedido nesta etapa"}</p>}
+    {showWindowsBoard&&!mobileLayout&&<header className="pedidos-stage-title"><strong>{group.label}</strong><span>{group.items.length}</span></header>}
+    {(group.id==='ready'||(mobileLayout&&group.id==='mobile'&&(filter==='all'||filter==='ready')&&groupEligible.length>=2))&&client&&storeId&&!groupMode&&<button type="button" className="group-orders-start secondary" disabled={busy||groupEligible.length<2} onClick={()=>{setGroupNotice('');setGroupMode(true);setGroupIds([])}}>{popupLayout&&<Plus size={16} aria-hidden="true"/>}Agrupar pedidos</button>}
+    {showWindowsBoard&&group.items.length===0&&!mobileLayout&&<p className="pedidos-stage-empty">{popupLayout?<EmptyStage id={group.id}/>:"Nenhum pedido nesta etapa"}</p>}
     {group.items.map(o=>{
    const delivery=deliveriesByOrder.get(o.id);
    const source=sourceLabel(o.source)||o.channel||'Loja';
@@ -181,7 +186,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
    const firstItem=items[0];
    const deadline=orderDeadline(o,delivery,stage(o),clock);
    
-   return <article key={o.id} aria-label={'Card do pedido '+number(o)} data-source={o.source}
+   return <article key={o.id} aria-label={'Card do pedido '+number(o)} data-source={o.source} data-mobile-stage={mobileLayout?stage(o):undefined}
     className={'pedidos-card order-card '+(scheduleInfo(o)?'scheduled-order ':'')+(current?.id===o.id?'selected':'')}>
     {groupMode&&stage(o)==='ready'&&canAssign(o,delivery)&&<label className="group-order-checkbox"><input type="checkbox" checked={groupIds.includes(o.id)} onChange={()=>toggleGroup(o.id)}/> Incluir no agrupamento</label>}
     <button type="button" className="pedidos-card-select" aria-haspopup="dialog" aria-expanded={current?.id===o.id} onClick={()=>setSelected(o.id)}>
@@ -196,7 +201,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
       {firstItem&&<span className="pedidos-compact-item" title={items.map(i=>(i.quantity||1)+' × '+i.name).join(' · ')}>{popupLayout&&<UtensilsCrossed size={15} aria-hidden="true"/>}<span>{firstItem.quantity||1} × {firstItem.name}{items.length>1&&<small> +{items.length-1}</small>}</span></span>}
       {scheduleInfo(o)&&<span className="scheduled-order-info"><strong>{scheduleInfo(o).modality} agendada: {scheduleInfo(o).when}</strong>{o.status==='pending'&&<small>Aceite exclusivamente manual</small>}{o.status==='accepted'&&scheduleInfo(o).waiting&&<small>Pedido aceito · preparo a partir de {scheduleInfo(o).release}</small>}</span>}
       <span className="pedidos-compact-meta">
-       {(!showWindowsBoard||stage(o)==='rejected')&&<span className="store-stage" data-stage={stage(o)}>{stages.find(([id])=>id===stage(o))?.[1]||'Em andamento'}</span>}
+       {(mobileLayout||!showWindowsBoard||stage(o)==='rejected')&&<span className="store-stage" data-stage={stage(o)}>{stages.find(([id])=>id===stage(o))?.[1]||'Em andamento'}</span>}
        <span className="pedidos-payment-pill" data-payment={cardPayment(o).state}>{popupLayout&&cardPayment(o).state==='paid'&&<CheckCircle2 size={15} aria-hidden="true"/>}{cardPayment(o).label}</span>
        <DeliveryBadge order={o} delivery={delivery}/>
       </span>

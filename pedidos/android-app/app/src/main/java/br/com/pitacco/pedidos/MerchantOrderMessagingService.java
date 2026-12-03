@@ -87,7 +87,7 @@ public final class MerchantOrderMessagingService extends FirebaseMessagingServic
    // Save before showing: a crash can lose an alert, but must not replay it.
    if(!edit.putLong(key,now).commit())return false;
    PendingIntent open=PendingIntent.getActivity(c,0,new Intent(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-   Notification n=new Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
+   Notification n=new Notification.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_order_notification)
     .setContentTitle("Pitacco Pedidos").setContentText("Você tem um novo pedido. Abra o aplicativo para conferir.")
     .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).build();
    nm.notify("order:"+store+":"+order,1,n);return true;

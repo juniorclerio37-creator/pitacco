@@ -67,7 +67,8 @@ test('native manual copies have isolated persistent deduplication',()=>{
 test('mobile device settings are on demand and shop branding is tenant scoped',()=>{
  const source=readFileSync(new URL('../revisions/0.12/web/MobileOrders.jsx',import.meta.url),'utf8');
  assert.match(source,/access.manager&&validReceiptLogoPath\(storeId,activeStore\?\.logo_path\)/);
- assert.match(source,/access.manager&&toolsOpen&&<section/);
+ assert.match(source,/\{storeId&&access\.manager&&<>[\s\S]*?\{toolsOpen&&<>[\s\S]*?<section className="orders-device-panel"/);
+ assert.match(source,/<dialog ref=\{dialog\}/);
  assert.match(source,/storeLogoPath=\{logoPath\}/);
  assert.doesNotMatch(source,/claim_print_jobs|pitacco_switch_print_device/);
 });
@@ -256,4 +257,66 @@ test('VPS Firebase RPC envelope unwraps only the configured merchant project',as
  assert.throws(()=>managedFirebaseAccount({account:{...account,project_id:'wrong'}}),/configuration/);
  assert.throws(()=>managedFirebaseAccount({account:{...account,private_key:''}}),/configuration/);
  assert.throws(()=>managedFirebaseAccount({account:null}),/configuration/);
+});
+
+test('merchant launcher uses the approved Windows shopping bag, not the courier motorcycle',()=>{
+ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
+ const root='pedidos/android-app/app/src/main/';
+ const icon=read(root+'res/drawable/ic_pitacco.xml');
+ const windows=read('revisions/0.12/web/public/pitacco-windows-icon.svg');
+ const courier=read('entregador/android-app/app/src/main/res/drawable/ic_pitacco.xml');
+ for(const match of windows.matchAll(/<path\b[^>]*\bd="([^"]+)"/g))assert.ok(icon.includes('android:pathData="'+match[1]+'"'));
+ assert.match(icon,/#FF4554/);assert.match(icon,/#C61D36/);
+ assert.notEqual(icon,courier);
+ assert.match(read(root+'AndroidManifest.xml'),/android:icon="@drawable\/ic_pitacco"/);
+ assert.match(read(root+'java/br/com/pitacco/pedidos/MerchantOrderMessagingService.java'),/setSmallIcon\(R.drawable.ic_order_notification\)/);
+});
+
+test('companion visual layout is scoped and phone cards are not Windows columns',()=>{
+ const read=path=>readFileSync(new URL('../revisions/0.12/'+path,import.meta.url),'utf8');
+ const source=read('web/Pedidos.jsx'),css=read('web/mobile-orders.css');
+ assert.match(read('mobile_orders_0142.py'),/mobileLayout=\{ordersOnly\}/);
+ assert.match(source,/mobileLayout\?" mobile-order-board"/);
+ assert.match(source,/const boardGroups=mobileLayout\?/);
+ assert.match(source,/mobileLayout&&<div className="mobile-order-search"/);
+ assert.match(css,/@media\(max-width:640px\)[\s\S]*?grid-template-columns:minmax\(0,1fr\)/);
+ assert.match(css,/pedidos-card-actions>button\{min-height:44px/);
+ assert.match(css,/mobile-order-board .pedidos-tabs\{display:flex;flex-wrap:nowrap;overflow-x:auto/);
+ assert.match(css,/pitacco-theme-dark/);
+ assert.match(read('web/MobileOrders.jsx'),/aria-label="Sair da conta"/);
+});
+
+test('merchant settings are reachable only through the gear and do not unmount the print consumer',()=>{
+ const read=path=>readFileSync(new URL('../revisions/0.12/'+path,import.meta.url),'utf8');
+ const ui=read('web/MobileOrders.jsx'),overlay=read('mobile_orders_0142.py'),css=read('web/mobile-orders.css');
+ assert.match(ui,/src="\/pitacco-windows-icon.svg"/);
+ assert.match(ui,/aria-label="Configurações" aria-haspopup="dialog"/);
+ assert.match(ui,/<dialog ref=\{dialog\}/);
+ assert.match(ui,/d\.showModal\(\)/);
+ assert.match(ui,/onMobileStatus=\{setSync\}/);
+ assert.equal((ui.match(/<MobileAutoPrintPanel /g)||[]).length,1);
+ assert.match(overlay,/!ordersOnly&&\['Painel','Pedidos'\].includes\(view\)&&soundControl/);
+ assert.match(css,/\.pedidos-list\.mobile-order-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+ assert.match(css,/#ed7028/);
+});
+
+test('mobile sync errors clear after successful polling without clearing action errors',()=>{
+ const overlay=readFileSync(new URL('../revisions/0.12/mobile_orders_0142.py',import.meta.url),'utf8');
+ const ui=readFileSync(new URL('../revisions/0.12/web/MobileOrders.jsx',import.meta.url),'utf8');
+ assert.ok(overlay.includes("if(ordersOnly)setMobileSyncError('')"));
+ assert.ok(overlay.includes("else setError(e.message||String(e))"));
+ assert.match(ui,/sync\?\.storeId===storeId&&sync.error/);
+ assert.ok(ui.includes('Os dados exibidos podem estar desatualizados.'));
+});
+
+test('companion diagnostics identify the failed route without leaking credentials or request data',async()=>{
+ const {mobileDiagnosticFetch,mobileConnectionSnapshot}=await import('../revisions/0.12/web/mobileConnectionDiagnostics.mjs');
+ const wrapped=mobileDiagnosticFetch(async()=>{throw TypeError('secret-token')});
+ await assert.rejects(wrapped('https://api.pitacco.com.br/rest/v1/rpc/pitacco_daily_operational_orders?secret=hidden',{method:'POST',headers:{Authorization:'Bearer secret-token'},body:'private customer'}));
+ const row=mobileConnectionSnapshot()[0];
+ assert.equal(row.endpoint,'api.pitacco.com.br/rest/v1/rpc/pitacco_daily_operational_orders');
+ assert.equal(row.result,'Falha de transporte (sem resposta HTTP)');
+ assert.doesNotMatch(JSON.stringify(row),/secret|private customer/);
+ const response=await mobileDiagnosticFetch(async()=>new Response('',{status:503}))('https://api.pitacco.com.br/rest/v1/orders');
+ assert.equal(response.status,503);assert.equal(mobileConnectionSnapshot()[0].result,'HTTP 503');
 });

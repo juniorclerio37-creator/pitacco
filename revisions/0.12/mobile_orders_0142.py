@@ -4,15 +4,19 @@ p=Path('web/src.jsx')
 s=p.read_text(encoding='utf-8')
 assert s.count('function App(){')==1
 s="import MobileOrders,{ordersAppMode} from './MobileOrders.jsx';\n"+s.replace('function App(){','function MerchantApp(){',1)
+s="import {mobileDiagnosticFetch} from './mobileConnectionDiagnostics.mjs';\n"+s
+a='createClient(url,key,nativeLogin?'
+assert s.count(a)==1,'Expected shared API client'
+s=s.replace(a,"createClient(url,key,ordersAppMode()?{global:{fetch:mobileDiagnosticFetch()}}:nativeLogin?",1)
 s+="\nfunction App(){return ordersAppMode()?<MobileOrders client={supabase}/>:<MerchantApp/>;}\n"
 p.write_text(s,encoding='utf-8')
 p=Path('web/Operations.jsx')
 s=p.read_text(encoding='utf-8')
 assert s.count("navigationKey}){")==1
-s=s.replace("navigationKey}){","navigationKey,ordersOnly=false,onMobileArrivals,onMobileCopy}){",1)
+s=s.replace("navigationKey}){","navigationKey,ordersOnly=false,onMobileArrivals,onMobileCopy,onMobileStatus}){",1)
 assert s.count('const desktop=nativeAvailable(),')==1
 s=s.replace('const desktop=nativeAvailable(),','const desktop=!ordersOnly&&nativeAvailable(),',1)
-s=s.replace('popupLayout={desktop}','popupLayout={desktop||ordersOnly}',1)
+s=s.replace('popupLayout={desktop}','popupLayout={desktop||ordersOnly} mobileLayout={ordersOnly}',1)
 s=s.replace('onNewOrder={desktop&&manager?','onNewOrder={(desktop||ordersOnly)&&manager?',1)
 # Never expose browser print or Windows queue requests in the companion.
 import re
@@ -23,6 +27,23 @@ s=s.replace("manager&&!desktop&&view==='Pedidos'&&navigationSection!=='history'"
 a="}else if(audio.current?.state==='running'){"
 assert s.count(a)==1,'Order arrival audio branch changed'
 s=s.replace(a,"}else if(ordersOnly){onMobileArrivals?.(fresh);}else if(audio.current?.state==='running'){",1)
+# The companion has its own sound toggle and connection indicator in the gear/header.
+a="{manager&&!desktop&&['Painel','Pedidos'].includes(view)&&soundControl}"
+assert s.count(a)==1,'Legacy web sound toggle changed'
+s=s.replace(a,"{manager&&!desktop&&!ordersOnly&&['Painel','Pedidos'].includes(view)&&soundControl}",1)
+a="{!(desktop&&view==='Pedidos')&&<div className=\"connection-bar\">"
+assert s.count(a)==1,'Connection banner changed'
+s=s.replace(a,"{!ordersOnly&&!(desktop&&view==='Pedidos')&&<div className=\"connection-bar\">",1)
+a=' const rpc=async(name,args)=>'
+assert s.count(a)==1,'Operations RPC anchor changed'
+s=s.replace(a," const [mobileSyncError,setMobileSyncError]=useState('');\n useEffect(()=>{if(ordersOnly)onMobileStatus?.({storeId,status,error:mobileSyncError})},[ordersOnly,onMobileStatus,storeId,status,mobileSyncError]);\n"+a,1)
+# Separate polling failures from user action failures on Android only.
+a="    setStatus(supplemental?"
+assert s.count(a)==1,'Order refresh success changed'
+s=s.replace(a,"    if(ordersOnly)setMobileSyncError('');\n"+a,1)
+a="setStatus('Sincronização pendente · nova tentativa automática');setError(e.message||String(e));"
+assert s.count(a)==1,'Order refresh failure changed'
+s=s.replace(a,"setStatus('Sincronização pendente · nova tentativa automática');if(ordersOnly)setMobileSyncError('Não foi possível atualizar os pedidos. Nova tentativa automática em instantes.');else setError(e.message||String(e));",1)
 p.write_text(s,encoding='utf-8')
 p=Path('web/Pedidos.jsx')
 s=p.read_text(encoding='utf-8')

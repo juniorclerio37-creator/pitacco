@@ -34,7 +34,7 @@ jobs:
           if-no-files-found: error
   signed:
     name: Compilar APK oficial para homologação
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'work/pitacco-pedidos' && github.base_ref == 'main')
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'work/pitacco-pedidos' || github.head_ref == 'work/pedidos-brand-icon') && github.base_ref == 'main')
     needs: test
     permissions:
       contents: read
