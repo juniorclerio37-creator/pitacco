@@ -32,7 +32,15 @@ for f in Path('web').iterdir():
         changed = text.replace(legacy_url, url).replace(legacy_key, key)
         if text != changed:
             f.write_text(changed, encoding='utf-8')
-print('Windows release configured for VPS, including previously saved official legacy connections.')
+# Native background watcher is compiled Rust, not covered by frontend replacement.
+native = Path('web/src-tauri/src/main.rs')
+native_source = native.read_text(encoding='utf-8')
+if legacy_url not in native_source:
+    raise SystemExit('Native background endpoint missing')
+native_source = native_source.replace(legacy_url, url)
+assert legacy_url not in native_source
+native.write_text(native_source, encoding='utf-8')
+print('Windows release configured for VPS, including previously saved official legacy connections and native alerts.')
 
 # The updater compares the packaged Tauri version, not the commit ID.
 # The last successfully published installer was 0.12.49.

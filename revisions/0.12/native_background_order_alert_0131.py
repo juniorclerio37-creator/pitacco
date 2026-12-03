@@ -29,8 +29,26 @@ p=Path("web/src-tauri/src/main.rs")
 s=p.read_text(encoding="utf-8")
 anchor="notify_new_order,play_order_alert,play_order_bell,play_order_alert_combo"
 assert s.count(anchor)==1, "Tauri registry changed"
-s=s.replace(anchor,"notify_new_order,start_background_order_watch,stop_background_order_watch,update_background_order_sound,play_order_alert,play_order_bell,play_order_alert_combo",1)
+s=s.replace(anchor,"notify_new_order,start_background_order_watch,stop_background_order_watch,update_background_order_sound,announce_order_arrivals,play_order_alert,play_order_bell,play_order_alert_combo",1)
 rust=r'''
+// Both the live WebView and native watcher use the same per-store ID ledger.
+static PITACCO_ANNOUNCED_ORDERS:std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String,std::collections::HashSet<String>>>>=std::sync::OnceLock::new();
+#[tauri::command]
+fn announce_order_arrivals(app:tauri::AppHandle,store_id:String,order_ids:Vec<String>,level:Option<u8>,voice_level:Option<u8>,bell:Option<String>)->Result<(),String>{
+ if store_id.len()!=36||!store_id.chars().all(|c|c.is_ascii_hexdigit()||c=='-'){return Err("Loja inválida".into());}
+ let ledger=PITACCO_ANNOUNCED_ORDERS.get_or_init(||std::sync::Mutex::new(std::collections::HashMap::new()));
+ let mut state=ledger.lock().map_err(|_|"Fila de alertas indisponível".to_string())?;
+ let announced=state.entry(store_id).or_default();
+ let mut count=0;
+ for id in order_ids{
+  if id.len()!=36||!id.chars().all(|c|c.is_ascii_hexdigit()||c=='-')||announced.contains(&id){continue;}
+  play_order_alert_combo(level,voice_level,bell.clone())?;
+  announced.insert(id);count+=1;
+ }
+ drop(state);
+ if count>0{let msg=if count==1{"Você tem um novo pedido.".to_string()}else{format!("Você tem {} novos pedidos.",count)};let _=notify_new_order(app,msg);}
+ Ok(())
+}
 struct PitaccoBackgroundAudio {
  token:String,api_key:String,level:u8,voice_level:u8,bell:String,
 }
@@ -71,15 +89,15 @@ fn start_background_order_watch(
  }
  let stop=Arc::new(AtomicBool::new(false));
  let audio=Arc::new(Mutex::new(config));
+ let watched_store=store_id.clone();
  let watcher=PitaccoBackgroundWatcher{store:store_id,stop:stop.clone(),audio:audio.clone()};
  std::thread::spawn(move||{
-  use tauri::Manager;
   use std::collections::HashSet;
   let client=match reqwest::blocking::Client::builder()
    .timeout(std::time::Duration::from_secs(9)).build(){
     Ok(c)=>c,Err(_)=>return
   };
-  let endpoint="https://mdevzehqcpcgxspwbiyz.supabase.co/rest/v1/rpc/pitacco_windows_watch_poll";
+  let endpoint="https://mdevzehqcpcgxspwbiyz.supabase.co/rest/v1/rpc/pitacco_windows_watch_poll_v2";
   let mut initialized=false;
   let mut seen:HashSet<String>=HashSet::new();
   let mut warned=false;
@@ -107,20 +125,11 @@ fn start_background_order_watch(
       if let Some(rows)=data.as_array(){
        let current:HashSet<String>=rows.iter().filter_map(|o|o.get("id")
         .and_then(|id|id.as_str()).map(str::to_owned)).collect();
-       if initialized{
-        let fresh=current.iter().filter(|id|!seen.contains(*id)).count();
-        if fresh>0{
-         // Focused WebView plays the existing approved audio. Native process
-         // plays ONLY while unfocused/minimized to avoid duplicate alerts.
-         let focused=app.get_webview_window("main")
-          .and_then(|w|w.is_focused().ok()).unwrap_or(false);
-         if !focused{
-          let _=play_order_alert_combo(Some(cfg.level),Some(cfg.voice_level),Some(cfg.bell));
-          let msg=if fresh==1{"Você tem um novo pedido.".to_string()}
-           else{format!("Você tem {} novos pedidos.",fresh)};
-          let _=notify_new_order(app.clone(),msg);
-         }
-        }
+       if !stop.load(Ordering::SeqCst){
+        let fresh:Vec<String>=rows.iter().filter(|row|initialized||row.get("new_since_watch").and_then(|v|v.as_bool()).unwrap_or(false))
+         .filter_map(|row|row.get("id").and_then(|v|v.as_str()).map(str::to_owned))
+         .filter(|id|!seen.contains(id)).collect();
+        let _=announce_order_arrivals(app.clone(),watched_store.clone(),fresh,Some(cfg.level),Some(cfg.voice_level),Some(cfg.bell.clone()));
        }
        initialized=true;
        seen.extend(current);
@@ -219,10 +228,12 @@ watch=r'''
    }catch(e){if(live)setError('Monitor de pedidos em segundo plano: '+(e.message||String(e)));}
   }
   void startWatch();
-  const renew=()=>{if(live&&document.hasFocus())void startWatch()};
+  const renew=()=>{if(live)void startWatch()};
+  const renewal=setInterval(renew,8*60*60*1000);
   window.addEventListener('focus',renew);
   return()=>{
    live=false;
+   clearInterval(renewal);
    window.removeEventListener('focus',renew);
    void invoke('stop_background_order_watch',{storeId}).catch(()=>{});
    void Promise.resolve(client.rpc('pitacco_windows_watch_stop',{p_store:storeId})).catch(()=>{});
@@ -234,14 +245,15 @@ watch=r'''
  },[desktop,manager,storeId,alertLevel,voiceLevel,bellChoice]);
 '''
 s=s.replace(marker,marker+"\n"+watch,1)
-# Only focused WebView alerts; native worker covers unfocused/minimized.
-a="     if(desktop){\n      void nativeOrderSound();"
-b="     if(desktop){\n      if(document.hasFocus()){\n       void nativeOrderSound();"
-assert s.count(a)==1,"Existing new-order audio event changed"
-s=s.replace(a,b,1)
-a="}).catch(()=>{});\n     }else if(audio.current?.state==='running'){"
-b="}).catch(()=>{});\n      }\n     }else if(audio.current?.state==='running'){"
-assert s.count(a)==1,"Existing native alert close changed"
+# WebView is a fast fallback; the native ledger prevents duplicate alert IDs.
+a="""     if(desktop){
+      void nativeOrderSound();
+      invoke('notify_new_order',{message:fresh.length===1?'Você tem um novo pedido.':`${fresh.length} novos pedidos na sua loja.`}).catch(()=>{});
+     }else if(audio.current?.state==='running'){"""
+b="""     if(desktop){
+      void invoke('announce_order_arrivals',{storeId,orderIds:fresh.map(o=>o.id),level:alertLevelRef.current,voiceLevel:voiceLevelRef.current,bell:bellChoiceRef.current}).catch(e=>setError('Alerta de pedido: '+String(e)));
+     }else if(audio.current?.state==='running'){"""
+assert s.count(a)==1,"Existing native order alert changed"
 s=s.replace(a,b,1)
 p.write_text(s,encoding="utf-8")
 print("Pitacco Windows: new orders monitored by native Tauri thread in background.")
