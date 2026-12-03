@@ -34,3 +34,25 @@ test('operational indicator consumes only the guarded queue summary and expires 
  assert.match(read('Operations.jsx'),/waitForNativePrintStore\(\)\|\|stopped\)return;const local=await invoke\('list_jobs'\)/);
  assert.match(read('Operations.jsx'),/publishWindowsQueueHealth\(storeId,local.filter/);
 });
+
+test('old failures no longer permanently mark printer attention; history is not modified',()=>{
+ const now=1760000000000,seconds=now/1000;
+ const jobs=Object.freeze([Object.freeze({id:'old',state:'error',printer:'P',updated_at:seconds-3600,error:'offline'})]);
+ assert.deepEqual(summarizeWindowsQueue(jobs,now),{attention:false});
+ assert.equal(jobs[0].state,'error');
+ assert.deepEqual(summarizeWindowsQueue([{state:'error',printer:'P',updated_at:seconds-5,error:'Pedido fora da fila automática atual. Solicite nova reimpressão se necessário.'}],now),{attention:false});
+});
+test('recent failures recover only after later successful submission to the same printer',()=>{
+ const now=1760000000000,seconds=now/1000;
+ const failure={state:'error',printer:'P',updated_at:seconds-20,error:'offline'};
+ const sent={state:'submitted',printer:'P',updated_at:seconds-5};
+ assert.deepEqual(summarizeWindowsQueue([failure],now),{attention:true});
+ assert.deepEqual(summarizeWindowsQueue([failure,sent],now),{attention:false});
+ assert.deepEqual(summarizeWindowsQueue([failure,{...sent,printer:'Kitchen'}],now),{attention:true});
+ assert.deepEqual(summarizeWindowsQueue([{...failure,state:'uncertain'},sent],now),{attention:false});
+ assert.deepEqual(summarizeWindowsQueue([failure,{...sent,updated_at:failure.updated_at}],now),{attention:true});
+ assert.deepEqual(summarizeWindowsQueue([{...failure,updated_at:seconds+1}],now),{attention:true});
+ assert.deepEqual(summarizeWindowsQueue([{state:'uncertain'}],now),{attention:true});
+ const queue=read('src-tauri/src/queue.rs');
+ assert.match(queue,/spool_id,printer,updated_at FROM jobs WHERE store_id=/);
+});
