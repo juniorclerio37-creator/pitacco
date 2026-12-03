@@ -550,6 +550,62 @@ begin
  execute replace(d,a,'order by period_end,contract_id,kind '||a);
 end $patch$;
 
+-- Internal descriptive indicators, not a fraud verdict or an automatic
+-- commercial decision. Cohort = orders CREATED during the selected period.
+-- The numerator contains only reversals actually captured by the review ledger.
+create index flex_review_sale_cohort on pitacco_private.flex_local_refund_reviews(sale_at,store_id);
+create or replace function public.pitacco_owner_flex_reversal_indicators(p_store uuid default null,p_days integer default 30,p_page integer default 0)
+returns jsonb language plpgsql stable security definer set search_path='' as $indicators$
+declare today_br date:=(now() at time zone 'America/Sao_Paulo')::date; start_br date; lo timestamptz; hi timestamptz; result jsonb;
+begin
+ if auth.uid() is null or not coalesce(public.pitacco_is_platform_owner(),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_days is null or p_days not in (7,30,90) or p_page is null or p_page not between 0 and 100000 then raise exception 'Consulta inválida' using errcode='22023';end if;
+ start_br:=today_br-p_days+1;
+ lo:=start_br::timestamp at time zone 'America/Sao_Paulo';
+ hi:=(today_br+1)::timestamp at time zone 'America/Sao_Paulo';
+ with cohort as materialized (
+  select o.id,o.store_id,c.id as contract_id
+  from public.orders o
+  cross join lateral (
+   select cc.id,cc.plan_code,cc.effective_from,cc.terms
+   from pitacco_private.commercial_contracts cc
+   where cc.store_id=o.store_id and cc.effective_from<=(o.created_at at time zone 'America/Sao_Paulo')::date
+   and (cc.valid_from_at is null or cc.valid_from_at<=o.created_at)
+   and (cc.valid_until_at is null or cc.valid_until_at>o.created_at)
+   order by cc.effective_from desc,cc.valid_from_at desc nulls last,cc.id limit 1
+  ) c
+  where o.created_at>=lo and o.created_at<hi and o.created_at<=now()
+   and (p_store is null or o.store_id=p_store) and o.source='proprio'
+   and o.status in ('pending','accepted','cancelled','rejected')
+   and coalesce(o.receipt->>'is_test','false')='false' and coalesce(o.receipt->>'test','false')='false' and coalesce(o.receipt->>'ifood_test','false')='false'
+   and c.plan_code='free' and (o.created_at at time zone 'America/Sao_Paulo')::date>=c.effective_from+coalesce((c.terms->>'trial_days')::int,0)
+ ), totals as (
+  select x.store_id,count(*) as order_count,count(r.order_id) as reversal_count,
+   count(r.order_id) filter(where r.same_day) as same_day_count,
+   count(r.order_id) filter(where not r.same_day) as late_count,
+   count(r.order_id) filter(where r.decision='auto_waived') as pending_review_count,
+   count(r.order_id) filter(where r.reviewed_at is not null and r.decision='charge') as reviewed_charge_count,
+   count(r.order_id) filter(where r.product_cents is null) as unknown_base_count,
+   coalesce(sum(r.product_cents),0) as reversed_product_cents,
+   coalesce(sum(r.product_cents) filter(where r.decision in ('auto_waived','waived')),0) as waived_product_cents
+  from cohort x left join pitacco_private.flex_local_refund_reviews r on r.order_id=x.id and r.store_id=x.store_id and r.contract_id=x.contract_id
+  group by x.store_id
+ ), rows as materialized (
+  select t.*,s.name as store_name,round(100.0*t.reversal_count/nullif(t.order_count,0),2) as reversal_percent,
+   (t.reversal_count>=5 and t.reversal_count*100.0>=t.order_count*10.0) or t.late_count>=3 as attention
+  from totals t join public.stores s on s.id=t.store_id
+ ), page as (
+  select * from rows order by attention desc,reversal_percent desc,reversal_count desc,store_id limit 25 offset p_page*25
+ )
+ select jsonb_build_object('start_date',start_br,'end_date',today_br,'store_count',(select count(*) from rows),
+  'attention_count',(select count(*) from rows where attention),'has_more',(select count(*)>(p_page::bigint+1)*25 from rows),
+  'rows',coalesce((select jsonb_agg(to_jsonb(page) order by attention desc,reversal_percent desc,reversal_count desc,store_id) from page),'[]'::jsonb))
+ into result;
+ return result;
+end $indicators$;
+revoke all on function public.pitacco_owner_flex_reversal_indicators(uuid,integer,integer) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_flex_reversal_indicators(uuid,integer,integer) to authenticated;
+
 -- Cash-basis breakdown of closed tabs, not extra revenue. Read the immutable
 -- settlement snapshots rather than multiplying rows through the order join.
 create or replace function public.pitacco_local_service_financial_breakdown(p_store uuid,p_start date,p_end date)
