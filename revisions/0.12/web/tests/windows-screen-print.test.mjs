@@ -370,3 +370,13 @@ test('Windows waits for the authenticated native store before accessing either p
  assert.match(operations,/if\(desktop&&device&&await waitForNativePrintStore\(\)&&!stopped\)/);
  assert.match(operations,/nativePrintScope\.current=null;void queueActiveStore\(null\)/);
 });
+
+test('approved native card design preserves details, separate reprint and all order guards',()=>{
+ const orders=readFileSync(new URL('../Pedidos.jsx',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../pedidos.css',import.meta.url),'utf8');
+ for(const token of ['EmptyStage','pedidos-empty-art','pedidos-card-details','Detalhes do pedido','pedidos-partner-wait','UserRound','UtensilsCrossed','onReprint(o.id)','onReady(o.id)','onPickup?.(o.id)','openIfoodReject(o)','openOwnCancel(o)'])assert.ok(orders.includes(token),token);
+ assert.ok(orders.includes("onClick={()=>setSelected(o.id)}><FileText"));
+ assert.ok(css.includes('.pitacco-pedidos.windows-cards-only:not(.web-compact-orders)'));
+ assert.ok(css.includes('border-left:5px solid #fa790d'));
+ assert.ok(css.includes('minmax(210px,1.28fr)'));
+});
