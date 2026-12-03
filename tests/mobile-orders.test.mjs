@@ -30,7 +30,7 @@ test('mobile and Windows share the canonical dispatch policy and backend assignm
  assert.match(dialog,/p_confirm_deviation:confirm/);
 });
 
-test('offline or unknown Windows ownership never enables a second automatic printer',()=>{const source=readFileSync(new URL('../revisions/0.12/web/MobileOrders.jsx',import.meta.url),'utf8');assert.match(source,/pitacco_windows_connection/);assert.match(source,/printer_computer_bound===true/);assert.match(source,/Não haverá transferência automática/);assert.match(source,/Automação Android bloqueada/);});
+test('Windows presence is informational, not an independent Android print prerequisite',()=>{const source=readFileSync(new URL('../revisions/0.12/web/MobileOrders.jsx',import.meta.url),'utf8');assert.match(source,/pitacco_windows_connection/);assert.match(source,/não depende da presença do Windows/);assert.doesNotMatch(source,/Automação Android bloqueada|transferência explícita pelo computador/);});
 
 test('official mobile audio queues one full sequence per new order',async()=>{
  const {mobileOrderAudio}=await import('../revisions/0.12/web/mobileOrderAudio.mjs');const played=[];
@@ -219,18 +219,36 @@ test('foreground queue honors the shared native deduplication claim',async()=>{
  assert.deepEqual(played,['bell','voice','bell','voice']);
 });
 
-test('Android automatic queue stays off by default and cannot claim without its exact bound device',()=>{
+test('Independent Android printing has no claim or repeating poll with all sectors disabled',()=>{
  const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
  const panel=read('revisions/0.12/web/MobileAutoPrintPanel.jsx');
  assert.match(panel,/enabled!==true\)return \{pilot:false\}/);
- assert.match(panel,/state.binding\?\.platform!=='android'\|\|state.binding.device_id!==state.device/);
- assert.match(panel,/!androidRoutesReady\(state.sectors,state.routes\)/);
- assert.match(panel,/!snapshot.binding/);
- const sql=read('supabase/migrations/20261203002000_mobile_print_device_lock.sql');
+ assert.match(panel,/state.config.legacy_same_device\|\|!sectors.length\)return/);
+ assert.match(panel,/!androidRoutesReady\(sectors,state.routes\)/);
+ assert.match(panel,/current.current\?\.config\?\.routes\?\.some\(r=>r.enabled\)\)timer=setTimeout/);
+ assert.match(panel,/pitacco_claim_device_print/);
+ assert.match(panel,/independent:true/);
+ assert.match(panel,/p_test_confirmed:enable/);
+ assert.doesNotMatch(panel,/pitacco_bind_android_print_device|pitacco_switch_print_device|pitacco_windows_connection/);
+ const sql=read('docs/sql/device-print-independent.sql');
  assert.match(sql,/enabled boolean not null default false/);
- assert.match(sql,/v_platform='android' and not public.pitacco_android_print_enabled/);
- assert.match(sql,/j.created_at>=v_bound_at/);
- assert.match(sql,/if not public.pitacco_android_print_enabled\(p_store\)/);
+ assert.match(sql,/unique\(source_job_id,device_id\)/);
+ assert.match(sql,/r.enabled and new.created_at>=r.enabled_since/);
+ const setup=read('revisions/0.12/web/MobilePrinterSetup.jsx');
+ assert.match(setup,/p_enabled:false,p_test_confirmed:false/);
+ assert.match(setup,/pitacco-print-route-changed/);
+});
+test('Independent Android delivery uses only its own RPCs and never resends an uncertain job',async()=>{
+ const {processMobilePrintJob}=await import('../revisions/0.12/web/mobileAutomaticPrint.mjs');
+ const job={id:'delivery-a',store_id:'s',device_id:'a',sector:'balcao',state:'claimed'};
+ const calls=[];let prior='',sends=0;
+ const rpc=async(n,args)=>{calls.push([n,args]);if(n==='pitacco_device_print_authorized_ids')return [job.id];if(n==='pitacco_begin_device_print')return true};
+ const call=async n=>{if(n==='jobStatus')return prior;if(n==='prepare')return 'ready';if(n==='send'){sends++;throw Error('timeout')}};
+ const run=()=>processMobilePrintJob({job,storeId:'s',device:'a',rpc,call,render:async()=> 'raster',isActive:()=>true,independent:true});
+ assert.equal(await run(),'uncertain');assert.equal(sends,1);
+ assert.ok(calls.every(([n])=>['pitacco_device_print_authorized_ids','pitacco_ack_device_print','pitacco_begin_device_print'].includes(n)));
+ assert.deepEqual(calls.filter(([n])=>n==='pitacco_ack_device_print').map(x=>x[1].p_state),['saved','uncertain']);
+ prior='uncertain';assert.equal(await run(),'uncertain');assert.equal(sends,1);
 });
 
 test('managed merchant Firebase account is fetched only after authorization and checked against the project',async()=>{
