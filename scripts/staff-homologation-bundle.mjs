@@ -49,7 +49,7 @@ export function stripTransaction(sql,name){
  const start=lines.findIndex(l=>/^begin;\s*$/i.test(l.trim()));
  const ends=lines.map((l,i)=>/^commit;\s*$/i.test(l.trim())?i:-1).filter(i=>i>=0);
  if(start<0||ends.length!==1||ends[0]<=start||lines.slice(ends[0]+1).some(l=>l.trim()&&!l.trim().startsWith('--')))throw Error('Invalid single transaction: '+name);
- if(lines.slice(0,start).some(l=>l.trim()&&!l.trim().startsWith('--'))||lines.slice(start+1,ends[0]).some(l=>/^(begin|commit|rollback);\s*$/i.test(l.trim())||/^\s*\\\\/.test(l)))throw Error('Unexpected transaction or psql command: '+name);
+ if(lines.slice(0,start).some(l=>l.trim()&&!l.trim().startsWith('--'))||lines.slice(start+1,ends[0]).some(l=>/^(begin|commit|rollback);\s*$/i.test(l.trim())||l.trimStart().startsWith(String.fromCharCode(92))))throw Error('Unexpected transaction or psql command: '+name);
  return [...lines.slice(0,start),...lines.slice(start+1,ends[0])].join('\n');
 }
 export function buildRehearsal(){
