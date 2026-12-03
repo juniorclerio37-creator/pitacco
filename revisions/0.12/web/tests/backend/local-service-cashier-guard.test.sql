@@ -404,7 +404,7 @@ rollback;
 -- eligibility, frozen weekly billing, and no merchant-callable evidence writer.
 begin;
 do $flex_partial$
-declare s uuid; u uuid:=gen_random_uuid(); m uuid:=gen_random_uuid(); c uuid; offer jsonb; today_br date:=(now() at time zone 'America/Sao_Paulo')::date; sold timestamptz; refunded timestamptz; o uuid; e uuid; later uuid; unknown_id uuid; j jsonb; x jsonb; wed date; inv uuid;
+declare s uuid; u uuid:=gen_random_uuid(); m uuid:=gen_random_uuid(); c uuid; offer jsonb; today_br date:=(now() at time zone 'America/Sao_Paulo')::date; sold timestamptz; refunded timestamptz; o uuid; e uuid; later uuid; unknown_id uuid; j jsonb; x jsonb; wed date; inv uuid; full_order uuid;
 begin
  insert into auth.users(id,email,email_confirmed_at) values(u,'partial-owner@example.invalid',now()),(m,'partial-manager@example.invalid',now());
  insert into pitacco_private.platform_owner(user_id,login_name_hash) values(u,sha256(convert_to(u::text,'UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
@@ -441,6 +441,10 @@ begin
  assert (select bool_and((v->>'candidate_product_base_cents')::bigint=10000) from jsonb_array_elements(j->'rows') v);
  assert (pitacco_private.commercial_amount_calculate(s,wed-1)->>'commission_cents')::bigint=200;
  perform public.pitacco_owner_decide_flex_partial_refund(e,'waived','Confirmar revisão');
+ -- A separate fully reversed order shares the same invoice and delta ledger.
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values(s,'Delivery próprio',50,'cancelled','proprio','completed',sold,'{"subtotal":50,"discount":0}') returning id into full_order;
+ insert into pitacco_private.flex_local_refund_reviews(order_id,store_id,contract_id,sale_at,refund_at,period_end,product_cents,same_day,reason,decision,event_kind)
+ values(full_order,s,c,sold,refunded,wed,5000,true,'Fixture integral','auto_waived','order_cancelled');
  perform pitacco_private.refresh_flex_commission_closings();
  assert (select amount_cents=150 from pitacco_private.commercial_closings where contract_id=c and period_end=wed);
  insert into pitacco_private.commercial_invoices(contract_id,kind,period_end,amount_cents,due_at,grace_until)
@@ -451,7 +455,11 @@ begin
  assert (pitacco_private.commercial_amount_calculate(s,wed-1)->>'commission_cents')::bigint=150;
  perform pitacco_private.refresh_flex_commission_closings();
  assert (select amount_cents=150 from pitacco_private.commercial_closings where contract_id=c and period_end=wed);
+ perform public.pitacco_owner_decide_flex_refund(full_order,'charge','Revisão integral');
+ assert (select delta_cents=150 from pitacco_private.flex_invoice_review_adjustments where invoice_id=inv);
  perform public.pitacco_owner_decide_flex_partial_refund(e,'waived','Reverter decisão');
+ assert (select delta_cents=100 from pitacco_private.flex_invoice_review_adjustments where invoice_id=inv);
+ perform public.pitacco_owner_decide_flex_refund(full_order,'waived','Reverter integral');
  assert (select delta_cents=0 from pitacco_private.flex_invoice_review_adjustments where invoice_id=inv);
  assert (select amount_cents=150 from pitacco_private.commercial_invoices where id=inv);
  assert not has_function_privilege('authenticated','pitacco_private.record_verified_flex_partial_refund(uuid,text,text,timestamptz,bigint,bigint,text)','execute');
