@@ -144,3 +144,22 @@ test('lost one-use permit response cannot lead to a second automatic send',async
  const run=()=>processMobilePrintJob({job,storeId:'s',device:'d',rpc,call,render:async()=> 'raster',isActive:()=>true});
  await assert.rejects(run(),/lost ACK/);assert.equal(await run(),'uncertain');assert.equal(sends,0);
 });
+
+test('merchant FCM ingress is separate, scoped, deduplicated and disabled until registration',()=>{
+ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
+ const root='pedidos/android-app/app/src/main/';
+ const service=read(root+'java/br/com/pitacco/pedidos/MerchantOrderMessagingService.java');
+ assert.match(service,/merchant_order_arrival_v1/);
+ assert.match(service,/message.getNotification\(\)!=null/);
+ assert.match(service,/registration.equals\(prefs.getString\("registration",""\)\)/);
+ assert.match(service,/prefs.contains\(key\)/);
+ assert.match(service,/putLong\(key,now\).commit\(\)/);
+ assert.doesNotMatch(service,/PrintEngine|claim_print_jobs|accept_order/);
+ const manifest=read(root+'AndroidManifest.xml');
+ assert.match(manifest,/firebase_messaging_auto_init_enabled" android:value="false"/);
+ assert.match(manifest,/MerchantOrderMessagingService" android:exported="false"/);
+ const activity=read(root+'java/br/com/pitacco/pedidos/MainActivity.java');
+ assert.doesNotMatch(activity,/merchant-order-push/);
+ const audio=read('scripts/build-pedidos-alert-audio.py');
+ assert.match(audio,/bell.wav/);assert.match(audio,/voice.ogg/);
+});

@@ -1,7 +1,7 @@
 name: Pitacco Pedidos APK
 on:
   pull_request:
-    paths: ['pedidos/android-app/**', '.github/workflows/pedidos-apk.yml']
+    paths: ['pedidos/android-app/**', '.github/workflows/pedidos-apk.yml', 'scripts/build-pedidos-alert-audio.py', 'revisions/0.12/mobile_orders_0142.py', 'revisions/0.12/web/mobile*.mjs', 'revisions/0.12/web/Mobile*.jsx', 'supabase/migrations/**', 'tests/mobile-orders.test.mjs']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +17,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Prepare approved native alert
+        env:
+          PITACCO_WEB_ONLY: '1'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python3 revisions/0.12/restore.py
+          python3 scripts/build-pedidos-alert-audio.py
       - working-directory: pedidos/android-app
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
@@ -39,6 +47,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Prepare approved native alert
+        env:
+          PITACCO_WEB_ONLY: '1'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python3 revisions/0.12/restore.py
+          python3 scripts/build-pedidos-alert-audio.py
       - working-directory: pedidos/android-app
         run: gradle --no-daemon assembleRelease
       - name: Sign with existing official certificate
