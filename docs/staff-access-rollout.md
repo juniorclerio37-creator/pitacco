@@ -1,0 +1,24 @@
+# Funcionários e permissões individuais
+
+Status: primeira revisão de implementação, sem ativação em produção.
+O cadastro atual de Lojista/Gestor continua intacto. Os novos perfis são propostas privadas, sem membership, sem convite enviado e sem acesso concedido. Não confundir propostas com contas ativas.
+
+## Requisitos aprovados
+- Gerente da loja cadastra funcionário diretamente e escolhe permissões de visualização e de ação.
+- Perfis pré-definidos Cozinha, Atendimento, Expedição, Financeiro e Personalizado.
+- Separar visualizar, criar, aceitar, preparar, cancelar e reimprimir pedidos.
+- Não mostrar relatórios, faturamento, configurações ou outros módulos não autorizados.
+- Mesmo controle no painel web, Windows e Android, limitado aos recursos disponíveis em cada app.
+- Nenhum funcionário pode escalar privilégios ou acessar outra loja.
+- Revogação de acesso deve ser efetiva no servidor, não apenas nos menus.
+
+## Entregue nesta revisão
+Catálogo de 26 capacidades, dependências, formulário e RPCs privadas de proposta, edição com controle de concorrência, cancelamento, auditoria e testes de isolamento. SQL em docs/sql/staff-access-proposals.sql é exclusivamente de staging até auditoria final.
+
+## Antes de ativar
+1. Inventariar RLS e todos os RPCs e Edge Functions, inclusive can_access_store e is_store_manager. Negar por padrão cada operação não mapeada para funcionários. Não reutilizar Lojista/Gestor como autorização ampla.
+2. Separar dados de pedidos necessários à cozinha dos valores e contatos sensíveis: retornar projeções específicas via endpoints autorizados; não dar SELECT genérico em orders/products/finance.
+3. Implementar criação/convite pelo servidor com e-mail confirmado, fluxo de senha pelo titular, sem expor service_role; vincular apenas depois de garantir enforcement em todas as superfícies. Evitar autorização baseada em raw_user_meta_data.
+4. Implementar verificação das capacidades em cada RPC de aceitar/preparar/cancelar, criação, entregas, caixa, catálogo, financeiro, downloads, integrações, impressão e notificações. Manter controles de impressão exclusivos.
+5. Adaptar menu e proteção de rotas, carregamento de dados e UI dos três clientes; sessão revogada não pode manter acesso.
+6. Homologar com conta real de funcionário em staging e tentativas de acesso direto via API, outra loja, privilégios removidos, dados de finanças, mudança de papéis e regressões da loja atual. Só então migrar e publicar.
