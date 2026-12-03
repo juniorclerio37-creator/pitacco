@@ -100,6 +100,15 @@ for (const file of ['checkout-variants.test.sql','fideliza-runtime.test.sql','fi
 await db.exec(await fs.readFile(new URL('../../../docs/sql/flex-rate-history.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('flex-rate-history.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS deployed Flex baseline before staff overlays');
+// Dedicated CI rehearsal: stop at the pre-staff schema for a schema-only clone.
+// This is a test harness switch, not a migration or production entry point.
+if(process.env.PITACCO_CI_STAFF_BASELINE_ONLY==='1'){
+ if(process.env.GITHUB_ACTIONS!=='true'||process.env.DATABASE_URL!=='postgres://postgres:isolated-ci-password@localhost:5432/postgres')throw Error('Staff baseline export is restricted to the disposable CI database');
+ await db.close();
+ console.log('PASS pre-staff baseline prepared for rollback rehearsal');
+ process.exit(0);
+}
+
 // User-approved independent device queues supersede the exclusive priority overlay.
 // Legacy production regressions above remain intact during client migration.
 await db.exec(await fs.readFile(new URL('../../../docs/sql/device-print-independent.sql',import.meta.url),'utf8'));
