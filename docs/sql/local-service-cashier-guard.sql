@@ -695,10 +695,15 @@ begin
  with rows as materialized (
   select e.id,e.order_id,s.store_id,st.name as store_name,s.sale_at,e.refund_at,e.cash_cents,e.product_cents,e.reason,e.same_day,e.decision,e.review_note,
    s.original_product_cents,s.original_paid_cents,
+   inv.id is not null as invoice_issued,
+   exists(select 1 from pitacco_private.flex_partial_invoice_items i where i.event_id=e.id and i.invoice_id=inv.id) as invoice_reviewable,
+   (select a.delta_cents-coalesce((select sum(x.amount_cents) from pitacco_private.flex_invoice_adjustment_applications x where x.source_invoice_id=a.invoice_id),0) from pitacco_private.flex_invoice_review_adjustments a where a.invoice_id=inv.id) as invoice_remaining_cents,
    exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=s.order_id) as mixed_reversal,
    case when exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=s.order_id) then null else
    s.original_product_cents-coalesce((select sum(x.product_cents) from pitacco_private.flex_partial_refund_events x where x.order_id=s.order_id and x.same_day and x.decision in ('auto_waived','waived')),0) end as candidate_product_base_cents
   from pitacco_private.flex_partial_refund_events e join pitacco_private.flex_partial_refund_sales s on s.order_id=e.order_id join public.stores st on st.id=s.store_id
+  left join pitacco_private.commercial_invoices inv on inv.contract_id=s.contract_id and inv.kind='commission'
+   and inv.period_end=(s.sale_at at time zone 'America/Sao_Paulo')::date-((extract(isodow from (s.sale_at at time zone 'America/Sao_Paulo')::date)::int-3+7)%7)+7
   where p_store is null or s.store_id=p_store
  ), page as (select * from rows order by refund_at desc,id limit 25 offset p_page*25)
  select jsonb_build_object('rows',coalesce((select jsonb_agg(to_jsonb(page) order by refund_at desc,id) from page),'[]'::jsonb),'has_more',(select count(*)>(p_page::bigint+1)*25 from rows)) into result;
