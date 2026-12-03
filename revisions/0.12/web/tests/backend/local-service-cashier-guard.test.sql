@@ -399,3 +399,47 @@ begin
  begin perform public.pitacco_owner_flex_reversal_indicators(s,31,0);raise exception 'Unsupported period accepted';exception when invalid_parameter_value then null;end;
 end $flex_indicators$;
 rollback;
+
+-- Partial refunds: original product base, event-level idempotency and calendar
+-- eligibility. No billing mutation or merchant-callable evidence writer.
+begin;
+do $flex_partial$
+declare s uuid; u uuid:=gen_random_uuid(); m uuid:=gen_random_uuid(); c uuid; offer jsonb; today_br date:=(now() at time zone 'America/Sao_Paulo')::date; sold timestamptz; refunded timestamptz; o uuid; e uuid; later uuid; unknown_id uuid; j jsonb; x jsonb;
+begin
+ insert into auth.users(id,email,email_confirmed_at) values(u,'partial-owner@example.invalid',now()),(m,'partial-manager@example.invalid',now());
+ insert into pitacco_private.platform_owner(user_id,login_name_hash) values(u,sha256(convert_to(u::text,'UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
+ insert into public.stores(name) values('Partial refund fixture') returning id into s;
+ insert into public.store_members(store_id,user_id,role) values(s,m,'gestor');
+ select x.value into strict offer from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x.value->>'code'='free';
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,valid_from_at,terms,assigned_by) values(s,'2026-11-24-v4','free',today_br-14,(today_br-14)::timestamp at time zone 'America/Sao_Paulo',offer,u) returning id into c;
+ sold:=(today_br-1)::timestamp at time zone 'America/Sao_Paulo'; refunded:=sold+interval '1 hour';
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values(s,'Delivery próprio',110,'accepted','proprio','completed',sold,'{"subtotal":100,"discount":0,"delivery_fee":10,"payment_status":"paid"}') returning id into o;
+ insert into public.store_payment_receipts(order_id,store_id,amount,recorded_at) values(o,s,110,sold);
+ e:=pitacco_private.record_verified_flex_partial_refund(o,'verified_provider','partial-test-1',refunded,3000,2500,'Item devolvido');
+ assert e=pitacco_private.record_verified_flex_partial_refund(o,'verified_provider','partial-test-1',refunded,3000,2500,'Item devolvido');
+ begin perform pitacco_private.record_verified_flex_partial_refund(o,'verified_provider','partial-test-1',refunded,3001,2500,'Item devolvido');raise exception 'Changed replay accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
+ later:=pitacco_private.record_verified_flex_partial_refund(o,'verified_provider','partial-test-2',now(),2000,2000,'Devolução tardia');
+ unknown_id:=pitacco_private.record_verified_flex_partial_refund(o,'verified_provider','partial-test-3',refunded,500,null,'Sem alocação');
+ assert (select count(*)=3 from pitacco_private.flex_partial_refund_events where order_id=o);
+ assert (select decision='charge' from pitacco_private.flex_partial_refund_events where id=later);
+ assert (select decision='unresolved' from pitacco_private.flex_partial_refund_events where id=unknown_id);
+ begin perform pitacco_private.record_verified_flex_partial_refund(o,'verified_provider','partial-test-4',now(),5500,5500,'Excesso');raise exception 'Excess accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
+ perform set_config('request.jwt.claim.sub',m::text,true);
+ begin perform public.pitacco_owner_flex_partial_refunds(s,0);raise exception 'Merchant accessed review' using errcode='P0002';exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claim.sub',u::text,true);
+ perform set_config('request.jwt.claims','{"aal":"aal2"}',true);
+ j:=public.pitacco_owner_flex_partial_refunds(s,0);
+ assert jsonb_array_length(j->'rows')=3;
+ assert (select bool_and((v->>'candidate_product_base_cents')::bigint=7500) from jsonb_array_elements(j->'rows') v);
+ begin perform public.pitacco_owner_decide_flex_partial_refund(later,'waived','Não elegível');raise exception 'Late waiver accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_owner_decide_flex_partial_refund(unknown_id,'waived','Não elegível');raise exception 'Unknown waiver accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
+ perform public.pitacco_owner_decide_flex_partial_refund(e,'charge','Manter comissão');
+ j:=public.pitacco_owner_flex_partial_refunds(s,0);
+ assert (select bool_and((v->>'candidate_product_base_cents')::bigint=10000) from jsonb_array_elements(j->'rows') v);
+ perform public.pitacco_owner_decide_flex_partial_refund(e,'waived','Confirmar revisão');
+ assert not has_function_privilege('authenticated','pitacco_private.record_verified_flex_partial_refund(uuid,text,text,timestamptz,bigint,bigint,text)','execute');
+ assert not has_table_privilege('authenticated','pitacco_private.flex_partial_refund_events','insert');
+ assert (select gross=110 from public.orders where id=o);
+ assert (select sum(amount)=110 from public.store_payment_receipts where order_id=o);
+end $flex_partial$;
+rollback;
