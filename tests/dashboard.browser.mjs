@@ -129,7 +129,7 @@ try {
       }
       if(origin==='https://api.github.com' && pathname==='/repos/juniorclerio37-creator/pitacco/releases'){
         return route.fulfill({headers:{'access-control-allow-origin':'*'},json:[{
-          tag_name:'pitacco-windows-123abc456def',draft:false,prerelease:false,
+          tag_name:'pitacco-windows-123abc456def',name:'Pitacco Windows · v0.12.51 · 123abc456def',draft:false,prerelease:false,
           published_at:'2026-11-17T16:00:00Z',
           assets:[{name:'Pitacco-Windows-Setup.exe',size:18200000,
             browser_download_url:'https://github.com/juniorclerio37-creator/pitacco/releases/download/pitacco-windows-123abc456def/Pitacco-Windows-Setup.exe'}]
@@ -868,7 +868,8 @@ try {
       await navigation.getByRole('button',{name:'Visão Geral',exact:true}).click();
       await page.getByRole('heading',{name:'Visão Geral',exact:true}).waitFor();
       await merchantNavigate('Configurações','Aplicativos e downloads');
-      await page.getByText('Versão para Windows disponível para instalação',{exact:false}).waitFor();
+      await page.getByText('Versão 0.12.51',{exact:false}).waitFor();
+      assert.match(await page.getByText('Versão 0.12.51',{exact:false}).textContent(),/17\/11\/2026.*13:00.*Brasília/);
       await page.getByRole('button',{name:'Baixar Pitacco Windows'}).waitFor();
       assert.equal(await page.getByRole('link',{name:'Abrir Pitacco Entregador'}).getAttribute('href'),'https://entregador.pitacco.com.br/');
       assert.equal(await page.getByRole('button',{name:'Baixar Pitacco Windows'}).count(),1);
