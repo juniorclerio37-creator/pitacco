@@ -1,0 +1,48 @@
+import {sealCredentials} from '../_shared/integration-credential-crypto.mjs';
+import {probe99Entrega} from '../_shared/integration-99entrega-auth.mjs';
+const originAllowed='https://admin.pitacco.com.br';
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+async function readBounded(request){
+ const reader=request.body?.getReader();if(!reader)throw Error('invalid_body');
+ const decoder=new TextDecoder('utf-8',{fatal:true});let total=0,raw='';
+ try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>8192)throw Error('invalid_body');raw+=decoder.decode(value,{stream:true})}return JSON.parse(raw+decoder.decode())}
+ finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
+}
+export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,keyId,masterKey,fetcher=fetch}){
+ const validConfig=typeof supabaseUrl==='string'&&!!publicKey&&!!serviceKey&&/^[a-zA-Z0-9_-]{1,64}$/.test(keyId||'')&&masterKey instanceof Uint8Array&&masterKey.length===32;
+ async function rpc(name,body,authorization,key){
+  return fetcher(new URL('/rest/v1/rpc/'+name,supabaseUrl),{method:'POST',headers:{authorization,apikey:key,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(6000)});
+ }
+ return async request=>{
+  const origin=request.headers.get('origin');
+  const headers={'cache-control':'no-store','vary':'Origin','x-content-type-options':'nosniff'};
+  if(origin===originAllowed){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
+  const reply=(status,body)=>Response.json(body,{status,headers});
+  if(origin&&origin!==originAllowed)return reply(403,{error:'Origem não autorizada.'});
+  if(request.method==='OPTIONS')return new Response(null,{status:204,headers});
+  if(request.method!=='POST')return reply(405,{error:'Método indisponível.'});
+  if(!validConfig)return reply(503,{error:'Cofre indisponível.'});
+  const auth=request.headers.get('authorization');
+  if(!auth||!/^Bearer [^\s]+$/.test(auth)||auth==='Bearer '+serviceKey)return reply(401,{error:'Sessão administrativa necessária.'});
+  let input;
+  try{input=await readBounded(request)}catch{return reply(400,{error:'Solicitação inválida.'})}
+  if(!input||Object.getPrototypeOf(input)!==Object.prototype||Object.keys(input).some(k=>!['action','expected_revision','client_id','client_secret'].includes(k))||input.action!=='save_99entrega_sandbox'||!Number.isSafeInteger(input.expected_revision)||input.expected_revision<0||typeof input.client_id!=='string'||!input.client_id.length||input.client_id.length>512||typeof input.client_secret!=='string'||!input.client_secret.length||input.client_secret.length>2048)return reply(400,{error:'Confira as credenciais e a revisão.'});
+  try{
+   // PostgREST validates the original signed JWT; the RPC independently checks owner,
+   // AAL2 and live session. No external request before successful authorization.
+   const claimResponse=await rpc('pitacco_99entrega_vault_claim',{p_expected_revision:input.expected_revision},auth,publicKey);
+   if(!claimResponse.ok)return reply(403,{error:'Autorização indisponível. Confirme o segundo fator e atualize a situação.'});
+   const claim=await claimResponse.json();
+   if(!uuid.test(claim?.claim||'')||claim.revision!==input.expected_revision+1)return reply(503,{error:'Autorização indisponível.'});
+   const fields={client_id:input.client_id,client_secret:input.client_secret};
+   let probe;
+   try{probe=await probe99Entrega(fields,{fetcher})}catch{return reply(422,{error:'Não foi possível validar a autenticação na 99Entrega. Confira as credenciais ou tente novamente.'})}
+   const envelope=await sealCredentials(fields,{provider:'99entrega',environment:'sandbox',storeId:null,revision:claim.revision},keyId,masterKey);
+   const committed=await rpc('pitacco_99entrega_vault_commit',{p_claim:claim.claim,p_key_id:envelope.key_id,p_iv:envelope.iv,p_ciphertext:envelope.ciphertext},'Bearer '+serviceKey,serviceKey);
+   if(!committed.ok)return reply(409,{error:'Não foi possível gravar. Atualize a situação antes de tentar novamente.'});
+   const result=await committed.json();
+   if(result?.configured!==true||result.revision!==claim.revision)return reply(503,{error:'Gravação não confirmada. Atualize a situação.'});
+   return reply(200,{configured:true,revision:result.revision,authenticated:true,scope:probe.scope,expires_at:probe.expires_at,environment_verified:false,homologated:false});
+  }catch{return reply(503,{error:'Cofre temporariamente indisponível. Atualize a situação.'})}
+ };
+}
