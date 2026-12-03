@@ -3,6 +3,7 @@ import {Search,ArrowUpRight,ArrowRight,RefreshCw,Plug,ShieldCheck,FlaskConical,G
 import {integrationCatalog,integrationGroups,filterIntegrations,integrationStatus} from './integrationCatalog.mjs';
 import ControlIntegrationOnboarding from './ControlIntegrationOnboarding.jsx';
 import Control99EntregaVault from './Control99EntregaVault.jsx';
+import Control99EntregaInbox from './Control99EntregaInbox.jsx';
 import './integration-hub.css';
 
 export default function ControlIntegrationHub({client,children}){
@@ -47,8 +48,8 @@ export default function ControlIntegrationHub({client,children}){
    <div className="ih-environments"><article><FlaskConical size={20}/><div><strong>Teste / homologação</strong><p>{provider.target?'Acesse as ferramentas existentes e confira o ambiente indicado antes de executar.':'O conector precisa de implementação e validação no ambiente de teste.'}</p></div></article><article><Globe size={20}/><div><strong>Produção</strong><p>{provider.id==='ifood'?'A conexão existente não será modificada pelo catálogo.':'A situação comercial deve ser confirmada pelo conector; este catálogo não habilita serviços.'}</p></div></article></div>
    <div className="ih-detail-actions">{provider.target&&<button type="button" onClick={()=>openTool(provider)}>Abrir ferramentas existentes <ArrowRight size={16}/></button>}{provider.docs&&<a href={provider.docs} target="_blank" rel="noopener noreferrer">Documentação oficial <ArrowUpRight size={15}/></a>}</div>
    <ControlIntegrationOnboarding key={provider.id} provider={provider.id}/>
-   {provider.id==='99entrega'&&<Control99EntregaVault client={client}/>}
-   {!provider.target&&<p className="ih-info"><Info size={16}/> Ainda não há ferramenta específica conectada a este cartão. Nenhuma credencial é solicitada nesta etapa.</p>}
+   {provider.id==='99entrega'&&<><Control99EntregaVault client={client}/><Control99EntregaInbox client={client}/></>}
+   {!provider.target&&provider.id!=='99entrega'&&<p className="ih-info"><Info size={16}/> Ainda não há ferramenta específica conectada a este cartão. Nenhuma credencial é solicitada nesta etapa.</p>}
   </section>}
   <div className="ih-tools-head"><h2>Ferramentas de integrações e homologação</h2><p>As conexões, evidências e ações anteriores continuam disponíveis abaixo.</p></div>
   {children}
