@@ -1,0 +1,64 @@
+name: Pitacco Pedidos APK
+on:
+  pull_request:
+    paths: ['pedidos/android-app/**', '.github/workflows/pedidos-apk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - working-directory: pedidos/android-app
+        run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pitacco-Pedidos-Android-teste
+          path: pedidos/android-app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+  stable:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: test
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - working-directory: pedidos/android-app
+        run: gradle --no-daemon assembleRelease
+      - name: Sign with existing official certificate
+        working-directory: pedidos/android-app
+        env:
+          PITACCO_ANDROID_KEYSTORE_BASE64: ${{ secrets.PITACCO_ANDROID_KEYSTORE_BASE64 }}
+          PITACCO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.PITACCO_ANDROID_KEYSTORE_PASSWORD }}
+          PITACCO_ANDROID_KEY_ALIAS: ${{ secrets.PITACCO_ANDROID_KEY_ALIAS }}
+          PITACCO_ANDROID_KEY_PASSWORD: ${{ secrets.PITACCO_ANDROID_KEY_PASSWORD }}
+          PITACCO_ANDROID_CERT_SHA256: ${{ vars.PITACCO_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export PITACCO_ANDROID_KEYSTORE=$(mktemp)
+          trap 'rm -f "$PITACCO_ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$PITACCO_ANDROID_KEYSTORE_BASE64" | base64 -d > "$PITACCO_ANDROID_KEYSTORE"
+          bash sign-release.sh app/build/outputs/apk/release/app-release-unsigned.apk distribution
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging distribution/Pitacco-Pedidos-1.0.0.apk | grep -F "package: name='br.com.pitacco.pedidos'"
+      - name: Publish official signed package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "pitacco-pedidos-v1.0.0-${GITHUB_SHA:0:12}" pedidos/android-app/distribution/* --target "$GITHUB_SHA" --title "Pitacco Pedidos v1.0.0" --notes "Aplicativo exclusivo para operação de pedidos. Impressão centralizada no Windows."

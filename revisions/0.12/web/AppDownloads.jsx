@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {COURIER_APP_URL,downloadRelease,releaseDate,discoverPublicWindowsInstaller,downloadPublicWindowsInstaller} from './appReleases.mjs';
+import {COURIER_APP_URL,discoverPublicOrdersApk,downloadRelease,releaseDate,discoverPublicWindowsInstaller,downloadPublicWindowsInstaller} from './appReleases.mjs';
 import './app-releases.css';
 
 export default function AppDownloads({client}){
@@ -43,6 +43,8 @@ export default function AppDownloads({client}){
   }catch(error){if(error.name!=='AbortError')setError('Não foi possível compartilhar. Use o endereço exibido nesta página.');}
  }
  const [shared,setShared]=useState(false);
+ const [ordersApk,setOrdersApk]=useState(null),[checkingOrders,setCheckingOrders]=useState(true);
+ useEffect(()=>{let live=true;setCheckingOrders(true);discoverPublicOrdersApk().then(data=>{if(live)setOrdersApk(data)}).catch(()=>{if(live)setOrdersApk(null)}).finally(()=>{if(live)setCheckingOrders(false)});return()=>{live=false}},[retry]);
  return <div className="app-releases">
   {error&&<div className="panel"><p role="alert">{error}</p><button type="button" className="secondary" onClick={()=>setRetry(retry+1)}>Atualizar downloads</button></div>}
   {!releases&&<p role="status">Consultando versões oficiais…</p>}
@@ -68,5 +70,6 @@ export default function AppDownloads({client}){
     </div>}
    </section>;
   })}
+  <section className="panel"><h3>Pitacco Pedidos — celular e tablet</h3><p>Gerencie pedidos, confirme preparo e aloque entregadores. A impressão automática permanece no computador Windows vinculado.</p><p>Android 8 ou superior.</p>{ordersApk?<><p>Versão {ordersApk.version}</p><a className="button" href={ordersApk.url} download={ordersApk.filename} rel="noopener noreferrer">Baixar Pitacco Pedidos</a></>:<p role="status">{checkingOrders?'Consultando APK oficial…':'APK oficial ainda não publicado.'}</p>}</section>
  </div>;
 }

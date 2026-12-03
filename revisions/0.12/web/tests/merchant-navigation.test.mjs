@@ -94,7 +94,7 @@ test('Novo Pedido stays in the web sidebar and Windows live order heading',()=>{
  const pedidos=readFileSync(new URL('../Pedidos.jsx',import.meta.url),'utf8');
  const operations=readFileSync(new URL('../Operations.jsx',import.meta.url),'utf8');
  assert.match(pedidos,/popupLayout&&onNewOrder&&<button type="button" className="windows-order-create" onClick=\{onNewOrder\}/);
- assert.ok(operations.includes("onNewOrder={desktop&&manager?()=>onNavigate('Novo Pedido'):undefined}"));
+ assert.ok(operations.includes("onNewOrder={(desktop||ordersOnly)&&manager?()=>onNavigate('Novo Pedido'):undefined}"));
  assert.match(baseCss,/\.merchant-nav \.mn-new-order\{min-height:46px/);
  const ctx={allowed:()=>true,manager:true,active:true};
  assert.equal(menuAllowed(resolveMenuRoute('Novo Pedido'),ctx),true);
