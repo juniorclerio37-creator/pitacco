@@ -16,6 +16,8 @@ values
  ('f4400000-0000-0000-0000-000000000004','f4200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','cancelled','preparing','{"display_number":"HIST-A","customer":"PRIVATE","phone":"555","total":20}',now()),
  ('f4400000-0000-0000-0000-000000000005','f4200000-0000-0000-0000-000000000002','Delivery próprio',20,'proprio','cancelled','preparing','{"display_number":"HIST-B"}',now()),
  ('f4400000-0000-0000-0000-000000000006','f4200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','cancelled','preparing','{"display_number":"HIST-OLD"}',now()-interval '31 days');
+insert into public.products(id,store_id,name,price,cost,menu_active) values ('f4500000-0000-0000-0000-000000000001','f4200000-0000-0000-0000-000000000001','Restricted catalog fixture',20,5,true);
+insert into public.expenses(id,store_id,description,amount) values ('f4600000-0000-0000-0000-000000000001','f4200000-0000-0000-0000-000000000001','Restricted expense fixture',10);
 set local role authenticated;
 select set_config('request.jwt.claim.sub','f4100000-0000-0000-0000-000000000001',true);
 do $test$
@@ -44,6 +46,8 @@ begin
  assert not public.is_store_manager(s);
  assert not public.can_access_store(s);
  assert not exists(select 1 from public.orders where store_id=s);
+ assert not exists(select 1 from public.products where store_id=s);
+ assert not exists(select 1 from public.expenses where store_id=s);
  assert jsonb_array_length(public.pitacco_staff_workspaces())=1;
  assert public.pitacco_staff_session_route()->>'mode'='staff';
  assert jsonb_array_length(public.pitacco_staff_session_route()->'workspaces')=1;
@@ -53,6 +57,37 @@ begin
   raise exception 'history without capability accepted' using errcode='P0002';
  exception when insufficient_privilege then null;end;
  -- Direct legacy API access must fail for an active kitchen account.
+ begin
+  perform public.pitacco_merchant_create_checkout(s,gen_random_uuid(),'retirada','Cliente','21999990001','','[]'::jsonb,'dinheiro','','',null,null);
+  raise exception 'legacy checkout accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+  perform public.confirm_manual_payment('f4400000-0000-0000-0000-000000000001',gen_random_uuid(),20,'Teste de isolamento');
+  raise exception 'legacy payment accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;
+ when raise_exception then if sqlerrm not in ('Sem permissao','Sem permissão') then raise;end if;end;
+ begin
+  perform public.reprint_order('f4400000-0000-0000-0000-000000000001',gen_random_uuid(),'Teste de isolamento');
+  raise exception 'legacy reprint accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;
+ when raise_exception then if sqlerrm not in ('Sem permissao','Sem permissão') then raise;end if;end;
+ begin
+  perform public.claim_print_jobs(s,gen_random_uuid());
+  raise exception 'legacy print claim accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+  perform public.pitacco_bind_android_print_device(s,gen_random_uuid());
+  raise exception 'legacy Android print binding accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+  perform public.pitacco_commercial_amount_preview(s,null);
+  raise exception 'legacy commercial preview accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+  perform public.pitacco_save_staff_access_proposal(s,'kitchen-worker@example.invalid','Escalation',array['staff.manage'],1);
+  raise exception 'legacy staff escalation accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+
  begin
   perform public.pitacco_cancel_active_order('f4400000-0000-0000-0000-000000000001','Teste de isolamento');
   raise exception 'legacy cancellation accepted' using errcode='P0002';

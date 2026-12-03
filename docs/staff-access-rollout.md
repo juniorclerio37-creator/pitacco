@@ -91,3 +91,6 @@ A etapa 21 passou no PostgreSQL e nos pipelines Windows, Android e Control Cente
 
 ## Etapa 23 — isolamento de identidades e validade de sessão (staging)
 Etapa 22: quatro pipelines aprovados. A auditoria das políticas Supabase confirmou que a frota e a administração usam caminhos distintos de store_members. A nova revisão impede sobreposição de conta restrita com entregador, proprietário da plataforma ou outro papel de perfil, inclusive depois da revogação, usando o mesmo lock por identidade nos dois sentidos. Verifica auth.sessions.not_after tanto na aceitação do convite quanto no acesso a capacidades. Testes de sessão vencida, sessão de outra conta, papéis incompatíveis e identidade revogada adicionados. Nenhuma aplicação em produção. Auditoria de todos os RPCs/Edge Functions e testes reais ainda pendentes.
+
+## Etapa 24 — regressão de acesso direto (staging)
+Novos testes negativos da conta de cozinha contra checkout legado, confirmação financeira, reimpressão, reivindicação de fila, vínculo Android, prévia comercial e alteração de permissões. Linhas reais de fixture verificam isolamento RLS de catálogo e despesas; erros esperados devem ser de autorização. A revisão 23 passou no PostgreSQL e Windows; novos testes aguardam CI. Não equivale à auditoria integral nem à homologação em produção.
