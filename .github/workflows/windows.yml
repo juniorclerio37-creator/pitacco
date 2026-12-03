@@ -117,6 +117,22 @@ jobs:
       - name: Configurar backend VPS para o instalador oficial
         working-directory: .
         run: python scripts/configure-windows-vps.py
+      - name: Validar política de rede do instalador oficial
+        working-directory: .
+        shell: python
+        run: |
+          import json
+          from pathlib import Path
+          config = json.loads(Path('web/src-tauri/tauri.conf.json').read_text(encoding='utf-8'))
+          csp = config['app']['security']['csp']
+          directives = {p.split()[0]: p.split()[1:] for p in csp.split(';') if p.strip()}
+          assert 'https://api.pitacco.com.br' in directives['connect-src']
+          assert 'wss://api.pitacco.com.br' in directives['connect-src']
+          assert '*' not in directives['connect-src']
+          assert directives['object-src'] == ["'none'"]
+          assert directives['default-src'] == ["'self'"]
+          assert config['version'] == '0.12.52'
+          print('CSP production endpoint, WebSocket and security restrictions validated.')
       - name: Instalador NSIS
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
