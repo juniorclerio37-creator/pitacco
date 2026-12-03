@@ -211,3 +211,25 @@ export async function createStaffCashCounter(client,storeId,request,items,custom
  if(typeof data!=='string')throw Error('Pedido não confirmado.');
  return data;
 }
+
+export const staffCounterPaymentLabels=Object.freeze({"dinheiro":"Dinheiro","cartao_credito":"Cartão de crédito","cartao_debito":"Cartão de débito","pix_manual":"Pix manual","pix_maquininha":"Pix na maquininha","voucher_alelo":"Alelo","voucher_pluxee":"Pluxee / Sodexo","voucher_vr":"VR","voucher_ticket":"Ticket"});
+export async function readStaffCounterPayments(client,storeId,signal){
+ const {data,error}=await client.rpc('pitacco_staff_counter_payment_options',{p_store:storeId}).abortSignal(signal);
+ if(error)throw error;
+ if(!Array.isArray(data)||data.some(x=>!Object.hasOwn(staffCounterPaymentLabels,x?.method)||!Number.isSafeInteger(x.adjustment_bps)||x.adjustment_bps< -9999||x.adjustment_bps>10000||!Number.isSafeInteger(x.revision)||x.revision<0||(x.adjustment_bps!==0&&x.revision===0)))throw Error('Formas de pagamento indisponíveis.');
+ return data;
+}
+export function staffCounterTotal(subtotal,rule){
+ if(!Number.isSafeInteger(subtotal)||subtotal<1||subtotal>1000000||!rule||!Number.isSafeInteger(rule.adjustment_bps))throw Error('Confira o valor.');
+ const total=subtotal+Math.sign(rule.adjustment_bps)*Math.round(subtotal*Math.abs(rule.adjustment_bps)/10000);
+ if(!Number.isSafeInteger(total)||total<1||total>1000000)throw Error('Valor final fora do limite.');
+ return total;
+}
+export async function createStaffAnonymousCounter(client,storeId,request,items,notes,method,expectedCents,revision){
+ const normalized=normalizeStaffCart(items),note=String(notes??'').trim();
+ if(!request||note.length>240||!Object.hasOwn(staffCounterPaymentLabels,method)||!Number.isSafeInteger(expectedCents)||expectedCents<1||expectedCents>1000000||!Number.isSafeInteger(revision)||revision<0)throw Error('Dados inválidos.');
+ const {data,error}=await client.rpc('pitacco_staff_create_anonymous_counter',{p_store:storeId,p_request:request,p_items:normalized,p_notes:note,p_payment:method,p_expected_cents:expectedCents,p_price_revision:revision});
+ if(error)throw error;
+ if(typeof data!=='string')throw Error('Pedido não confirmado.');
+ return data;
+}
