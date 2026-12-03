@@ -1,10 +1,12 @@
 import React,{useEffect,useState} from 'react';
 import Operations from './Operations.jsx';
+import {useMobileOrderAlerts} from './MobileOrderAlerts.jsx';
 import {useStoreManagerAccess} from './storeAccess.mjs';
 import './mobile-orders.css';
 export const ordersAppMode=()=>new URLSearchParams(location.search).get('pitacco_pedidos')==='1';
 export default function MobileOrders({client}){
  const [session,setSession]=useState(undefined),[stores,setStores]=useState([]),[storeId,setStoreId]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[view,setView]=useState('Pedidos'),[theme,setTheme]=useState(()=>localStorage.getItem('pitacco-orders-theme')||'light');
+ const alerts=useMobileOrderAlerts(storeId);
  const uid=session?.user?.id;
  const access=useStoreManagerAccess(client,uid,storeId);
  useEffect(()=>{if(!client)return;let live=true;const {data:{subscription}}=client.auth.onAuthStateChange((event,s)=>{if(live)setSession(s)});client.auth.getSession().then(({data,error})=>{if(live){setSession(data.session);if(error)setError(error.message)}});return()=>{live=false;subscription.unsubscribe()}},[client]);
@@ -21,7 +23,7 @@ export default function MobileOrders({client}){
  {storeId&&access.status==='error'&&<button onClick={access.retry}>Tentar verificar acesso novamente</button>}
  {storeId&&access.status==='loading'&&<p role="status">Verificando acesso…</p>}
  {storeId&&access.status==='ready'&&!access.manager&&<p role="alert">Solicite acesso de gestor à loja.</p>}
- {storeId&&access.manager&&<>{view==='Novo Pedido'&&<button type="button" className="secondary" onClick={()=>navigate('Pedidos')}>Voltar aos pedidos</button>}<Operations key={storeId} client={client} storeId={storeId} storeName={stores.find(s=>s.id===storeId)?.name||''} manager={true} ordersOnly={true} view={view==='Novo Pedido'?'Cozinha e expedição':'Pedidos'} navigationSection={view==='Novo Pedido'?'new-order':''} onNavigate={navigate}/></>}
+ {storeId&&access.manager&&<><button type="button" className="secondary" onClick={alerts.test}>Testar sino + voz</button>{alerts.error&&<p role="alert">{alerts.error}</p>}{view==='Novo Pedido'&&<button type="button" className="secondary" onClick={()=>navigate('Pedidos')}>Voltar aos pedidos</button>}<Operations key={storeId} client={client} storeId={storeId} storeName={stores.find(s=>s.id===storeId)?.name||''} manager={true} ordersOnly={true} onMobileArrivals={alerts.announce} view={view==='Novo Pedido'?'Cozinha e expedição':'Pedidos'} navigationSection={view==='Novo Pedido'?'new-order':''} onNavigate={navigate}/></>}
  </>}
  </main>
 }

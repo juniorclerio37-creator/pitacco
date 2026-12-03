@@ -9,3 +9,5 @@
 - Publicar APK estável assinado no painel Aplicativos e Downloads apenas após validação do app, backend e impressoras reais.
 
 A interface inicial e o catálogo foram adicionados. Transporte Android, exclusividade de automação e alertas nativos acima são requisitos pendentes, não funcionalidades já homologadas.
+
+Implementação parcial adicional: alerta em primeiro plano com o mesmo sino original e arquivo de voz aprovado do Windows, fila sequencial por ID e botão de teste. Monitoramento nativo em segundo plano e teste em aparelho físico continuam pendentes. A impressão permanece bloqueada no Android nesta etapa.

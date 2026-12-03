@@ -16,6 +16,7 @@ public final class MainActivity extends Activity {
   web.getSettings().setAllowFileAccess(false);web.getSettings().setAllowContentAccess(false);
   web.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
   web.getSettings().setSupportMultipleWindows(false);
+  web.getSettings().setMediaPlaybackRequiresUserGesture(false);
   web.setWebViewClient(new WebViewClient(){
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){
     Uri u=r.getUrl();

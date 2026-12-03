@@ -31,3 +31,11 @@ test('mobile and Windows share the canonical dispatch policy and backend assignm
 });
 
 test('offline or unknown Windows ownership never enables a second automatic printer',()=>{const source=readFileSync(new URL('../revisions/0.12/web/MobileOrders.jsx',import.meta.url),'utf8');assert.match(source,/pitacco_windows_connection/);assert.match(source,/printer_computer_bound===true/);assert.match(source,/Não haverá transferência automática/);assert.match(source,/Automação Android bloqueada/);});
+
+test('official mobile audio queues one full sequence per new order',async()=>{
+ const {mobileOrderAudio}=await import('../revisions/0.12/web/mobileOrderAudio.mjs');const played=[];
+ const q=mobileOrderAudio({play:async kind=>{played.push(kind)}});
+ q.announce([{id:'a'},{id:'b'},{id:'a'}]);await q.test();
+ assert.deepEqual(played,['bell','voice','bell','voice','bell','voice']);
+ q.close();await q.test();assert.equal(played.length,6);
+});
