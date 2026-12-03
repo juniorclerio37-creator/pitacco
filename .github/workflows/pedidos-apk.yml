@@ -1,0 +1,83 @@
+name: Pitacco Pedidos Android
+on:
+  pull_request:
+    paths: ['pedidos/android-app/**', '.github/workflows/pedidos-apk.yml']
+  workflow_dispatch:
+    inputs:
+      channel:
+        type: choice
+        options: [teste, estavel]
+        default: teste
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build separate test APK
+        working-directory: pedidos/android-app
+        run: |
+          gradle --no-daemon assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='br.com.pitacco.pedidos.teste'"
+          mkdir -p distribution
+          cp "$apk" distribution/Pitacco-Pedidos-1.0.0-TESTE.apk
+          (cd distribution && sha256sum *.apk > SHA256-ANDROID.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pitacco-Pedidos-Android-teste
+          path: pedidos/android-app/distribution/
+  stable:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.channel == 'estavel'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Sign and verify separate Pedidos APK
+        working-directory: pedidos/android-app
+        env:
+          PITACCO_ANDROID_KEYSTORE_BASE64: ${{ secrets.PITACCO_ANDROID_KEYSTORE_BASE64 }}
+          PITACCO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.PITACCO_ANDROID_KEYSTORE_PASSWORD }}
+          PITACCO_ANDROID_KEY_ALIAS: ${{ secrets.PITACCO_ANDROID_KEY_ALIAS }}
+          PITACCO_ANDROID_KEY_PASSWORD: ${{ secrets.PITACCO_ANDROID_KEY_PASSWORD }}
+          PITACCO_ANDROID_CERT_SHA256: ${{ vars.PITACCO_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "$PITACCO_ANDROID_KEYSTORE_BASE64"
+          umask 077
+          export PITACCO_ANDROID_KEYSTORE=$(mktemp)
+          trap 'rm -f "$PITACCO_ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$PITACCO_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$PITACCO_ANDROID_KEYSTORE"
+          gradle --no-daemon assembleRelease
+          bash sign-release.sh app/build/outputs/apk/release/app-release-unsigned.apk distribution
+      - name: Publish verified Pedidos release only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd pedidos/android-app/distribution
+          sha256sum --check SHA256-ANDROID.txt
+          apk=$(find . -maxdepth 1 -name 'Pitacco-Pedidos-*.apk' -printf '%f\n')
+          version=$(printf '%s' "$apk" | sed -E 's/^Pitacco-Pedidos-(.*)\.apk$/\1/')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="pitacco-pedidos-v$version-${GITHUB_SHA:0:12}"
+          gh release create "$tag" "$apk" SHA256-ANDROID.txt ASSINATURA-ANDROID.txt --target "$GITHUB_SHA" --title "Pitacco Pedidos · v$version" --notes "APK oficial assinado para celulares e tablets Android." --latest=false
