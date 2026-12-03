@@ -17,5 +17,5 @@ end$$;
 select set_config('request.jwt.claim.sub','f1000000-0000-0000-0000-000000000002',true);
 do $$begin assert public.pitacco_signup_account_state()->>'state'='available';end$$;
 reset role;
-do $begin assert (select count(*) from public.stores where name='Outra loja')=0;end$;
+do $check$ begin assert (select count(*) from public.stores where name='Outra loja')=0;end $check$;
 rollback;
