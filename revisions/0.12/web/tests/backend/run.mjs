@@ -190,4 +190,7 @@ console.log('PASS integration vault pilot authorization and replay protection');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-webhook-inbox.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-webhook-inbox.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS integration webhook inbox isolation and idempotency');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-reconciliation-queue.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-reconciliation-queue.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration reconciliation queue leases and retries');
 await db.close();
