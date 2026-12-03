@@ -233,3 +233,44 @@ begin
  assert pitacco_private.flex_reviewed_local_base(r.order_id,'proprio',receipt_value,r.contract_id,r.period_end)=0;
 end $flex_review$;
 rollback;
+
+-- Generic own-order reversals: capture original base and existing audit reason.
+begin;
+do $generic_flex$
+declare s uuid; u uuid:=gen_random_uuid(); owner_id uuid:=gen_random_uuid(); c uuid; offer jsonb; today_br date:=(now() at time zone 'America/Sao_Paulo')::date; day0 timestamptz:=today_br::timestamp at time zone 'America/Sao_Paulo'; late uuid; same uuid; unpaid uuid; returned uuid; r jsonb; old_period date; expected_base bigint;
+begin
+ insert into auth.users(id,email,email_confirmed_at) values(u,'generic-flex-manager@example.invalid',now()),(owner_id,'generic-flex-owner@example.invalid',now());
+ insert into public.stores(name) values('Generic Flex reversal fixture') returning id into s;
+ insert into public.store_members(store_id,user_id,role) values(s,u,'gestor');
+ insert into pitacco_private.platform_owner(user_id,login_name_hash) values(owner_id,sha256(convert_to(owner_id::text,'UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
+ select x into strict offer from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x->>'code'='free';
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,valid_from_at,terms,assigned_by) values(s,'2026-11-24-v4','free',today_br-14,(today_br-14)::timestamp at time zone 'America/Sao_Paulo',offer,u) returning id into c;
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values(s,'Delivery próprio',100,'accepted','proprio','ready',day0-interval '1 hour','{"subtotal":100,"discount":0,"payment_status":"paid"}') returning id into late;
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values(s,'Delivery próprio',50,'accepted','proprio','ready',day0,'{"subtotal":50,"discount":0,"payment_status":"paid"}') returning id into same;
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values(s,'Delivery próprio',70,'accepted','proprio','ready',day0,'{"subtotal":70,"discount":0,"payment_status":"pending"}') returning id into unpaid;
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values(s,'Delivery próprio',30,'accepted','proprio','completed',day0,'{"subtotal":30,"discount":0,"payment_status":"paid"}') returning id into returned;
+ perform set_config('request.jwt.claim.sub',u::text,true);
+ perform public.pitacco_cancel_active_order(late,'Cancelamento tardio');
+ perform public.pitacco_cancel_active_order(same,'Cancelamento no dia');
+ perform public.pitacco_cancel_active_order(unpaid,'Não houve pagamento');
+ update public.orders set receipt=receipt||'{"payment_status":"refunded","refund_reason":"Devolução ao cliente"}'::jsonb where id=returned;
+ assert (select count(*)=3 from pitacco_private.flex_local_refund_reviews where store_id=s);
+ assert (select decision='charge' and product_cents=10000 and reason='Cancelamento tardio' and event_kind='order_cancelled' and not same_day from pitacco_private.flex_local_refund_reviews where order_id=late);
+ assert (select decision='auto_waived' and product_cents=5000 and reason='Cancelamento no dia' and same_day from pitacco_private.flex_local_refund_reviews where order_id=same);
+ assert (select decision='auto_waived' and event_kind='order_refunded' and reason='Devolução ao cliente' from pitacco_private.flex_local_refund_reviews where order_id=returned);
+ assert not exists(select 1 from pitacco_private.flex_local_refund_reviews where order_id=unpaid);
+ -- Mutable order fields cannot change the protected original snapshot.
+ update public.orders set receipt=receipt||'{"subtotal":1,"discount":0}'::jsonb where id=late;
+ r:=pitacco_private.commercial_amount_calculate(s,today_br-1);
+ assert (r->>'base_cents')::bigint=10000;
+ old_period:=(r->>'period_end_exclusive')::date;
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ perform set_config('request.jwt.claims','{"aal":"aal2"}',true);
+ perform public.pitacco_owner_decide_flex_refund(same,'charge','Conferência interna');
+ r:=pitacco_private.commercial_amount_calculate(s,today_br);
+ expected_base:=5000+case when (r->>'period_end_exclusive')::date=old_period then 10000 else 0 end;
+ assert (r->>'base_cents')::bigint=expected_base;
+ perform public.pitacco_owner_decide_flex_refund(same,'waived','Conferência concluída');
+ assert (pitacco_private.commercial_amount_calculate(s,today_br)->>'base_cents')::bigint=expected_base-5000;
+end $generic_flex$;
+rollback;
