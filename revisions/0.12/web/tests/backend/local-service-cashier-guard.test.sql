@@ -19,6 +19,11 @@ update public.public_menu_settings set pdv_payment_methods=array['dinheiro','car
 insert into pitacco_private.payment_pricing_drafts(store_id,channel,method,adjustment_bps,active_adjustment_bps,active_revision) values
  ('a7200000-0000-0000-0000-000000000001','balcao','cartao_credito',300,300,1),
  ('a7200000-0000-0000-0000-000000000001','cardapio','cartao_credito',500,500,1);
+-- An active loyalty program must not attach anonymous table consumption to a wallet.
+insert into public.loyalty_programs(store_id,points_enabled,points_per_real,min_points_to_redeem,points_reward_cents,
+ orders_enabled,orders_required,orders_reward_cents,cashback_enabled,cashback_percent,cashback_max_redeem_percent,
+ referrals_enabled,referral_reward_cents,referral_welcome_cents,campaigns_enabled)
+ values('a7200000-0000-0000-0000-000000000001',true,1,100,1000,true,1,500,true,10,100,true,300,200,true);
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000001',true);
 
@@ -122,4 +127,12 @@ begin
  assert (select count(*)=3 and sum(amount)=71.72 from public.store_payment_receipts where store_id=s);
  assert not has_function_privilege('authenticated','pitacco_private.guard_local_service_receipt_mutation()','execute');
 end $test$;
+do $loyalty$ declare s uuid:='a7200000-0000-0000-0000-000000000001'; o record;
+begin
+ for o in select id from public.orders where store_id=s loop
+  perform pitacco_private.loyalty_refresh_order(o.id);
+ end loop;
+ assert not exists(select 1 from pitacco_private.loyalty_customers where store_id=s),'Anonymous tabs must not create a customer';
+ assert not exists(select 1 from public.loyalty_ledger where store_id=s),'Neither closing nor refreshing anonymous tabs may credit loyalty';
+end $loyalty$;
 rollback;
