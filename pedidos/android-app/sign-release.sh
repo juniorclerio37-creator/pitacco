@@ -32,7 +32,7 @@ if [[ ${#certificates[@]} != 1 || ${certificates[0]:-} != "$expected" ]]; then
 fi
 
 version=$("$sdk/aapt" dump badging "$scratch/signed.apk" |
-  sed -nE "s/^package: name='br[.]com[.]pitacco[.]entregador'.*versionName='([0-9]+[.][0-9]+[.][0-9]+)'.*/\1/p")
+  sed -nE "s/^package: name='br[.]com[.]pitacco[.]pedidos'.*versionName='([0-9]+[.][0-9]+[.][0-9]+)'.*/\1/p")
 if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo 'Pacote ou versão Android inválidos para publicação estável.' >&2
   exit 1

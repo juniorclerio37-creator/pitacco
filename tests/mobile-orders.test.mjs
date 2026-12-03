@@ -14,3 +14,18 @@ test('download only matches a published official companion release',async()=>{
  assert.equal(await discoverPublicOrdersApk(async()=>({ok:true,json:async()=>[{...entry,prerelease:true}]})),null);
  assert.deepEqual(await discoverPublicOrdersApk(async()=>({ok:true,json:async()=>[entry]})),{url,version:'1.0.0',filename});
 });
+
+test('mobile and Windows share the canonical dispatch policy and backend assignment',()=>{
+ const read=path=>readFileSync(new URL('../revisions/0.12/'+path,import.meta.url),'utf8');
+ assert.match(read('web/MobileOrders.jsx'),/<Operations\b[^>]*ordersOnly=\{true\}/);
+ const mount=read('mount_orders_045.py');
+ assert.match(mount,/select\('dispatch_mode'\)\.eq\('id',storeId\)/);
+ assert.match(mount,/dispatchMode=\{dispatchPolicy\}/);
+ assert.match(mount,/onAssign=\{o=>\{setDispatchOnly\(true\);setDetail\(o\)\}\}/);
+ const dialog=read('web/DeliveryDialog.jsx');
+ assert.match(dialog,/rpc\('assign_order_courier'/);
+ assert.match(dialog,/rpc\('pitacco_manage_own_delivery'/);
+ assert.match(dialog,/p_expected_courier:delivery\.courier_id/);
+ assert.match(dialog,/max_orders_per_trip/);
+ assert.match(dialog,/p_confirm_deviation:confirm/);
+});
