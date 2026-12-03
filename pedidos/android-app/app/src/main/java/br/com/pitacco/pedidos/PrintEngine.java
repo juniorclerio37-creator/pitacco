@@ -72,7 +72,12 @@ final class PrintEngine {
   String store=uuid(args,"storeId");
   if("routes".equals(command))return routes(store);
   if("setRoute".equals(command)){JSONObject r=routes(store);int width=args.optInt("width",80);if(width!=58&&width!=80)throw new IllegalArgumentException("Papel inválido");r.put(sector(args),validateRoute(args.getString("type"),args.getString("address")).put("width",width));save(settings,"routes:"+store,r.toString());return r;}
-  if("test".equals(command)){transmit(routes(store).getJSONObject(sector(args)),raster(args.getString("raster")));return "submitted";}
+  if("test".equals(command)){
+   JSONObject route=routes(store).getJSONObject(sector(args));
+   String encoded=args.getString("raster");int width=route.optInt("width",80);
+   if(!encoded.startsWith("PITACCO_RASTER_V1:"+(width==58?384:576)+":"))throw new IllegalArgumentException("Largura da comanda divergente da configuração.");
+   transmit(route,raster(encoded));return "submitted";
+  }
   if("manualCopy".equals(command)){
    // A separate namespace; never interacts with the server queue or its job IDs.
    String request=uuid(args,"requestId"),key="copy_"+store+"_"+request;

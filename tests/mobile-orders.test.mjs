@@ -63,3 +63,24 @@ test('native manual copies have isolated persistent deduplication',()=>{
  assert.match(src,/key="copy_"\+store\+"_"\+request/);assert.match(src,/if\(!prior.isEmpty\(\)\)return prior/);
  const artwork=readFileSync(new URL('../revisions/0.12/web/receiptArtwork.mjs',import.meta.url),'utf8');assert.match(artwork,/SEGUNDA VIA — REIMPRESSÃO MANUAL/);
 });
+
+test('mobile device settings are on demand and shop branding is tenant scoped',()=>{
+ const source=readFileSync(new URL('../revisions/0.12/web/MobileOrders.jsx',import.meta.url),'utf8');
+ assert.match(source,/access.manager&&validReceiptLogoPath\(storeId,activeStore\?\.logo_path\)/);
+ assert.match(source,/access.manager&&toolsOpen&&<section/);
+ assert.match(source,/storeLogoPath=\{logoPath\}/);
+ assert.doesNotMatch(source,/claim_print_jobs|pitacco_switch_print_device/);
+});
+test('manual copy never sends after authorization view is closed while artwork loads',async()=>{
+ const {sendManualCopy}=await import('../revisions/0.12/web/mobileManualCopy.mjs');
+ let active=true;const calls=[];
+ const q={select(){return this},eq(){return this},async maybeSingle(){return {data:{id:'o',store_id:'s',status:'accepted',receipt:{items:[{name:'Açaí'}]}}}}};
+ await assert.rejects(sendManualCopy({client:{rpc:async()=>({data:true}),from:()=>q},storeId:'s',orderId:'o',requestId:'r',isActive:()=>active,call:async n=>{calls.push(n);return {balcao:{address:'10.0.0.2',width:58}}},prepareOptions:async()=>{active=false;return {}},render:()=>{throw Error('must not render')}}),/Operação cancelada/);
+ assert.deepEqual(calls,['routes']);
+});
+test('test printing uses saved width, enforced by native printer bridge',()=>{
+ const setup=readFileSync(new URL('../revisions/0.12/web/MobilePrinterSetup.jsx',import.meta.url),'utf8');
+ assert.match(setup,/const width=routes\[sector\]\?\.width===58\?58:80/);
+ const native=readFileSync(new URL('../pedidos/android-app/app/src/main/java/br/com/pitacco/pedidos/PrintEngine.java',import.meta.url),'utf8');
+ assert.match(native,/"test"\.equals\(command\)[\s\S]*?route.optInt\("width",80\)[\s\S]*?Largura da comanda divergente/);
+});

@@ -1,3 +1,25 @@
 .pitacco-mobile-orders{min-height:100dvh;padding:12px;max-width:1600px;margin:auto;background:#f6f7fa;color:#161d28}.pitacco-mobile-orders.pitacco-theme-dark{background:#202530;color:#f5f6fa}.orders-mobile-header{display:flex;align-items:center;gap:9px;min-height:54px;flex-wrap:wrap}.orders-mobile-header img{width:34px;height:34px;object-fit:contain}.orders-mobile-spacer{flex:1}.orders-mobile-header button{min-height:38px}.orders-mobile-store{display:flex;align-items:center;gap:8px;margin:8px 0}.orders-mobile-store select{min-width:0;flex:1}.orders-mobile-notice{background:#fff0e2;color:#88440c;padding:10px;border-radius:8px;font-size:13px;margin:8px 0 14px}.orders-mobile-login{max-width:420px;margin:24px auto;display:grid;gap:12px}.orders-mobile-login label{display:grid;gap:5px}.pitacco-mobile-orders .pedidos-tabs{overflow-x:auto;flex-wrap:nowrap}.pitacco-mobile-orders .pedidos-tabs button{white-space:nowrap}.pitacco-mobile-orders .windows-order-create{min-height:40px;background:#ed7028;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700}.pitacco-mobile-orders .pedidos-heading{gap:8px}.pitacco-mobile-orders .pedidos-heading>span{display:none}@media(max-width:760px){.pitacco-mobile-orders .pitacco-pedidos.windows-cards-only .pedidos-list.pedidos-kanban{display:flex;flex-direction:column;overflow:visible;gap:12px}.pitacco-mobile-orders .pitacco-pedidos.windows-cards-only .pedidos-list.pedidos-kanban>.pedidos-stage-column{min-height:0}.pitacco-mobile-orders .pedidos-stage-empty{display:none}.pitacco-mobile-orders .pedidos-tabs input{min-width:140px}.pitacco-mobile-orders .pedidos-heading h2{font-size:22px}.pitacco-mobile-orders .pedidos-card-actions button{min-height:40px}}
 
 .orders-mobile-printers{margin:8px 0 14px}.orders-mobile-printers fieldset{display:grid;gap:8px;border:1px solid #a2a8b2;border-radius:8px;padding:12px;margin:10px 0}.orders-mobile-printers label{display:grid;gap:4px}.orders-mobile-printers input,.orders-mobile-printers select{width:100%;min-width:0}
+
+/* Compact, low-glare merchant workspace. Configurations are on demand, not above the board. */
+.pitacco-mobile-orders{--mobile-accent:#A94B1B;--mobile-surface:#fff;--mobile-text:#24252b;--mobile-line:#dce0e6;padding:8px 10px;color:var(--mobile-text)}
+.pitacco-mobile-orders.pitacco-theme-dark{--mobile-accent:#e9a171;--mobile-surface:#302723;--mobile-text:#f8ede5;--mobile-line:#5b4941;background:#242326}
+.pitacco-mobile-orders .orders-mobile-header{margin:0 0 5px;padding:6px 8px;min-height:42px;background:var(--mobile-surface);border-radius:8px;border:1px solid var(--mobile-line);color:var(--mobile-text)}
+.orders-mobile-header strong{min-width:0;overflow-wrap:anywhere;flex:0 1 auto}
+.orders-mobile-header .orders-store-logo,.orders-store-initial{width:34px;height:34px;border-radius:7px;object-fit:contain;background:#fff}
+.orders-store-initial{display:grid;place-items:center;color:#A94B1B;font-weight:800}
+.orders-mobile-tools{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
+.orders-mobile-tools .orders-mobile-notice{flex:1 1 220px;margin:0;padding:7px 9px;font-size:12px;line-height:1.35}
+.orders-mobile-tools .orders-mobile-notice summary{cursor:pointer;font-weight:650}
+.pitacco-theme-dark .orders-mobile-notice{background:#3e3026;color:#ffe0c5}
+.orders-device-panel{padding:8px;border:1px solid var(--mobile-line);border-radius:8px;margin:6px 0;background:var(--mobile-surface);color:var(--mobile-text)}
+.orders-device-panel .orders-mobile-printers{margin:0 0 7px;padding:8px}
+.orders-device-panel>p{margin:5px 0;font-size:12px}
+.pitacco-mobile-orders .pedidos-heading{margin:0;padding:0}
+.pitacco-mobile-orders .pedidos-heading p{display:none}
+.pitacco-mobile-orders .pitacco-pedidos{gap:6px}
+.pitacco-mobile-orders .pedidos-tabs{margin:0;gap:5px}
+.pitacco-mobile-orders .pedidos-tabs button,.pitacco-mobile-orders .pedidos-tabs input{min-height:40px;padding:6px 9px}
+.pitacco-mobile-orders .windows-order-create{background:#A94B1B;color:#fff}
+.pitacco-mobile-orders .orders-mobile-store{margin:5px 0}

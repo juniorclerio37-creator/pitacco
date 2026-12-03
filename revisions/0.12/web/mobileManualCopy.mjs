@@ -9,7 +9,7 @@ export function manualCopyJob(order,storeId,displayNumber,storeName){
  created_at:order.created_at||order.receipt.created_at,total:order.receipt.total??order.gross,
  customer_name:order.receipt.customer_name||order.receipt.customer}};
 }
-export async function sendManualCopy({client,storeId,orderId,displayNumber,storeName,requestId,call,render,isActive,options={}}){
+export async function sendManualCopy({client,storeId,orderId,displayNumber,storeName,requestId,call,render,isActive,options={},prepareOptions=async()=>options}){
  if(!isActive())throw Error('Operação cancelada.');
  const permission=await client.rpc('is_store_manager',{s:storeId});
  if(permission.error||permission.data!==true||!isActive())throw Error('Acesso à loja não confirmado.');
@@ -19,7 +19,9 @@ export async function sendManualCopy({client,storeId,orderId,displayNumber,store
  const routes=await call('routes',{storeId});
  if(!routes?.balcao?.address)throw Error('Configure e teste a impressora principal antes de emitir a segunda via.');
  const width=routes.balcao.width===58?58:80;
- const raster=render(job,width,options);
+ const artwork=await prepareOptions();
+ if(!isActive())throw Error('Operação cancelada.');
+ const raster=render(job,width,artwork);
  if(!isActive())throw Error('Operação cancelada.');
  // No automatic retry even when the bridge times out: delivery of bytes is uncertain.
  try{return await call('manualCopy',{storeId,sector:'balcao',requestId,raster});}
