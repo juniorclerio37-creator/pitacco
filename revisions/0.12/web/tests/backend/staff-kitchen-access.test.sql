@@ -766,3 +766,65 @@ do $test$ begin
  assert not has_function_privilege('authenticated','pitacco_private.staff_checkout_core(uuid,uuid,text,text,text,text,jsonb,text,text,text,uuid,uuid)','EXECUTE');
 end $test$;
 rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('a2100000-0000-0000-0000-000000000001','crm-owner@example.invalid',now()),
+ ('a2100000-0000-0000-0000-000000000002','crm-worker@example.invalid',now()),
+ ('a2100000-0000-0000-0000-000000000003','crm-reader@example.invalid',now());
+insert into public.stores(id,name) values ('a2200000-0000-0000-0000-000000000001','CRM A'),('a2200000-0000-0000-0000-000000000002','CRM B');
+insert into public.store_members(store_id,user_id,role) values ('a2200000-0000-0000-0000-000000000001','a2100000-0000-0000-0000-000000000001','gestor');
+insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt) values
+ ('a2300000-0000-0000-0000-000000000001','a2200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','ready','{"customer":"Cliente A","phone":"21999990001"}'),
+ ('a2300000-0000-0000-0000-000000000002','a2200000-0000-0000-0000-000000000002','Delivery próprio',20,'proprio','accepted','ready','{"customer":"Cliente B","phone":"21999990002"}'),
+ ('a2300000-0000-0000-0000-000000000003','a2200000-0000-0000-0000-000000000001','iFood',20,'ifood','accepted','ready','{"customer":"Cliente C","phone":"21999990003"}');
+insert into public.loyalty_coupons(id,store_id,code,discount_type,discount_value,kind,active) values
+ ('a2400000-0000-0000-0000-000000000001','a2200000-0000-0000-0000-000000000001','PUBLICO','percent',10,'coupon',true),
+ ('a2400000-0000-0000-0000-000000000002','a2200000-0000-0000-0000-000000000002','OUTRA','percent',10,'coupon',true),
+ ('a2400000-0000-0000-0000-000000000003','a2200000-0000-0000-0000-000000000001','CAMPANHA','percent',10,'campaign',true);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a2100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='a2200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'crm-worker@example.invalid','Atendimento e cupons',array['customers.view','customers.manage','loyalty.manage'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'crm-reader@example.invalid','Consulta',array['customers.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+end $test$;
+select set_config('request.jwt.claim.sub','a2100000-0000-0000-0000-000000000003',true);
+do $test$ declare s uuid:='a2200000-0000-0000-0000-000000000001'; begin
+ begin perform public.pitacco_staff_save_customer_note(s,'21999990001',0,'Observação');
+ raise exception 'unauthorized note' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_suspend_coupon(s,'a2400000-0000-0000-0000-000000000001');
+ raise exception 'unauthorized coupon' using errcode='P0002';exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claim.sub','a2100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='a2200000-0000-0000-0000-000000000001'; phone_value text; coupon_value uuid;
+begin
+ assert jsonb_array_length(public.pitacco_staff_read_module(s,'customers.manage',0))=1;
+ perform public.pitacco_staff_save_customer_note(s,'21999990001',0,'Preferência operacional');
+ assert public.pitacco_staff_read_module(s,'customers.manage',0)->0->>'note'='Preferência operacional';
+ foreach phone_value in array array['21999990002','21999990003'] loop
+ begin perform public.pitacco_staff_save_customer_note(s,phone_value,0,'Observação');
+ raise exception 'unauthorized customer' using errcode='P0002';exception when insufficient_privilege then null;end;
+ end loop;
+ begin perform public.pitacco_staff_save_customer_note(s,'21999990001',0,'Outra');
+ raise exception 'stale note' using errcode='P0002';exception when serialization_failure then null;end;
+ assert jsonb_array_length(public.pitacco_staff_read_module(s,'loyalty.manage',0))=1;
+ foreach coupon_value in array array['a2400000-0000-0000-0000-000000000002'::uuid,'a2400000-0000-0000-0000-000000000003'::uuid] loop
+ begin perform public.pitacco_staff_suspend_coupon(s,coupon_value);
+ raise exception 'unauthorized coupon' using errcode='P0002';exception when insufficient_privilege then null;end;
+ end loop;
+ perform public.pitacco_staff_suspend_coupon(s,'a2400000-0000-0000-0000-000000000001');
+ perform public.pitacco_staff_suspend_coupon(s,'a2400000-0000-0000-0000-000000000001');
+ assert not public.is_store_manager(s);
+end $test$;
+select set_config('request.jwt.claim.sub','a2100000-0000-0000-0000-000000000001',true);
+do $test$ begin assert public.pitacco_manager_customer_note('a2200000-0000-0000-0000-000000000001','21999990001')->>'note'='Preferência operacional';end $test$;
+reset role;
+do $test$ begin
+ assert not has_table_privilege('authenticated','pitacco_private.staff_customer_notes','select');
+ assert (select count(*)=1 from public.loyalty_coupons where id='a2400000-0000-0000-0000-000000000001' and not active);
+ assert (select count(*)=1 from public.operation_audit where actor='a2100000-0000-0000-0000-000000000002' and action='staff_coupon_suspended');
+end $test$;
+rollback;

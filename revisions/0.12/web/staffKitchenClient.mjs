@@ -48,7 +48,9 @@ export const staffReadModules=[
  {id:'cash.manage',label:'Receber na retirada',fields:['id','number','amount']},
  {id:'couriers.manage',label:'Entregadores',fields:['id','name','active','available']},
  {id:'orders.create',label:'Novo pedido',fields:['id','name','price']},
- {id:'store.settings',label:'Funcionamento',fields:['id','name','paused','revision','accepts_scheduled']}
+ {id:'store.settings',label:'Funcionamento',fields:['id','name','paused','revision','accepts_scheduled']},
+ {id:'customers.manage',label:'Observações de clientes',fields:['id','name','phone','note','revision']},
+ {id:'loyalty.manage',label:'Fideliza+',fields:['id','name','title','active']}
 ];
 export async function readStaffModule(client,storeId,moduleId,offset,signal){
  const module=staffReadModules.find(m=>m.id===moduleId);
@@ -132,4 +134,14 @@ export async function pauseStaffStore(client,storeId,row,paused){
  if(!Number.isInteger(row?.revision)||typeof paused!=='boolean')throw Error('Configuração inválida.');
  const {error}=await client.rpc('pitacco_staff_pause_store',{p_store:storeId,p_expected:row.revision,p_paused:paused});
  if(error)throw error;
+}
+
+export async function saveStaffCustomerNote(client,storeId,row,note){
+ const clean=String(note??'').trim();
+ if(!/^[0-9]{10,11}$/.test(row?.phone||'')||!Number.isInteger(row.revision)||clean.length>240)throw Error('Observação inválida.');
+ const {error}=await client.rpc('pitacco_staff_save_customer_note',{p_store:storeId,p_phone:row.phone,p_expected:row.revision,p_note:clean});if(error)throw error;
+}
+export async function suspendStaffCoupon(client,storeId,row){
+ if(typeof row?.id!=='string'||row.active!==true)throw Error('Cupom indisponível.');
+ const {error}=await client.rpc('pitacco_staff_suspend_coupon',{p_store:storeId,p_coupon:row.id});if(error)throw error;
 }

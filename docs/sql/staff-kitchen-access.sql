@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view','couriers.manage','store.settings']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage','cash.manage','couriers.manage','orders.create','store.settings']::text[]) then
+ if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view','couriers.manage','store.settings','loyalty.manage']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage','cash.manage','couriers.manage','orders.create','store.settings','customers.manage','loyalty.manage']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage','cash.manage','couriers.manage','orders.create','store.settings')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage','cash.manage','couriers.manage','orders.create','store.settings','customers.manage','loyalty.manage')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -137,7 +137,7 @@ returns jsonb language sql stable security definer set search_path='' as $worksp
  from pitacco_private.staff_access_bindings b
  join pitacco_private.staff_access_proposals p on p.id=b.proposal_id and p.revision=b.proposal_revision
  join public.stores s on s.id=p.store_id
- where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view') or pitacco_private.staff_has_capability(p.store_id,'catalog.view') or pitacco_private.staff_has_capability(p.store_id,'inventory.view') or pitacco_private.staff_has_capability(p.store_id,'customers.view') or pitacco_private.staff_has_capability(p.store_id,'reports.view') or pitacco_private.staff_has_capability(p.store_id,'cash.view') or pitacco_private.staff_has_capability(p.store_id,'finance.view') or pitacco_private.staff_has_capability(p.store_id,'couriers.manage') or pitacco_private.staff_has_capability(p.store_id,'store.settings'))
+ where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view') or pitacco_private.staff_has_capability(p.store_id,'catalog.view') or pitacco_private.staff_has_capability(p.store_id,'inventory.view') or pitacco_private.staff_has_capability(p.store_id,'customers.view') or pitacco_private.staff_has_capability(p.store_id,'reports.view') or pitacco_private.staff_has_capability(p.store_id,'cash.view') or pitacco_private.staff_has_capability(p.store_id,'finance.view') or pitacco_private.staff_has_capability(p.store_id,'couriers.manage') or pitacco_private.staff_has_capability(p.store_id,'store.settings') or pitacco_private.staff_has_capability(p.store_id,'loyalty.manage'))
 $workspaces$;
 
 -- Project preparation details, never the full receipt or modifier objects.
@@ -378,11 +378,26 @@ returns boolean language sql stable security definer set search_path='' as $cash
 $cash_eligible$;
 revoke all on function pitacco_private.staff_cash_pickup_eligible(public.orders) from public,anon,authenticated,service_role;
 
+
+-- Separate merchant-owned annotations; never change the customer's device
+-- identity, verified telephone, saved addresses, or loyalty/credit records.
+create table if not exists pitacco_private.staff_customer_notes (
+ store_id uuid not null references public.stores(id) on delete cascade,
+ phone text not null check(phone ~ '^[0-9]{10,11}$'),
+ note text not null check(char_length(note)<=240),
+ revision integer not null default 1 check(revision>0),
+ updated_by uuid not null references auth.users(id),
+ updated_at timestamptz not null default now(),
+ primary key(store_id,phone)
+);
+alter table pitacco_private.staff_customer_notes enable row level security;
+revoke all on table pitacco_private.staff_customer_notes from public,anon,authenticated,service_role;
+
 create or replace function public.pitacco_staff_read_module(p_store uuid,p_module text,p_offset integer default 0)
 returns jsonb language plpgsql stable security definer set search_path='' as $staff_read_module$
 declare result jsonb;
 begin
- if p_module is null or p_module not in ('catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view','cash.manage','couriers.manage','orders.create','store.settings')
+ if p_module is null or p_module not in ('catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view','cash.manage','couriers.manage','orders.create','store.settings','customers.manage','loyalty.manage')
  or not coalesce(pitacco_private.staff_has_capability(p_store,p_module),false)
  then raise exception 'Sem permissão' using errcode='42501';end if;
  if p_offset is null or p_offset not between 0 and 1000000 then raise exception 'Página inválida' using errcode='22023';end if;
@@ -462,6 +477,21 @@ begin
  when 'store.settings' then
   select coalesce(jsonb_agg(jsonb_build_object('id',h.store_id,'name','Cardápio digital','paused',h.paused,'revision',h.revision,'accepts_scheduled',h.accepts_scheduled)),'[]'::jsonb) into result
   from (select store_id,paused,revision,accepts_scheduled from public.pitacco_store_hours where store_id=p_store limit 1 offset p_offset) h;
+
+ when 'customers.manage' then
+  if not coalesce(pitacco_private.staff_has_capability(p_store,'customers.view'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+  with own_rows as (
+   select phone,customer_name as name,created_at as last_at from pitacco_private.merchant_customer_order_rows(p_store) where phone ~ '^[0-9]{10,11}$'
+   union all select phone,name,updated_at from public.pitacco_v2_customer_profiles where store_id=p_store and phone ~ '^[0-9]{10,11}$'
+  ), latest as (
+   select distinct on(phone) phone,name,last_at from own_rows order by phone,last_at desc nulls last,name
+  ), page as (select * from latest order by last_at desc nulls last,phone limit 50 offset p_offset)
+  select coalesce(jsonb_agg(jsonb_build_object('id',p.phone,'name',p.name,'phone',p.phone,'note',coalesce(n.note,''),'revision',coalesce(n.revision,0)) order by p.last_at desc nulls last,p.phone),'[]'::jsonb)
+  into result from page p left join pitacco_private.staff_customer_notes n on n.store_id=p_store and n.phone=p.phone;
+ when 'loyalty.manage' then
+  if not pitacco_private.loyalty_available(p_store) then return '[]'::jsonb;end if;
+  select coalesce(jsonb_agg(jsonb_build_object('id',c.id,'name',c.code,'title',c.title,'active',c.active) order by c.code,c.id),'[]'::jsonb) into result
+  from (select id,code,title,active from public.loyalty_coupons where store_id=p_store and kind='coupon' and target_customer_id is null and reward_request_id is null order by code,id limit 50 offset p_offset) c;
  end case;
  return result;
 end $staff_read_module$;
@@ -821,6 +851,60 @@ begin
 end $staff_pause$;
 revoke all on function public.pitacco_staff_create_pickup(uuid,uuid,uuid,integer,text,text,text),public.pitacco_staff_pause_store(uuid,integer,boolean) from public,anon,authenticated;
 grant execute on function public.pitacco_staff_create_pickup(uuid,uuid,uuid,integer,text,text,text),public.pitacco_staff_pause_store(uuid,integer,boolean) to authenticated;
+
+
+create or replace function public.pitacco_staff_save_customer_note(p_store uuid,p_phone text,p_expected integer,p_note text)
+returns void language plpgsql security definer set search_path='' as $staff_note$
+declare actor_id uuid:=auth.uid(); note_value text:=btrim(coalesce(p_note,'')); target pitacco_private.staff_customer_notes%rowtype;
+begin
+ if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=actor_id for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'customers.view'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'customers.manage'),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_phone is null or p_phone !~ '^[0-9]{10,11}$' or p_expected is null or p_expected<0 or char_length(note_value)>240
+ then raise exception 'Observação inválida' using errcode='22023';end if;
+ if not exists(select 1 from pitacco_private.merchant_customer_order_rows(p_store) where phone=p_phone)
+ and not exists(select 1 from public.pitacco_v2_customer_profiles where store_id=p_store and phone=p_phone)
+ then raise exception 'Cliente indisponível' using errcode='42501';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_store::text||':'||p_phone,82912));
+ select * into target from pitacco_private.staff_customer_notes where store_id=p_store and phone=p_phone for update;
+ if coalesce(target.revision,0)<>p_expected then raise exception 'Observação alterada; atualize a lista' using errcode='40001';end if;
+ if coalesce(target.note,'')=note_value then return;end if;
+ insert into pitacco_private.staff_customer_notes(store_id,phone,note,revision,updated_by) values(p_store,p_phone,note_value,p_expected+1,actor_id)
+ on conflict(store_id,phone) do update set note=excluded.note,revision=excluded.revision,updated_by=excluded.updated_by,updated_at=now();
+ insert into public.operation_audit(store_id,actor,action,details) values(p_store,actor_id,'staff_customer_note_changed',jsonb_build_object('revision',p_expected+1));
+end $staff_note$;
+-- The store manager can review the same annotations without receiving a staff role.
+create or replace function public.pitacco_manager_customer_note(p_store uuid,p_phone text)
+returns jsonb language plpgsql stable security definer set search_path='' as $manager_note$
+declare result jsonb;
+begin
+ if auth.uid() is null or not coalesce(public.is_store_manager(p_store),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ select jsonb_build_object('note',n.note,'revision',n.revision,'updated_at',n.updated_at) into result from pitacco_private.staff_customer_notes n where n.store_id=p_store and n.phone=p_phone;
+ return coalesce(result,'{"note":"","revision":0}'::jsonb);
+end $manager_note$;
+-- Suspension only: do not reactivate, create, increase discounts or alter
+-- a reward, campaign, customer-specific coupon, balance or ledger.
+create or replace function public.pitacco_staff_suspend_coupon(p_store uuid,p_coupon uuid)
+returns void language plpgsql security definer set search_path='' as $staff_coupon$
+declare actor_id uuid:=auth.uid(); target public.loyalty_coupons%rowtype;
+begin
+ if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=actor_id for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'loyalty.manage'),false) or not pitacco_private.loyalty_available(p_store)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from public.public_menu_settings where store_id=p_store for update;
+ select * into target from public.loyalty_coupons where id=p_coupon and store_id=p_store and kind='coupon' and target_customer_id is null and reward_request_id is null for update;
+ if not found then raise exception 'Cupom indisponível' using errcode='42501';end if;
+ if not target.active then return;end if;
+ update public.loyalty_coupons set active=false where id=p_coupon and store_id=p_store;
+ insert into public.operation_audit(store_id,actor,action,details) values(p_store,actor_id,'staff_coupon_suspended',jsonb_build_object('coupon',p_coupon));
+end $staff_coupon$;
+revoke all on function public.pitacco_staff_save_customer_note(uuid,text,integer,text),public.pitacco_manager_customer_note(uuid,text),public.pitacco_staff_suspend_coupon(uuid,uuid) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_save_customer_note(uuid,text,integer,text),public.pitacco_manager_customer_note(uuid,text),public.pitacco_staff_suspend_coupon(uuid,uuid) to authenticated;
 
 notify pgrst,'reload schema';
 commit;
