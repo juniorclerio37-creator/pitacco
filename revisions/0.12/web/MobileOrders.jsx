@@ -3,6 +3,7 @@ import Operations from './Operations.jsx';
 import {useMobileOrderAlerts} from './MobileOrderAlerts.jsx';
 import {useStoreManagerAccess} from './storeAccess.mjs';
 import './mobile-orders.css';
+import MobilePrinterSetup from './MobilePrinterSetup.jsx';
 export const ordersAppMode=()=>new URLSearchParams(location.search).get('pitacco_pedidos')==='1';
 export default function MobileOrders({client}){
  const [session,setSession]=useState(undefined),[stores,setStores]=useState([]),[storeId,setStoreId]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[view,setView]=useState('Pedidos'),[theme,setTheme]=useState(()=>localStorage.getItem('pitacco-orders-theme')||'light');
@@ -19,7 +20,7 @@ export default function MobileOrders({client}){
  {error&&<p role="alert">{error}</p>}
  {!client?<p role="alert">Conexão indisponível.</p>:session===undefined?<p role="status">Conectando…</p>:!uid?<form className="panel orders-mobile-login" onSubmit={login}><h2>Entre na sua loja</h2><label>E-mail<input name="email" type="email" autoComplete="username" required/></label><label>Senha<input name="password" type="password" autoComplete="current-password" required/></label><button disabled={busy}>{busy?'Entrando…':'Entrar'}</button></form>:<>
  <label className="orders-mobile-store">Estabelecimento<select value={storeId} onChange={e=>select(e.target.value)}><option value="">Selecione a loja</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
- {storeId&&access.manager&&<AutomationStatus key={storeId} client={client} storeId={storeId}/>}
+ {storeId&&access.manager&&<><AutomationStatus key={storeId} client={client} storeId={storeId}/><MobilePrinterSetup key={storeId} storeId={storeId}/></>}
  {storeId&&access.status==='error'&&<button onClick={access.retry}>Tentar verificar acesso novamente</button>}
  {storeId&&access.status==='loading'&&<p role="status">Verificando acesso…</p>}
  {storeId&&access.status==='ready'&&!access.manager&&<p role="alert">Solicite acesso de gestor à loja.</p>}

@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {discoverPublicOrdersApk} from '../revisions/0.12/web/appReleases.mjs';
-test('orders-only app never provides a native printing interface',()=>{
+test('orders-only app exposes local printer setup but blocks all order spool commands',()=>{
  const src=readFileSync(new URL('../revisions/0.12/mobile_orders_0142.py',import.meta.url),'utf8');
  assert.match(src,/desktop=!ordersOnly&&nativeAvailable/);assert.match(src,/onReprint=\{ordersOnly\?undefined/);
  const java=readFileSync(new URL('../pedidos/android-app/app/src/main/java/br/com/pitacco/pedidos/MainActivity.java',import.meta.url),'utf8');
- assert.doesNotMatch(java,/addJavascriptInterface|PrintManager|Bluetooth/);assert.match(java,/pitacco_pedidos=1/);
+ assert.doesNotMatch(java,/addJavascriptInterface|PrintManager/);assert.match(java,/pitacco_pedidos=1/);assert.match(java,/Arrays\.asList\("device","paired","routes","setRoute","test"\)/);assert.match(java,/!isMainFrame\|\|!trusted\(source\)/);
 });
 test('download only matches a published official companion release',async()=>{
  const tag='pitacco-pedidos-v1.0.0-123456789abc',filename='Pitacco-Pedidos-1.0.0.apk',url='https://github.com/juniorclerio37-creator/pitacco/releases/download/'+tag+'/'+filename;
@@ -39,3 +39,5 @@ test('official mobile audio queues one full sequence per new order',async()=>{
  assert.deepEqual(played,['bell','voice','bell','voice','bell','voice']);
  q.close();await q.test();assert.equal(played.length,6);
 });
+
+test('local printer setup cannot consume or transfer automatic queue',()=>{const source=readFileSync(new URL('../revisions/0.12/web/MobilePrinterSetup.jsx',import.meta.url),'utf8');assert.doesNotMatch(source,/claim_print_jobs|pitacco_switch_print_device|ack_print_job|pitacco_set_auto_print/);assert.match(source,/mobileCall\('test'/);assert.match(source,/mobileCall\('setRoute'/);assert.match(source,/pitacco_cozinha/);});

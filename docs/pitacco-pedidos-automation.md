@@ -11,3 +11,5 @@
 A interface inicial e o catálogo foram adicionados. Transporte Android, exclusividade de automação e alertas nativos acima são requisitos pendentes, não funcionalidades já homologadas.
 
 Implementação parcial adicional: alerta em primeiro plano com o mesmo sino original e arquivo de voz aprovado do Windows, fila sequencial por ID e botão de teste. Monitoramento nativo em segundo plano e teste em aparelho físico continuam pendentes. A impressão permanece bloqueada no Android nesta etapa.
+
+Etapa candidata de integração: transporte ESC/POS Bluetooth clássico pareado e TCP local 9100, configuração por loja e setor e teste gráfico 58/80 mm incorporados à branch atual. Ponte restrita à origem/rota oficial e comandos de configuração/teste; não aceita envio de pedidos, claim ou mudança de titularidade. Próximo passo: validar contratos VPS de autorização e fila, transferência exclusiva e segunda via independente; não publicar antes dos testes físicos e dos alertas em segundo plano.
