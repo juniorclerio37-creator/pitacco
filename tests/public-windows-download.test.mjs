@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {discoverPublicWindowsInstaller,discoverPublicOrdersApk,WINDOWS_DOWNLOAD_PAGE,releaseDate} from '../revisions/0.12/web/appReleases.mjs';
+import {discoverPublicWindowsInstaller,discoverPublicOrdersApk,ORDERS_DOWNLOAD_PAGE,releaseDate} from '../revisions/0.12/web/appReleases.mjs';
 
 const base='https://github.com/juniorclerio37-creator/pitacco/releases/download/';
 const windows=(tag,version,published_at,extra={})=>({tag_name:tag,name:'Pitacco Windows · v'+version+' · '+tag.slice(-12),published_at,assets:[{name:'Pitacco-Windows-Setup.exe',size:8000000,browser_download_url:base+tag+'/Pitacco-Windows-Setup.exe'}],...extra});
@@ -28,9 +28,11 @@ test('Pedidos provides the official publication date, not the current clock',asy
  assert.match(releaseDate(r.published_at),/03\/12\/2026.*16:53/);
 });
 test('share URL is a public page that does not load merchant authentication or storage',()=>{
- assert.equal(WINDOWS_DOWNLOAD_PAGE,'https://pitacco.com.br/baixar-windows/');
- const page=readFileSync(new URL('../marketing/baixar-windows.html',import.meta.url),'utf8');
- assert.ok(page.includes('discoverPublicWindowsInstaller'));
+ assert.equal(ORDERS_DOWNLOAD_PAGE,'https://pitacco.com.br/baixar-pedidos/');
+ const page=readFileSync(new URL('../marketing/baixar-pedidos.html',import.meta.url),'utf8');
+ assert.ok(page.includes('discoverPublicOrdersApk'));
+ assert.ok(!page.includes('discoverPublicWindowsInstaller'));
+ assert.ok(page.includes('download.download=r.filename'));
  assert.ok(page.includes('id="download"'));
  assert.ok(page.includes('id="publication"'));
  assert.ok(!/supabase|createClient|localStorage|access_token/i.test(page));
