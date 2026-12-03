@@ -253,3 +253,11 @@ subprocess.run([sys.executable,'revisions/0.12/windows_login_release_0139.py'],c
 
 # Optional independent kitchen printing.
 subprocess.run([sys.executable,'revisions/0.12/kitchen_print_0140.py'],check=True)
+
+# Windows only: a single direct order creation action in the live board header.
+# Do not change cards, order state handling, or the browser sidebar.
+p=pathlib.Path('web/Operations.jsx')
+s=p.read_text(encoding='utf-8')
+old='<Pedidos client={client}'
+assert s.count(old)==1, 'Windows new order header mount anchor changed'
+p.write_text(s.replace(old,"<Pedidos onNewOrder={desktop&&manager?()=>onNavigate('Novo Pedido'):undefined} client={client}",1),encoding='utf-8')
