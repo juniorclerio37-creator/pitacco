@@ -120,9 +120,9 @@ jobs:
         working-directory: .
         run: python scripts/configure-windows-vps.py
       - name: Gerar ícone oficial do Pitacco para Windows
-        working-directory: .
         run: |
-          python -m pip install Pillow==11.3.0
+          npm exec -- tauri icon public/pitacco-windows-icon.svg --output src-tauri/icons
+          cd ..
           python scripts/build-windows-brand-icon.py
       - name: Validar política de rede do instalador oficial
         working-directory: .

@@ -1,7 +1,6 @@
-# Pitacco Windows 0.12.55 — identidade e espaço de pedidos
+# Windows 0.12.55 — ergonomia e identidade
 
-- Menu operacional laranja com texto branco, estado selecionado branco/laranja escuro e contraste nos temas claro e escuro.
-- Cabeçalho e ícone Windows derivados da arte original preservada em web/public/pitacco-logo.png, não da arte vetorial alternativa. O ícone usa escala e margem transparente, sem redesenhar a imagem.
-- Reduz espaçamento do cabeçalho e remove a descrição e título duplicados apenas no quadro Windows; Novo Pedido e filtros passam a compartilhar a mesma linha quando couberem. Preserva os controles, alertas, seleção da loja e cards.
-- Nenhuma alteração em fila, RPCs, operação Android ou website.
-- Validar no Windows real a barra de título, Menu Iniciar, atalho, tema claro/escuro, escala de tela e cards antes de declarar o resultado visual homologado. Atalhos antigos podem precisar ser recriados se o Windows mantiver o cache do ícone.
+- Somente o símbolo existente da sacola branca no pin vermelho, derivado dos caminhos vetoriais oficiais, na barra nativa e atalhos/instalador. A identidade dentro do painel continua sendo a do estabelecimento.
+- Tema claro: laranja queimado fosco. Tema escuro: grafite quente com seleção e detalhes laranja. Contraste textual preservado. Sem degradê intenso.
+- Cabeçalho compacto e indicadores: conexão (presença Windows), funcionamento (horários/pausa do cardápio), impressão (configuração e falhas locais, não prova física), alertas (última resposta válida do monitor nativo). Sem estados verdes inventados.
+- Sem mudanças no fluxo de pedidos, impressão, aceite ou áudio. Verificar no Windows real, em ambos os temas, antes de publicar. Atalhos antigos podem manter cache do ícone.
