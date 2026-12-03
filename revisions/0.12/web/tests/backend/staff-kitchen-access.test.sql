@@ -8,7 +8,7 @@ insert into public.stores(id,name) values ('f4200000-0000-0000-0000-000000000001
 insert into public.store_members(store_id,user_id,role) values ('f4200000-0000-0000-0000-000000000001','f4100000-0000-0000-0000-000000000001','gestor');
 insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt,accepted_at)
 values
- ('f4400000-0000-0000-0000-000000000001','f4200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','preparing','{"customer":"PRIVATE","phone":"555","address":"PRIVATE","total":20,"items":[{"name":"Produto","quantity":2,"price":10,"cost":5}]}',now()),
+ ('f4400000-0000-0000-0000-000000000001','f4200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','preparing','{"customer":"PRIVATE","phone":"555","address":"PRIVATE","total":20,"items":[{"name":"Produto","quantity":2,"price":10,"cost":5,"notes":"Sem cebola","options":[{"name":"Queijo","quantity":2,"price":3,"customer":"PRIVATE","options":[{"name":"Extra crocante","price":2}]}],"complements":["Granola"]}]}',now()),
  ('f4400000-0000-0000-0000-000000000002','f4200000-0000-0000-0000-000000000002','Delivery próprio',30,'proprio','accepted','preparing','{"items":[{"name":"OTHER_STORE"}]}',now()),
  ('f4400000-0000-0000-0000-000000000003','f4200000-0000-0000-0000-000000000001','iFood',20,'ifood','accepted','preparing','{}',now());
 set local role authenticated;
@@ -41,7 +41,8 @@ begin
  assert jsonb_array_length(public.pitacco_staff_workspaces())=1;
  j:=public.pitacco_staff_kitchen_orders(s);
  assert jsonb_array_length(j)=2;
- assert j::text like '%Produto%';
+ assert j::text like '%Produto%' and j::text like '%Queijo%' and j::text like '%Extra crocante%' and j::text like '%Granola%' and j::text like '%Sem cebola%';
+ assert j::text not like '%"customer"%';
  assert j::text not like '%PRIVATE%' and j::text not like '%"phone"%' and j::text not like '%"price"%' and j::text not like '%"gross"%' and j::text not like '%"cost"%' and j::text not like '%OTHER_STORE%';
  begin
   perform public.pitacco_staff_kitchen_orders(other);
