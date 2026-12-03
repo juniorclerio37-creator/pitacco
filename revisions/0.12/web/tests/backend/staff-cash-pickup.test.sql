@@ -12,6 +12,8 @@ insert into public.product_options(id,store_id,group_id,name,additional_price,av
  ('a7500000-0000-0000-0000-000000000002','a7200000-0000-0000-0000-000000000001','a7400000-0000-0000-0000-000000000001','Leite',3,true),
  ('a7500000-0000-0000-0000-000000000003','a7200000-0000-0000-0000-000000000001','a7400000-0000-0000-0000-000000000001','Oculto',5,false),
  ('a7500000-0000-0000-0000-000000000004','a7200000-0000-0000-0000-000000000001','a7400000-0000-0000-0000-000000000002','Outro',1,true),('a7500000-0000-0000-0000-000000000005','a7200000-0000-0000-0000-000000000002','a7400000-0000-0000-0000-000000000003','Complemento externo',1,true);
+insert into public.acceptance_settings(store_id,source,mode,enabled) values ('a7200000-0000-0000-0000-000000000001','proprio','automatic',true) on conflict(store_id,source) do update set mode='automatic',enabled=true;
+insert into public.print_sectors(store_id,sector,printer,width,copies,enabled) values ('a7200000-0000-0000-0000-000000000001','balcao','Fixture printer',80,1,true) on conflict(store_id,sector) do update set enabled=true,copies=1;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000001',true);
 do $test$ declare s uuid:='a7200000-0000-0000-0000-000000000001'; j jsonb;
@@ -31,7 +33,7 @@ begin
  begin perform public.pitacco_staff_create_cash_pickup(s,gen_random_uuid(),a,'Cliente','21999990001','','now',2100);raise exception 'incorrect amount accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
  begin perform public.pitacco_staff_confirm_cash(s,later_id,gen_random_uuid(),22,'Recebimento indevido');raise exception 'unauthorized receipt' using errcode='P0002';exception when insufficient_privilege then null;end;
  assert not exists(select 1 from public.orders where store_id=s);
- assert not has_function_privilege('authenticated','pitacco_private.staff_initial_cash_core(uuid,uuid,numeric,text,uuid)','execute');
+ begin perform pitacco_private.staff_initial_cash_core(oid,req,22,'Teste de acesso proibido',s);raise exception 'private writer exposed' using errcode='P0002';exception when insufficient_privilege then null;end;
 end $test$;
 reset role;
 do $test$
@@ -44,5 +46,9 @@ begin
  assert not exists(select 1 from public.manual_payments where order_id=b.id);
  assert not pitacco_private.staff_cash_pickup_eligible(a);
  assert (select count(*)=2 from public.orders where store_id=a.store_id);
+ assert a.status='accepted' and b.status='accepted' and a.accepted_at is not null and b.accepted_at is not null;
+ assert (select count(*)=1 from public.print_jobs where order_id=a.id and sector='balcao' and request_id='00000000-0000-0000-0000-000000000000');
+ assert (select count(*)=1 from public.print_jobs where order_id=b.id and sector='balcao' and request_id='00000000-0000-0000-0000-000000000000');
+ assert not has_function_privilege('authenticated','pitacco_private.staff_initial_cash_core(uuid,uuid,numeric,text,uuid)','execute');
 end $test$;
 rollback;

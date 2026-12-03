@@ -11,3 +11,5 @@ test('staff workspace surface needs companion mode and Android bridge, not URL a
  assert.ok(gate.includes("if(surface==='legacy')return legacy()"));
  assert.ok(!read('web/StaffInviteJoin.jsx').includes('href="/app/"'));
 });
+
+test('order confirmation only after successful checkout and no additional send',()=>{const src=readFileSync(new URL('../revisions/0.12/web/StaffKitchenWorkspace.jsx',import.meta.url),'utf8');const submit=src.slice(src.indexOf('async function createPickup'),src.indexOf('async function saveCustomerNote'));assert.ok(submit.indexOf('await createStaffCashPickup')<submit.indexOf('setOrderConfirmation({'));assert.ok(submit.includes('orderConfirmation||!permissions.includes'));assert.ok(submit.includes('scope.current!==current||!current.active'));const screen=src.slice(src.indexOf('if(orderConfirmation?.storeId'),src.indexOf('return <main className="staff-kitchen" aria-label="Área restrita de operação">'));assert.ok(screen.includes('Pedido enviado com sucesso!'));assert.ok(screen.includes('{ordersAllowed&&'));assert.ok(!screen.includes('createStaffCashPickup('));});
