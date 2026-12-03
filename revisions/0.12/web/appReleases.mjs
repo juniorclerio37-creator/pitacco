@@ -90,3 +90,20 @@ export function downloadPublicWindowsInstaller(installer) {
   link.rel='noopener noreferrer';
   document.body.append(link);link.click();link.remove();
 }
+
+// Pedidos has its own package and release tag. Never offer a test APK or the courier APK.
+export async function discoverPublicPedidosInstaller(request=fetch){
+ const response=await request(WINDOWS_PUBLIC_RELEASES,{headers:{Accept:'application/vnd.github+json'}});
+ if(!response.ok)throw Error('Não foi possível consultar o Pitacco Pedidos.');
+ const rows=await response.json();if(!Array.isArray(rows))return null;
+ for(const r of [...rows].sort((a,b)=>Date.parse(b.published_at||0)-Date.parse(a.published_at||0))){
+  if(r.draft||r.prerelease)continue;
+  const match=/^pitacco-pedidos-v([0-9]+\.[0-9]+\.[0-9]+)-[a-f0-9]{12}$/.exec(r.tag_name||'');
+  if(!match)continue;
+  const version=match[1],filename='Pitacco-Pedidos-'+version+'.apk';
+  const expected='https://github.com/juniorclerio37-creator/pitacco/releases/download/'+r.tag_name+'/'+filename;
+  const asset=r.assets?.find(a=>a.name===filename&&a.size>0&&a.browser_download_url===expected);
+  if(asset&&r.assets.some(a=>a.name==='SHA256-ANDROID.txt'&&a.size>0)&&r.assets.some(a=>a.name==='ASSINATURA-ANDROID.txt'&&a.size>0))return {url:expected,filename,version,published_at:r.published_at};
+ }
+ return null;
+}

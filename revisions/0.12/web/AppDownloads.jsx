@@ -1,10 +1,12 @@
 import React,{useEffect,useState} from 'react';
-import {COURIER_APP_URL,downloadRelease,releaseDate,discoverPublicWindowsInstaller,downloadPublicWindowsInstaller} from './appReleases.mjs';
+import {discoverPublicPedidosInstaller,COURIER_APP_URL,downloadRelease,releaseDate,discoverPublicWindowsInstaller,downloadPublicWindowsInstaller} from './appReleases.mjs';
 import './app-releases.css';
 
 export default function AppDownloads({client}){
  const [releases,setReleases]=useState(null),[retry,setRetry]=useState(0);
  const [busy,setBusy]=useState(''),[error,setError]=useState('');
+ const [pedidos,setPedidos]=useState(null),[checkingPedidos,setCheckingPedidos]=useState(true);
+ useEffect(()=>{let live=true;setCheckingPedidos(true);discoverPublicPedidosInstaller().then(x=>{if(live)setPedidos(x)}).catch(()=>{if(live)setPedidos(null)}).finally(()=>{if(live)setCheckingPedidos(false)});return()=>{live=false}},[retry]);
  const [publicWindows,setPublicWindows]=useState(null),[checkingWindows,setCheckingWindows]=useState(true);
  useEffect(()=>{
   let live=true;
@@ -68,5 +70,6 @@ export default function AppDownloads({client}){
     </div>}
    </section>;
   })}
+  <section className="panel"><h3>Pitacco Pedidos — celular e tablet</h3><p>Gerencie pedidos, preparo e entregadores. Controle compartilhado de aceite e impressão em um único dispositivo por loja.</p>{pedidos?<><p>Versão {pedidos.version} · Android 8 ou superior</p><a className="primary" href={pedidos.url} download={pedidos.filename} rel="noopener noreferrer">Baixar Pitacco Pedidos para Android</a></>:<p role="status">{checkingPedidos?'Consultando versão oficial…':'APK oficial ainda não publicado.'}</p>}</section>
  </div>;
 }

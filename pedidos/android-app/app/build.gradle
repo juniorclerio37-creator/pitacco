@@ -1,0 +1,9 @@
+
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+ namespace 'br.com.pitacco.pedidos'
+ compileSdk 35
+ defaultConfig { applicationId 'br.com.pitacco.pedidos'; minSdk 26; targetSdk 35; versionCode 1; versionName '1.0.0' }
+ buildTypes { debug { applicationIdSuffix '.teste'; versionNameSuffix '-teste' } }
+}
+dependencies { implementation 'androidx.webkit:webkit:1.12.1' }
