@@ -189,7 +189,7 @@ export function approvedReceipt(job,width=80,opts={}){
  pair('TOTAL:',cash(total));
  lines.push(doubleRule);
  const rawMethod=r.payment_method??(typeof r.payment==='string'?r.payment:r.payment?.method)??r.payment_type;
- const method=local&&rawMethod==='a_definir'?'Ao final da comanda':voucherMethod(rawMethod)?voucherLabel(rawMethod):first(rawMethod,'Nao informado');
+ const method=local&&rawMethod==='a_definir'?'No caixa':voucherMethod(rawMethod)?voucherLabel(rawMethod):first(rawMethod,'Nao informado');
  add('Forma de pagamento: '+method);
  if(isPaid(r)||r.courier_collection?.received===true){
   const online=r.payment_online===true||r.paid_online===true||
@@ -197,7 +197,7 @@ export function approvedReceipt(job,width=80,opts={}){
   add(online?'*** PAGO ONLINE ***':'*** PEDIDO PAGO ***');
   if(!nonDeliveryReceipt(r))add('NAO COBRAR NA ENTREGA');
  }else if(local){
-  center('PAGAMENTO AO FINAL DA COMANDA');
+  center('PAGAMENTO NO CAIXA');
  }else if(collectionAtDelivery(r,method)){
   lines.push(doubleRule);
   center('COBRAR NA ENTREGA');
