@@ -7,7 +7,16 @@ try{
  for(const width of [320,390,510,640,768,900,1024,1440]){
   const page=await browser.newPage({viewport:{width,height:900},reducedMotion:'reduce'});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.setContent(html,{waitUntil:'domcontentloaded'});
+  // Exercise the real module with a deterministic same-origin SDK fixture.
+  // No access to the live offer or production credentials during CI.
+  await page.route('https://landing.fixture.invalid/**',async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==='/')return route.fulfill({contentType:'text/html',body:html});
+   if(path==='/assets/menu-supabase.mjs')return route.fulfill({contentType:'text/javascript',body:"export function createClient(){return {rpc:async()=>({data:{plans:[{code:'free',commission_basis_points:200,available:true}]},error:null})}};"});
+   return route.fulfill({status:404,body:''});
+  });
+  await page.goto('https://landing.fixture.invalid/',{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.querySelector('[data-flex-rate]')?.textContent==='2%');
   assert.equal(await page.locator('.demo-choice').count(),6);
   assert.equal(await page.locator('.partner-logo').count(),10);
   assert.equal(await page.locator('.partner-logo img[src^="https:"]').count(),0,'production logos must not fetch external URLs');
