@@ -2,7 +2,7 @@ import {money} from "./payment-ui.mjs";
 
 // O lembrete na COLETA não registra pagamento. Apenas o botão final executa
 // a coleta existente, mantendo as integrações e validações do lojista.
-function voucherMethod(method) {
+export function voucherMethod(method) {
  const normalized=String(method||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[_-]/g," ");
  return /\b(voucher|vaucher|vale\s*(alimentacao|refeicao)|meal\s*voucher|food\s*voucher)\b/.test(normalized);
 }

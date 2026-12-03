@@ -184,3 +184,35 @@ test("iFood requires four digits, and its rejected code appears red without comp
  assert.doesNotMatch(textOf(dlg),/Entrega concluída!/);
  await buttonWith(dlg,"Cancelar").emit("click");
 });
+
+test("voucher na entrega exige confirmar o recebimento na maquininha antes do código iFood",async()=>{
+ const body=setup();let payments=0,codes=0;
+ showDeliveryFinish({delivery:{...order,source:"ifood"},payment:{state:"collect",method:"VOUCHER",amount:42.5},
+  onConfirmPayment:async()=>{payments++;return payments===1?{state:"collect",received_by_courier:false}:{state:"paid",received_by_courier:true,method:"VOUCHER",amount:42.5}},
+  onVerifyCode:async code=>{codes++;return code==="1234"}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ assert.match(textOf(dlg),/pagamento em voucher na maquininha/);
+ assert.match(textOf(dlg),/Voucher na entrega/);
+ assert.ok(find(dlg,".delivery-sheet-icon--card"));
+ assert.equal(find(dlg,".verify-input"),null);
+ assert.equal(codes,0);
+ await buttonWith(dlg,"Sim, recebi").emit("click");
+ assert.equal(find(dlg,".verify-input"),null);
+ assert.equal(codes,0);
+ await buttonWith(dlg,"Sim, recebi").emit("click");
+ assert.equal(payments,2);
+ const input=find(dlg,".verify-input");assert.equal(input.maxLength,4);
+ input.value="1234";await input.emit("input");
+ await find(dlg,".delivery-sheet-code-form").emit("submit");
+ assert.equal(codes,1);assert.match(textOf(dlg),/Entrega concluída!/);
+ await buttonWith(dlg,"Fechar").emit("click");
+});
+test("voucher pago online não pede nova cobrança",async()=>{
+ const body=setup();
+ showDeliveryFinish({delivery:order,payment:{state:"paid",method:"voucher",amount:25},
+  onConfirmPayment:async()=>{throw Error("Não deve cobrar novamente")},
+  onVerifyCode:async()=>true});
+ const dlg=find(body,"#deliveryFinishDialog");assert.ok(find(dlg,".verify-input"));assert.equal(buttonWith(dlg,"Sim, recebi"),undefined);
+ await buttonWith(dlg,"Cancelar").emit("click");
+});
