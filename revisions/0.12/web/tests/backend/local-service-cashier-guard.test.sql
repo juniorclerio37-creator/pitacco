@@ -152,6 +152,17 @@ begin
  begin perform public.pitacco_local_service_financial_breakdown(s,day_br,day_br);raise exception 'waiter financial report accepted' using errcode='P0002';exception when insufficient_privilege then null;end;
 end $financial$;
 reset role;
+-- Create an active Flex contract for the already-created sales in this
+-- isolated fixture, with one launch before midnight and one on the refund day.
+do $flex_setup$
+declare s uuid:='a7200000-0000-0000-0000-000000000001'; u uuid:='a7100000-0000-0000-0000-000000000001'; offer jsonb; day_br date:=(now() at time zone 'America/Sao_Paulo')::date;
+begin
+ select x into strict offer from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x->>'code'='free';
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,valid_from_at,terms,assigned_by) values(s,'2026-11-24-v4','free',day_br-14,(day_br-14)::timestamp at time zone 'America/Sao_Paulo',offer,u);
+ update public.orders set created_at=(day_br-1)::timestamp at time zone 'America/Sao_Paulo' where store_id=s and request_id='a7600000-0000-0000-0000-000000000061';
+end $flex_setup$;
+insert into auth.users(id,email,email_confirmed_at) values('a7100000-0000-0000-0000-000000000003','refund-owner@example.invalid',now());
+insert into pitacco_private.platform_owner(user_id,login_name_hash) values('a7100000-0000-0000-0000-000000000003',sha256(convert_to('refund-owner','UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
 -- Full externally completed refund: original receipts are never rewritten.
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000001',true);
@@ -195,4 +206,30 @@ begin
  assert public.pitacco_local_service_financial_breakdown(s,day_br+1,day_br+1) @> '{"received_amount":0,"refund_amount":49.72,"net_received_amount":-49.72}'::jsonb;
 end $refund$;
 reset role;
+-- Internal review: the late launch remains chargeable; a same-day launch
+-- is waived automatically and can be reinstated only by the platform owner.
+do $flex_review$
+declare s uuid:='a7200000-0000-0000-0000-000000000001'; r pitacco_private.flex_local_refund_reviews%rowtype; late pitacco_private.flex_local_refund_reviews%rowtype; receipt_value jsonb;
+begin
+ select * into strict r from pitacco_private.flex_local_refund_reviews where store_id=s and same_day;
+ select * into strict late from pitacco_private.flex_local_refund_reviews where store_id=s and not same_day;
+ assert r.decision='auto_waived' and late.decision='charge' and r.reason='Teste' and late.reason='Teste';
+ assert r.product_cents=2200 and late.product_cents=2200;
+ select receipt into receipt_value from public.orders where id=r.order_id;
+ assert pitacco_private.flex_reviewed_local_base(r.order_id,'proprio',receipt_value,r.contract_id,r.period_end)=0;
+ assert pitacco_private.flex_reviewed_local_base(late.order_id,'proprio',receipt_value,late.contract_id,late.period_end)=2200;
+ perform set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000001',true);
+ begin perform public.pitacco_owner_flex_refund_reviews(s,0);raise exception 'merchant read internal review' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_owner_decide_flex_refund(r.order_id,'charge','Teste');raise exception 'merchant changed internal review' using errcode='P0002';exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000003',true);
+ perform set_config('request.jwt.claims','{"aal":"aal1"}',true);
+ begin perform public.pitacco_owner_decide_flex_refund(r.order_id,'charge','Teste');raise exception 'MFA bypass' using errcode='P0002';exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claims','{"aal":"aal2"}',true);
+ assert jsonb_array_length(public.pitacco_owner_flex_refund_reviews(s,0)->'rows')=2;
+ begin perform public.pitacco_owner_decide_flex_refund(late.order_id,'waived','Teste');raise exception 'late waiver accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
+ perform public.pitacco_owner_decide_flex_refund(r.order_id,'charge','Teste revisão');
+ assert pitacco_private.flex_reviewed_local_base(r.order_id,'proprio',receipt_value,r.contract_id,r.period_end)=2200;
+ perform public.pitacco_owner_decide_flex_refund(r.order_id,'waived','Teste revisão final');
+ assert pitacco_private.flex_reviewed_local_base(r.order_id,'proprio',receipt_value,r.contract_id,r.period_end)=0;
+end $flex_review$;
 rollback;
