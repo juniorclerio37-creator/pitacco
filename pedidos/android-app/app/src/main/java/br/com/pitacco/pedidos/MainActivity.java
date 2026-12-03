@@ -21,6 +21,15 @@ public final class MainActivity extends Activity {
  private static final String START=ORIGIN+"/app/?pitacco_pedidos=1";
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private WebView web;
+ private static final int REQUEST_BT_PERMISSION=52, REQUEST_BT_ENABLE=54;
+ private final android.os.Handler bluetoothHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+ private static final class PairedRequest{
+  final String id;
+  final androidx.webkit.JavaScriptReplyProxy reply;
+  final PrintEngine engine;
+  PairedRequest(String id,androidx.webkit.JavaScriptReplyProxy reply,PrintEngine engine){this.id=id;this.reply=reply;this.engine=engine;}
+ }
+ private PairedRequest pendingPaired;
  @Override public void onCreate(Bundle saved){
   super.onCreate(saved);
   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -54,6 +63,16 @@ public final class MainActivity extends Activity {
    if(!isMainFrame||!trusted(source)||!START.equals(view.getUrl()))return;
    final String data=message.getData();
    if(data==null||data.length()>2200000)return;
+   // The device picker is the only path that may ask to turn on Bluetooth.
+   // Do not launch permission dialogs or retry printing from the automatic queue.
+   try{
+    JSONObject request=new JSONObject(data);
+    if("paired".equals(request.getString("command"))){
+     String id=request.getString("id");
+     runOnUiThread(()->beginPaired(id,reply,engine));
+     return;
+    }
+   }catch(org.json.JSONException ignored){}
    worker.execute(()->{
     JSONObject response=new JSONObject();try{
      JSONObject input=new JSONObject(data);response.put("id",input.getString("id"));
@@ -67,10 +86,7 @@ public final class MainActivity extends Activity {
      }else{
      // No automatic order spool: only explicit manual copy and local configuration.
      if(!java.util.Arrays.asList("device","paired","routes","setRoute","test","manualCopy").contains(command)&&!java.util.Arrays.asList("jobStatus","prepare","send").contains(command))throw new IllegalStateException("Impressão automática Android ainda não habilitada.");
-     if("paired".equals(command)&&Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){
-      runOnUiThread(()->requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},52));
-      throw new IllegalStateException("Autorize Dispositivos próximos e tente novamente.");
-     }
+     if("paired".equals(command))throw new IllegalStateException("Use o seletor de impressoras Bluetooth.");
      response.put("data",engine.run(command,input.optJSONObject("args")));response.put("ok",true);
      }
     }catch(Exception e){try{response.put("ok",false);response.put("error",e.getMessage()==null?"Operação indisponível":e.getMessage());}catch(Exception ignored){}}
@@ -78,6 +94,71 @@ public final class MainActivity extends Activity {
    });
   });
   web.loadUrl(START);
+ }
+ private void pairedReply(PairedRequest request,Object result,String error){
+  if(web==null||!START.equals(web.getUrl())||isFinishing()||isDestroyed())return;
+  try{
+   JSONObject response=new JSONObject().put("id",request.id).put("ok",error==null);
+   if(error==null)response.put("data",result);else response.put("error",error);
+   request.reply.postMessage(response.toString());
+  }catch(Exception ignored){}
+ }
+ private void beginPaired(String id,androidx.webkit.JavaScriptReplyProxy reply,PrintEngine engine){
+  if(web==null||!START.equals(web.getUrl())||isFinishing()||isDestroyed())return;
+  PairedRequest request=new PairedRequest(id,reply,engine);
+  if(pendingPaired!=null){pairedReply(request,null,"Conclua a solicitação de Bluetooth em andamento.");return;}
+  pendingPaired=request;
+  bluetoothHandler.postDelayed(()->{if(pendingPaired==request)finishPaired("Tempo de autorização esgotado. Toque novamente em listar Bluetooth.");},90000);
+  try{
+   if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){
+    requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},REQUEST_BT_PERMISSION);
+   }else continuePaired(true);
+  }catch(Exception e){finishPaired("Não foi possível solicitar acesso ao Bluetooth.");}
+ }
+ private void continuePaired(boolean mayRequestEnable){
+  if(pendingPaired==null)return;
+  try{
+   if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){
+    finishPaired("Permita Dispositivos próximos nas configurações do Android e tente novamente.");return;
+   }
+   android.bluetooth.BluetoothManager manager=(android.bluetooth.BluetoothManager)getSystemService(BLUETOOTH_SERVICE);
+   android.bluetooth.BluetoothAdapter adapter=manager==null?null:manager.getAdapter();
+   if(adapter==null){finishPaired("Este aparelho não possui Bluetooth disponível.");return;}
+   if(!adapter.isEnabled()){
+    if(!mayRequestEnable){finishPaired("Bluetooth ainda desligado. Ative-o e tente novamente.");return;}
+    startActivityForResult(new android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE),REQUEST_BT_ENABLE);
+    return;
+   }
+   PairedRequest request=pendingPaired;
+   pendingPaired=null;
+   bluetoothHandler.removeCallbacksAndMessages(null);
+   worker.execute(()->{
+    Object result=null;String error=null;
+    try{result=request.engine.run("paired",new JSONObject());}
+    catch(Exception e){error=e.getMessage()==null?"Não foi possível listar dispositivos pareados.":e.getMessage();}
+    Object value=result;String message=error;
+    runOnUiThread(()->pairedReply(request,value,message));
+   });
+  }catch(Exception e){finishPaired("Não foi possível ativar o Bluetooth. Confira as configurações do Android.");}
+ }
+ private void finishPaired(String message){
+  PairedRequest request=pendingPaired;pendingPaired=null;
+  bluetoothHandler.removeCallbacksAndMessages(null);
+  if(request!=null)pairedReply(request,null,message);
+ }
+ @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] grantResults){
+  super.onRequestPermissionsResult(requestCode,permissions,grantResults);
+  if(requestCode==REQUEST_BT_PERMISSION&&pendingPaired!=null){
+   if(grantResults.length>0&&grantResults[0]==PackageManager.PERMISSION_GRANTED)continuePaired(true);
+   else finishPaired("Permissão de Dispositivos próximos recusada. Autorize nas configurações do Android e tente novamente.");
+  }
+ }
+ @Override protected void onActivityResult(int requestCode,int resultCode,android.content.Intent data){
+  super.onActivityResult(requestCode,resultCode,data);
+  if(requestCode==REQUEST_BT_ENABLE&&pendingPaired!=null){
+   if(resultCode==RESULT_OK)continuePaired(false);
+   else finishPaired("Ativação do Bluetooth cancelada. Nenhuma impressão foi enviada.");
+  }
  }
  // Keep the actual WebView viewport below the Android status bar and camera cutout.
  // A parent container, not WebView's own padding, controls the available content rectangle.
@@ -121,5 +202,5 @@ public final class MainActivity extends Activity {
  }
  private static boolean trusted(Uri u){return u!=null&&"https".equals(u.getScheme())&&"app.pitacco.com.br".equals(u.getHost())&&(u.getPort()==-1||u.getPort()==443)&&u.getUserInfo()==null;}
  @Override public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else super.onBackPressed();}
- @Override public void onDestroy(){worker.shutdown();if(web!=null){web.destroy();web=null;}super.onDestroy();}
+ @Override public void onDestroy(){pendingPaired=null;bluetoothHandler.removeCallbacksAndMessages(null);worker.shutdown();if(web!=null){web.destroy();web=null;}super.onDestroy();}
 }

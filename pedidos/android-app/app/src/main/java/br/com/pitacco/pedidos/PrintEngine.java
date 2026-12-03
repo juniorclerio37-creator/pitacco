@@ -68,7 +68,7 @@ final class PrintEngine {
  synchronized Object run(String command,JSONObject args)throws Exception{
   if(args==null)args=new JSONObject();
   if("device".equals(command)){String id=settings.getString("device","");if(id.isEmpty()){id=UUID.randomUUID().toString();save(settings,"device",id);}return id;}
-  if("paired".equals(command)){JSONArray result=new JSONArray();BluetoothAdapter a=adapter();if(a!=null)for(BluetoothDevice d:a.getBondedDevices())result.put(new JSONObject().put("name",d.getName()).put("address",d.getAddress()));return result;}
+  if("paired".equals(command)){JSONArray result=new JSONArray();BluetoothAdapter a=adapter();if(a==null||!a.isEnabled())throw new IllegalStateException("Bluetooth desligado ou indisponível. Ative-o para listar impressoras.");for(BluetoothDevice d:a.getBondedDevices())result.put(new JSONObject().put("name",d.getName()).put("address",d.getAddress()));return result;}
   String store=uuid(args,"storeId");
   if("routes".equals(command))return routes(store);
   if("setRoute".equals(command)){JSONObject r=routes(store);int width=args.optInt("width",80);if(width!=58&&width!=80)throw new IllegalArgumentException("Papel inválido");r.put(sector(args),validateRoute(args.getString("type"),args.getString("address")).put("width",width));save(settings,"routes:"+store,r.toString());return r;}

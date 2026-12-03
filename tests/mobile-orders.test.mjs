@@ -337,3 +337,21 @@ test('merchant native viewport reserves system bars, display cutout and keyboard
  assert.match(java,/APPEARANCE_LIGHT_STATUS_BARS/);
  assert.match(manifest,/android:windowSoftInputMode="adjustResize"/);
 });
+
+test('Bluetooth picker asks for nearby permission, then native activation and lists only after confirmation',()=>{
+ const root='../pedidos/android-app/app/src/main/java/br/com/pitacco/pedidos/';
+ const java=readFileSync(new URL(root+'MainActivity.java',import.meta.url),'utf8');
+ const engine=readFileSync(new URL(root+'PrintEngine.java',import.meta.url),'utf8');
+ const ui=readFileSync(new URL('../revisions/0.12/web/MobilePrinterSetup.jsx',import.meta.url),'utf8');
+ const bridge=readFileSync(new URL('../revisions/0.12/web/mobilePrintBridge.mjs',import.meta.url),'utf8');
+ assert.match(java,/requestPermissions\(new String\[\]\{Manifest.permission.BLUETOOTH_CONNECT\},REQUEST_BT_PERMISSION\)/);
+ assert.match(java,/grantResults\[0\]==PackageManager.PERMISSION_GRANTED\)continuePaired\(true\)/);
+ assert.match(java,/BluetoothAdapter.ACTION_REQUEST_ENABLE/);
+ assert.match(java,/resultCode==RESULT_OK\)continuePaired\(false\)/);
+ assert.match(java,/request.engine.run\("paired",new JSONObject\(\)\)/);
+ assert.doesNotMatch(java,/adapter\.enable\(/);
+ assert.match(engine,/Bluetooth desligado ou indisponível/);
+ assert.match(bridge,/command==='paired'\?120000:45000/);
+ assert.match(ui,/Dispositivos Bluetooth pareados/);
+ assert.match(ui,/Nenhum dispositivo pareado/);
+});
