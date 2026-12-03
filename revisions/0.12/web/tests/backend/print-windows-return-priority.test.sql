@@ -24,8 +24,9 @@ insert into public.print_jobs(id,store_id,order_id,sector,printer,width,copy_no,
  ('f3500000-0000-0000-0000-000000000002','f3200000-0000-0000-0000-000000000001','f3400000-0000-0000-0000-000000000001','pitacco_cozinha','Cozinha',58,1,'f3600000-0000-0000-0000-000000000002','{}','Fixture','pending',null);
 set local role authenticated;
 do $test$
-declare s uuid:='f3200000-0000-0000-0000-000000000001'; a uuid:='f3300000-0000-0000-0000-000000000002'; w uuid:='f3300000-0000-0000-0000-000000000001'; j1 uuid:='f3500000-0000-0000-0000-000000000001'; j2 uuid:='f3500000-0000-0000-0000-000000000002';
+declare s uuid:='f3200000-0000-0000-0000-000000000001'; a uuid:='f3300000-0000-0000-0000-000000000002'; w uuid:='f3300000-0000-0000-0000-000000000001'; j1 uuid:='f3500000-0000-0000-0000-000000000001'; j2 uuid:='f3500000-0000-0000-0000-000000000002'; returned_jobs jsonb; order_id_value uuid:='f3400000-0000-0000-0000-000000000001';
 begin
+ assert (select status='accepted' from public.orders where id=order_id_value and store_id=s),'Manager can see accepted order while Android owns printing';
  perform public.pitacco_windows_ping(s,w);
  assert public.pitacco_windows_connection(s)->>'status'='connected';
  assert (select count(*)=1 and bool_and(id=j1) from public.claim_print_jobs(s,a)), 'Returning Windows must stop new Android claims';
@@ -38,7 +39,11 @@ begin
  -- The accepted order can also have automatic sector jobs created by
  -- existing triggers. Validate our explicit kitchen job and exclude the
  -- already submitted Android job without assuming the total queue size.
- assert (select coalesce(bool_or(id=j2 and device_id=w and state='claimed'),false) and not coalesce(bool_or(id=j1),false) from public.claim_print_jobs(s,w)), 'Windows must claim pending kitchen job and never replay submitted Android job';
+ assert (select status='accepted' from public.orders where id=order_id_value and store_id=s),'Order visibility must be independent of print ownership';
+ select coalesce(jsonb_agg(jsonb_build_object('id',q.id,'state',q.state,'device',q.device_id,'sector',q.sector)),'[]'::jsonb) into returned_jobs from public.claim_print_jobs(s,w) q;
+ assert not exists(select 1 from jsonb_array_elements(returned_jobs) v where v->>'id'=j1::text),'Submitted Android job returned to Windows';
+ assert exists(select 1 from jsonb_array_elements(returned_jobs) v where v->>'id'=j2::text and v->>'device'=w::text and v->>'state'='claimed'), 'Windows kitchen claim missing; returned='||returned_jobs::text;
+ assert (select status='accepted' from public.orders where id=order_id_value and store_id=s),'Print claim must not modify order status';
  begin perform public.claim_print_jobs(s,a);raise exception 'Old Android still authorized' using errcode='P0002';exception when raise_exception then null;end;
 end $test$;
 reset role;
