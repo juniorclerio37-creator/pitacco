@@ -160,4 +160,44 @@ begin
  assert not has_function_privilege('anon','public.pitacco_flex_store_live(uuid)','execute');
 end $owner$;
 reset role;
+do $debt$
+declare a uuid:='ad200000-0000-0000-0000-000000000001'; b uuid:='ad200000-0000-0000-0000-000000000002'; u uuid:='ad100000-0000-0000-0000-000000000001'; c uuid; i uuid; wed date;
+begin
+ wed:=(now() at time zone 'America/Sao_Paulo')::date-((extract(isodow from now() at time zone 'America/Sao_Paulo')::int-3+7)%7);
+ select id into c from pitacco_private.commercial_contracts where store_id=a;
+ -- A calculated closing alone, even if its nominal due date is past, is not a debt.
+ insert into pitacco_private.commercial_closings(contract_id,store_id,kind,period_start,period_end,due_at,grace_until,amount_cents,state,details)
+ values(c,a,'commission',wed-7,wed,now()-interval '1 hour',now()+interval '47 hours',200,'calculated','{}');
+ assert not pitacco_private.commercial_orders_blocked(a);
+ insert into pitacco_private.commercial_invoices(contract_id,kind,period_end,amount_cents,due_at,grace_until)
+ values(c,'commission',wed,200,now()-interval '1 hour',now()+interval '47 hours') returning id into i;
+ assert not pitacco_private.commercial_orders_blocked(a),'no block during 48h tolerance';
+ assert pitacco_private.control_store_order_gate(a)->>'orders_blocked'='false';
+ update pitacco_private.commercial_invoices set due_at=now()-interval '49 hours',grace_until=now()-interval '1 hour' where id=i;
+ assert pitacco_private.commercial_orders_blocked(a),'confirmed overdue invoice blocks';
+ assert pitacco_private.control_store_order_gate(a)->>'orders_blocked'='true';
+ assert not pitacco_private.commercial_orders_blocked(b),'debt does not cross stores';
+ update pitacco_private.commercial_closings set amount_cents=199 where contract_id=c and period_end=wed and kind='commission';
+ assert not pitacco_private.commercial_orders_blocked(a),'inconsistent calculation requires review, not overdue block';
+ update pitacco_private.commercial_closings set amount_cents=200,state='review_required' where contract_id=c and period_end=wed and kind='commission';
+ assert not pitacco_private.commercial_orders_blocked(a),'unresolved closing does not block';
+ update pitacco_private.commercial_closings set state='calculated' where contract_id=c and period_end=wed and kind='commission';
+ assert pitacco_private.commercial_orders_blocked(a);
+ insert into pitacco_private.commercial_manual_payments(invoice_id,amount_cents,reference,verified_by,note) values(i,200,'FLEX-LIVE-TEST-'+gen_random_uuid(),u,'Fixture payment');
+ assert not pitacco_private.commercial_orders_blocked(a),'confirmed payment clears restriction';
+ assert pitacco_private.control_store_order_gate(a)->>'orders_blocked'='false';
+ assert (pitacco_private.commercial_amount_calculate(a,null)->>'commission_cents')::bigint=180,'new week accrual not changed by paying last week';
+end $debt$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','ad100000-0000-0000-0000-000000000002',true);
+do $paid$
+declare a uuid:='ad200000-0000-0000-0000-000000000001'; p jsonb;
+begin
+ p:=public.pitacco_flex_store_live(a);
+ assert p->'gate'->>'orders_blocked'='false';
+ assert p->'notice'->>'orders_blocked'='false';
+ assert public.pitacco_store_subscription_status(a)->>'orders_blocked'='false';
+ assert p->'preview'->>'commission_cents'='180';
+end $paid$;
+reset role;
 rollback;

@@ -13,7 +13,9 @@ function useBilling(client,name,args){
  const storeId=args?.p_store;
  useEffect(()=>{
   let live=true;
+  let running=false;
   async function load(){
+   if(running||!live)return;running=true;
    setBusy(true);
    setError('');
    try{
@@ -22,10 +24,12 @@ function useBilling(client,name,args){
     if(response.error)throw response.error;
     setResult(response.data);
    }catch(failure){if(live)setError(failure.message||'Não foi possível consultar a assinatura.');}
-   finally{if(live)setBusy(false);}
+   finally{running=false;if(live)setBusy(false);}
   }
   load();
-  return()=>{live=false;};
+  const tick=()=>{if(document.visibilityState==='visible')void load()};
+  const timer=setInterval(tick,30000);window.addEventListener('focus',tick);
+  return()=>{live=false;clearInterval(timer);window.removeEventListener('focus',tick);};
  },[client,name,storeId,revision]);
  return {result,error,busy,refresh:()=>setRevision(value=>value+1)};
 }

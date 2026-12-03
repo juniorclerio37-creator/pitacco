@@ -38,11 +38,11 @@ function useAccrual(client,storeId,owner,page=0){
  return {snapshot:current,error,refresh:()=>refresh(x=>x+1)};
 }
 function Amount({p}){return p?.commission_cents==null?'Em conciliação':money(p.commission_cents)}
-function Gate({gate,notice}){return <><span>{gate?.orders_blocked?'Pedidos bloqueados':'Pedidos liberados'}</span>{gate?.manual_blocked&&<small> · Suspensão administrativa</small>}{gate?.financial_blocked&&<small> · {statusLabel[notice?.notice_stage]||'Restrição comercial'}</small>}</>}
+function Gate({gate,notice}){if(typeof gate?.orders_blocked!=='boolean')return <span>Situação indisponível</span>;return <><span>{gate?.orders_blocked?'Pedidos bloqueados':'Pedidos liberados'}</span>{gate?.manual_blocked&&<small> · Suspensão administrativa</small>}{gate?.financial_blocked&&<small> · {statusLabel[notice?.notice_stage]||'Restrição comercial'}</small>}</>}
 function Fresh({snapshot,error,refresh}){return <div className="line"><small>{error?'Falha na atualização; '+(snapshot?'último valor consultado pode estar desatualizado.':'valor indisponível.'):snapshot?'Atualizado '+date(snapshot.at)+' · eventos e consulta de segurança a cada 30s':'Consultando comissão…'}</small><button type="button" className="secondary" aria-label="Atualizar comissão" onClick={refresh}><RefreshCw size={15}/></button></div>}
 export function FlexCommissionLive({client,storeId,dashboard=false}){
  const {snapshot,error,refresh}=useAccrual(client,storeId,false),r=snapshot?.data,p=r?.preview;
- if(p&&(p.status==='unassigned'||Number(p.commission_basis_points)<=0))return null;
+ if(p&&!error&&(p.status==='unassigned'||Number(p.commission_basis_points)<=0))return null;
  return <section className={dashboard?'panel':'sub-card'} aria-label="Comissão Flex acumulada">
   <h3><Receipt size={19}/> Comissão Flex acumulada</h3>
   <p>Quarta-feira 00h00 a terça-feira 23h59 · vencimento quarta-feira · 48h de tolerância.</p>
