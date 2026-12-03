@@ -133,6 +133,9 @@ try {
           published_at:'2026-11-17T16:00:00Z',
           assets:[{name:'Pitacco-Windows-Setup.exe',size:18200000,
             browser_download_url:'https://github.com/juniorclerio37-creator/pitacco/releases/download/pitacco-windows-123abc456def/Pitacco-Windows-Setup.exe'}]
+        },{
+          tag_name:'pitacco-pedidos-v1.0.0-9e3b948b4f2d',name:'Pitacco Pedidos v1.0.0',draft:false,prerelease:false,
+          published_at:'2026-12-03T19:53:26Z',assets:[{name:'Pitacco-Pedidos-1.0.0.apk',size:3015837,browser_download_url:'https://github.com/juniorclerio37-creator/pitacco/releases/download/pitacco-pedidos-v1.0.0-9e3b948b4f2d/Pitacco-Pedidos-1.0.0.apk'}]
         }]});
       }
       if (origin === dashboard && (pathname === '/app/' || /^\/(assets\/[A-Za-z0-9_.-]+|pitacco-brand-013\.svg|pitacco-windows-icon\.svg)$/.test(pathname))) {
@@ -886,6 +889,23 @@ try {
       await page.getByRole('button',{name:'Baixar Pitacco Windows'}).waitFor();
       assert.equal(await page.getByRole('link',{name:'Abrir Pitacco Entregador'}).getAttribute('href'),'https://entregador.pitacco.com.br/');
       assert.equal(await page.getByRole('button',{name:'Baixar Pitacco Windows'}).count(),1);
+    }
+    if(width<=800){
+      await merchantNavigate('Configurações','Aplicativos e downloads');
+      const apk=page.getByRole('link',{name:'Baixar Pitacco Pedidos',exact:true});
+      await apk.waitFor();
+      assert.equal(await apk.getAttribute('download'),'Pitacco-Pedidos-1.0.0.apk');
+      const geometry=await apk.evaluate(el=>{
+        const bar=document.querySelector('.mn-mobile-bar'), main=el.closest('main');
+        // Scroll to the end of every scrollable ancestor, then the document.
+        for(let p=el.parentElement;p;p=p.parentElement){if(p.scrollHeight>p.clientHeight+1)p.scrollTop=p.scrollHeight;}
+        window.scrollTo(0,document.documentElement.scrollHeight);
+        const r=el.getBoundingClientRect(),n=bar.getBoundingClientRect();
+        const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+        return {top:r.top,bottom:r.bottom,barTop:n.top,clickable:hit===el||el.contains(hit),padding:parseFloat(getComputedStyle(main).paddingBottom)};
+      });
+      assert.ok(geometry.padding>=100&&geometry.top>=0&&geometry.bottom<=geometry.barTop-2&&geometry.clickable,'APK download must be fully visible above fixed mobile navigation: '+JSON.stringify(geometry));
+      if(!(await navigation.isVisible()))await page.getByRole('navigation',{name:'Atalhos do celular'}).getByRole('button',{name:'Mais',exact:true}).click();
     }
     await navigation.getByRole('button', { name:'Visão Geral', exact:true }).click();
     await page.getByRole('heading', { name:'Visão Geral', exact:true }).waitFor();
