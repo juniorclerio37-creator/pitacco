@@ -96,6 +96,10 @@ for (const file of ['checkout-variants.test.sql','fideliza-runtime.test.sql','fi
  }
  console.log('PASS SQL regression',file);
 }
+// Match the live VPS order: Flex history is already installed before staff rollout.
+await db.exec(await fs.readFile(new URL('../../../docs/sql/flex-rate-history.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('flex-rate-history.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS deployed Flex baseline before staff overlays');
 // User-approved independent device queues supersede the exclusive priority overlay.
 // Legacy production regressions above remain intact during client migration.
 await db.exec(await fs.readFile(new URL('../../../docs/sql/device-print-independent.sql',import.meta.url),'utf8'));
@@ -159,7 +163,6 @@ console.log('PASS identified waiter counter configured payments and idempotency'
 await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-cashier-guard.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('local-service-cashier-guard.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS cashier-only receipt guards and paid-order cancellation protection');
-await db.exec(await fs.readFile(new URL('../../../docs/sql/flex-rate-history.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('flex-rate-history.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS effective Flex cycle rates, invoice history and store override');
 await db.exec('update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton');
