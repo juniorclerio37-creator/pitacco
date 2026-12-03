@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {topStatus} from '../windowsTopStatus.mjs';
+import {summarizeWindowsQueue,currentQueueHealth} from '../windowsQueueHealth.mjs';
 const read=n=>readFileSync(new URL('../'+n,import.meta.url),'utf8');
 test('Windows icon is the existing exact bag paths, not full store logo',()=>{
  const original=read('public/pitacco-brand-013.svg'),icon=read('public/pitacco-windows-icon.svg');
@@ -17,7 +18,19 @@ test('compact layout is Windows-only, no card redesign',()=>{
 });
 test('status never treats missing data as success or closed',()=>{
  const a=topStatus({});assert.ok(a.every(x=>x[2]==='warn'));
- const b=topStatus({connection:'connected',hours:{current:{open:false}},alerts:'stale',print:{enabled:true,sectors:[{printer:'P',enabled:true}],printers:['P'],jobs:[{state:'uncertain'}]}});
+ const b=topStatus({connection:'connected',hours:{current:{open:false}},alerts:'stale',print:{enabled:true,sectors:[{printer:'P',enabled:true}],printers:['P'],queue:{attention:true}}});
  assert.deepEqual(b.map(x=>x[1]),['Conectado','Loja fechada','Impressão: atenção','Alertas: atenção']);
- const c=topStatus({hoursFault:true,hours:{current:{open:true}},print:{enabled:true,sectors:[],printers:[],jobs:[]}});assert.equal(c[1][1],'Loja a verificar');assert.equal(c[2][1],'Verificar impressora');
+ const c=topStatus({hoursFault:true,hours:{current:{open:true}},print:{enabled:true,sectors:[],printers:[],queue:{attention:false}}});assert.equal(c[1][1],'Loja a verificar');assert.equal(c[2][1],'Verificar impressora');
+});
+
+test('operational indicator consumes only the guarded queue summary and expires it',()=>{
+ const msg={storeId:'a',at:1000,health:summarizeWindowsQueue([{state:'uncertain'}])};
+ assert.deepEqual(currentQueueHealth(msg,'a',2000),{attention:true});
+ assert.equal(currentQueueHealth(msg,'b',2000),null);
+ assert.equal(currentQueueHealth(msg,'a',10000),null);
+ assert.equal(currentQueueHealth({...msg,health:null},'a',2000),null);
+ assert.deepEqual(summarizeWindowsQueue([]),{attention:false});
+ assert.doesNotMatch(read('WindowsTopStatus.jsx'),/list_jobs|set_active_store/);
+ assert.match(read('Operations.jsx'),/waitForNativePrintStore\(\)\|\|stopped\)return;const local=await invoke\('list_jobs'\)/);
+ assert.match(read('Operations.jsx'),/publishWindowsQueueHealth\(storeId,local.filter/);
 });
