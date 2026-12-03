@@ -5,7 +5,16 @@ test('one server accrual and gate feed all authorized panels, not local fees or 
  assert.ok(code.includes("'pitacco_owner_flex_live':'pitacco_flex_store_live'"));
  assert.ok(code.includes("['orders','deliveries']"));assert.ok(code.includes("filter:'store_id=eq.'+storeId"));
  assert.ok(code.includes('setInterval(request,30000)'));assert.ok(code.includes('client.removeChannel(channel)'));assert.ok(code.includes('commission_cents==null'));assert.ok(code.includes('terça-feira 23h59'));
- for(const file of ['BillingStatus.jsx','StoreOverview.jsx'])assert.ok(read('revisions/0.12/web/'+file).includes('<FlexCommissionLive'));
+ assert.ok(read('revisions/0.12/web/BillingStatus.jsx').includes('<FlexCommissionLive'));
+ const overview=read('revisions/0.12/web/StoreOverview.jsx');
+ assert.match(overview,/className="store-summary-cards"[\s\S]*?<FlexCommissionSummary[\s\S]*?<\/section>/);
+ assert.doesNotMatch(overview,/<FlexCommissionLive/);
+ const summary=code.slice(code.indexOf('export function FlexCommissionSummary'),code.indexOf('export function FlexCommissionLive'));
+ assert.match(summary,/<Amount p=\{p\}/);
+ assert.match(summary,/commissionRate\(p\)/);
+ assert.doesNotMatch(summary,/Base de produtos|Vencimento|Pedidos elegíveis|2%/);
+ assert.match(code,/Number\(p\.commission_basis_points\)\/100/);
+ assert.match(code,/commissionRate\(r\.preview\)/);
  for(const file of ['ControlDashboard.jsx','OwnerCommercialFinance.jsx','OwnerSubscriptions.jsx','ControlWorkspaces.jsx'])assert.ok(read('revisions/0.12/web/'+file).includes('<OwnerFlexAccrual'));
  assert.ok(read('revisions/0.12/merchant_reference_layout.py').includes('client={supabase} manager={manager}'));
 });
