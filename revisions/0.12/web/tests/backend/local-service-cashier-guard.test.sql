@@ -351,3 +351,51 @@ begin
  assert not has_table_privilege('authenticated','pitacco_private.flex_invoice_adjustment_applications','insert');
 end $issued_review$;
 rollback;
+
+-- Indicator cohort: same denominator and numerator, no order double count,
+-- no merchant access, no historical/test orders or Fixo contamination.
+begin;
+do $flex_indicators$
+declare s uuid; f uuid; u uuid:=gen_random_uuid(); manager_id uuid:=gen_random_uuid(); c uuid; offer jsonb; fixed_offer jsonb; today_br date:=(now() at time zone 'America/Sao_Paulo')::date; sale_day timestamptz; period_end_value date; o uuid; j jsonb; row_value jsonb; n integer;
+begin
+ insert into auth.users(id,email,email_confirmed_at) values(u,'flex-indicator-owner@example.invalid',now()),(manager_id,'flex-indicator-manager@example.invalid',now());
+ insert into pitacco_private.platform_owner(user_id,login_name_hash) values(u,sha256(convert_to(u::text,'UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
+ insert into public.stores(name) values('Flex indicators fixture') returning id into s;
+ insert into public.stores(name) values('Fixo indicators exclusion') returning id into f;
+ insert into public.store_members(store_id,user_id,role) values(s,manager_id,'gestor');
+ select x into strict offer from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x->>'code'='free';
+ select x into strict fixed_offer from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x->>'code'='complete';
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,valid_from_at,terms,assigned_by) values(s,'2026-11-24-v4','free',today_br-100,(today_br-100)::timestamp at time zone 'America/Sao_Paulo',offer,u) returning id into c;
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,valid_from_at,terms,assigned_by) values(f,'2026-11-24-v4','complete',today_br-100,(today_br-100)::timestamp at time zone 'America/Sao_Paulo',fixed_offer,u);
+ sale_day:=(today_br-1)::timestamp at time zone 'America/Sao_Paulo';
+ period_end_value:=(today_br-1)-((extract(isodow from today_br-1)::int-3+7)%7)+7;
+ for n in 1..10 loop
+  insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt)
+  values(s,'Delivery próprio',50,case when n<=5 then 'cancelled' else 'accepted' end,'proprio','completed',sale_day,'{"subtotal":50,"discount":0}') returning id into o;
+  if n<=5 then
+   insert into pitacco_private.flex_local_refund_reviews(order_id,store_id,contract_id,sale_at,refund_at,period_end,product_cents,same_day,reason,decision,event_kind)
+   values(o,s,c,sale_day,case when n<=2 then sale_day+interval '1 hour' else now() end,period_end_value,case when n=5 then null else 5000 end,n<=2,'Fixture',case when n<=2 then 'auto_waived' else 'charge' end,'order_cancelled');
+  end if;
+ end loop;
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values
+ (s,'Delivery próprio',50,'accepted','proprio','completed',sale_day,'{"subtotal":50,"discount":0,"is_test":true}'),
+ (s,'Delivery próprio',50,'accepted','proprio','completed',sale_day-interval '40 days','{"subtotal":50,"discount":0}'),
+ (f,'Delivery próprio',50,'accepted','proprio','completed',sale_day,'{"subtotal":50,"discount":0}');
+ perform set_config('request.jwt.claim.sub',manager_id::text,true);
+ begin perform public.pitacco_owner_flex_reversal_indicators(s,30,0);raise exception 'Merchant must not access internal indicators';exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claim.sub',u::text,true);
+ j:=public.pitacco_owner_flex_reversal_indicators(s,30,0);
+ row_value:=j->'rows'->0;
+ assert (j->>'store_count')::int=1 and (j->>'attention_count')::int=1;
+ assert (row_value->>'order_count')::int=10 and (row_value->>'reversal_count')::int=5;
+ assert (row_value->>'reversal_percent')::numeric=50;
+ assert (row_value->>'same_day_count')::int=2 and (row_value->>'late_count')::int=3;
+ assert (row_value->>'pending_review_count')::int=2 and (row_value->>'unknown_base_count')::int=1;
+ assert (row_value->>'reversed_product_cents')::bigint=20000 and (row_value->>'waived_product_cents')::bigint=10000;
+ assert (row_value->>'attention')::boolean;
+ assert (public.pitacco_owner_flex_reversal_indicators(f,30,0)->>'store_count')::int=0;
+ assert (public.pitacco_owner_flex_reversal_indicators(s,90,0)->'rows'->0->>'order_count')::int=11;
+ assert jsonb_array_length(public.pitacco_owner_flex_reversal_indicators(s,30,1)->'rows')=0;
+ begin perform public.pitacco_owner_flex_reversal_indicators(s,31,0);raise exception 'Unsupported period accepted';exception when invalid_parameter_value then null;end;
+end $flex_indicators$;
+rollback;
