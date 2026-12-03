@@ -1,0 +1,11 @@
+# Pitacco Pedidos — requisitos da operação compartilhada
+
+- A configuração de alocação (manual, automática, mista), limite automático por rota, validações de agrupamento e realocação pertencem à loja. Reutilizar Operations, Pedidos e DeliveryDialog, com RPCs existentes. Preservar a confirmação explícita das exceções manuais já autorizadas pela política.
+- Windows vinculado permanece responsável pela fila automática, mesmo offline. Não fazer failover automático. Sem Windows vinculado, permitir selecionar um único Android responsável, mediante transferência explícita e resolução dos trabalhos pendentes/incertos.
+- Aceite automático é política central do backend; os dispositivos apenas configuram a política, não executam um segundo consumidor de aceite.
+- Impressão Android: implementar transporte Bluetooth Classic ESC/POS e Wi-Fi ESC/POS para modelos compatíveis, testar impressora e largura. Compartilhar a fila e IDs de trabalhos, nunca gerar outro trabalho automático por dispositivo. Revalidar pedido, titularidade do dispositivo e estado antes de enviar. Não repetir envio incerto; segunda via somente por ação explícita.
+- Segunda via Android deve ser independente da fila automática Windows, identificada como segunda via e sem acionar nova impressão naquele computador.
+- Sino e gravação oficial do Windows, uma sequência por novo pedido em cada dispositivo, sem alertas históricos; validar funcionamento em segundo plano separadamente.
+- Publicar APK estável assinado no painel Aplicativos e Downloads apenas após validação do app, backend e impressoras reais.
+
+A interface inicial e o catálogo foram adicionados. Transporte Android, exclusividade de automação e alertas nativos acima são requisitos pendentes, não funcionalidades já homologadas.
