@@ -174,3 +174,29 @@ test('merchant push payload contains no receipt data or courier notification',as
  assert.equal(payload.message.notification,undefined);
  assert.throws(()=>merchantFirebaseMessage({}));
 });
+
+test('merchant dispatcher preflight and authentication cannot consume orders',async()=>{
+ const {createMerchantOrderPush}=await import('../supabase/functions/merchant-order-push/handler.mjs');
+ const calls=[];
+ const handler=createMerchantOrderPush({url:'https://fixture.invalid',serviceKey:'fixture',cronSecret:'secret',account:{project_id:'fixture',private_key:'fixture',client_email:'fixture'},getAccessToken:async()=> 'oauth',fetcher:async url=>{calls.push(String(url));throw Error('unexpected')}});
+ const request=(action,token='secret')=>new Request('https://fixture.invalid',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({action})});
+ assert.equal((await handler(request('dispatch','wrong'))).status,401);
+ assert.equal((await handler(request('preflight'))).status,200);
+ assert.deepEqual(calls,[]);
+});
+test('merchant dispatcher only claims merchant queue and confirms exact event',async()=>{
+ const {createMerchantOrderPush}=await import('../supabase/functions/merchant-order-push/handler.mjs');
+ const id='a0000000-0000-0000-0000-000000000001',event={event_id:id,store_id:id,order_id:id,registration_id:id,created_ms:1000,token:'a'.repeat(60)};
+ const calls=[];
+ const handler=createMerchantOrderPush({url:'https://fixture.invalid',serviceKey:'fixture',cronSecret:'secret',account:{project_id:'fixture',private_key:'fixture',client_email:'fixture'},getAccessToken:async()=> 'oauth',fetcher:async(url,opts)=>{
+  const path=new URL(url).pathname,body=JSON.parse(opts.body);calls.push(path);
+  if(path.endsWith('/pitacco_claim_merchant_push'))return Response.json([event]);
+  if(path.endsWith('/messages:send')){assert.equal(body.message.data.kind,'merchant_order_arrival_v1');assert.equal(body.message.notification,undefined);return Response.json({name:'fixture'})}
+  assert.ok(path.endsWith('/pitacco_finish_merchant_push'));
+  assert.deepEqual(body,{p_event:id,p_token:event.token,p_result:'sent'});
+  return new Response(null,{status:204});
+ }});
+ const res=await handler(new Request('https://fixture.invalid',{method:'POST',headers:{authorization:'Bearer secret','content-type':'application/json'},body:'{"action":"dispatch"}'}));
+ assert.deepEqual(await res.json(),{processed:1,sent:1,retry:0});
+ assert.ok(calls.every(p=>!p.includes('courier')));
+});

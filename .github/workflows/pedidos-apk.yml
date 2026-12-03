@@ -55,6 +55,20 @@ jobs:
           sudo apt-get install -y ffmpeg
           python3 revisions/0.12/restore.py
           python3 scripts/build-pedidos-alert-audio.py
+      - name: Configure Firebase for the official merchant package
+        env:
+          PITACCO_PEDIDOS_FIREBASE_CONFIG: ${{ secrets.PITACCO_PEDIDOS_GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          data=os.environ.get('PITACCO_PEDIDOS_FIREBASE_CONFIG','')
+          if not data:
+              print('FCM configuration absent: build remains push-disabled.')
+          else:
+              config=json.loads(data)
+              assert any(c.get('client_info',{}).get('android_client_info',{}).get('package_name')=='br.com.pitacco.pedidos' for c in config.get('client',[])), 'Wrong Firebase Android package'
+              pathlib.Path('pedidos/android-app/app/google-services.json').write_text(json.dumps(config))
+          PY
       - working-directory: pedidos/android-app
         run: gradle --no-daemon assembleRelease
       - name: Sign with existing official certificate

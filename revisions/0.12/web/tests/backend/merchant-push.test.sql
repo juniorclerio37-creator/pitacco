@@ -11,7 +11,7 @@ begin
  raise exception 'fixture: registered while disabled' using errcode='P0002';
  exception when raise_exception then null;end;
  assert not has_function_privilege('authenticated','public.pitacco_claim_merchant_push()','EXECUTE');
- assert not has_table_privilege('authenticated','pitacco_private.merchant_push_devices','SELECT');
+ assert not has_schema_privilege('authenticated','pitacco_private','USAGE');
 end $test$;
 reset role;
 update pitacco_private.merchant_push_settings set enabled=true;
@@ -44,6 +44,7 @@ reset role;
 do $test$
 begin
  assert (select count(*) from pitacco_private.merchant_push_outbox where finished_at is not null)=1;
+ assert not has_table_privilege('authenticated','pitacco_private.merchant_push_devices','SELECT');
  assert not has_function_privilege('anon','public.pitacco_register_merchant_push(uuid,uuid,text)','EXECUTE');
 end $test$;
 rollback;
