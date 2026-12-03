@@ -553,3 +553,56 @@ do $test$ begin
  assert not has_function_privilege('authenticated','pitacco_private.staff_reprint_core(uuid,uuid,text,uuid)','EXECUTE');
 end $test$;
 rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('fd100000-0000-0000-0000-000000000001','dispatch-action-owner@example.invalid',now()),
+ ('fd100000-0000-0000-0000-000000000002','dispatch-action-worker@example.invalid',now()),
+ ('fd100000-0000-0000-0000-000000000003','dispatch-action-manager@example.invalid',now()),
+ ('fd100000-0000-0000-0000-000000000004','dispatch-driver1@example.invalid',now()),
+ ('fd100000-0000-0000-0000-000000000005','dispatch-driver2@example.invalid',now());
+insert into public.stores(id,name,dispatch_mode,max_orders_per_trip,delivery_mode) values ('fd200000-0000-0000-0000-000000000001','Dispatch Actions','manual',4,'propria'),('fd200000-0000-0000-0000-000000000002','Other','manual',4,'propria');
+insert into public.store_members(store_id,user_id,role) values ('fd200000-0000-0000-0000-000000000001','fd100000-0000-0000-0000-000000000001','gestor');
+insert into public.couriers(id,user_id,name,fleet_type,store_id,active,available) values
+ ('fd300000-0000-0000-0000-000000000001','fd100000-0000-0000-0000-000000000004','Driver 1','propria','fd200000-0000-0000-0000-000000000001',true,true),
+ ('fd300000-0000-0000-0000-000000000002','fd100000-0000-0000-0000-000000000005','Driver 2','propria','fd200000-0000-0000-0000-000000000001',true,true);
+insert into public.orders(id,store_id,channel,gross,status,preparation_status,source,receipt) values
+ ('fd400000-0000-0000-0000-000000000001','fd200000-0000-0000-0000-000000000001','Delivery próprio',25,'accepted','ready','proprio','{"logistics":"loja"}');
+insert into public.deliveries(id,store_id,order_id,customer_name,address,source,logistics_provider,deliver_by) values
+ ('fd500000-0000-0000-0000-000000000001','fd200000-0000-0000-0000-000000000001','fd400000-0000-0000-0000-000000000001','Fixture','Test','proprio','loja',now()+interval '1 hour');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','fd100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='fd200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'dispatch-action-worker@example.invalid','Alocação',array['delivery.view','delivery.assign'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'dispatch-action-manager@example.invalid','Ocorrências',array['delivery.view','delivery.manage'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+end $test$;
+select set_config('request.jwt.claim.sub','fd100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='fd200000-0000-0000-0000-000000000001'; d uuid:='fd500000-0000-0000-0000-000000000001'; c1 uuid:='fd300000-0000-0000-0000-000000000001'; c2 uuid:='fd300000-0000-0000-0000-000000000002';
+begin
+ assert jsonb_array_length(public.pitacco_staff_dispatch_couriers(s))=2;
+ perform public.pitacco_staff_dispatch_action(s,d,null,c1,'assign',false);
+ perform public.pitacco_staff_dispatch_action(s,d,c1,c2,'reassign',false);
+ assert public.pitacco_staff_delivery_board(s)->0->>'courier_id'=c2::text;
+ begin perform public.pitacco_staff_dispatch_action(s,d,c2,null,'remove',false);
+ raise exception 'unauthorized remove' using errcode='P0002';exception when insufficient_privilege then null;end;
+ assert not public.is_store_manager(s);
+end $test$;
+select set_config('request.jwt.claim.sub','fd100000-0000-0000-0000-000000000003',true);
+do $test$ declare s uuid:='fd200000-0000-0000-0000-000000000001'; d uuid:='fd500000-0000-0000-0000-000000000001'; c2 uuid:='fd300000-0000-0000-0000-000000000002';
+begin
+ perform public.pitacco_staff_dispatch_action(s,d,c2,null,'remove',false);
+ assert (public.pitacco_staff_delivery_board(s)->0->>'hold')::boolean;
+ perform public.pitacco_staff_dispatch_action(s,d,null,null,'resume',false);
+ assert not (public.pitacco_staff_delivery_board(s)->0->>'hold')::boolean;
+ begin perform public.pitacco_staff_dispatch_couriers(s);
+ raise exception 'unauthorized courier list' using errcode='P0002';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+do $test$ begin
+ assert (select courier_id is null and status='pendente' and not manual_dispatch_hold from public.deliveries where id='fd500000-0000-0000-0000-000000000001');
+ assert not has_function_privilege('authenticated','pitacco_private.staff_assign_route(uuid,uuid,boolean,boolean,uuid)','EXECUTE');
+end $test$;
+rollback;

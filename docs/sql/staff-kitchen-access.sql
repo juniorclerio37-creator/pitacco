@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint']::text[]) then
+ if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -337,8 +337,15 @@ begin
  select jsonb_agg(jsonb_build_object('id',d.id,'order_id',d.order_id,
  'number',left(coalesce(nullif(o.receipt->>'display_number',''),d.order_id::text),80),
  'status',d.status,'source',d.source,'provider',d.logistics_provider,
- 'assigned',d.courier_id is not null,'updated_at',d.updated_at) order by d.updated_at desc,d.id)
- from (select id,order_id,status,source,logistics_provider,courier_id,updated_at
+ 'assigned',d.courier_id is not null,'updated_at',d.updated_at,
+ 'courier_id',case when pitacco_private.staff_has_capability(p_store,'delivery.assign') or pitacco_private.staff_has_capability(p_store,'delivery.manage') then d.courier_id end,
+ 'can_dispatch',d.source='proprio' and d.logistics_provider='loja' and d.status in ('pendente','atribuida','aceita')
+ and d.collected_at is null and d.capacity_released_at is null and coalesce(d.external_delivery_status,'') not in ('SHIPPING_REQUESTING','SHIPPING_SUBMITTED','SHIPPING_UNCERTAIN')
+ and o.status='accepted' and o.preparation_status='ready'
+ and (d.batch_id is null or exists(select 1 from public.delivery_batches b where b.id=d.batch_id and b.store_id=p_store and b.departed_at is null and b.completed_at is null))
+ and (pitacco_private.staff_has_capability(p_store,'delivery.assign') or pitacco_private.staff_has_capability(p_store,'delivery.manage')),
+ 'hold',d.manual_dispatch_hold) order by d.updated_at desc,d.id)
+ from (select id,order_id,status,source,logistics_provider,courier_id,updated_at,collected_at,capacity_released_at,external_delivery_status,batch_id,manual_dispatch_hold
  from public.deliveries where store_id=p_store and status not in ('entregue','cancelada')
  order by updated_at desc,id limit 100) d
  join public.orders o on o.id=d.order_id and o.store_id=p_store
@@ -539,6 +546,72 @@ begin
 end $staff_reprint$;
 revoke all on function public.pitacco_staff_reprint_order(uuid,uuid,uuid,text) from public,anon,authenticated;
 grant execute on function public.pitacco_staff_reprint_order(uuid,uuid,uuid,text) to authenticated;
+
+
+-- Reuse the canonical route capacity and confirmation logic, without making
+-- employees members of the legacy manager role or enabling automatic dispatch.
+do $staff_dispatch_install$
+declare def text:=pg_get_functiondef('public.dg_assign_route(uuid,uuid,boolean,boolean)'::regprocedure);
+ signature text:='FUNCTION public.dg_assign_route(d uuid, c uuid, confirmed boolean, automatic boolean DEFAULT false)';
+ gate text:=$g$if not (public.can_access_store(s) or coalesce(auth.jwt()->>'role','') = 'service_role' or (automatic and auth.uid() is null)) then raise exception 'Sem permissão para atribuir entregador'; end if;$g$;
+begin
+ if strpos(def,signature)=0 or strpos(def,gate)=0 then raise exception 'Unexpected assignment definition';end if;
+ def:=replace(def,signature,'FUNCTION pitacco_private.staff_assign_route(d uuid, c uuid, confirmed boolean, automatic boolean, p_store uuid)');
+ def:=replace(def,gate,$g$if automatic or s is distinct from p_store or not coalesce(pitacco_private.staff_has_capability(p_store,'delivery.view'),false) or not coalesce(pitacco_private.staff_has_capability(p_store,'delivery.assign'),false) then raise exception 'Sem permissão' using errcode='42501';end if;$g$);
+ execute def;
+ def:=pg_get_functiondef('public.pitacco_manage_own_delivery(uuid,uuid,uuid,text,boolean)'::regprocedure);
+ signature:='FUNCTION public.pitacco_manage_own_delivery(p_delivery uuid, p_expected_courier uuid, p_new_courier uuid, p_action text, p_confirm_deviation boolean DEFAULT false)';
+ gate:='s is null or auth.uid() is null or not public.is_store_manager(s)';
+ if strpos(def,signature)=0 or strpos(def,gate)=0 or strpos(def,'public.dg_assign_route(d.id,p_new_courier,p_confirm_deviation,false)')=0 then raise exception 'Unexpected delivery management definition';end if;
+ def:=replace(def,signature,'FUNCTION pitacco_private.staff_manage_delivery(p_delivery uuid, p_expected_courier uuid, p_new_courier uuid, p_action text, p_confirm_deviation boolean, p_store uuid)');
+ def:=replace(def,gate,$g$s is distinct from p_store or auth.uid() is null or not coalesce(pitacco_private.staff_has_capability(p_store,'delivery.view'),false) or not coalesce(pitacco_private.staff_has_capability(p_store,case when p_action='reassign' then 'delivery.assign' else 'delivery.manage' end),false)$g$);
+ def:=replace(def,'public.dg_assign_route(d.id,p_new_courier,p_confirm_deviation,false)','pitacco_private.staff_assign_route(d.id,p_new_courier,p_confirm_deviation,false,p_store)');
+ execute def;
+end $staff_dispatch_install$;
+revoke all on function pitacco_private.staff_assign_route(uuid,uuid,boolean,boolean,uuid),pitacco_private.staff_manage_delivery(uuid,uuid,uuid,text,boolean,uuid) from public,anon,authenticated,service_role;
+create or replace function public.pitacco_staff_dispatch_couriers(p_store uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $staff_couriers$
+begin
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'delivery.view'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'delivery.assign'),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ return coalesce((select jsonb_agg(jsonb_build_object('id',c.id,'name',c.name) order by c.name,c.id)
+ from (select id,name from public.couriers where store_id=p_store and fleet_type='propria' and active and available order by name,id limit 100) c),'[]'::jsonb);
+end $staff_couriers$;
+create or replace function public.pitacco_staff_dispatch_action(p_store uuid,p_delivery uuid,p_expected uuid,p_new uuid,p_action text,p_confirm boolean default false)
+returns void language plpgsql security definer set search_path='' as $staff_dispatch$
+declare actor_id uuid:=auth.uid(); target public.deliveries%rowtype; capability text;
+begin
+ if actor_id is null or p_action is null or p_action not in ('assign','reassign','remove','resume') or p_confirm is null then raise exception 'Ação inválida' using errcode='42501';end if;
+ capability:=case when p_action in ('assign','reassign') then 'delivery.assign' else 'delivery.manage' end;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=actor_id for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'delivery.view'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,capability),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_store::text,13));
+ -- Canonical assignment locks the courier before the delivery. Preserve this lock order.
+ if p_action in ('assign','reassign') then
+  perform 1 from public.couriers where id=p_new and store_id=p_store and fleet_type='propria' and active and available for update;
+  if not found then raise exception 'Entregador indisponível' using errcode='42501';end if;
+ elsif p_new is not null then raise exception 'Ação inválida';end if;
+ select * into target from public.deliveries where id=p_delivery and store_id=p_store for update;
+ if not found or target.source is distinct from 'proprio' or target.logistics_provider is distinct from 'loja'
+ or target.order_id is null or target.courier_id is distinct from p_expected
+ or target.status not in ('pendente','atribuida','aceita') or target.collected_at is not null or target.capacity_released_at is not null
+ or coalesce(target.external_delivery_status,'') in ('SHIPPING_REQUESTING','SHIPPING_SUBMITTED','SHIPPING_UNCERTAIN')
+ then raise exception 'Entrega indisponível ou alterada' using errcode='42501';end if;
+ if not exists(select 1 from public.orders o where o.id=target.order_id and o.store_id=p_store and o.status='accepted' and o.preparation_status='ready')
+ then raise exception 'Pedido não está pronto';end if;
+ if p_action='assign' then
+  if p_expected is not null or target.status<>'pendente' or target.batch_id is not null then raise exception 'Entrega já alocada';end if;
+  perform pitacco_private.staff_assign_route(p_delivery,p_new,p_confirm,false,p_store);
+ else
+  perform pitacco_private.staff_manage_delivery(p_delivery,p_expected,p_new,p_action,p_confirm,p_store);
+ end if;
+end $staff_dispatch$;
+revoke all on function public.pitacco_staff_dispatch_couriers(uuid),public.pitacco_staff_dispatch_action(uuid,uuid,uuid,uuid,text,boolean) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_dispatch_couriers(uuid),public.pitacco_staff_dispatch_action(uuid,uuid,uuid,uuid,text,boolean) to authenticated;
 
 notify pgrst,'reload schema';
 commit;

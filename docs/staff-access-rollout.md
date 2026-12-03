@@ -67,3 +67,6 @@ Capacidade orders.accept, dependente de orders.view. Reutilização da definiç�
 
 ## Etapa 15 — segunda via (staging)
 Corrigido o teste de aceite: cria uma conta de fiado válida e uma reserva manual, preservando os gatilhos existentes. Nova capacidade orders.reprint, com motivo obrigatório e identificador de solicitação estável em tentativas repetidas. Usa a rotina canônica e a fila de impressão existente; não cria ou vincula dispositivo e não expõe recibo bruto ao funcionário. Restrita a pedidos próprios aceitos; concluídos exigem também histórico. Sem impressão de marketplace nesta revisão, nem confirmação física de impressão. Testes de permissão, fila e repetição adicionados. CI pendente. Não ativar produção.
+
+## Etapa 16 — operações de expedição (staging)
+Adicionadas delivery.assign (alocar/realocar) e delivery.manage (retirar entregador e retomar alocação automática). Dependem de delivery.view. Utilizam as rotinas de rota existentes em entradas privadas autorizadas, confirmam desvios, respeitam capacidade, pedido pronto, situação anterior, coleta, provedor e vínculo com loja. Apenas frota própria da mesma loja e pedidos próprios; não inclui ocorrências completas, marketplace ou alteração de estado pelo entregador. Testes de separação de funções e fluxo adicionados. CI pendente. Não ativar produção.

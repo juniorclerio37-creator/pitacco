@@ -28,7 +28,7 @@ test('cancel permission can be invited without granting accept or print',()=>{as
 
 test('delivery-only invitations are allowed, not assignment or order mutations',()=>{
  assert.equal(canInviteStaff({...row,permissions:['delivery.view']}),true);
- assert.equal(canInviteStaff({...row,permissions:['delivery.view','delivery.assign']}),false);
+ assert.equal(canInviteStaff({...row,permissions:['delivery.view','delivery.assign']}),true);assert.equal(canInviteStaff({...row,permissions:['delivery.assign']}),false);
  assert.equal(canInviteStaff({...row,permissions:['delivery.view','orders.cancel']}),false);
 });
 
@@ -39,3 +39,5 @@ test('cash and finance read access does not enable payments or expense writes',(
 test('accept permission does not enable creation or reprint',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.accept']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.accept']}),false);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.accept','orders.create']}),false);});
 
 test('reprint does not enable order creation or device configuration',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.reprint']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.reprint']}),false);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.reprint','store.settings']}),false);});
+
+test('dispatch actions require delivery view and do not grant courier administration',()=>{assert.equal(canInviteStaff({...row,permissions:['delivery.view','delivery.manage']}),true);assert.equal(canInviteStaff({...row,permissions:['delivery.manage']}),false);assert.equal(canInviteStaff({...row,permissions:['delivery.view','couriers.manage']}),false);});

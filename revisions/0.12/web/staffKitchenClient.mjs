@@ -34,7 +34,7 @@ export async function readStaffDeliveries(client,storeId,signal){
  if(error)throw error;
  if(!Array.isArray(data))throw Error('Entregas indisponíveis.');
  return data.filter(row=>row&&typeof row.id==='string'&&typeof row.number==='string'&&typeof row.status==='string'&&!['entregue','cancelada'].includes(row.status)).map(row=>({
- id:row.id,order_id:row.order_id,number:row.number,status:row.status,source:row.source,provider:row.provider,assigned:row.assigned===true,updated_at:row.updated_at
+ id:row.id,order_id:row.order_id,number:row.number,status:row.status,source:row.source,provider:row.provider,assigned:row.assigned===true,updated_at:row.updated_at,...(row.can_dispatch===true?{can_dispatch:true,courier_id:row.courier_id||null,hold:row.hold===true}:{})
  }));
 }
 
@@ -75,5 +75,18 @@ export async function reprintStaffOrder(client,storeId,row,request,reason){
  const clean=String(reason??'').trim();
  if(row?.can_reprint!==true||row.source!=='proprio'||row.status!=='accepted'||typeof row.id!=='string'||!request||clean.length<5||clean.length>240)throw Error('Reimpressão indisponível.');
  const {error}=await client.rpc('pitacco_staff_reprint_order',{p_store:storeId,p_order:row.id,p_request:request,p_reason:clean});
+ if(error)throw error;
+}
+
+export async function readStaffDispatchCouriers(client,storeId,signal){
+ const {data,error}=await client.rpc('pitacco_staff_dispatch_couriers',{p_store:storeId}).abortSignal(signal);
+ if(error)throw error;
+ if(!Array.isArray(data))throw Error('Entregadores indisponíveis.');
+ return data.filter(c=>typeof c?.id==='string'&&typeof c.name==='string').map(c=>({id:c.id,name:c.name}));
+}
+export async function staffDispatchAction(client,storeId,row,action,newCourier,confirm=false){
+ if(row?.can_dispatch!==true||row.source!=='proprio'||row.provider!=='loja'||!['assign','reassign','remove','resume'].includes(action)||typeof row.id!=='string')throw Error('Entrega indisponível.');
+ if(['assign','reassign'].includes(action)?!newCourier:!!newCourier)throw Error('Entregador inválido.');
+ const {error}=await client.rpc('pitacco_staff_dispatch_action',{p_store:storeId,p_delivery:row.id,p_expected:row.courier_id||null,p_new:newCourier||null,p_action:action,p_confirm:confirm===true});
  if(error)throw error;
 }
