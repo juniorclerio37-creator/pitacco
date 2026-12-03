@@ -278,13 +278,14 @@ rollback;
 -- Issued invoice: post-issuance decisions change only the signed difference.
 begin;
 do $issued_review$
-declare s uuid; u uuid:=gen_random_uuid(); c uuid; inv uuid; offer jsonb; wed date; sale_day timestamptz; a uuid; b uuid; j jsonb;
+declare s uuid; u uuid:=gen_random_uuid(); c uuid; inv uuid; offer jsonb; wed date; sale_day timestamptz; a uuid; b uuid; j jsonb; target uuid; target2 uuid;
 begin
  insert into auth.users(id,email,email_confirmed_at) values(u,'issued-flex-review@example.invalid',now());
  insert into public.stores(name) values('Issued Flex adjustment fixture') returning id into s;
  insert into pitacco_private.platform_owner(user_id,login_name_hash) values(u,sha256(convert_to(u::text,'UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
  select x into strict offer from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x->>'code'='free';
  wed:=(now() at time zone 'America/Sao_Paulo')::date-((extract(isodow from now() at time zone 'America/Sao_Paulo')::int-3+7)%7);
+ wed:=wed-14;
  sale_day:=(wed-1)::timestamp at time zone 'America/Sao_Paulo';
  insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,valid_from_at,terms,assigned_by) values(s,'2026-11-24-v4','free',wed-14,(wed-14)::timestamp at time zone 'America/Sao_Paulo',offer,u) returning id into c;
  insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values(s,'Delivery próprio',100,'accepted','proprio','completed',sale_day,'{"subtotal":100,"discount":0}') ;
@@ -317,5 +318,36 @@ begin
  assert (select delta_cents=0 and state='no_difference' from pitacco_private.flex_invoice_review_adjustments where invoice_id=inv);
  assert (select count(*)=1 from pitacco_private.commercial_invoices where contract_id=c and period_end=wed);
  assert not has_table_privilege('authenticated','pitacco_private.flex_invoice_review_adjustments','insert');
+
+ -- Simulate decisions recorded before the subsequent Wednesday cutoffs.
+ perform public.pitacco_owner_decide_flex_refund(a,'charge','Revisão para próxima fatura');
+ update pitacco_private.flex_invoice_review_adjustments set updated_at=(wed+1)::timestamp at time zone 'America/Sao_Paulo' where invoice_id=inv;
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt)
+ values(s,'Delivery próprio',100,'accepted','proprio','completed',(wed+1)::timestamp at time zone 'America/Sao_Paulo','{"subtotal":100,"discount":0}');
+ perform pitacco_private.refresh_flex_commission_closings();
+ insert into pitacco_private.commercial_invoices(contract_id,kind,period_end,amount_cents,due_at,grace_until)
+ select contract_id,kind,period_end,amount_cents,due_at,grace_until from pitacco_private.commercial_closings where contract_id=c and period_end=wed+7 returning id into target;
+ assert (select amount_cents=300 from pitacco_private.commercial_invoices where id=target);
+ assert (select amount_cents=100 from pitacco_private.flex_invoice_adjustment_applications where source_invoice_id=inv and target_invoice_id=target);
+ assert (select invoice_cents=200 from pitacco_private.flex_invoice_review_baselines where invoice_id=target);
+ perform pitacco_private.refresh_flex_commission_closings();
+ assert (select amount_cents=300 from pitacco_private.commercial_closings where contract_id=c and period_end=wed+7);
+ insert into pitacco_private.commercial_invoices(contract_id,kind,period_end,amount_cents,due_at,grace_until)
+ select contract_id,kind,period_end,amount_cents,due_at,grace_until from pitacco_private.commercial_closings where contract_id=c and period_end=wed+7
+ on conflict(contract_id,kind,period_end) do nothing;
+ assert (select count(*)=1 from pitacco_private.flex_invoice_adjustment_applications where source_invoice_id=inv);
+ perform public.pitacco_owner_decide_flex_refund(a,'waived','Reversão depois da cobrança');
+ update pitacco_private.flex_invoice_review_adjustments set updated_at=(wed+8)::timestamp at time zone 'America/Sao_Paulo' where invoice_id=inv;
+ insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt)
+ values(s,'Delivery próprio',100,'accepted','proprio','completed',(wed+8)::timestamp at time zone 'America/Sao_Paulo','{"subtotal":100,"discount":0}');
+ perform pitacco_private.refresh_flex_commission_closings();
+ insert into pitacco_private.commercial_invoices(contract_id,kind,period_end,amount_cents,due_at,grace_until)
+ select contract_id,kind,period_end,amount_cents,due_at,grace_until from pitacco_private.commercial_closings where contract_id=c and period_end=wed+14 returning id into target2;
+ assert (select amount_cents=100 from pitacco_private.commercial_invoices where id=target2);
+ assert (select amount_cents=-100 from pitacco_private.flex_invoice_adjustment_applications where source_invoice_id=inv and target_invoice_id=target2);
+ assert (select sum(amount_cents)=0 from pitacco_private.flex_invoice_adjustment_applications where source_invoice_id=inv);
+ assert (select amount_cents=300 from pitacco_private.commercial_invoices where id=target);
+ assert (select amount_cents=200 from pitacco_private.commercial_invoices where id=inv);
+ assert not has_table_privilege('authenticated','pitacco_private.flex_invoice_adjustment_applications','insert');
 end $issued_review$;
 rollback;
