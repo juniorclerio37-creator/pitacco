@@ -202,3 +202,12 @@ export async function createStaffCashPickup(client,storeId,request,items,custome
  if(typeof data!=='string')throw Error('Pedido não confirmado.');
  return data;
 }
+
+export async function createStaffCashCounter(client,storeId,request,items,customer,phone,notes,noCustomer,expectedCents){
+ const normalized=normalizeStaffCart(items),name=String(customer??'').trim(),tel=String(phone??'').replace(/[^0-9]/g,''),note=String(notes??'').trim();
+ if(!request||typeof noCustomer!=='boolean'||(noCustomer?(name!==''||String(phone??'').trim()!==''):(name.length<2||name.length>120||!(/^[0-9]{10,13}$/).test(tel)))||note.length>240||!Number.isSafeInteger(expectedCents)||expectedCents<1||expectedCents>1000000)throw Error('Dados inválidos.');
+ const {data,error}=await client.rpc('pitacco_staff_create_cash_counter',{p_store:storeId,p_request:request,p_items:normalized,p_customer:name,p_phone:tel,p_notes:note,p_no_customer:noCustomer,p_expected_cents:expectedCents});
+ if(error)throw error;
+ if(typeof data!=='string')throw Error('Pedido não confirmado.');
+ return data;
+}

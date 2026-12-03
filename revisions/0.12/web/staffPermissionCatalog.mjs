@@ -141,7 +141,7 @@ export function toggleStaffPermission(values,id,enabled){
  // Explicit staging scope, not a promise of feature parity with the merchant UI.
  export const staffStagingScopes={
  'orders.view':'Pedidos em preparo e prontos; ações pendentes conforme autorização.',
- 'orders.create':'Retirada imediata, dinheiro no ato ou na retirada, produtos com complementos comuns.',
+ 'orders.create':'Balcão em dinheiro com ou sem cliente, retirada em dinheiro no ato ou posterior, complementos comuns.',
  'orders.accept':'Aceite e recusa de pedidos próprios imediatos, sem fiado.',
  'orders.prepare':'Marcar como pronto pedido próprio elegível.',
  'orders.cancel':'Cancelamento de pedido próprio elegível, com motivo.',
