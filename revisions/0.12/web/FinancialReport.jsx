@@ -21,7 +21,9 @@ const labels = {
   local_servico: 'Taxa de serviço recebida (10% opcional)',
   local_acrescimo: 'Acréscimos de pagamento das comandas',
   local_desconto: 'Descontos de pagamento das comandas',
-  local_total: 'Total recebido de mesas e comandas'
+  local_total: 'Total bruto recebido de mesas e comandas',
+  local_estornos: 'Estornos de comandas registrados no período',
+  local_liquido: 'Recebimento líquido de comandas após estornos'
 };
 
 function csvValue(value) {
@@ -65,7 +67,8 @@ export default function FinancialReport({client,store,initialView='report',navig
         {metric:'local_servico',channel,entries:d.service_count,amount:d.service_amount},
         {metric:'local_acrescimo',channel,entries:d.increase_count,amount:d.payment_increase},
         {metric:'local_desconto',channel,entries:d.discount_count,amount:d.payment_discount},
-        {metric:'local_total',channel,entries:d.closed_count,amount:d.received_amount}
+        {metric:'local_total',channel,entries:d.closed_count,amount:d.received_amount},
+        ...(d.refund_count==null?[]:[{metric:'local_estornos',channel,entries:d.refund_count,amount:d.refund_amount},{metric:'local_liquido',channel,entries:'',amount:d.net_received_amount}])
       ];
       setReport({start,end,rows:[...rows,...localRows],localUnavailable});
     } catch (failure) {
@@ -80,7 +83,7 @@ export default function FinancialReport({client,store,initialView='report',navig
     const rows = [
       ['Início','Fim','Indicador','Canal','Registros','Valor (R$)'],
       ...report.rows.map(row=>[report.start,report.end,labels[row.metric]||row.metric,row.channel||'',row.entries,decimal.format(row.amount)]),
-      [report.start,report.end,report.localUnavailable?'Detalhamento de comandas indisponível':'Detalhamento de comandas já incluído nos recebimentos; não somar novamente','', '', '']
+      [report.start,report.end,report.localUnavailable?'Detalhamento de comandas indisponível':'Recebimentos brutos de comandas já incluídos nos recebimentos gerais; estornos são saídas separadas; não somar novamente','', '', '']
     ];
     const file = new Blob(['\uFEFF',rows.map(row=>row.map(csvValue).join(';')).join('\r\n')], {type:'text/csv;charset=utf-8'});
     const url = URL.createObjectURL(file);
@@ -107,7 +110,7 @@ export default function FinancialReport({client,store,initialView='report',navig
     const heading = doc.createElement('h1');
     heading.textContent = 'Relatório financeiro — ' + store.name;
     const note = doc.createElement('p');
-    note.textContent = report.localUnavailable?'Detalhamento de comandas indisponível nesta versão do servidor.':'Mesas e comandas: detalhamento por data de recebimento, já incluído nos recebimentos gerais. Não somar novamente aos totais.';
+    note.textContent = report.localUnavailable?'Detalhamento de comandas indisponível nesta versão do servidor.':'Mesas e comandas: recebimentos brutos já incluídos nos recebimentos gerais. Estornos registrados por data da devolução; o líquido se refere apenas a comandas. Não somar novamente aos totais.';
     const period = doc.createElement('p');
     period.textContent = `Período de ${report.start.split('-').reverse().join('/')} a ${report.end.split('-').reverse().join('/')}`;
     doc.body.append(heading,period,note,table.current.cloneNode(true));
@@ -133,7 +136,7 @@ export default function FinancialReport({client,store,initialView='report',navig
     </form>
     {error&&<p role="alert">{error}</p>}
     {report&&<>
-      {report.localUnavailable?<p role="status">Detalhamento de comandas indisponível nesta versão do servidor.</p>:<p>Mesas e comandas: detalhamento por data de recebimento, já incluído nos recebimentos gerais. Não somar novamente aos totais. A taxa de serviço não representa um repasse efetuado ao garçom.</p>}
+      {report.localUnavailable?<p role="status">Detalhamento de comandas indisponível nesta versão do servidor.</p>:<p>Mesas e comandas: recebimentos brutos já incluídos nos recebimentos gerais. Estornos registrados por data da devolução; o líquido se refere apenas a comandas. Não somar novamente aos totais. A taxa de serviço não representa um repasse efetuado ao garçom.</p>}
       <div style={{overflowX:'auto'}}>
         <table ref={table}>
           <thead><tr><th>Indicador</th><th>Canal</th><th>Registros</th><th>Valor</th></tr></thead>
