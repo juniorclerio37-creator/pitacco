@@ -231,3 +231,19 @@ test('Android automatic queue stays off by default and cannot claim without its 
  assert.match(sql,/j.created_at>=v_bound_at/);
  assert.match(sql,/if not public.pitacco_android_print_enabled\(p_store\)/);
 });
+
+test('managed merchant Firebase account is fetched only after authorization and checked against the project',async()=>{
+ const {createMerchantOrderPush}=await import('../supabase/functions/merchant-order-push/handler.mjs');
+ let loads=0,oauth=0;
+ let account={project_id:'wrong-project',private_key:'fixture',client_email:'fixture'};
+ const handler=createMerchantOrderPush({url:'https://fixture.invalid',serviceKey:'fixture',expectedProject:'pitacco-f30dd',verifyCron:async t=>t==='merchant-secret',loadAccount:async()=>{loads++;return account},getAccessToken:async()=>{oauth++;return 'token'},fetcher:async()=>{throw Error('preflight must not claim')}});
+ const request=token=>new Request('https://fixture.invalid',{method:'POST',headers:{authorization:'Bearer '+token},body:'{"action":"preflight"}'});
+ assert.equal((await handler(request('courier-secret'))).status,401);
+ assert.equal(loads,0);
+ assert.equal((await handler(request('merchant-secret'))).status,503);
+ assert.equal(oauth,0);
+ account={...account,project_id:'pitacco-f30dd'};
+ const res=await handler(request('merchant-secret'));
+ assert.deepEqual(await res.json(),{ready:true,phase:'firebase_oauth',dispatched:false});
+ assert.equal(oauth,1);
+});
