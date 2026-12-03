@@ -37,7 +37,7 @@ print('Windows release configured for VPS, including previously saved official l
 # The updater compares the packaged Tauri version, not the commit ID.
 # The last successfully published installer was 0.12.49.
 import tomllib
-version = '0.12.51'
+version = '0.12.52'
 target = tuple(map(int, version.split('.')))
 def valid_previous(value, location):
     if not isinstance(value, str) or not re.fullmatch(r'\d+\.\d+\.\d+', value):
@@ -52,10 +52,25 @@ for relative in ('package.json', 'package-lock.json', 'src-tauri/tauri.conf.json
     f = Path('web') / relative
     data = json.loads(f.read_text(encoding='utf-8'))
     current = valid_previous(data.get('version'), relative)
-    if relative.endswith('tauri.conf.json') and current not in ('0.12.47', '0.12.48', '0.12.49', '0.12.50', version):
+    if relative.endswith('tauri.conf.json') and current not in ('0.12.47', '0.12.48', '0.12.49', '0.12.50', '0.12.51', version):
         raise SystemExit('Unexpected official installer version: ' + current)
     data['version'] = version
     if relative.endswith('tauri.conf.json'):
+        security = data['app']['security']
+        csp = security.get('csp')
+        if not isinstance(csp, str):
+            raise SystemExit('Unexpected Windows CSP configuration; do not disable CSP')
+        directives = [part.strip().split() for part in csp.split(';') if part.strip()]
+        matches = [part for part in directives if part[0] == 'connect-src']
+        if len(matches) != 1:
+            raise SystemExit('Expected exactly one connect-src directive')
+        connect = matches[0]
+        for origin in ('https://api.pitacco.com.br', 'wss://api.pitacco.com.br'):
+            if origin not in connect:
+                connect.append(origin)
+        security['csp'] = '; '.join(' '.join(part) for part in directives)
+        assert 'https://api.pitacco.com.br' in connect and 'wss://api.pitacco.com.br' in connect
+        print('Windows CSP: official VPS HTTPS and WSS authorized; other directives preserved.')
         for window in data.get('app', {}).get('windows', []):
             if window.get('label', 'main') == 'main':
                 window['title'] = 'Pitacco Windows — v' + version
