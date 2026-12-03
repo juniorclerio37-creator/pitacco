@@ -12,6 +12,10 @@ insert into public.product_options(id,store_id,group_id,name,additional_price,av
  ('a7500000-0000-0000-0000-000000000002','a7200000-0000-0000-0000-000000000001','a7400000-0000-0000-0000-000000000001','Leite',3,true),
  ('a7500000-0000-0000-0000-000000000003','a7200000-0000-0000-0000-000000000001','a7400000-0000-0000-0000-000000000001','Oculto',5,false),
  ('a7500000-0000-0000-0000-000000000004','a7200000-0000-0000-0000-000000000001','a7400000-0000-0000-0000-000000000002','Outro',1,true),('a7500000-0000-0000-0000-000000000005','a7200000-0000-0000-0000-000000000002','a7400000-0000-0000-0000-000000000003','Complemento externo',1,true);
+-- Real ingredient consumption must survive purely financial refund operations.
+insert into public.pitacco_ingredients(id,store_id,name,unit,minimum) values ('a7700000-0000-0000-0000-000000000001','a7200000-0000-0000-0000-000000000001','Açaí preparado','g',0);
+insert into public.pitacco_stock_movements(store_id,ingredient_id,quantity,reason) values ('a7200000-0000-0000-0000-000000000001','a7700000-0000-0000-0000-000000000001',1000,'Estoque de teste');
+insert into public.pitacco_recipe_lines(store_id,product_id,ingredient_id,quantity) values ('a7200000-0000-0000-0000-000000000001','a7300000-0000-0000-0000-000000000001','a7700000-0000-0000-0000-000000000001',200);
 insert into public.acceptance_settings(store_id,source,mode,enabled) values ('a7200000-0000-0000-0000-000000000001','proprio','automatic',true) on conflict(store_id,source) do update set mode='automatic',enabled=true;
 insert into public.print_sectors(store_id,sector,printer,width,copies,enabled) values ('a7200000-0000-0000-0000-000000000001','balcao','Fixture printer',80,1,true) on conflict(store_id,sector) do update set enabled=true,copies=1;
 
@@ -163,6 +167,26 @@ begin
 end $flex_setup$;
 insert into auth.users(id,email,email_confirmed_at) values('a7100000-0000-0000-0000-000000000003','refund-owner@example.invalid',now());
 insert into pitacco_private.platform_owner(user_id,login_name_hash) values('a7100000-0000-0000-0000-000000000003',sha256(convert_to('refund-owner','UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
+-- A prior partial refund blocks a second full outflow. Roll back only
+-- the synthetic partial event so the normal full-refund regression follows.
+do $mixed_cashier$
+declare s uuid:='a7200000-0000-0000-0000-000000000001'; o uuid; t uuid;
+begin
+ select id into strict o from public.orders where store_id=s and request_id='a7600000-0000-0000-0000-000000000061';
+ select tab_id into strict t from pitacco_private.local_service_tab_orders where store_id=s and order_id=o;
+ perform set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000001',true);
+ assert pitacco_private.local_refund_original_base(o,s,t)=2200;
+ assert (select balance=400 from public.pitacco_ingredients where id='a7700000-0000-0000-0000-000000000001');
+ begin
+  perform pitacco_private.record_verified_flex_partial_refund(o,'verified_cashier','cashier-mixed-fixture',now(),500,500,'Devolução parcial registrada');
+  begin perform public.pitacco_local_service_record_refund(s,t,gen_random_uuid(),4972,'Não repetir devolução','',true);raise exception 'Duplicate outflow accepted' using errcode='P0002';exception when object_not_in_prerequisite_state then null;end;
+  assert not exists(select 1 from pitacco_private.local_service_refunds where tab_id=t);
+  assert (select balance=400 from public.pitacco_ingredients where id='a7700000-0000-0000-0000-000000000001');
+  raise exception 'Rollback isolated partial fixture' using errcode='P0011';
+ exception when sqlstate 'P0011' then null;
+ end;
+ assert not exists(select 1 from pitacco_private.flex_partial_refund_sales where order_id=o);
+end $mixed_cashier$;
 -- Full externally completed refund: original receipts are never rewritten.
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000001',true);
@@ -190,6 +214,10 @@ do $refund$
 declare s uuid:='a7200000-0000-0000-0000-000000000001';
 begin
  assert (select count(*)=1 and sum(amount)=49.72 from pitacco_private.local_service_refunds where store_id=s);
+ assert (select balance=400 from public.pitacco_ingredients where id='a7700000-0000-0000-0000-000000000001'),'Financial refund must not restore prepared açaí';
+ assert (select count(*)=3 from public.pitacco_stock_movements where store_id=s and order_id is not null and quantity=-200);
+ assert not exists(select 1 from public.pitacco_stock_movements where store_id=s and cancellation_beverage_return_id is not null);
+ assert (select count(*)=3 from public.print_jobs where store_id=s),'Refund must not enqueue another original order print';
  assert (select count(*)=1 from public.operation_audit where store_id=s and action='local_service_refund_recorded');
  assert (select count(*)=3 and sum(amount)=71.72 from public.manual_payments where store_id=s);
  assert (select count(*)=3 and sum(amount)=71.72 from public.store_payment_receipts where store_id=s);
