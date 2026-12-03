@@ -3,7 +3,7 @@
 begin;
 create or replace function pitacco_private.print_job_is_current(j public.print_jobs)
 returns boolean language sql stable security definer set search_path='' as $$
- select case when j.request_id is distinct from '00000000-0000-0000-0000-000000000000'::uuid
+ select case when j.request_id is not null and j.request_id <> '00000000-0000-0000-0000-000000000000'::uuid
   then true
   else exists(select 1 from public.orders o
    where o.id=j.order_id and o.store_id=j.store_id and o.status='accepted'
@@ -16,7 +16,7 @@ returns boolean language sql stable security definer set search_path='' as $$
    and (o.preparation_status in ('preparing','ready') or (
       -- An immediately paid counter sale still needs its original receipt.
       o.preparation_status='completed' and o.source='proprio'
-      and lower(coalesce(o.receipt->>'sale_mode',o.receipt->>'logistics',o.channel,'')) in ('balcao','balcão','counter')
+      and lower(coalesce(o.receipt->>'merchant_sale_mode',o.receipt->>'sale_mode',o.receipt->>'logistics',o.channel,'')) in ('balcao','balcão','counter')
       and o.created_at>=now()-interval '2 minutes'
       and j.created_at>=now()-interval '2 minutes'))
    and not exists(select 1 from public.deliveries d where d.order_id=o.id and d.store_id=o.store_id and d.status in ('entregue','cancelada'))

@@ -56,11 +56,11 @@ p.write_text(s,encoding='utf-8')
 
 p=Path('web/Operations.jsx')
 s=p.read_text(encoding='utf-8')
-anchor="      await ingestJobs({jobs:remote||[],device,call:invoke,ack:args=>rpc('ack_print_job',args)});"
+anchor="      await ingestJobs({jobs:remote||[],device,call:invoke,ack:args=>rpc('ack_print_job',args),storeName,client,storeLogoPath});"
 assert s.count(anchor)==1,'Current print ingestion anchor changed'
 s=s.replace(anchor,"""      const authorized=await rpc('pitacco_windows_print_authorized_ids',{p_store:storeId,p_device:device});
       if(stopped||!await waitForNativePrintStore())return;
       if(!Array.isArray(authorized))throw Error('Fila atual não confirmada pelo servidor.');
       await invoke('authorize_current_print_jobs',{storeId,ids:authorized});
-      await ingestJobs({jobs:(remote||[]).filter(j=>authorized.includes(j.id)),device,call:invoke,ack:args=>rpc('ack_print_job',args)});""",1)
+      await ingestJobs({jobs:(remote||[]).filter(j=>authorized.includes(j.id)),device,call:invoke,ack:args=>rpc('ack_print_job',args),storeName,client,storeLogoPath});""",1)
 p.write_text(s,encoding='utf-8')
