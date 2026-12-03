@@ -53,10 +53,10 @@ revoke all on function pitacco_private.local_service_checkout(text,uuid,text,tex
 
 create or replace function public.pitacco_local_service_launch(p_store uuid,p_request uuid,p_table uuid,p_tab uuid,p_label text,p_items jsonb,p_notes text,p_expected_cents bigint)
 returns jsonb language plpgsql security definer set search_path='' as $launch$
-declare actor uuid:=auth.uid(); cfg pitacco_private.local_service_settings%rowtype; target pitacco_private.local_service_tabs%rowtype; prior public.orders%rowtype; tid uuid; oid uuid; slug_value text; result jsonb; amount numeric; fingerprint text; label_value text:=btrim(coalesce(p_label,'')); note_value text:=btrim(coalesce(p_notes,'')); printed_note text;
+declare actor_id uuid:=auth.uid(); cfg pitacco_private.local_service_settings%rowtype; target pitacco_private.local_service_tabs%rowtype; prior public.orders%rowtype; tid uuid; oid uuid; slug_value text; result jsonb; amount numeric; fingerprint text; label_value text:=btrim(coalesce(p_label,'')); note_value text:=btrim(coalesce(p_notes,'')); printed_note text;
 begin
- if actor is null then raise exception 'Sem permissão' using errcode='42501';end if;
- perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id where p.store_id=p_store and b.user_id=actor for share of p,b;
+ if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id where p.store_id=p_store and b.user_id=actor_id for share of p,b;
  if not pitacco_private.local_service_can_launch(p_store) then raise exception 'Sem permissão' using errcode='42501';end if;
  if p_request is null or p_request='00000000-0000-0000-0000-000000000000'::uuid or p_expected_cents is null or p_expected_cents not between 1 and 1000000
  or jsonb_typeof(p_items) is distinct from 'array' or octet_length(p_items::text)>12000 or char_length(note_value)>900
@@ -68,7 +68,7 @@ begin
  select * into prior from public.orders where store_id=p_store and request_id=p_request;
  if found then
   if exists(select 1 from public.operation_audit a join pitacco_private.local_service_tab_orders l on l.order_id=a.order_id and l.store_id=a.store_id
-  where a.store_id=p_store and a.order_id=prior.id and a.actor=actor and a.action='local_service_order_launched' and a.details->>'fingerprint'=fingerprint)
+  where a.store_id=p_store and a.order_id=prior.id and a.actor=actor_id and a.action='local_service_order_launched' and a.details->>'fingerprint'=fingerprint)
   then return jsonb_build_object('order_id',prior.id,'total',prior.gross,'payment_status','pending','local_label',prior.receipt->>'local_service_label');end if;
   raise exception 'Solicitação já utilizada' using errcode='42501';
  end if;
@@ -94,8 +94,8 @@ begin
  if round(amount*100)::bigint is distinct from p_expected_cents then raise exception 'Valor final alterado; confira os produtos' using errcode='22023';end if;
  if exists(select 1 from public.manual_payments where order_id=oid) then raise exception 'Recebimento inesperado' using errcode='55000';end if;
  update public.orders set receipt=receipt||jsonb_build_object('merchant_sale_mode','mesa','sales_channel','venda_direta','point_of_sale',true,'no_customer',true,'local_service_tab_id',tid,'local_service_label',target.label,'local_service_kind',case when target.table_id is null then 'comanda' else 'mesa' end,'payment_status','pending','payment_confirmed',false,'staff_payment_timing','later') where id=oid and store_id=p_store;
- insert into pitacco_private.local_service_tab_orders(store_id,tab_id,order_id,added_by) values(p_store,tid,oid,actor);
- insert into public.operation_audit(store_id,order_id,actor,action,details) values(p_store,oid,actor,'local_service_order_launched',jsonb_build_object('tab_id',tid,'fingerprint',fingerprint,'expected_cents',p_expected_cents));
+ insert into pitacco_private.local_service_tab_orders(store_id,tab_id,order_id,added_by) values(p_store,tid,oid,actor_id);
+ insert into public.operation_audit(store_id,order_id,actor,action,details) values(p_store,oid,actor_id,'local_service_order_launched',jsonb_build_object('tab_id',tid,'fingerprint',fingerprint,'expected_cents',p_expected_cents));
  -- The cloned checkout defers acceptance, so its existing queue sees the
  -- final local-service receipt including table label and pending payment.
  if exists(select 1 from public.acceptance_settings a where a.store_id=p_store and a.source='proprio' and a.mode='automatic' and a.enabled) then

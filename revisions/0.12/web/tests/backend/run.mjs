@@ -133,6 +133,9 @@ console.log('PASS local service settings, table isolation and private tab lifecy
 await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-launch.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('local-service-launch.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS atomic local service order launch, isolation, queue and deferred payment');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-overview.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('local-service-overview.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS manager-only local service overview and order detail');
 await db.exec('update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton');
 await db.exec(await fs.readFile(new URL('mandatory-plan.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS SQL regression mandatory-plan.test.sql');

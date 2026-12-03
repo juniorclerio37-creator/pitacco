@@ -33,7 +33,7 @@ export default function LocalServiceSettings({client,storeId,onClose}){
  </form>
  {!config.tables.length&&<p>Nenhuma mesa cadastrada.</p>}
  {config.tables.map(t=><div key={t.id} className="line"><div><strong>{t.label}</strong><p>{t.occupied?'Comanda aberta':t.active?'Ativa':'Desativada'}</p></div><button type="button" className="secondary" disabled={busy||t.occupied||Boolean(settingsDirty)} onClick={()=>{setEditing(t);setLabel(t.label)}}>Editar</button><button type="button" className="secondary" disabled={busy||t.occupied||Boolean(settingsDirty)} onClick={()=>void write('pitacco_save_local_service_table',{p_table:t.id,p_label:t.label,p_active:!t.active,p_revision:t.revision})}>{t.active?'Desativar':'Reativar'}</button></div>)}
- <p><small>O cadastro está em homologação. O lançamento e o fechamento de comandas ainda não estão disponíveis.</small></p>
+ <p><small>O lançamento de itens está em homologação. O fechamento financeiro ainda não está disponível.</small></p>
  </>}
  </section>;
 }
