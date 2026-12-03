@@ -1,6 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import fs from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+if(process.env.PITACCO_CI_STAFF_BASELINE_ONLY==='1'&&(process.env.GITHUB_ACTIONS!=='true'||process.env.DATABASE_URL!=='postgres://postgres:isolated-ci-password@localhost:5432/postgres'))throw Error('Staff baseline export is restricted to the disposable CI database');
 let db;
 if(process.env.DATABASE_URL){const {Client}=await import('pg');const pg=new Client({connectionString:process.env.DATABASE_URL});await pg.connect();db={exec:s=>pg.query(s),close:()=>pg.end()};}else db=new PGlite();
 await db.exec(`
@@ -103,7 +104,6 @@ console.log('PASS deployed Flex baseline before staff overlays');
 // Dedicated CI rehearsal: stop at the pre-staff schema for a schema-only clone.
 // This is a test harness switch, not a migration or production entry point.
 if(process.env.PITACCO_CI_STAFF_BASELINE_ONLY==='1'){
- if(process.env.GITHUB_ACTIONS!=='true'||process.env.DATABASE_URL!=='postgres://postgres:isolated-ci-password@localhost:5432/postgres')throw Error('Staff baseline export is restricted to the disposable CI database');
  await db.close();
  console.log('PASS pre-staff baseline prepared for rollback rehearsal');
  process.exit(0);
