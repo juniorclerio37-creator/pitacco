@@ -99,6 +99,21 @@ revoke all on function public.pitacco_switch_print_device(uuid,uuid) from public
 grant execute on function public.pitacco_switch_print_device(uuid,uuid) to authenticated;
 
 
+-- Install the previously separate desktop unbind contract in the same migration,
+-- so the fixture and a fresh deployment exercise the same device lifecycle.
+create or replace function public.pitacco_unbind_print_device(p_store uuid,p_device uuid)
+returns void language plpgsql security definer set search_path='' as $unbind$
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) or p_device is null then
+  raise exception 'Sem permissao' using errcode='42501';end if;
+ perform 1 from public.stores where id=p_store for update;
+ if exists(select 1 from public.print_jobs where store_id=p_store and device_id=p_device and state in ('claimed','saved','printing','uncertain')) then
+  raise exception 'Ha impressoes pendentes; resolva antes de desvincular';end if;
+ delete from public.print_devices where store_id=p_store and device_id=p_device;
+end $unbind$;
+revoke all on function public.pitacco_unbind_print_device(uuid,uuid) from public,anon,authenticated;
+grant execute on function public.pitacco_unbind_print_device(uuid,uuid) to authenticated;
+
 -- A one-use permit survives a lost response, WebView reload, app restart and
 -- failed ACK. Never expose a second permit for an uncertain send.
 create table if not exists pitacco_private.android_print_send_permits(
