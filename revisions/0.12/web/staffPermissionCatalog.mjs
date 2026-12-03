@@ -9,6 +9,10 @@ export const staffPermissionGroups=[
         "label": "Visualizar pedidos"
       },
       {
+        "id": "orders.waiter",
+        "label": "Garçom · somente atendimento presencial"
+      },
+      {
         "id": "orders.create",
         "label": "Criar novos pedidos"
       },
@@ -81,6 +85,7 @@ export const staffDependencies={
   ]
 };
 export const staffTemplates=[
+  {id:"garcom",label:"Garçom",permissions:["orders.waiter"]},
   {
     "id": "somente-novo-pedido",
     "label": "Somente novo pedido",
@@ -129,17 +134,18 @@ export const staffTemplates=[
   }
 ];
 export function normalizeStaffPermissions(values){
- const allowed=new Set(staffPermissions.map(p=>p.id));const selected=new Set(values.filter(v=>allowed.has(v)));
+ const allowed=new Set(staffPermissions.map(p=>p.id));const selected=new Set(values.filter(v=>allowed.has(v)));if(selected.has("orders.waiter"))return ["orders.waiter"];
  for(const id of [...selected])for(const required of staffDependencies[id]||[])selected.add(required);
  return [...selected].sort();
 }
 export function toggleStaffPermission(values,id,enabled){
- const selected=new Set(values);if(enabled)selected.add(id);else{selected.delete(id);for(const [child,required] of Object.entries(staffDependencies))if(required.includes(id))selected.delete(child);}
+ const selected=new Set(values);if(enabled){if(id==="orders.waiter")return ["orders.waiter"];selected.delete("orders.waiter");selected.add(id)}else{selected.delete(id);for(const [child,required] of Object.entries(staffDependencies))if(required.includes(id))selected.delete(child);}
  return normalizeStaffPermissions([...selected]);
 }
 
  // Explicit staging scope, not a promise of feature parity with the merchant UI.
  export const staffStagingScopes={
+ 'orders.waiter':'Somente Novo Pedido compartilhado: balcão. Mesas e comandas aguardam implantação.',
  'orders.view':'Pedidos em preparo e prontos; ações pendentes conforme autorização.',
  'orders.create':'Balcão em dinheiro com ou sem cliente, retirada em dinheiro no ato ou posterior, complementos comuns.',
  'orders.accept':'Aceite e recusa de pedidos próprios imediatos, sem fiado.',
@@ -153,4 +159,4 @@ export function toggleStaffPermission(values,id,enabled){
  'delivery.manage':'Retirar entregador e retomar alocação automática.',
  };
 
-export function isStaffOperationalPermissions(values){return Array.isArray(values)&&values.length>0&&values.length<=staffPermissions.length&&new Set(values).size===values.length&&values.every(v=>staffPermissions.some(p=>p.id===v)&&(staffDependencies[v]||[]).every(d=>values.includes(d)));}
+export function isStaffOperationalPermissions(values){return Array.isArray(values)&&values.length>0&&values.length<=staffPermissions.length&&new Set(values).size===values.length&&(!values.includes('orders.waiter')||values.length===1)&&values.every(v=>staffPermissions.some(p=>p.id===v)&&(staffDependencies[v]||[]).every(d=>values.includes(d)));}

@@ -55,3 +55,5 @@ test('restricted employee never mounts a merchant workspace outside installed An
  assert.equal(staffRouteSurface({mode:'legacy'},true),'legacy');
  assert.equal(staffRouteSurface(null,true),'pending');
 });
+
+test('waiter is exclusive and cannot combine with delivery or broad creation',()=>{const w=permissions=>({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions}]});assert.deepEqual(parseStaffRoute(w(['orders.waiter'])).workspaces[0].permissions,['orders.waiter']);for(const p of ['orders.create','orders.view','delivery.view','cash.manage'])assert.throws(()=>parseStaffRoute(w(['orders.waiter',p])));});

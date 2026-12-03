@@ -1,3 +1,5 @@
+import MerchantNewOrder from './MerchantNewOrder.jsx';
+import './merchant-navigation.css';
 import React,{useEffect,useRef,useState} from 'react';
 import StaffKitchenWorkspace from './StaffKitchenWorkspace.jsx';
 import {applyStaffRoute,readStaffRoute,staffRouteSurface} from './staffSessionRouting.mjs';
@@ -72,7 +74,7 @@ export default function StaffSessionGate({client,legacy,nativeLogin,ordersDevice
   return <><div className="staff-kitchen"><div className="staff-kitchen-toolbar"><strong>Área de funcionários</strong><button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></div>
    {route.workspaces.length>1&&<label>Estabelecimento<select value={storeId} onChange={e=>setStoreId(e.target.value)}>{route.workspaces.map(s=><option key={s.store_id} value={s.store_id}>{s.store_name}</option>)}</select></label>}
    {!store&&<p role="alert">Nenhuma permissão ativa. Solicite acesso ao responsável pela loja.</p>}</div>
-   {store&&<StaffKitchenWorkspace key={identity.uid+':'+identity.epoch+':'+store.store_id+':'+[...store.permissions].sort().join(',')} client={client} storeId={store.store_id} storeName={store.store_name} permissions={store.permissions} onExit={()=>void exit()}/>}</>;
+   {store&&store.permissions.length===1&&store.permissions.includes('orders.waiter')?<main className="staff-kitchen"><MerchantNewOrder key={identity.uid+':'+identity.epoch+':'+store.store_id+':waiter'} client={client} storeId={store.store_id} waiter={true}/></main>:store&&<StaffKitchenWorkspace key={identity.uid+':'+identity.epoch+':'+store.store_id+':'+[...store.permissions].sort().join(',')} client={client} storeId={store.store_id} storeName={store.store_name} permissions={store.permissions} onExit={()=>void exit()}/>}</>;
  }
  return <main className="staff-kitchen staff-login"><img width="180" src="/pitacco-brand-013.svg" alt="Pitacco"/>
  {error&&<p role="alert">{error}</p>}
