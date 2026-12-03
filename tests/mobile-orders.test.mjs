@@ -378,3 +378,18 @@ test('Wi-Fi discovery is explicit, bounded to active private Wi-Fi subnet, and d
  assert.match(ui,/Possíveis impressoras Wi-Fi/);
  assert.match(ui,/IP manual/);
 });
+
+test('merchant push renews only an opted-in matching scope nearing expiry or refreshed token',async()=>{
+ const {shouldRenewMobilePush}=await import('../revisions/0.12/web/mobilePushRegistration.mjs');
+ const store='00000000-0000-4000-8000-000000000001',user='00000000-0000-4000-8000-000000000002',reg='00000000-0000-4000-8000-000000000003',now=1700000000000;
+ const state={storeId:store,userId:user,registrationId:reg,expiresMs:now+24*3600000};
+ assert.equal(shouldRenewMobilePush({},store,user,now),false);
+ assert.equal(shouldRenewMobilePush(state,store,user,now),false);
+ assert.equal(shouldRenewMobilePush({...state,expiresMs:now+5*3600000},store,user,now),true);
+ assert.equal(shouldRenewMobilePush({...state,registrationId:'',expiresMs:0},store,user,now),true);
+ assert.equal(shouldRenewMobilePush({...state,userId:reg},store,user,now),false);
+ const hook=readFileSync(new URL('../revisions/0.12/web/MobilePushSettings.jsx',import.meta.url),'utf8');
+ assert.match(hook,/renewOnly:true/);assert.match(hook,/Date.now\(\)-lastRenew<300000/);
+ const native=readFileSync(new URL('../pedidos/android-app/app/src/main/java/br/com/pitacco/pedidos/MainActivity.java',import.meta.url),'utf8');
+ assert.match(native,/!pushArgs.optBoolean\("renewOnly",false\)/);
+});

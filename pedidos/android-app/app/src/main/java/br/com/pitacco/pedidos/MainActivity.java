@@ -79,7 +79,8 @@ public final class MainActivity extends Activity {
      String command=input.getString("command");
      if(java.util.Arrays.asList("pushState","pushClear","pushPrepare","pushActivate","claimAlert").contains(command)){
       if("pushPrepare".equals(command)&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
-       runOnUiThread(()->requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},53));
+       JSONObject pushArgs=input.optJSONObject("args");
+       if(pushArgs==null||!pushArgs.optBoolean("renewOnly",false))runOnUiThread(()->requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},53));
        throw new IllegalStateException("Autorize notificações e toque em ativar novamente.");
       }
       response.put("data",push.run(command,input.optJSONObject("args")));response.put("ok",true);
