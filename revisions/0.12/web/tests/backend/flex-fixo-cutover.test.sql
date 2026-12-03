@@ -183,7 +183,7 @@ begin
  assert not pitacco_private.commercial_orders_blocked(a),'unresolved closing does not block';
  update pitacco_private.commercial_closings set state='calculated' where contract_id=c and period_end=wed and kind='commission';
  assert pitacco_private.commercial_orders_blocked(a);
- insert into pitacco_private.commercial_manual_payments(invoice_id,amount_cents,reference,verified_by,note) values(i,200,'FLEX-LIVE-TEST-'+gen_random_uuid(),u,'Fixture payment');
+ insert into pitacco_private.commercial_manual_payments(invoice_id,amount_cents,reference,verified_by,note) values(i,200,'FLEX-LIVE-TEST-'||gen_random_uuid()::text,u,'Fixture payment');
  assert not pitacco_private.commercial_orders_blocked(a),'confirmed payment clears restriction';
  assert pitacco_private.control_store_order_gate(a)->>'orders_blocked'='false';
  assert (pitacco_private.commercial_amount_calculate(a,null)->>'commission_cents')::bigint=180,'new week accrual not changed by paying last week';
