@@ -23,7 +23,7 @@ source=source[:end]+",['Ajuda e suporte',LifeBuoy,'Suporte']"+source[end:]
 # The web menu's existing allow/feature checks handle this regular merchant page.
 # In Windows mode only orders and printing remain visible.
 anchor="{tab==='Minha Loja'&&active&&<StoreProfile key={selected} client={supabase} store={active} manager={manager} onSaved={loadStores}/>}"
-replace_once(anchor,anchor+"\n{tab==='Ajuda e suporte'&&active&&!nativeAvailable()&&"
+replace_once(anchor,anchor+"\n{tab==='Ajuda e suporte'&&active&&"
   "<StoreHelp key={selected} client={supabase} storeId={selected} canContact={manager}/>}"
 )
 replace_once(

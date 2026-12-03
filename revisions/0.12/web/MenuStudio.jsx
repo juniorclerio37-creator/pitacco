@@ -18,7 +18,7 @@ const empty=()=>({name:'',description:'',category:'',price:'',cost:'',menu_activ
 const field={display:'grid',gap:5,marginBottom:13};
 export default function MenuStudio({client,storeId,products=[],store=null,manager=true,onRefresh,onImport,initialSection='Produtos',navigationKey,sidebarOnly=false}){
  const [draft,setDraft]=useState(empty),[editing,setEditing]=useState(null),[groups,setGroups]=useState([]),[photo,setPhoto]=useState(null),[previewUrl,setPreviewUrl]=useState(''),[filter,setFilter]=useState(''),[selectedCategory,setSelectedCategory]=useState('Todas'),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[section,setSection]=useState(!sidebarOnly&&initialSection==='Categorias'?'Produtos':initialSection),[showEditor,setShowEditor]=useState(false);
- useEffect(()=>{setSection(!sidebarOnly&&initialSection==='Categorias'?'Produtos':initialSection);setShowEditor(false);if(!sidebarOnly&&initialSection==='Categorias')requestAnimationFrame(()=>document.getElementById('catalog-category-navigation')?.scrollIntoView({block:'nearest'}))},[initialSection,navigationKey]);
+ useEffect(()=>{setSection(!sidebarOnly&&initialSection==='Categorias'?'Produtos':initialSection);if(initialSection==='Itens pausados'){setSelectedCategory('Todas');setFilter('')}setShowEditor(false);if(!sidebarOnly&&initialSection==='Categorias')requestAnimationFrame(()=>document.getElementById('catalog-category-navigation')?.scrollIntoView({block:'nearest'}))},[initialSection,navigationKey]);
  const [categoryIcons,setCategoryIcons]=useState({}),[configuringCategory,setConfiguringCategory]=useState(null),[iconBusy,setIconBusy]=useState(false);
  const [categoryRanks,setCategoryRanks]=useState({});
  const [newGroups,setNewGroups]=useState([]);
@@ -215,7 +215,7 @@ export default function MenuStudio({client,storeId,products=[],store=null,manage
    <button type="button" className="secondary catalog-sort-arrow" disabled={busy||orderedProducts.filter(x=>categoryName(x.category)===categoryName(p.category)).at(-1)?.id===p.id}
     title="Descer produto" aria-label={'Mover produto '+p.name+' para baixo'} onClick={()=>moveProduct(p,1)}>↓</button>
    <button type="button" className="secondary" aria-label="Editar" onClick={()=>begin(p)}>✎ Editar</button>
-   <button type="button" className="secondary" disabled={busy} onClick={()=>comboPublications.some(x=>x.product_id===p.id)?begin(p):toggle(p)}>{comboPublications.some(x=>x.product_id===p.id)?'Gerenciar combo':p.menu_active===false?'Reativar':'Pausar'}</button>
+   <button type="button" className="secondary" disabled={busy} onClick={()=>comboPublications.some(x=>x.product_id===p.id)?begin(p):toggle(p)}>{comboPublications.some(x=>x.product_id===p.id)?'Gerenciar combo':p.menu_active===false?(sidebarOnly?'Reativar':'Ativar'):(sidebarOnly?'Pausar':'Desativar')}</button>
   </div>
  </article>)}
  </div>{!filtered.length&&<p>Nenhum produto nesta categoria.</p>}</div>}

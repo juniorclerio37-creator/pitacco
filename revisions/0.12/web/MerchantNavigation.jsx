@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import {LayoutDashboard,ShoppingBag,Utensils,Bike,Users,Gift,Wallet,Plug,Settings,Headphones,ChevronDown,ChevronRight,ChevronsUpDown,PanelLeftClose,PanelLeftOpen,Search,Star,Store,Menu,LogOut,UserCircle,Sun,Moon,RefreshCw,Printer, Bell,PauseCircle,PlayCircle} from 'lucide-react';
 import {invoke} from './printBridge.mjs';
 import {groups,overview,support,resolveMenuRoute,menuAllowed,searchMenu,windowsPrimaryRoutes,windowsSettingsRoutes,windowsCatalogRoutes} from './merchantNavigation.mjs';
@@ -80,7 +81,10 @@ export function MerchantMobileBar({routeId,onNavigate,onMore,menuOpen=false,allo
 function WindowsStorePause({client,storeId,collapsed}){
  const [state,setState]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const lock=useRef(false);
+ const [header,setHeader]=useState(null);
+ useEffect(()=>{const target=document.querySelector('.app>main>header');setHeader(target||null);return()=>setHeader(null)},[]);
  useEffect(()=>{let live=true,running=false;async function refresh(){if(running||lock.current)return;running=true;try{const {data,error}=await client.rpc('pitacco_store_hours_state',{p_store:storeId});if(error)throw error;if(live)setState(data)}catch(e){if(live)setError(e.message||String(e))}finally{running=false}}void refresh();const timer=setInterval(refresh,15000);return()=>{live=false;clearInterval(timer)}},[client,storeId]);
  async function toggle(){if(lock.current||!state)return;lock.current=true;setBusy(true);setError('');try{const {data,error}=await client.rpc('pitacco_store_hours_state',{p_store:storeId});if(error)throw error;if(!data||!Array.isArray(data.periods)||typeof data.revision!=='number')throw Error('Horários indisponíveis.');const next=!data.paused;const result=await client.rpc('pitacco_store_hours_save_v2',{p_store:storeId,p_periods:data.periods,p_paused:next,p_expected_revision:data.revision,p_accepts_scheduled:data.current?.accepts_scheduled===true});if(result.error)throw result.error;if(!result.data?.saved)throw Error('Pausa não confirmada.');setState({...data,paused:next,revision:result.data.revision,current:result.data.current});}catch(e){setError(e.message||String(e))}finally{lock.current=false;setBusy(false)}}
- return <section className="mn-windows-pause"><button type="button" className={state?.paused?'mn-resume':'mn-pause'} disabled={!state||busy} title="Somente novos pedidos do cardápio digital" onClick={toggle}>{state?.paused?<PlayCircle size={19}/>:<PauseCircle size={19}/>}<span>{busy?'Salvando…':state?.paused?'Retomar loja':'Pausar loja'}</span></button>{!collapsed&&<small>{state?.paused?'Cardápio digital pausado':'Somente cardápio digital'}</small>}{error&&<small role="alert">{error}</small>}</section>
+ const control=()=> <button type="button" className={state?.paused?'mn-resume':'mn-pause'} disabled={!state||busy} title="Somente novos pedidos do cardápio digital" onClick={toggle}>{state?.paused?<PlayCircle size={19}/>:<PauseCircle size={19}/>}<span>{busy?'Salvando…':state?.paused?'Retomar loja':'Pausar loja'}</span></button>;
+ return <><section className="mn-windows-pause">{control()}{!collapsed&&<small>{state?.paused?'Cardápio digital pausado':'Somente cardápio digital'}</small>}{error&&<small role="alert">{error}</small>}</section>{header&&createPortal(<section className="mn-windows-pause mn-header-pause">{control()}<small>{state?.paused?'Cardápio digital pausado':'Somente cardápio digital'}</small></section>,header)}</>
 }
