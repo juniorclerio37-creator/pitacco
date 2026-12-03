@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {Search,ArrowUpRight,ArrowRight,RefreshCw,Plug,ShieldCheck,FlaskConical,Globe,Info} from 'lucide-react';
 import {integrationCatalog,integrationGroups,filterIntegrations,integrationStatus} from './integrationCatalog.mjs';
+import ControlIntegrationOnboarding from './ControlIntegrationOnboarding.jsx';
 import './integration-hub.css';
 
 export default function ControlIntegrationHub({client,children}){
@@ -44,6 +45,7 @@ export default function ControlIntegrationHub({client,children}){
    <div className="ih-detail-head"><span className="ih-mark" style={{background:provider.color}}>{provider.mark}</span><div><h2>{provider.name}</h2><p>{provider.scope}</p></div><button type="button" className="secondary" onClick={()=>setSelected(null)}>Fechar</button></div>
    <div className="ih-environments"><article><FlaskConical size={20}/><div><strong>Teste / homologação</strong><p>{provider.target?'Acesse as ferramentas existentes e confira o ambiente indicado antes de executar.':'O conector precisa de implementação e validação no ambiente de teste.'}</p></div></article><article><Globe size={20}/><div><strong>Produção</strong><p>{provider.id==='ifood'?'A conexão existente não será modificada pelo catálogo.':'A situação comercial deve ser confirmada pelo conector; este catálogo não habilita serviços.'}</p></div></article></div>
    <div className="ih-detail-actions">{provider.target&&<button type="button" onClick={()=>openTool(provider)}>Abrir ferramentas existentes <ArrowRight size={16}/></button>}{provider.docs&&<a href={provider.docs} target="_blank" rel="noopener noreferrer">Documentação oficial <ArrowUpRight size={15}/></a>}</div>
+   <ControlIntegrationOnboarding key={provider.id} provider={provider.id}/>
    {!provider.target&&<p className="ih-info"><Info size={16}/> Ainda não há ferramenta específica conectada a este cartão. Nenhuma credencial é solicitada nesta etapa.</p>}
   </section>}
   <div className="ih-tools-head"><h2>Ferramentas de integrações e homologação</h2><p>As conexões, evidências e ações anteriores continuam disponíveis abaixo.</p></div>
