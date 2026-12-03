@@ -97,7 +97,7 @@ begin
     (s,'Delivery próprio',50,'accepted','proprio','completed',now(),'{"subtotal":50,"discount":0}'),
     (s,'iFood',90,'accepted','ifood','completed',now(),'{"subtotal":100,"discount":20,"delivery_fee_original":10,"delivery_fee_discount":10}'),
     (s,'99Food',40,'accepted','99food','completed',now(),'{"subtotal":40,"discount":0}'),
-    (s,'Balcão',20,'accepted','proprio','completed',now(),'{"subtotal":20,"discount":0}');
+    (s,'Delivery próprio',20,'accepted','proprio','completed',now(),'{"subtotal":20,"discount":0,"merchant_sale_mode":"balcao","sales_channel":"venda_direta","point_of_sale":true}');
     assert public.pitacco_flex_store_live(s)->'preview'->>'commission_cents'='400','new Flex uses exact activation and all eligible channels';
     assert public.pitacco_flex_store_live(s)->'preview'->>'eligible_orders'='4';
     assert not pitacco_private.commercial_orders_blocked(s);
