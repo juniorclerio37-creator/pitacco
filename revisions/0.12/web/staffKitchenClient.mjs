@@ -46,7 +46,9 @@ export const staffReadModules=[
  {id:'cash.view',label:'Caixa',fields:['id','day','entries','amount']},
  {id:'finance.view',label:'Financeiro',fields:['id','metric','entries','amount']},
  {id:'cash.manage',label:'Receber na retirada',fields:['id','number','amount']},
- {id:'couriers.manage',label:'Entregadores',fields:['id','name','active','available']}
+ {id:'couriers.manage',label:'Entregadores',fields:['id','name','active','available']},
+ {id:'orders.create',label:'Novo pedido',fields:['id','name','price']},
+ {id:'store.settings',label:'Funcionamento',fields:['id','name','paused','revision','accepts_scheduled']}
 ];
 export async function readStaffModule(client,storeId,moduleId,offset,signal){
  const module=staffReadModules.find(m=>m.id===moduleId);
@@ -115,5 +117,19 @@ export async function renameStaffCourier(client,storeId,row,name){
  const clean=String(name??'').trim();
  if(typeof row?.id!=='string'||typeof row.name!=='string'||clean.length<2||clean.length>120)throw Error('Nome inválido.');
  const {error}=await client.rpc('pitacco_staff_courier_rename',{p_store:storeId,p_courier:row.id,p_expected:row.name,p_name:clean});
+ if(error)throw error;
+}
+
+export async function createStaffPickup(client,storeId,request,product,quantity,customer,phone,notes){
+ const qty=Number(quantity),name=String(customer??'').trim(),tel=String(phone??'').replace(/[^0-9]/g,''),note=String(notes??'').trim();
+ if(!request||!product||!Number.isInteger(qty)||qty<1||qty>20||name.length<2||name.length>120||!(/^[0-9]{10,13}$/).test(tel)||note.length>240)throw Error('Dados inválidos.');
+ const {data,error}=await client.rpc('pitacco_staff_create_pickup',{p_store:storeId,p_request:request,p_product:product,p_quantity:qty,p_customer:name,p_phone:tel,p_notes:note});
+ if(error)throw error;
+ if(typeof data!=='string')throw Error('Pedido não confirmado.');
+ return data;
+}
+export async function pauseStaffStore(client,storeId,row,paused){
+ if(!Number.isInteger(row?.revision)||typeof paused!=='boolean')throw Error('Configuração inválida.');
+ const {error}=await client.rpc('pitacco_staff_pause_store',{p_store:storeId,p_expected:row.revision,p_paused:paused});
  if(error)throw error;
 }

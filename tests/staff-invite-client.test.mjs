@@ -21,10 +21,10 @@ test('claim sends code only in authenticated RPC body',async()=>{
 test('history can be invited independently of preparation',()=>{
  assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.history']}),true);
  assert.equal(canInviteStaff({...row,permissions:['orders.history']}),false);
- assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.history','orders.create']}),false);
+ assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.history','staff.manage']}),false);
 });
 
-test('cancel permission can be invited without granting accept or print',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel','orders.create']}),false);});
+test('cancel permission can be invited without granting accept or print',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.cancel','staff.manage']}),false);});
 
 test('delivery-only invitations are allowed, not assignment or order mutations',()=>{
  assert.equal(canInviteStaff({...row,permissions:['delivery.view']}),true);
@@ -36,12 +36,14 @@ test('independent read permissions may be invited but edits stay unavailable',()
 
 test('cash and finance read access does not enable payments or expense writes',()=>{for(const p of ['cash.view','finance.view'])assert.equal(canInviteStaff({...row,permissions:[p]}),true);assert.equal(canInviteStaff({...row,permissions:['finance.view','finance.manage']}),true);assert.equal(canInviteStaff({...row,permissions:['finance.manage']}),false);});
 
-test('accept permission does not enable creation or reprint',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.accept']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.accept']}),false);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.accept','orders.create']}),false);});
+test('accept permission does not enable creation or reprint',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.accept']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.accept']}),false);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.accept','staff.manage']}),false);});
 
-test('reprint does not enable order creation or device configuration',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.reprint']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.reprint']}),false);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.reprint','store.settings']}),false);});
+test('reprint does not enable order creation or device configuration',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.reprint']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.reprint']}),false);assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.reprint','integrations.manage']}),false);});
 
 test('dispatch actions require delivery view and do not grant courier administration',()=>{assert.equal(canInviteStaff({...row,permissions:['delivery.view','delivery.manage']}),true);assert.equal(canInviteStaff({...row,permissions:['delivery.manage']}),false);assert.equal(canInviteStaff({...row,permissions:['delivery.view','integrations.manage']}),false);});
 
 test('product availability and expense entry have independent read dependencies',()=>{for(const [read,write] of [['catalog.view','catalog.manage'],['finance.view','finance.manage']]){assert.equal(canInviteStaff({...row,permissions:[read,write]}),true);assert.equal(canInviteStaff({...row,permissions:[write]}),false);}});
 
 test('cash operations require cash view, courier roster is independent',()=>{assert.equal(canInviteStaff({...row,permissions:['cash.view','cash.manage']}),true);assert.equal(canInviteStaff({...row,permissions:['cash.manage']}),false);assert.equal(canInviteStaff({...row,permissions:['couriers.manage']}),true);});
+
+test('creation and store pause permissions are independently controlled',()=>{assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.create']}),true);assert.equal(canInviteStaff({...row,permissions:['orders.create']}),false);assert.equal(canInviteStaff({...row,permissions:['store.settings']}),true);});

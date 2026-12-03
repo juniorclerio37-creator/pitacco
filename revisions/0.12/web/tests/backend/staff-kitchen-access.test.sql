@@ -712,3 +712,57 @@ do $test$ begin
  assert not has_function_privilege('authenticated','pitacco_private.staff_confirm_cash_core(uuid,uuid,numeric,text,uuid)','EXECUTE');
 end $test$;
 rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('a1100000-0000-0000-0000-000000000001','create-owner@example.invalid',now()),
+ ('a1100000-0000-0000-0000-000000000002','create-worker@example.invalid',now()),
+ ('a1100000-0000-0000-0000-000000000003','create-reader@example.invalid',now());
+insert into public.stores(id,name) values ('a1200000-0000-0000-0000-000000000001','Create A'),('a1200000-0000-0000-0000-000000000002','Create B');
+insert into public.store_members(store_id,user_id,role) values ('a1200000-0000-0000-0000-000000000001','a1100000-0000-0000-0000-000000000001','gestor');
+insert into public.public_menu_settings(store_id,slug,enabled,delivery_enabled,pickup_enabled,delivery_fee,payment_methods) values
+ ('a1200000-0000-0000-0000-000000000001','staff-create-fixture',true,false,true,0,array['dinheiro'])
+ on conflict(store_id) do update set slug=excluded.slug,enabled=true,pickup_enabled=true,payment_methods=excluded.payment_methods;
+insert into public.products(id,store_id,name,price,cost,menu_active) values
+ ('a1300000-0000-0000-0000-000000000001','a1200000-0000-0000-0000-000000000001','A',20,5,true),
+ ('a1300000-0000-0000-0000-000000000002','a1200000-0000-0000-0000-000000000002','B',30,10,true);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a1100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='a1200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'create-worker@example.invalid','Atendimento',array['orders.view','orders.create','store.settings'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'create-reader@example.invalid','Consulta',array['orders.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+end $test$;
+select set_config('request.jwt.claim.sub','a1100000-0000-0000-0000-000000000003',true);
+do $test$ declare s uuid:='a1200000-0000-0000-0000-000000000001'; begin
+ begin perform public.pitacco_staff_create_pickup(s,gen_random_uuid(),'a1300000-0000-0000-0000-000000000001',1,'Cliente','21999990001','');
+ raise exception 'unauthorized create' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_pause_store(s,0,true);
+ raise exception 'unauthorized pause' using errcode='P0002';exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claim.sub','a1100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='a1200000-0000-0000-0000-000000000001'; a uuid:='a1400000-0000-0000-0000-000000000001'; p uuid:='a1300000-0000-0000-0000-000000000001'; o uuid; rev integer;
+begin
+ assert jsonb_array_length(public.pitacco_staff_read_module(s,'orders.create',0))=1;
+ begin perform public.pitacco_staff_create_pickup(s,gen_random_uuid(),'a1300000-0000-0000-0000-000000000002',1,'Cliente','21999990001','');
+ raise exception 'cross-store product' using errcode='P0002';exception when insufficient_privilege then null;end;
+ o:=public.pitacco_staff_create_pickup(s,a,p,2,'Cliente','21999990001','');
+ assert o=public.pitacco_staff_create_pickup(s,a,p,2,'Cliente','21999990001','');
+ begin perform public.pitacco_staff_create_pickup(s,a,p,3,'Cliente','21999990001','');
+ raise exception 'mismatched request' using errcode='P0002';exception when insufficient_privilege then null;end;
+ rev:=(public.pitacco_staff_read_module(s,'store.settings',0)->0->>'revision')::integer;
+ perform public.pitacco_staff_pause_store(s,rev,true);
+ assert (public.pitacco_staff_read_module(s,'store.settings',0)->0->>'paused')::boolean;
+ perform public.pitacco_staff_pause_store(s,rev+1,false);
+ assert not (public.pitacco_staff_read_module(s,'store.settings',0)->0->>'paused')::boolean;
+ assert not public.is_store_manager(s);
+end $test$;
+reset role;
+do $test$ begin
+ assert (select count(*)=1 and min(gross)=40 from public.orders where store_id='a1200000-0000-0000-0000-000000000001' and request_id='a1400000-0000-0000-0000-000000000001');
+ assert (select count(*)=7 from public.pitacco_opening_periods where store_id='a1200000-0000-0000-0000-000000000001');
+ assert not has_function_privilege('authenticated','pitacco_private.staff_checkout_core(uuid,uuid,text,text,text,text,jsonb,text,text,text,uuid,uuid)','EXECUTE');
+end $test$;
+rollback;
