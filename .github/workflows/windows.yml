@@ -336,6 +336,10 @@ jobs:
           Path('release-ready/latest.json').write_text(json.dumps(manifest,ensure_ascii=False),encoding='utf-8')
           PY_MANIFEST
           fi
+          if [[ ! -s release-ready/latest.json || ! -s release-ready/Pitacco-Windows-Setup.exe.sig ]]; then
+            echo "::error::Atualizador assinado ausente; publicação estável cancelada."
+            exit 1
+          fi
           if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo "Versão de download já publicada: $tag"
           else
@@ -345,3 +349,21 @@ jobs:
             fi
             gh release create "$tag" "${files[@]}" --repo "$GH_REPO"               --target "$GITHUB_SHA"               --title "Pitacco Windows · v$(cat release-ready/WINDOWS-VERSION.txt) · ${GITHUB_SHA:0:12}"               --notes "Instalador do Pitacco Windows gerado pelo pipeline do projeto, com testes automatizados, verificação Microsoft Defender e hash SHA-256 disponível para conferência."               --latest
           fi
+          # The installed Windows clients use /releases/latest/download/latest.json.
+          # Android must never own this pointer. Verify the published signed manifest
+          # before explicitly selecting the Windows release, including reruns.
+          gh release download "$tag" --repo "$GH_REPO" --pattern latest.json --dir verified-release
+          export PITACCO_TAG="$tag"
+          python3 - <<'PY_VERIFY'
+          import json, os
+          from pathlib import Path
+          m=json.loads(Path('verified-release/latest.json').read_text(encoding='utf-8'))
+          platform=m['platforms']['windows-x86_64']
+          tag=os.environ['PITACCO_TAG']
+          assert m['version']==Path('release-ready/WINDOWS-VERSION.txt').read_text().strip()
+          assert platform['url']==f"https://github.com/juniorclerio37-creator/pitacco/releases/download/{tag}/Pitacco-Windows-Setup.exe"
+          assert platform['signature']==Path('release-ready/Pitacco-Windows-Setup.exe.sig').read_text().strip()
+          PY_VERIFY
+          gh release edit "$tag" --repo "$GH_REPO" --latest
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$tag"
+          echo "Canal principal Windows confirmado: $tag"
