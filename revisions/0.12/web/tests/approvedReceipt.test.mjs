@@ -91,7 +91,7 @@ test('voucher collection prints actual brand and machine reminder without alteri
  for(const width of [58,80])for(const [method,brand] of [['voucher_alelo','Alelo'],['voucher_vr','VR'],['voucher_pluxee','Pluxee'],['voucher_ticket','Ticket'],['voucher_sodexo','Sodexo']]){
  const r={source:'proprio',items:[],total:42.9,payment_method:method};
  const printed=approvedReceipt({receipt:r},width);
- assert.match(printed,new RegExp('Voucher '+brand));assert.match(printed,/COBRAR NA ENTREGA/);assert.match(printed,/LEVAR MAQUININHA/);assert.doesNotMatch(printed,/PAGAMENTO A CONFERIR|ATENÇÃO, ENTREGADOR/);
+ assert.match(printed,new RegExp('Voucher\\s+'+brand));assert.match(printed,/COBRAR NA ENTREGA/);assert.match(printed,/LEVAR MAQUININHA/);assert.doesNotMatch(printed,/PAGAMENTO A CONFERIR|ATENÇÃO, ENTREGADOR/);
  assert.ok(printed.split('\n').every(line=>line.length<=(width===58?30:44)));
  const paid=approvedReceipt({receipt:{...r,payment_confirmed:true}},width);assert.match(paid,/NAO COBRAR NA ENTREGA/);assert.doesNotMatch(paid,/LEVAR MAQUININHA/);
  }
@@ -105,7 +105,7 @@ test('counter and pickup receipts never instruct courier collection; only confir
  for(const width of [58,80])for(const mode of [{sale_mode:'balcao'},{fulfillment_type:'retirada'},{source:'balcao'},{order_type:'TAKEOUT'},{channel:'Balcão'}]){
   const r={...mode,items:[],total:42.9,payment_method:'voucher_alelo',payment_on_delivery:true};
   const paid=approvedReceipt({receipt:{...r,payment_confirmed:true}},width);
-  assert.match(paid,/PEDIDO PAGO/);assert.doesNotMatch(paid,/LEVAR MAQUININHA|Valor a cobrar:/);
+  assert.match(paid,/PEDIDO PAGO/);assert.match(paid,/Voucher\s+Alelo/);assert.doesNotMatch(paid,/LEVAR MAQUININHA|Valor a cobrar:/);
   const unknown=approvedReceipt({receipt:r},width);
   assert.match(unknown,/PAGAMENTO A CONFERIR/);assert.doesNotMatch(unknown,/LEVAR MAQUININHA|COBRAR NA ENTREGA|PEDIDO PAGO/);
  }
