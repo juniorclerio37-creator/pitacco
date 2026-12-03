@@ -73,3 +73,12 @@ test('Cloudflare-compatible request rejects redirects without forwarding the pub
  });
  assert.equal(meta,null);assert.equal(calls,1);
 });
+
+import {assertDisabledSharePreview} from '../scripts/verify-storefront-share.mjs';
+test('disabled store must retain generic title and never publish personalized OG metadata',()=>{
+ const head=fixture.slice(0,fixture.indexOf('</head>'));
+ assert.doesNotThrow(()=>assertDisabledSharePreview(head,'acai-do-linho-demo'));
+ const active=injectShareMetadata(fixture,{title:'Loja A | Cardápio Digital',description:'Loja A',url:'https://pitacco.com.br/acaidolinho',image:'https://example.com/logo.png'});
+ assert.throws(()=>assertDisabledSharePreview(active.slice(0,active.indexOf('</head>')),'acai-do-linho-demo'));
+ assert.throws(()=>assertDisabledSharePreview('<title>Cardápio</title><meta property="og:image" content="https://example.com/private.png">','acai-do-linho-demo'));
+});

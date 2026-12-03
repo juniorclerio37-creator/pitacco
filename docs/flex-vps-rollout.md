@@ -21,3 +21,10 @@ docker compose -f docker-compose.yml -f docker-compose.private.yml -f /root/pita
 ```
 
 Substituir /CAMINHO/DO/REPOSITORIO pelo caminho real; não inserir credenciais nem compartilhar dados de clientes. A publicação ainda não foi realizada.
+
+## Registro de instalação manual — 03/12/2026
+- VPS PostgreSQL 17.6, ensaio transacional PASS seguido de ROLLBACK às 12h01 (Brasília).
+- Operador confirmou backup criado e catálogo legível, verificação PASS e COMMIT às 12h03. Migration `20261203143000_flex_commission_exact_scope.sql`, revisão `e7f4ed0ea702b00a163a786e6406cbd0c3063e7c`. Após commit: três pedidos, base R$ 65,70, comissão R$ 1,31, zero pendências. Antes: R$ 44,71 / R$ 0,89. Não reexecutar a migration.
+- PR #267 integrado em `ad7a7902bfe32e22a7cf9ef759e261d512d69740`. Workflow 47134090952 confirmou o bundle oficial atualizado na Cloudflare, mas falhou na etapa final de prévia social da loja demo.
+- Consulta VPS às 12h14 confirmou ausência de `supabase_migrations.schema_migrations`, publicação Realtime de orders e deliveries, loja acaidolinho habilitada e acai-do-linho-demo desabilitada. Este documento registra a instalação manual; não afirma que exista histórico SQL automatizado. Não criar ou preencher um histórico Supabase parcial sem inventário completo das migrações anteriores.
+- O teste de prévia deve exigir identidade da loja oficial e ausência de metadados personalizados na demo desabilitada. Não reativar a demo apenas para satisfazer o teste. Teste autenticado da atualização da comissão ainda pendente.
