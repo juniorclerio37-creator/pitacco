@@ -183,4 +183,8 @@ console.log('PASS integration global release, MFA and merchant isolation');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-capabilities.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-capabilities.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS integration effective capabilities and store isolation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-vault.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-vault-pilot.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-vault-pilot.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration vault pilot authorization and replay protection');
 await db.close();
