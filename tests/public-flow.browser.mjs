@@ -67,7 +67,7 @@ try {
     let rejectPriorityOnce=false,streetReferenceOnce=false;
     const weeklyPeriods=[{weekday:1,opens_minute:720,closes_minute:840},{weekday:1,opens_minute:1080,closes_minute:1320},{weekday:5,opens_minute:1200,closes_minute:120},{weekday:7,opens_minute:0,closes_minute:1440}];
     const openingFixture=()=>({weekly_periods:weeklyPeriods,accepts_scheduled:Boolean(scheduled),...(publicBlocked?{open:false,reason:'paused',paused:true,next_open_at:null,scheduling_available:false}:{open:true,reason:'open',next_open_at:null,timezone:'America/Sao_Paulo',scheduling_available:Boolean(scheduled),paused:false})});
-    let polls=0,quoteAttempts=0,recoveryConfirmed=false;
+    let polls=0,quoteAttempts=0,recoveryConfirmed=false,trackingCalls=0;
     let savedProfile=null;
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -94,7 +94,8 @@ try {
           body: `export function createClient(){
             const invoke=async (name,payload)=>{
               const response=await fetch('/fixture/' + name,{method:'POST',body:JSON.stringify(payload)});
-              const data=await response.json();
+              const raw=await response.text();
+              let data;try{data=JSON.parse(raw)}catch{return {status:response.status,data:null,error:{message:raw}}}
               return {status:response.status,data:response.ok?data:null,error:response.ok?null:{message:'Edge Function returned a non-2xx status code',context:new Response(JSON.stringify(data))}};
             };
             return {rpc:invoke,functions:{invoke:async (name,options)=>invoke(name,options.body)}};
@@ -195,6 +196,8 @@ try {
       }
       if (pathname.endsWith('/pitacco_track_public_order')) {
         assert.equal(route.request().postDataJSON().p_token, token);
+        trackingCalls++;
+        if(template==='pitacco-v2'&&width===375&&trackingCalls===1)return route.fulfill({status:502,contentType:'text/html',body:'<html><body>UPSTREAM_PROXY_HTML_FIXTURE</body></html>'});
         const courier_position=scheduled
           ? (++polls===1?{state:'available',latitude:-22.851,longitude:-43.453,observed_at:new Date().toISOString()}:{state:'multiple_stops'})
           : null;
@@ -554,6 +557,13 @@ try {
     if(pricedScenario)assert.match(await page.locator('#success').innerText(),/74,55/);
     await page.clock.install();
     await page.getByRole('link', { name: 'Acompanhar meu pedido' }).click();
+    if(template==='pitacco-v2'&&width===375){
+      await page.locator('#message').filter({hasText:'A conexão está temporariamente indisponível'}).waitFor();
+      assert.equal(await page.locator('#content').isVisible(),false);
+      assert.doesNotMatch(await page.locator('body').innerText(),/UPSTREAM_PROXY_HTML_FIXTURE|<html>/);
+      await page.locator('#trackingRetry').click();
+      console.log('PASS public tracking hides raw proxy HTML and recovers with retry');
+    }
     await page.locator('#currentStatus').filter({hasText: tracking.label}).waitFor();
     if(scheduled){
       await page.locator('#scheduledFor').filter({hasText:'Entrega agendada para'}).waitFor();
