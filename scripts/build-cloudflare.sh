@@ -5,8 +5,19 @@ export PITACCO_WEB_ONLY=1
 cd "$(dirname "$0")/.."
 dist_dir=web/dist
 export VITE_PITACCO_HOMOLOGACAO=0
-# Staff activation is explicit and confined to the isolated build.
+# Keep the existing public build unchanged unless production activation is explicit.
 export VITE_PITACCO_STAFF_STAGING=0
+case "${PITACCO_ENABLE_STAFF_PRODUCTION:-0}" in
+  0) ;;
+  1)
+    if [[ "$#" != 0 ]]; then
+      echo "Ativacao oficial nao pode ser combinada com homologacao." >&2
+      exit 1
+    fi
+    export VITE_PITACCO_STAFF_STAGING=1
+    ;;
+  *) echo "PITACCO_ENABLE_STAFF_PRODUCTION deve ser 0 ou 1." >&2; exit 1 ;;
+esac
 if [[ "${1:-}" == "--homologacao" && "$#" == 1 ]]; then
   dist_dir=web/dist-homologacao
   export VITE_PITACCO_HOMOLOGACAO=1
