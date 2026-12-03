@@ -606,6 +606,121 @@ end $indicators$;
 revoke all on function public.pitacco_owner_flex_reversal_indicators(uuid,integer,integer) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_flex_reversal_indicators(uuid,integer,integer) to authenticated;
 
+-- Partial refund evidence is separate from the existing full-reversal ledger.
+-- No merchant-callable writer and no inferred product refund from gross cash.
+-- This staging module calculates candidates; billing integration is gated
+-- until provider/cashier provenance and mixed full/partial flows are verified.
+create table pitacco_private.flex_partial_refund_sales(
+ order_id uuid primary key references public.orders(id) on delete restrict,
+ store_id uuid not null references public.stores(id),
+ contract_id uuid not null references pitacco_private.commercial_contracts(id),
+ sale_at timestamptz not null,
+ original_product_cents bigint not null check(original_product_cents>0),
+ original_paid_cents bigint not null check(original_paid_cents>0)
+);
+create table pitacco_private.flex_partial_refund_events(
+ id uuid primary key default gen_random_uuid(),
+ order_id uuid not null references pitacco_private.flex_partial_refund_sales(order_id) on delete restrict,
+ source text not null check(source in ('verified_provider','verified_cashier')),
+ event_key text not null check(char_length(event_key) between 1 and 160),
+ refund_at timestamptz not null,
+ cash_cents bigint not null check(cash_cents>0),
+ product_cents bigint check(product_cents>=0 and product_cents<=cash_cents),
+ reason text not null check(char_length(reason) between 3 and 500),
+ same_day boolean not null,
+ decision text not null check(decision in ('auto_waived','waived','charge','unresolved')),
+ reviewed_by uuid references auth.users(id),
+ reviewed_at timestamptz,
+ review_note text,
+ recorded_at timestamptz not null default clock_timestamp(),
+ unique(source,event_key),
+ check(decision not in ('auto_waived','waived') or (same_day and product_cents is not null))
+);
+alter table pitacco_private.flex_partial_refund_sales enable row level security;
+alter table pitacco_private.flex_partial_refund_events enable row level security;
+revoke all on pitacco_private.flex_partial_refund_sales,pitacco_private.flex_partial_refund_events from public,anon,authenticated,service_role;
+create index flex_partial_refund_event_order on pitacco_private.flex_partial_refund_events(order_id,refund_at);
+-- The trusted server calls this only after verifying a real partial refund,
+-- its immutable event identity and its product allocation. No client receipt
+-- metadata alone is accepted as evidence of payment or refund.
+create or replace function pitacco_private.record_verified_flex_partial_refund(p_order uuid,p_source text,p_event_key text,p_refund_at timestamptz,p_cash_cents bigint,p_product_cents bigint,p_reason text)
+returns uuid language plpgsql security definer set search_path='' as $record$
+declare o public.orders%rowtype; c pitacco_private.commercial_contracts%rowtype; s pitacco_private.flex_partial_refund_sales%rowtype; existing pitacco_private.flex_partial_refund_events%rowtype; day_br date; sale_cents bigint; paid_cents bigint; cash_sum bigint; product_sum bigint; unknown_count bigint; same boolean; result uuid; reason_value text:=btrim(coalesce(p_reason,'')); key_value text:=btrim(coalesce(p_event_key,''));
+begin
+ if p_order is null or p_source is null or p_source not in ('verified_provider','verified_cashier') or char_length(key_value) not between 1 and 160 or p_refund_at is null or not isfinite(p_refund_at) or p_refund_at>clock_timestamp()
+ or p_cash_cents is null or p_cash_cents<=0 or (p_product_cents is not null and (p_product_cents<0 or p_product_cents>p_cash_cents)) or char_length(reason_value) not between 3 and 500 then raise exception 'Evento parcial inválido' using errcode='22023';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pitacco-commercial-closing-v1',0));
+ select * into o from public.orders where id=p_order for update;
+ if not found then raise exception 'Pedido indisponível' using errcode='22023';end if;
+ select * into existing from pitacco_private.flex_partial_refund_events where source=p_source and event_key=key_value;
+ if found then
+  if existing.order_id is distinct from p_order or existing.refund_at is distinct from p_refund_at or existing.cash_cents is distinct from p_cash_cents or existing.product_cents is distinct from p_product_cents or existing.reason is distinct from reason_value then raise exception 'Identificador de estorno reutilizado com dados divergentes' using errcode='22023';end if;
+  return existing.id;
+ end if;
+ if o.source<>'proprio' or p_refund_at<o.created_at or coalesce(o.receipt->>'is_test','false')<>'false' or coalesce(o.receipt->>'test','false')<>'false' or coalesce(o.receipt->>'ifood_test','false')<>'false' then raise exception 'Venda própria não elegível' using errcode='22023';end if;
+ if exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=o.id) then raise exception 'Pedido com reversão integral; conciliação específica necessária' using errcode='55000';end if;
+ select * into s from pitacco_private.flex_partial_refund_sales where order_id=o.id;
+ if not found then
+  day_br:=(o.created_at at time zone 'America/Sao_Paulo')::date;
+  select * into c from pitacco_private.commercial_contracts cc where cc.store_id=o.store_id and cc.effective_from<=day_br
+   and (cc.valid_from_at is null or cc.valid_from_at<=o.created_at) and (cc.valid_until_at is null or cc.valid_until_at>o.created_at)
+   order by cc.effective_from desc,cc.valid_from_at desc nulls last,cc.id limit 1;
+  if not found or c.plan_code<>'free' or day_br<c.effective_from+coalesce((c.terms->>'trial_days')::int,0) then raise exception 'Venda fora do contrato Flex' using errcode='22023';end if;
+  sale_cents:=pitacco_private.commission_product_base_by_source(o.source,o.receipt);
+  select round(coalesce(sum(m.amount),0)*100)::bigint into paid_cents from public.store_payment_receipts m where m.order_id=o.id and m.store_id=o.store_id;
+  if sale_cents is null or sale_cents<=0 or paid_cents<=0 or o.status<>'accepted' then raise exception 'Base ou recebimento original não identificado' using errcode='55000';end if;
+  insert into pitacco_private.flex_partial_refund_sales(order_id,store_id,contract_id,sale_at,original_product_cents,original_paid_cents)
+   values(o.id,o.store_id,c.id,o.created_at,sale_cents,paid_cents) returning * into s;
+ end if;
+ select coalesce(sum(e.cash_cents),0),coalesce(sum(e.product_cents),0),count(*) filter(where e.product_cents is null) into cash_sum,product_sum,unknown_count from pitacco_private.flex_partial_refund_events e where e.order_id=o.id;
+ if cash_sum+p_cash_cents>=s.original_paid_cents or product_sum+coalesce(p_product_cents,0)>s.original_product_cents then raise exception 'Limite de estorno parcial atingido; concilie devolução integral separadamente' using errcode='22023';end if;
+ -- Conservative bound: unresolved cash may include products. Do not accept
+ -- a known allocation that could exceed the original product base.
+ if p_product_cents is not null and unknown_count>0 and product_sum+p_product_cents+(select coalesce(sum(e.cash_cents),0) from pitacco_private.flex_partial_refund_events e where e.order_id=o.id and e.product_cents is null)>s.original_product_cents then raise exception 'Alocação anterior indefinida; conciliação necessária' using errcode='55000';end if;
+ same:=(s.sale_at at time zone 'America/Sao_Paulo')::date=(p_refund_at at time zone 'America/Sao_Paulo')::date;
+ insert into pitacco_private.flex_partial_refund_events(order_id,source,event_key,refund_at,cash_cents,product_cents,reason,same_day,decision)
+ values(o.id,p_source,key_value,p_refund_at,p_cash_cents,p_product_cents,reason_value,same,case when p_product_cents is null then 'unresolved' when same then 'auto_waived' else 'charge' end) returning id into result;
+ return result;
+end $record$;
+revoke all on function pitacco_private.record_verified_flex_partial_refund(uuid,text,text,timestamptz,bigint,bigint,text) from public,anon,authenticated,service_role;
+
+create or replace function public.pitacco_owner_flex_partial_refunds(p_store uuid default null,p_page integer default 0)
+returns jsonb language plpgsql stable security definer set search_path='' as $list$
+declare result jsonb;
+begin
+ if auth.uid() is null or not coalesce(public.pitacco_is_platform_owner(),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_page is null or p_page not between 0 and 100000 then raise exception 'Página inválida' using errcode='22023';end if;
+ with rows as materialized (
+  select e.id,e.order_id,s.store_id,st.name as store_name,s.sale_at,e.refund_at,e.cash_cents,e.product_cents,e.reason,e.same_day,e.decision,e.review_note,
+   s.original_product_cents,s.original_paid_cents,
+   exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=s.order_id) as mixed_reversal,
+   case when exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=s.order_id) then null else
+   s.original_product_cents-coalesce((select sum(x.product_cents) from pitacco_private.flex_partial_refund_events x where x.order_id=s.order_id and x.same_day and x.decision in ('auto_waived','waived')),0) end as candidate_product_base_cents
+  from pitacco_private.flex_partial_refund_events e join pitacco_private.flex_partial_refund_sales s on s.order_id=e.order_id join public.stores st on st.id=s.store_id
+  where p_store is null or s.store_id=p_store
+ ), page as (select * from rows order by refund_at desc,id limit 25 offset p_page*25)
+ select jsonb_build_object('rows',coalesce((select jsonb_agg(to_jsonb(page) order by refund_at desc,id) from page),'[]'::jsonb),'has_more',(select count(*)>(p_page::bigint+1)*25 from rows)) into result;
+ return result;
+end $list$;
+create or replace function public.pitacco_owner_decide_flex_partial_refund(p_event uuid,p_decision text,p_note text)
+returns void language plpgsql security definer set search_path='' as $decide$
+declare e pitacco_private.flex_partial_refund_events%rowtype; s pitacco_private.flex_partial_refund_sales%rowtype;
+begin
+ if auth.uid() is null or not coalesce(public.pitacco_is_platform_owner(),false) or coalesce(auth.jwt()->>'aal','')<>'aal2' then raise exception 'Sem permissão ou segundo fator' using errcode='42501';end if;
+ if p_decision is null or p_decision not in ('waived','charge') or char_length(btrim(coalesce(p_note,''))) not between 3 and 500 then raise exception 'Decisão inválida' using errcode='22023';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pitacco-commercial-closing-v1',0));
+ select * into e from pitacco_private.flex_partial_refund_events where id=p_event for update;
+ if not found then raise exception 'Estorno parcial indisponível' using errcode='22023';end if;
+ select * into s from pitacco_private.flex_partial_refund_sales where order_id=e.order_id;
+ if p_decision='waived' and (not e.same_day or e.product_cents is null) then raise exception 'Abatimento não elegível' using errcode='22023';end if;
+ if exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=e.order_id) then raise exception 'Reversões mistas exigem conciliação específica' using errcode='55000';end if;
+ if e.decision=p_decision and e.review_note is not distinct from btrim(p_note) then return;end if;
+ update pitacco_private.flex_partial_refund_events set decision=p_decision,review_note=btrim(p_note),reviewed_by=auth.uid(),reviewed_at=clock_timestamp() where id=p_event;
+ insert into public.operation_audit(store_id,order_id,actor,action,details) values(s.store_id,s.order_id,auth.uid(),'flex_partial_refund_reviewed',jsonb_build_object('event_id',p_event,'previous',e.decision,'decision',p_decision,'reason',btrim(p_note)));
+end $decide$;
+revoke all on function public.pitacco_owner_flex_partial_refunds(uuid,integer),public.pitacco_owner_decide_flex_partial_refund(uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_flex_partial_refunds(uuid,integer),public.pitacco_owner_decide_flex_partial_refund(uuid,text,text) to authenticated;
+
 -- Cash-basis breakdown of closed tabs, not extra revenue. Read the immutable
 -- settlement snapshots rather than multiplying rows through the order join.
 create or replace function public.pitacco_local_service_financial_breakdown(p_store uuid,p_start date,p_end date)
