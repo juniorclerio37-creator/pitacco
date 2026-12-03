@@ -17,3 +17,9 @@ test('claim sends code only in authenticated RPC body',async()=>{
  assert.equal((await claimStaffInvite(client,code)).status,'claimed');
  await assert.rejects(claimStaffInvite({rpc:async()=>({error:Error('denied')})},code),/resgatar/);
 });
+
+test('history can be invited independently of preparation',()=>{
+ assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.history']}),true);
+ assert.equal(canInviteStaff({...row,permissions:['orders.history']}),false);
+ assert.equal(canInviteStaff({...row,permissions:['orders.view','orders.history','orders.reprint']}),false);
+});

@@ -11,6 +11,11 @@ values
  ('f4400000-0000-0000-0000-000000000001','f4200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','preparing','{"customer":"PRIVATE","phone":"555","address":"PRIVATE","total":20,"items":[{"name":"Produto","quantity":2,"price":10,"cost":5,"notes":"Sem cebola","options":[{"name":"Queijo","quantity":2,"price":3,"customer":"PRIVATE","options":[{"name":"Extra crocante","price":2}]}],"complements":["Granola"]}]}',now()),
  ('f4400000-0000-0000-0000-000000000002','f4200000-0000-0000-0000-000000000002','Delivery próprio',30,'proprio','accepted','preparing','{"items":[{"name":"OTHER_STORE"}]}',now()),
  ('f4400000-0000-0000-0000-000000000003','f4200000-0000-0000-0000-000000000001','iFood',20,'ifood','accepted','preparing','{}',now());
+insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt,created_at)
+values
+ ('f4400000-0000-0000-0000-000000000004','f4200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','cancelled','preparing','{"display_number":"HIST-A","customer":"PRIVATE","phone":"555","total":20}',now()),
+ ('f4400000-0000-0000-0000-000000000005','f4200000-0000-0000-0000-000000000002','Delivery próprio',20,'proprio','cancelled','preparing','{"display_number":"HIST-B"}',now()),
+ ('f4400000-0000-0000-0000-000000000006','f4200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','cancelled','preparing','{"display_number":"HIST-OLD"}',now()-interval '31 days');
 set local role authenticated;
 select set_config('request.jwt.claim.sub','f4100000-0000-0000-0000-000000000001',true);
 do $test$
@@ -19,7 +24,7 @@ begin
  assert public.pitacco_staff_session_route()->>'mode'='legacy';
  j:=public.pitacco_save_staff_access_proposal(s,'kitchen-worker@example.invalid','Cozinha',array['orders.view','orders.prepare'],0);
  perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
- j:=public.pitacco_save_staff_access_proposal(s,'kitchen-viewer@example.invalid','Visualização',array['orders.view'],0);
+ j:=public.pitacco_save_staff_access_proposal(s,'kitchen-viewer@example.invalid','Visualização',array['orders.view','orders.history'],0);
  perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
  j:=public.pitacco_save_staff_access_proposal(s,'kitchen-unconfirmed@example.invalid','Sem confirmação',array['orders.view'],0);
  begin
@@ -43,6 +48,10 @@ begin
  assert public.pitacco_staff_session_route()->>'mode'='staff';
  assert jsonb_array_length(public.pitacco_staff_session_route()->'workspaces')=1;
 
+ begin
+  perform public.pitacco_staff_order_history(s);
+  raise exception 'history without capability accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
  -- Direct legacy API access must fail for an active kitchen account.
  begin
   perform public.pitacco_cancel_active_order('f4400000-0000-0000-0000-000000000001','Teste de isolamento');
@@ -97,6 +106,14 @@ do $test$
 declare s uuid:='f4200000-0000-0000-0000-000000000001';
 begin
  assert jsonb_array_length(public.pitacco_staff_kitchen_orders(s))=2;
+ assert jsonb_array_length(public.pitacco_staff_order_history(s))=1;
+ assert public.pitacco_staff_order_history(s)::text like '%HIST-A%';
+ assert public.pitacco_staff_order_history(s)::text not like '%HIST-B%' and public.pitacco_staff_order_history(s)::text not like '%HIST-OLD%';
+ assert public.pitacco_staff_order_history(s)::text not like '%PRIVATE%' and public.pitacco_staff_order_history(s)::text not like '%"gross"%' and public.pitacco_staff_order_history(s)::text not like '%"phone"%';
+ begin
+  perform public.pitacco_staff_order_history('f4200000-0000-0000-0000-000000000002');
+  raise exception 'cross-store history accepted' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
  begin
   perform public.pitacco_staff_mark_own_ready(s,'f4400000-0000-0000-0000-000000000001');
   raise exception 'view-only write accepted' using errcode='P0002';
@@ -153,6 +170,7 @@ begin
  exception when insufficient_privilege then null;end;
  assert not has_function_privilege('anon','public.pitacco_staff_kitchen_orders(uuid)','EXECUTE');
  assert not has_function_privilege('anon','public.pitacco_staff_session_route()','EXECUTE');
+ assert not has_function_privilege('anon','public.pitacco_staff_order_history(uuid)','EXECUTE');
  assert not has_table_privilege('authenticated','pitacco_private.staff_restricted_identities','SELECT');
  assert not has_table_privilege('authenticated','pitacco_private.staff_access_bindings','SELECT');
 end $test$;

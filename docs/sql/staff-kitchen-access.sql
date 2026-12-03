@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not ('orders.view'=any(profile_row.permissions)) or not (profile_row.permissions<@array['orders.view','orders.prepare']::text[]) then
+ if not ('orders.view'=any(profile_row.permissions)) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -254,5 +254,28 @@ begin
 end $route$;
 revoke all on function public.pitacco_staff_session_route() from public,anon,authenticated;
 grant execute on function public.pitacco_staff_session_route() to authenticated;
+
+-- A separate permission, separate projection and bounded history. Never return
+-- receipt, gross, payment, customer, free-text notes or contact data.
+create or replace function public.pitacco_staff_order_history(p_store uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $staff_history$
+begin
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'orders.view'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'orders.history'),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ return coalesce((
+ select jsonb_agg(jsonb_build_object('id',o.id,
+ 'number',left(coalesce(nullif(o.receipt->>'display_number',''),o.id::text),80),
+ 'source',o.source,'status',o.status,'stage',o.preparation_status,'created_at',o.created_at)
+ order by o.created_at desc,o.id desc)
+ from (select id,receipt,source,status,preparation_status,created_at from public.orders
+ where store_id=p_store and created_at>=now()-interval '30 days'
+ and (status in ('cancelled','rejected') or (status='accepted' and preparation_status='completed'))
+ order by created_at desc,id desc limit 100) o
+ ),'[]'::jsonb);
+end $staff_history$;
+revoke all on function public.pitacco_staff_order_history(uuid) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_order_history(uuid) to authenticated;
+
 notify pgrst,'reload schema';
 commit;

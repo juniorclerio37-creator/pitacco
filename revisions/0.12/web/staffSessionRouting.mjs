@@ -5,7 +5,7 @@ export function parseStaffRoute(value){
  if(value?.mode!=='staff'||!Array.isArray(value.workspaces))throw Error('Resposta de autorização inválida.');
  const seen=new Set();
  const workspaces=value.workspaces.map(w=>{
-  if(!uuid.test(w?.store_id||'')||typeof w.store_name!=='string'||!Array.isArray(w.permissions)||!w.permissions.includes('orders.view')||w.permissions.some(p=>!['orders.view','orders.prepare'].includes(p))||seen.has(w.store_id))throw Error('Permissões de trabalho inválidas.');
+  if(!uuid.test(w?.store_id||'')||typeof w.store_name!=='string'||!Array.isArray(w.permissions)||!w.permissions.includes('orders.view')||w.permissions.some(p=>!['orders.view','orders.prepare','orders.history'].includes(p))||seen.has(w.store_id))throw Error('Permissões de trabalho inválidas.');
   seen.add(w.store_id);
   return {store_id:w.store_id,store_name:w.store_name,permissions:[...w.permissions]};
  });

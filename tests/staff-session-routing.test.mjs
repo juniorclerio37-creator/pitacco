@@ -16,3 +16,8 @@ test('invalid or unknown permission data never falls back',async()=>{
  const client={rpc(name){assert.equal(name,'pitacco_staff_session_route');return {abortSignal:async()=>({error:Error('revoked')})}}};
  await assert.rejects(readStaffRoute(client,new AbortController().signal),/revoked/);
 });
+
+test('history permission is recognized without enabling financial or print actions',()=>{
+ assert.equal(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Atendimento',permissions:['orders.view','orders.history']}]}).workspaces.length,1);
+ assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['orders.history']}]}));
+});

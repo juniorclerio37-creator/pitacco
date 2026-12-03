@@ -6,7 +6,7 @@ export function normalizeStaffCode(raw){
  return value;
 }
 export function canInviteStaff(row){
- return row?.status==='pending'&&Array.isArray(row.permissions)&&row.permissions.includes('orders.view')&&row.permissions.every(p=>['orders.view','orders.prepare'].includes(p));
+ return row?.status==='pending'&&Array.isArray(row.permissions)&&row.permissions.includes('orders.view')&&row.permissions.every(p=>['orders.view','orders.prepare','orders.history'].includes(p));
 }
 export async function claimStaffInvite(client,code){
  const {data,error}=await client.rpc('pitacco_claim_staff_invite',{p_code:normalizeStaffCode(code)});

@@ -68,7 +68,7 @@ export default function StaffSessionGate({client,legacy,nativeLogin}){
   return <><div className="staff-kitchen"><div className="staff-kitchen-toolbar"><strong>Área de funcionários</strong><button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></div>
    {route.workspaces.length>1&&<label>Estabelecimento<select value={storeId} onChange={e=>setStoreId(e.target.value)}>{route.workspaces.map(s=><option key={s.store_id} value={s.store_id}>{s.store_name}</option>)}</select></label>}
    {!store&&<p role="alert">Nenhuma permissão ativa. Solicite acesso ao responsável pela loja.</p>}</div>
-   {store&&<StaffKitchenWorkspace key={identity.uid+':'+identity.epoch+':'+store.store_id} client={client} storeId={store.store_id} storeName={store.store_name} onExit={()=>void exit()}/>}</>;
+   {store&&<StaffKitchenWorkspace key={identity.uid+':'+identity.epoch+':'+store.store_id} client={client} storeId={store.store_id} storeName={store.store_name} permissions={store.permissions} onExit={()=>void exit()}/>}</>;
  }
  return <main className="staff-kitchen staff-login"><img width="180" src="/pitacco-brand-013.svg" alt="Pitacco"/>
  {error&&<p role="alert">{error}</p>}
