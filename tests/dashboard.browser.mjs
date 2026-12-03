@@ -1654,7 +1654,14 @@ try {
             return [];
           }
           if(command==='get_autostart')return false;
-          if(command==='notify_new_order')window.nativeNotices.push(args.message);
+          if(command==='announce_order_arrivals'){
+             if(!window.nativeAnnouncedIds)window.nativeAnnouncedIds=new Set();
+             const fresh=(args.orderIds||[]).filter(id=>!window.nativeAnnouncedIds.has(args.storeId+':'+id));
+             fresh.forEach(id=>window.nativeAnnouncedIds.add(args.storeId+':'+id));
+             window.nativeOrderSounds+=fresh.length;
+             if(fresh.length)window.nativeNotices.push(fresh.length===1?'Você tem um novo pedido.':fresh.length+' novos pedidos na sua loja.');
+           }
+           if(command==='notify_new_order')window.nativeNotices.push(args.message);
           if(command==='play_order_alert'||command==='play_order_alert_combo')window.nativeOrderSounds++;
           return null;
         }}};
@@ -1695,36 +1702,42 @@ try {
       await page.waitForFunction(id=>window.activeNativeStore===id,store.id);
       assert.deepEqual(await page.evaluate(()=>window.nativeNotices),[],'Store switch is not a new order');
       console.log('PASS Windows two-store switch, isolated order feed, persisted selection and native printer context');
-      // Each native menu opens the corresponding workspace, without legacy submenus.
-      await merchantNavigate('Cardápio','Categorias');
-      await page.locator('.catalog-categories-only #catalog-category-navigation').waitFor();
-      assert.equal(await page.locator('.catalog-product-panel').count(),0);
-      assert.equal(await page.getByRole('tablist',{name:'Gestão do cardápio'}).count(),0);
-      await merchantNavigate('Cardápio','Produtos');
-      await page.locator('.catalog-product-panel').waitFor();
-      assert.equal(await page.locator('.pitacco-category-settings').count(),0);
-      assert.equal(await page.getByRole('button',{name:'Importar cardápio',exact:true}).count(),1);
-      await merchantNavigate('Entregas','Cadastro de motoboys');
-      await page.locator('.courier-registration-only').waitFor();
-      assert.equal(await page.getByRole('navigation',{name:'Menu principal'}).getByRole('button',{name:'Cardápio',exact:true}).getAttribute('aria-expanded'),'false');
-      assert.equal(await page.getByRole('navigation',{name:'Seções de motoboys'}).count(),0);
-      assert.equal(await page.locator('.courier-side-cards').count(),0);
-      await merchantNavigate('Entregas','Histórico de entregas');
-      await page.locator('.courier-workspace').getByRole('heading',{name:'Histórico de entregas',exact:true}).last().waitFor();
-      await merchantNavigate('Financeiro','Visão financeira');
-      await page.getByRole('region',{name:'Relatório financeiro'}).waitFor();
-      assert.equal(await page.getByRole('group',{name:'Tipos de relatório'}).count(),0);
-      await merchantNavigate('Financeiro','Resultado por pedido');
-      await page.getByRole('region',{name:'Resultado por pedido'}).waitFor();
-      await merchantNavigate('Financeiro','Conciliação de repasses');
-      await page.getByRole('region',{name:'Conciliação de repasses'}).waitFor();
-      await merchantNavigate('Configurações','Configurar impressão e visualizar nota');
-      await page.getByRole('heading',{name:'Computador responsável pela impressão',exact:true}).waitFor();
+      // The approved operational Windows sidebar is intentionally narrower than the web panel.
+       const nativeMenu=page.getByRole('navigation',{name:'Menu principal'});
+       await desktopOrders.getByRole('button',{name:'Novo Pedido',exact:true}).waitFor();
+       assert.equal(await nativeMenu.getByRole('button',{name:'Novo Pedido',exact:true}).count(),0);
+       await desktopOrders.getByRole('button',{name:'Novo Pedido',exact:true}).click();
+       await page.getByRole('heading',{name:'Novo Pedido',exact:true}).last().waitFor();
+       await merchantNavigate(null,'Pedidos');
+       await desktopOrders.locator('.pedidos-card').filter({hasText:'#IF-82'}).waitFor();
+       const pause=nativeMenu.getByRole('button',{name:'Pausar loja',exact:true});
+       await pause.waitFor();
+       await pause.click();
+       await nativeMenu.getByRole('button',{name:'Retomar loja',exact:true}).waitFor();
+       assert.equal(storeHoursPaused,true);
+       await nativeMenu.getByRole('button',{name:'Retomar loja',exact:true}).click();
+       await pause.waitFor();
+       assert.equal(storeHoursPaused,false);
+       const appearance=nativeMenu.getByRole('group',{name:'Modo de aparência'});
+       await appearance.getByRole('button',{name:'Escuro',exact:true}).click();
+       assert.equal(await appearance.getByRole('button',{name:'Escuro',exact:true}).getAttribute('aria-pressed'),'true');
+       await appearance.getByRole('button',{name:'Claro',exact:true}).click();
+       assert.equal(await appearance.getByRole('button',{name:'Claro',exact:true}).getAttribute('aria-pressed'),'true');
+       await merchantNavigate('Cardápio','Itens do cardápio');
+       await page.locator('.catalog-product-panel').waitFor();
+       await merchantNavigate('Cardápio','Itens pausados');
+       await page.locator('.catalog-product-panel').getByRole('heading',{name:'Itens pausados',exact:true}).waitFor();
+       for(const hidden of ['Entregas','Financeiro','Operação','Integrações']){
+         assert.equal(await nativeMenu.getByRole('button',{name:hidden,exact:true}).count(),0);
+       }
+       await merchantNavigate(null,'Configurar impressão e visualizar nota');
+       await page.getByRole('heading',{name:'Computador responsável pela impressão',exact:true}).waitFor();
       assert.equal(await page.getByRole('heading',{name:'Modelos HTML de impressão',exact:true}).count(),0);
       assert.equal(await page.getByRole('heading',{name:'Atenção à impressão',exact:true}).count(),0);
       await page.getByRole('heading',{name:'Impressoras por setor',exact:true}).waitFor();
       assert.equal(await page.locator('[aria-label="Seções de configuração"]').isVisible(),false);
-      await merchantNavigate('Configurações','Alertas e sons');
+      await page.getByRole('heading',{name:'Impressão da cozinha',exact:true}).waitFor();
+       await merchantNavigate(null,'Alertas e sons');
       await page.getByRole('heading',{name:'Preferências do aplicativo',exact:true}).waitFor();
       await page.waitForFunction(()=>window.localQueueReads>0);
       assert.equal(await page.evaluate(()=>window.prematureLocalQueueReads),0,'Local queue must wait for native store activation');
@@ -1733,7 +1746,7 @@ try {
       assert.equal(await page.getByRole('button',{name:'Verificar atualização',exact:true}).count(),1);
       assert.equal(await page.getByRole('button',{name:'Outras funções',exact:true}).count(),0);
       assert.equal(await page.locator('.mn-favorites').count(),0);
-      assert.equal(await page.locator('.mn-new-order').count(),1);
+      assert.equal(await page.locator('.mn-new-order').count(),0);
       await page.waitForFunction(id=>window.activeNativeStore===id,store.id);
       console.log('PASS Windows dedicated menu workspaces without duplicated controls or interrupted native printer context');
     }

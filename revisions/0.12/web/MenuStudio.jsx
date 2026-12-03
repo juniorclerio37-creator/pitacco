@@ -18,7 +18,7 @@ const empty=()=>({name:'',description:'',category:'',price:'',cost:'',menu_activ
 const field={display:'grid',gap:5,marginBottom:13};
 export default function MenuStudio({client,storeId,products=[],store=null,manager=true,onRefresh,onImport,initialSection='Produtos',navigationKey,sidebarOnly=false}){
  const [draft,setDraft]=useState(empty),[editing,setEditing]=useState(null),[groups,setGroups]=useState([]),[photo,setPhoto]=useState(null),[previewUrl,setPreviewUrl]=useState(''),[filter,setFilter]=useState(''),[selectedCategory,setSelectedCategory]=useState('Todas'),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[section,setSection]=useState(!sidebarOnly&&initialSection==='Categorias'?'Produtos':initialSection),[showEditor,setShowEditor]=useState(false);
- useEffect(()=>{setSection(!sidebarOnly&&initialSection==='Categorias'?'Produtos':initialSection);setShowEditor(false);if(!sidebarOnly&&initialSection==='Categorias')requestAnimationFrame(()=>document.getElementById('catalog-category-navigation')?.scrollIntoView({block:'nearest'}))},[initialSection,navigationKey]);
+ useEffect(()=>{setSection(!sidebarOnly&&initialSection==='Categorias'?'Produtos':initialSection);if(initialSection==='Itens pausados'){setSelectedCategory('Todas');setFilter('')}setShowEditor(false);if(!sidebarOnly&&initialSection==='Categorias')requestAnimationFrame(()=>document.getElementById('catalog-category-navigation')?.scrollIntoView({block:'nearest'}))},[initialSection,navigationKey]);
  const [categoryIcons,setCategoryIcons]=useState({}),[configuringCategory,setConfiguringCategory]=useState(null),[iconBusy,setIconBusy]=useState(false);
  const [categoryRanks,setCategoryRanks]=useState({});
  const [newGroups,setNewGroups]=useState([]);
@@ -50,7 +50,7 @@ export default function MenuStudio({client,storeId,products=[],store=null,manage
   ||String(a.name||'').localeCompare(String(b.name||''),'pt-BR')
   ||a.id.localeCompare(b.id)
  ),[products,categoryRanks]);
- const filtered=orderedProducts.filter(p=>(selectedCategory==='Todas'||categoryName(p.category)===selectedCategory)&&String(p.name||'').toLowerCase().includes(filter.toLowerCase()));
+ const filtered=orderedProducts.filter(p=>(section!=='Itens pausados'||p.menu_active===false)&&(selectedCategory==='Todas'||categoryName(p.category)===selectedCategory)&&String(p.name||'').toLowerCase().includes(filter.toLowerCase()));
  useEffect(()=>{
   let active=true;
   setConfiguringCategory(null);
@@ -170,7 +170,7 @@ export default function MenuStudio({client,storeId,products=[],store=null,manage
  {section==='Insumos'&&<div className="catalog-inventory-wrap">
   <Inventory client={client} storeId={storeId} manager={manager} products={products} initialView="Insumos"/>
  </div>}
- {(section==='Produtos'||section==='Categorias')&&<><div className={sidebarOnly&&section==='Categorias'?'menu-studio-list catalog-categories-only':'menu-studio-list'}>
+ {(section==='Produtos'||section==='Categorias'||section==='Itens pausados')&&<><div className={sidebarOnly&&section==='Categorias'?'menu-studio-list catalog-categories-only':'menu-studio-list'}>
  <div className="panel" id="catalog-category-navigation"><h3>{sidebarOnly&&section==='Produtos'?'Filtrar por categoria':'Categorias'}</h3>{(!sidebarOnly||section==='Categorias')&&<p className="hint">Organize as categorias pelas setas: a mesma ordem será usada no cardápio dos clientes. Para mudar o ícone, toque na engrenagem.</p>}
  {categories.map(c=><div key={c} style={{display:'flex',gap:6,alignItems:'center',marginBottom:7}}>
   <button type="button" className={selectedCategory===c?'active':'secondary'} style={{flex:1,minWidth:0,display:'flex',alignItems:'center',gap:7,textAlign:'left'}} onClick={()=>setSelectedCategory(c)}>
@@ -199,7 +199,7 @@ export default function MenuStudio({client,storeId,products=[],store=null,manage
   </section>)}
  </div>}
  </div>
- {section==='Produtos'&&<div className="panel catalog-product-panel"><div className="line"><h3>Produtos</h3><button type="button" onClick={()=>begin(null)}>+ Novo produto</button></div>
+ {(section==='Produtos'||section==='Itens pausados')&&<div className="panel catalog-product-panel"><div className="line"><h3>{section==='Itens pausados'?'Itens pausados':'Produtos'}</h3>{section!=='Itens pausados'&&<button type="button" onClick={()=>begin(null)}>+ Novo produto</button>}</div>
  <p className="hint">Use ↑ e ↓ para colocar os produtos na ordem desejada dentro de cada categoria. Ex.: Açaí 400 ml pode ficar primeiro, independente do nome.</p>
  <input aria-label="Buscar produto" placeholder="Buscar produtos..." value={filter} onChange={e=>setFilter(e.target.value)}/>
  <div className="catalog-card-grid">
@@ -215,7 +215,7 @@ export default function MenuStudio({client,storeId,products=[],store=null,manage
    <button type="button" className="secondary catalog-sort-arrow" disabled={busy||orderedProducts.filter(x=>categoryName(x.category)===categoryName(p.category)).at(-1)?.id===p.id}
     title="Descer produto" aria-label={'Mover produto '+p.name+' para baixo'} onClick={()=>moveProduct(p,1)}>↓</button>
    <button type="button" className="secondary" aria-label="Editar" onClick={()=>begin(p)}>✎ Editar</button>
-   <button type="button" className="secondary" disabled={busy} onClick={()=>comboPublications.some(x=>x.product_id===p.id)?begin(p):toggle(p)}>{comboPublications.some(x=>x.product_id===p.id)?'Gerenciar combo':p.menu_active===false?'Ativar':'Desativar'}</button>
+   <button type="button" className="secondary" disabled={busy} onClick={()=>comboPublications.some(x=>x.product_id===p.id)?begin(p):toggle(p)}>{comboPublications.some(x=>x.product_id===p.id)?'Gerenciar combo':p.menu_active===false?(sidebarOnly?'Reativar':'Ativar'):(sidebarOnly?'Pausar':'Desativar')}</button>
   </div>
  </article>)}
  </div>{!filtered.length&&<p>Nenhum produto nesta categoria.</p>}</div>}

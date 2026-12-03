@@ -31,3 +31,10 @@ test('Saved store is per account and must still be accessible',()=>{
  assert.equal(windowsStore(storage,'two',stores),'');
  assert.equal(windowsStore(storage,'one',[{id:'a'}]),'a');
 });
+
+test('source-independent arrivals: automatic acceptance, manual counter and scheduled orders',()=>{
+ const observe=newOrderTracker('a');observe([]);
+ const arrivals=[order('1','proprio','a','accepted'),order('2','ifood','a','accepted'),order('3','99food','a','accepted'),order('4','keeta','a','accepted'),order('5','balcao','a','accepted'),order('6','proprio','a','pending',{scheduled_release_at:new Date(Date.now()+3600000).toISOString()})];
+ assert.deepEqual(observe(arrivals).map(x=>x.id),['1','2','3','4','5','6']);
+ assert.deepEqual(observe(arrivals),[]);
+});

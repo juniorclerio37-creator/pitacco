@@ -1,4 +1,5 @@
 import {money} from "./payment-ui.mjs";
+import {voucherMethod,voucherLabel} from "./pickup-reminder.mjs";
 
 let activeDialog=null;
 function el(tag,cls,txt){
@@ -21,7 +22,7 @@ function sourceLabel(source){
 }
 function paymentVariant(payment){
  const method=String(payment?.method||"").toLocaleLowerCase("pt-BR");
- return /dinheiro|cash|espécie/.test(method)?"cash":/cart[aã]o|maquininha|credit|debit|card/.test(method)?"card":"paid";
+ return /dinheiro|cash|espécie/.test(method)?"cash":(voucherMethod(method)||/cart[aã]o|maquininha|credit|debit|card/.test(method))?"card":"paid";
 }
 function modalBase(delivery,titleId){
  if(activeDialog)return null;
@@ -119,7 +120,7 @@ export async function showArrivalConfirmation({delivery,onConfirm}){
 }
 function paymentDetails(ctx,payment){
  const wrap=el("div","delivery-sheet-payment");
- const method=String(payment?.method||"Forma não informada");
+ const method=voucherMethod(payment?.method)?voucherLabel(payment.method):String(payment?.method||"Forma não informada");
  const entries=[["Forma de pagamento",method]];
  if(payment.amount!=null)entries.push(["Valor a receber",money(payment.amount)]);
  if(paymentVariant(payment)==="cash"&&payment.change_for!=null){
@@ -136,7 +137,7 @@ function paymentDetails(ctx,payment){
 function paymentStep(ctx,delivery,payment,{onConfirmPayment,onVerifyCode,onProviderRetry}){
  const kind=paymentVariant(payment);
  header(ctx,{kind,title:"Confirmar recebimento",
-  text:kind==="card"?"Você recebeu o pagamento na maquininha? Confirme apenas se a transação foi realmente aprovada.":kind==="cash"
+  text:kind==="card"?(voucherMethod(payment.method)?"Você recebeu o pagamento em voucher na maquininha? Confirme apenas se a transação foi realmente aprovada.":"Você recebeu o pagamento na maquininha? Confirme apenas se a transação foi realmente aprovada."):kind==="cash"
    ?"Você recebeu o valor em dinheiro e entregou o troco, quando necessário?":
    "Você recebeu o valor do cliente? Confirme somente após o recebimento.",
   delivery});

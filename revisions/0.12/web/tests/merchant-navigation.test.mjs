@@ -80,7 +80,7 @@ test('payment methods are listed only in Settings while legacy route remains sta
  assert.equal(groups.find(g=>g.name==='Integrações').items.some(i=>i.id==='Pagamentos da loja'),false);
 });
 
-test('Novo Pedido stays highlighted only in the original merchant sidebar',()=>{
+test('Novo Pedido stays in the web sidebar and Windows live order heading',()=>{
  const app=readFileSync(new URL('../src.jsx',import.meta.url),'utf8');
  const nav=readFileSync(new URL('../MerchantNavigation.jsx',import.meta.url),'utf8');
  const shortcuts=readFileSync(new URL('../OperationalShortcuts.jsx',import.meta.url),'utf8');
@@ -90,9 +90,16 @@ test('Novo Pedido stays highlighted only in the original merchant sidebar',()=>{
  assert.match(nav,/<OperationalShortcuts[^>]*onNewOrder=\{\(\)=>go\('Novo Pedido'\)\}/);
  assert.equal((shortcuts.match(/className="mn-new-order"/g)||[]).length,1);
  assert.match(shortcuts,/aria-label="Novo Pedido"/);
+ assert.match(shortcuts,/canCreate&&!native&&/);
+ const pedidos=readFileSync(new URL('../Pedidos.jsx',import.meta.url),'utf8');
+ const operations=readFileSync(new URL('../Operations.jsx',import.meta.url),'utf8');
+ assert.match(pedidos,/popupLayout&&onNewOrder&&<button type="button" className="windows-order-create" onClick=\{onNewOrder\}/);
+ assert.ok(operations.includes("onNewOrder={desktop&&manager?()=>onNavigate('Novo Pedido'):undefined}"));
  assert.match(baseCss,/\.merchant-nav \.mn-new-order\{min-height:46px/);
  const ctx={allowed:()=>true,manager:true,active:true};
  assert.equal(menuAllowed(resolveMenuRoute('Novo Pedido'),ctx),true);
  assert.equal(menuAllowed(resolveMenuRoute('Novo Pedido'),{...ctx,manager:false}),false);
  assert.equal(menuAllowed(resolveMenuRoute('Novo Pedido'),{...ctx,driver:true}),false);
 });
+
+test('Windows operational menu has direct routes, paused products and persistent theme controls',()=>{const src=readFileSync(new URL('../MerchantNavigation.jsx',import.meta.url),'utf8');assert.match(src,/native\?\[\{name:'Cardápio'/);assert.match(src,/windowsPrimaryRoutes.map/);assert.match(src,/windowsSettingsRoutes.map/);assert.match(src,/mn-windows-theme/);assert.match(src,/pitacco_store_hours_save_v2/);assert.match(src,/p_expected_revision:data.revision/);assert.equal(resolveMenuRoute('Itens pausados').tab,'Produtos');assert.equal(resolveMenuRoute('Itens pausados').section,'Itens pausados');assert.equal(menuAllowed(resolveMenuRoute('Itens pausados'),{allowed:()=>true,manager:false,active:true}),false);});

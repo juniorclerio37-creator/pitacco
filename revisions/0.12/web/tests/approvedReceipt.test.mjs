@@ -86,3 +86,34 @@ test('iFood phone and localizer print on both paper widths and expired contact i
  job.receipt.customer.phone.localizerExpiration='2000-01-01T00:00:00Z';assert.doesNotMatch(approvedReceipt(job,width),/08001234567|123456/);
  }
 });
+
+test('voucher collection prints actual brand and machine reminder without altering receipt width',()=>{
+ for(const width of [58,80])for(const [method,brand] of [['voucher_alelo','Alelo'],['voucher_vr','VR'],['voucher_pluxee','Pluxee'],['voucher_ticket','Ticket'],['voucher_sodexo','Sodexo']]){
+ const r={source:'proprio',items:[],total:42.9,payment_method:method};
+ const printed=approvedReceipt({receipt:r},width);
+ assert.match(printed,new RegExp('Voucher\\s+'+brand));assert.match(printed,/COBRAR NA ENTREGA/);assert.match(printed,/LEVAR MAQUININHA/);assert.doesNotMatch(printed,/PAGAMENTO A CONFERIR|ATENÇÃO, ENTREGADOR/);
+ assert.ok(printed.split('\n').every(line=>line.length<=(width===58?30:44)));
+ const paid=approvedReceipt({receipt:{...r,payment_confirmed:true}},width);assert.match(paid,/NAO COBRAR NA ENTREGA/);assert.doesNotMatch(paid,/LEVAR MAQUININHA/);
+ }
+ const offline=approvedReceipt({receipt:{source:'ifood',items:[],total:42.9,payment_method:'Voucher — VR',payment_on_delivery:true,amount_to_collect:17.5}},80);
+ assert.match(offline,/Voucher VR/);assert.match(offline,/Valor a cobrar:.*17,50/);assert.match(offline,/LEVAR MAQUININHA/);
+ const unknown=approvedReceipt({receipt:{source:'ifood',items:[],total:42.9,payment_method:'Voucher — VR',payment_status:'pending'}},80);
+ assert.match(unknown,/PAGAMENTO A CONFERIR/);assert.doesNotMatch(unknown,/LEVAR MAQUININHA/);
+});
+
+test('counter and pickup receipts never instruct courier collection; only confirmed receipts show paid',()=>{
+ for(const width of [58,80])for(const mode of [{sale_mode:'balcao'},{fulfillment_type:'retirada'},{source:'balcao'},{order_type:'TAKEOUT'},{channel:'Balcão'}]){
+  const r={...mode,items:[],total:42.9,payment_method:'voucher_alelo',payment_on_delivery:true};
+  const paid=approvedReceipt({receipt:{...r,payment_confirmed:true}},width);
+  assert.match(paid,/PEDIDO PAGO/);assert.match(paid,/Voucher\s+Alelo/);assert.doesNotMatch(paid,/LEVAR MAQUININHA|Valor a cobrar:/);
+  const unknown=approvedReceipt({receipt:r},width);
+  assert.match(unknown,/PAGAMENTO A CONFERIR/);assert.doesNotMatch(unknown,/LEVAR MAQUININHA|COBRAR NA ENTREGA|PEDIDO PAGO/);
+ }
+});
+
+test('paid counter receipt retains selected payment method without delivery instruction',()=>{
+ for(const width of [58,80]){
+ const s=approvedReceipt({receipt:{source:'balcao',sale_mode:'balcao',payment_method:'voucher_alelo',payment_status:'paid',total:42.9,items:[]}},width);
+ assert.match(s,/Voucher\s+Alelo/);assert.match(s,/PEDIDO PAGO/);assert.doesNotMatch(s,/LEVAR MAQUININHA|NAO COBRAR NA ENTREGA/);
+ }
+});

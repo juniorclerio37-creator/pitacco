@@ -131,7 +131,7 @@ jobs:
           assert '*' not in directives['connect-src']
           assert directives['object-src'] == ["'none'"]
           assert directives['default-src'] == ["'self'"]
-          assert config['version'] == '0.12.53'
+          assert config['version'] == '0.12.54'
           print('CSP production endpoint, WebSocket and security restrictions validated.')
       - name: Instalador NSIS
         env:

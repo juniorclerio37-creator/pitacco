@@ -47,3 +47,41 @@ test('thermal artwork prints valid iFood contact and excludes expired contact',(
  job.receipt.phone_localizer_expiration='2000-01-01T00:00:00Z';assert.doesNotMatch(renderReceiptCanvas(job,width,{},fake).log.map(x=>x.s).join(' '),/08001234567|123456/);
  }
 });
+
+test('voucher and card use original collection artwork with machine reminder, no extra header',()=>{
+ for(const width of [58,80])for(const [method,brand] of [['voucher_alelo','Alelo'],['voucher_vr','VR'],['voucher_pluxee','Pluxee'],['voucher_ticket','Ticket'],['voucher_sodexo','Sodexo']]){
+ const r={...receipt,source:'proprio',payment_method:method,change_for:null,total:42.9};
+ assert.equal(receiptPayment(r).state,'collect');
+ assert.equal(receiptPayment(r).method,'Voucher '+brand);
+ const printed=renderReceiptCanvas({receipt:r},width,{},fake).log.map(x=>x.s).join(' ');
+ assert.match(printed,new RegExp('Voucher '+brand));assert.match(printed,/COBRAR NA ENTREGA/);assert.match(printed,/LEVAR MAQUININHA/);assert.doesNotMatch(printed,/PAGAMENTO A CONFERIR|ATENÇÃO, ENTREGADOR/);
+ const paid=renderReceiptCanvas({receipt:{...r,payment_status:'paid'}},width,{},fake).log.map(x=>x.s).join(' ');assert.match(paid,/NÃO COBRAR NA ENTREGA/);assert.doesNotMatch(paid,/LEVAR MAQUININHA/);
+ }
+ const offline={...receipt,source:'ifood',payment_method:'Voucher — VR',payment_on_delivery:true,amount_to_collect:17.5,change_for:null};
+ assert.equal(receiptPayment(offline).due,1750);assert.equal(receiptPayment(offline).method,'Voucher VR');
+ const card=renderReceiptCanvas({receipt:{...receipt,payment_method:'Crédito na entrega',payment_on_delivery:true}},58,{},fake).log.map(x=>x.s).join(' ');assert.match(card,/LEVAR MAQUININHA/);
+});
+
+test('counter and pickup payment never add a machine reminder or collection instruction',()=>{
+ for(const width of [58,80])for(const mode of [{sale_mode:'balcao'},{fulfillment_type:'retirada'},{source:'balcao'},{order_type:'TAKEOUT'},{channel:'Balcão'}])for(const method of ['voucher_alelo','cartao_credito','dinheiro']){
+  const r={items:[],total:42.9,payment_method:method,payment_on_delivery:true,...mode};
+  const paid={...r,payment_status:'paid'};
+  assert.equal(receiptPayment(paid).state,'paid');
+  const printed=renderReceiptCanvas({receipt:paid},width,{},fake).log.map(x=>x.s).join(' ');
+  assert.match(printed,/PEDIDO PAGO/);assert.doesNotMatch(printed,/LEVAR MAQUININHA|Valor a cobrar:/);
+  assert.equal(receiptPayment(r).state,'unknown');
+  const unknown=renderReceiptCanvas({receipt:r},width,{},fake).log.map(x=>x.s).join(' ');
+  assert.doesNotMatch(unknown,/LEVAR MAQUININHA|COBRAR NA ENTREGA|PEDIDO PAGO/);
+ }
+});
+
+test('kitchen artwork never renders regular receipt data even with logo and QR enabled',()=>{
+ for(const width of [58,80]){
+ const r={...receipt,source:'proprio',payment_method:'voucher_alelo',address:'ENDERECO_PRIVADO',notes:'Troco para: R$ 50',items:[{name:'Açaí',quantity:2,modifiers:[{name:'Banana',quantity:1,price:5}],notes:'Sem granola'}]};
+ const out=renderReceiptCanvas({sector:'pitacco_cozinha',receipt:r},width,{menuQr:true,menuUrl:'https://pitacco.com.br/loja',printLogo:true},fake).log.map(x=>x.s).join(' ');
+ assert.match(out,/COZINHA/);assert.match(out,/2x Açaí/);assert.match(out,/1x Banana/);assert.match(out,/Sem granola/);
+ assert.doesNotMatch(out,/R\$|Voucher|Cliente|ENTREGA|PAGAMENTO|CARDÁPIO|ENDERECO_PRIVADO|Troco/);
+ const counter=renderReceiptCanvas({receipt:{...r,sale_mode:'balcao',payment_status:'paid'}},width,{},fake).log.map(x=>x.s).join(' ');
+ assert.match(counter,/Voucher Alelo/);assert.match(counter,/PEDIDO PAGO/);assert.doesNotMatch(counter,/LEVAR MAQUININHA|NÃO COBRAR NA ENTREGA/);
+ }
+});

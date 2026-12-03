@@ -250,3 +250,17 @@ subprocess.run([sys.executable,'revisions/0.12/merchant_startup.py'],check=True)
 
 # Native session retention and official release identification.
 subprocess.run([sys.executable,'revisions/0.12/windows_login_release_0139.py'],check=True)
+
+# Optional independent kitchen printing.
+subprocess.run([sys.executable,'revisions/0.12/kitchen_print_0140.py'],check=True)
+
+# Windows only: a single direct order creation action in the live board header.
+# Do not change cards, order state handling, or the browser sidebar.
+p=pathlib.Path('web/Operations.jsx')
+s=p.read_text(encoding='utf-8')
+old='<Pedidos merchantLayout={!desktop} client={client}'
+assert s.count(old)==1, 'Windows new order header mount anchor changed'
+p.write_text(s.replace(old,"<Pedidos onNewOrder={desktop&&manager?()=>onNavigate('Novo Pedido'):undefined} merchantLayout={!desktop} client={client}",1),encoding='utf-8')
+
+# Never resume old automatic print jobs before verifying their current order status.
+subprocess.run([sys.executable,'revisions/0.12/print_current_orders_0141.py'],check=True)

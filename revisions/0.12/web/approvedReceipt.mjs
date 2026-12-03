@@ -1,3 +1,4 @@
+import {isKitchenJob,kitchenReceiptText} from './kitchenReceipt.mjs';
 import {receiptContact} from './receiptContact.mjs';
 import {scheduleInfo} from './scheduleInfo.mjs';
 // Pitacco thermal receipt — one professional default for every establishment.
@@ -54,16 +55,38 @@ const isPaid=receipt=>{
  return receipt.payment_confirmed===true||receipt.paid===true||receipt.is_paid===true||
  ['paid','approved','captured','confirmed','settled'].includes(status);
 };
+// Explicit voucher checkout methods represent collection, not prepaid coupons.
+const voucherMethod=method=>/\b(voucher|vaucher|vale\s*(alimentacao|refeicao)|meal\s*voucher|food\s*voucher)\b/.test(clean(method).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[_-]/g,' '));
+const voucherLabel=method=>{
+ const original=clean(method);
+ if(original.includes(' / '))return original.split(' / ').map(voucherLabel).join(' / ');
+ const normalized=original.toLowerCase().replace(/[_-]/g,' ');
+ const brand=[[/\balelo\b/,'Alelo'],[/\bvr\b/,'VR'],[/\bsodexo\b/,'Sodexo'],[/\bpluxee\b/,'Pluxee'],[/\bticket\b/,'Ticket']].find(([pattern])=>pattern.test(normalized))?.[1];
+ if(brand)return 'Voucher '+brand;
+ const suffix=original.replace(/^(?:meal[_ -]voucher|food[_ -]voucher|voucher|vaucher|vale[ -]?(?:alimentação|alimentacao|refeição|refeicao))\s*[:_—–-]?\s*/i,'').trim();
+ return suffix&&!/^(?:na entrega|on[_ ]delivery|entrega)$/i.test(suffix)?'Voucher '+suffix.slice(0,60):'Voucher';
+};
+const terminalReminder=method=>voucherMethod(method)||/cart[aã]o|cr[eé]dito|d[eé]bito|credit|debit|card|maquininha/i.test(method);
+const nonDeliveryReceipt=receipt=>{
+ const mode=[receipt.sale_mode,receipt.fulfillment_type,receipt.order_type,receipt.delivery_type,receipt.logistics,receipt.source,receipt.channel].map(clean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ return /\b(balcao|counter|retirada|pickup|pick.up|takeaway|takeout|dine.in|presencial)\b/.test(mode);
+};
 const collectionAtDelivery=(receipt,method)=>{
+ if(nonDeliveryReceipt(receipt))return false;
  const timing=clean(first(receipt.payment_timing,receipt.payment_when,receipt.payment_location,receipt.payment_channel)).toLowerCase();
  if(receipt.payment_on_delivery===true||receipt.collect_on_delivery===true)return true;
  if(receipt.payment_on_delivery===false||receipt.collect_on_delivery===false)return false;
  if(/entrega|delivery|cash.on.delivery|offline|on.arrival/.test(timing))return true;
  if(/dinheiro|cash|na entrega/.test(method.toLowerCase()))return true;
+ const raw=clean(receipt.payment_method??(typeof receipt.payment==='string'?receipt.payment:receipt.payment?.method)??receipt.payment_type).toLowerCase();
+ // Only the explicit Pitacco checkout identifiers imply collection by themselves.
+ // Marketplace voucher labels alone do not establish offline payment.
+ if(platformName(first(receipt.source,receipt.channel))==='Loja'&&/^(voucher_alelo|voucher_pluxee|voucher_sodexo|voucher_vr|voucher_ticket|cartao_entrega|cartao_credito|cartao_debito)$/.test(raw))return true;
  return false;
 };
 
 export function approvedReceipt(job,width=80,opts={}){
+ if(isKitchenJob(job))return kitchenReceiptText(job,width);
  const r=job?.receipt;
  if(!r||typeof r!=='object')return null;
  const n=Number(width)===58?30:44;
@@ -164,13 +187,13 @@ export function approvedReceipt(job,width=80,opts={}){
  pair('TOTAL:',cash(total));
  lines.push(doubleRule);
  const rawMethod=r.payment_method??(typeof r.payment==='string'?r.payment:r.payment?.method)??r.payment_type;
- const method=first(rawMethod,'Nao informado');
+ const method=voucherMethod(rawMethod)?voucherLabel(rawMethod):first(rawMethod,'Nao informado');
  add('Forma de pagamento: '+method);
- if(isPaid(r)){
+ if(isPaid(r)||r.courier_collection?.received===true){
   const online=r.payment_online===true||r.paid_online===true||
    /online|gateway|marketplace|pré.pago|prepaid/i.test(first(r.payment_timing,r.payment_when,r.payment_channel));
   add(online?'*** PAGO ONLINE ***':'*** PEDIDO PAGO ***');
-  add('NAO COBRAR NA ENTREGA');
+  if(!nonDeliveryReceipt(r))add('NAO COBRAR NA ENTREGA');
  }else if(collectionAtDelivery(r,method)){
   lines.push(doubleRule);
   center('COBRAR NA ENTREGA');
@@ -181,7 +204,7 @@ export function approvedReceipt(job,width=80,opts={}){
     pair('Troco para:',cash(given));
     pair('TROCO:',cash(Math.max(0,given-amount(r.amount_to_collect??r.amount_due??total))));
    }
-  }
+  }else if(terminalReminder(method))center('LEVAR MAQUININHA');
   lines.push(doubleRule);
  }else{
   center('PAGAMENTO A CONFERIR');
@@ -194,4 +217,4 @@ export function approvedReceipt(job,width=80,opts={}){
  return lines.join('\n');
 }
 
-export {clean,amount,cash,first,platformName,deliveryAddress,isPaid,collectionAtDelivery};
+export {clean,amount,cash,first,platformName,deliveryAddress,isPaid,collectionAtDelivery,voucherMethod,voucherLabel,terminalReminder,nonDeliveryReceipt};

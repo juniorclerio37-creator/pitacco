@@ -1,14 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {pickupReminderType} from "./pickup-reminder.mjs";
+import {pickupReminderType,voucherLabel} from "./pickup-reminder.mjs";
 const html=readFileSync(new URL("./painel.html",import.meta.url),"utf8");
 const css=readFileSync(new URL("./painel.css",import.meta.url),"utf8");
 const moduleCode=readFileSync(new URL("./pickup-reminder.mjs",import.meta.url),"utf8");
-test("apenas cobranças na entrega em dinheiro ou cartão mostram o pop-up",()=>{
+test("apenas cobranças na entrega em dinheiro, cartão ou voucher mostram o pop-up",()=>{
  assert.equal(pickupReminderType({state:"collect",method:"Dinheiro"}),"cash");
  assert.equal(pickupReminderType({state:"collect",method:"Cartão na entrega"}),"card");
  assert.equal(pickupReminderType({state:"collect",method:"Cartão de crédito"}),"card");
+ for(const method of ["VOUCHER","voucher na entrega","voucher_on_delivery","vaucher","Vale-alimentação","Vale refeição","vale_refeicao","meal_voucher","food_voucher"]){
+  assert.equal(pickupReminderType({state:"collect",method}),"card",method);
+  assert.equal(pickupReminderType({state:"paid",method}),null,method);
+  assert.equal(pickupReminderType({state:"unknown",method}),null,method);
+ }
  assert.equal(pickupReminderType({state:"collect",method:"Pix"}),null);
  assert.equal(pickupReminderType({state:"paid",method:"Cartão na entrega"}),null);
  assert.equal(pickupReminderType({state:"unknown",method:"Dinheiro"}),null);
@@ -34,4 +39,12 @@ test("não registra coleta antes do consentimento no modal; mantém RPC do lojis
  assert.match(html,/ifoodDriverAction\(d\.id,"dispatch"\)/);
  assert.match(html,/const collectButton=createAction\("Coletar","primary",\(\)=>requestCourierPickup\(d\)\)/);
  assert.match(html,/collectButton\.setAttribute\("aria-label","Coletar pedido"\)/);
+});
+
+test("voucher displays the machine reminder and correct payment label",()=>{assert.match(moduleCode,/Voucher na entrega/);assert.match(moduleCode,/maquininha habilitada para voucher/);assert.match(moduleCode,/isVoucher\?voucherLabel\(payment.method\)/);});
+
+test("preserva bandeira de voucher selecionada, sem inventar bandeira",()=>{
+ for(const [method,expected] of [["voucher_alelo","Voucher Alelo"],["Vale-refeição — VR","Voucher VR"],["MEAL_VOUCHER — SODEXO","Voucher Sodexo"],["Vale-refeição — Pluxee","Voucher Pluxee"],["voucher_ticket","Voucher Ticket"],["Voucher Ben","Voucher Ben"],["VOUCHER","Voucher na entrega"]]){
+ assert.equal(voucherLabel(method),expected);assert.equal(pickupReminderType({state:"collect",method}),"card");assert.equal(pickupReminderType({state:"paid",method}),null);
+ }
 });

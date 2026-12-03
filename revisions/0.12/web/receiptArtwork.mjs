@@ -1,13 +1,14 @@
+import {isKitchenJob,kitchenReceiptRows} from './kitchenReceipt.mjs';
 import {receiptContact} from './receiptContact.mjs';
 import {scheduleInfo} from './scheduleInfo.mjs';
-import {clean,amount,cash,first,platformName,deliveryAddress,isPaid,collectionAtDelivery} from './approvedReceipt.mjs';
+import {clean,amount,cash,first,platformName,deliveryAddress,isPaid,collectionAtDelivery,voucherMethod,voucherLabel,terminalReminder,nonDeliveryReceipt} from './approvedReceipt.mjs';
 import {receiptQrMatrix,receiptMenuMessage} from './receiptMenuQr.mjs';
 import {receiptLogoDimensions,monochromeLogo,drawReceiptPlatformMark} from './receiptBranding.mjs';
 export const receiptFontSize=value=>['small','medium','large'].includes(value)?value:'medium';
 export function receiptPayment(r){
  const raw=first(r.payment_method,typeof r.payment==='string'?r.payment:r.payment?.method,r.payment_type);
  const m=raw.toLowerCase();
- const method=/^(cash|cod|dinheiro)$/.test(m)?'Dinheiro':/^(pix_manual|pix)$/.test(m)?'Pix':/^(card_on_delivery|cartao_entrega|cartao_na_entrega)$/.test(m)?'Cartão na entrega':raw||'Não informado';
+ const method=voucherMethod(raw)?voucherLabel(raw):/^(cash|cod|dinheiro)$/.test(m)?'Dinheiro':/^(pix_manual|pix)$/.test(m)?'Pix':/^(card_on_delivery|cartao_entrega|cartao_na_entrega)$/.test(m)?'Cartão na entrega':raw||'Não informado';
  const total=Math.round(amount(r.total??r.total_amount)*100);
  if(m==='fiado')return {state:'no_collect',method:'Sem cobrança na entrega',total};
  if(isPaid(r)||r.courier_collection?.received===true||['pago','aprovado'].includes(clean(r.payment_status).toLowerCase()))return {state:'paid',method,total,online:r.payment_online===true||r.paid_online===true||/online|gateway|marketplace|pré.pago|prepaid/i.test(first(r.payment_timing,r.payment_when,r.payment_channel))};
@@ -50,6 +51,14 @@ export function renderReceiptCanvas(job,width=80,opts={},makeCanvas=()=>document
   arr.forEach(s=>{txt(s,x,y,size,bold);y+=lh(size)});txt(v,right,top,size,true,'right');
  }
  const icon=(kind,x,top,size)=>ops.push(c=>{const s=size/24;c.save();c.translate(x,top);c.scale(s,s);c.strokeStyle='#000';c.lineWidth=1.8;c.lineCap='round';c.lineJoin='round';c.beginPath();if(kind==='person'){c.arc(12,6,4,0,Math.PI*2);c.moveTo(4,22);c.lineTo(4,19);c.quadraticCurveTo(4,12,12,12);c.quadraticCurveTo(20,12,20,19);c.lineTo(20,22);c.closePath()}else if(kind==='pin'){c.moveTo(12,23);c.bezierCurveTo(-6,7,4,0,12,0);c.bezierCurveTo(20,0,30,7,12,23);c.moveTo(16,8);c.arc(12,8,4,0,Math.PI*2)}else{c.roundRect(3,7,18,15,2);c.moveTo(8,7);c.lineTo(8,5);c.quadraticCurveTo(12,-1,16,5);c.lineTo(16,7)}c.stroke();c.restore()});
+ if(isKitchenJob(job)){
+  for(const row of kitchenReceiptRows(job)){
+   if(row.kind==='rule'){rule();continue;}
+   lines(row.text,{x:pad+Math.min(3,row.depth||0)*10,bold:row.kind!=='modifier',size:row.kind==='title'?base+7:base,align:row.kind==='title'?'center':'left'});
+  }
+  if(y+pad>16000)throw Error('Comanda de cozinha muito longa.');
+  canvas.height=Math.ceil(y+pad);ctx.fillStyle='#fff';ctx.fillRect(0,0,w,canvas.height);for(const op of ops)op(ctx);return canvas;
+ }
  if(opts.printLogo===true&&opts.logoImage){
   try{
    const dims=receiptLogoDimensions(opts.logoImage.naturalWidth||opts.logoImage.width,opts.logoImage.naturalHeight||opts.logoImage.height,width,opts.logoSize);
@@ -118,8 +127,8 @@ export function renderReceiptCanvas(job,width=80,opts={},makeCanvas=()=>document
  const pay=receiptPayment(r);
  banner('TOTAL: '+cash(pay.total/100),base+8);
  if(pay.state==='no_collect'){banner('NÃO COBRAR NA ENTREGA',base+4,false)}
- else if(pay.state==='paid'){lines('Forma de pagamento: '+pay.method,{bold:true});banner(pay.online?'PAGO ONLINE':'PEDIDO PAGO',base+5,false);lines('NÃO COBRAR NA ENTREGA',{bold:true,align:'center'})}
- else if(pay.state==='collect'){lines('Forma de pagamento: '+pay.method,{bold:true});banner('COBRAR NA ENTREGA',base+4,false);pair('Valor a cobrar:',cash(pay.due/100),true);if(pay.method==='Dinheiro'){if(pay.given!==null){pair('Cliente entregará:',cash(pay.given/100));banner('TROCO: '+cash(pay.change/100),base+5,false)}else lines(pay.invalidChange?'Conferir valor informado para troco.':'Troco não solicitado.',{bold:true})}}
+ else if(pay.state==='paid'){lines('Forma de pagamento: '+pay.method,{bold:true});banner(pay.online?'PAGO ONLINE':'PEDIDO PAGO',base+5,false);if(!nonDeliveryReceipt(r))lines('NÃO COBRAR NA ENTREGA',{bold:true,align:'center'})}
+ else if(pay.state==='collect'){lines('Forma de pagamento: '+pay.method,{bold:true});banner('COBRAR NA ENTREGA',base+4,false);pair('Valor a cobrar:',cash(pay.due/100),true);if(pay.method==='Dinheiro'){if(pay.given!==null){pair('Cliente entregará:',cash(pay.given/100));banner('TROCO: '+cash(pay.change/100),base+5,false)}else lines(pay.invalidChange?'Conferir valor informado para troco.':'Troco não solicitado.',{bold:true})}else if(terminalReminder(pay.method))lines('LEVAR MAQUININHA',{bold:true,align:'center'})}
  else{lines('Forma de pagamento: '+pay.method);banner('PAGAMENTO A CONFERIR',base+3,false)}
  if(opts.menuQr===true&&opts.menuUrl){
   let matrix=null;try{matrix=receiptQrMatrix(opts.menuUrl)}catch{}

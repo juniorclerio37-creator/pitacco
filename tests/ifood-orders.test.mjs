@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {createIfoodOrders} from '../supabase/functions/ifood-orders/handler.mjs';
+import {createIfoodOrders,ifoodVoucherPayment} from '../supabase/functions/ifood-orders/handler.mjs';
 
 const id={event:'00000000-0000-0000-0000-000000000001',merchant:'00000000-0000-0000-0000-000000000002',
  order:'00000000-0000-0000-0000-000000000003',store:'00000000-0000-0000-0000-000000000004',
@@ -210,4 +210,19 @@ test('ready queue uses official readiness endpoint, never dispatch, and waits fo
  outcome=429;assert.equal((await request()).status,200);assert.equal(finished[1].p_state,'retry');
  outcome=409;assert.equal((await request()).status,200);assert.equal(finished[2].p_state,'uncertain');
  assert.equal(sends,3);
+});
+
+test("iFood voucher uses provider brand and exact offline amount, not order total",()=>{
+ for(const brand of ["ALELO","VR","SODEXO","PLUXEE","TICKET","BEN"]){
+  const offline={method:"MEAL_VOUCHER",type:"OFFLINE",prepaid:false,value:17.5,currency:"BRL",card:{brand}};
+  const online={method:"PIX",type:"ONLINE",prepaid:true,value:12.5,currency:"BRL"};
+  assert.deepEqual(ifoodVoucherPayment({pending:17.5,methods:[online,offline]}),{payment_method:"Voucher — "+brand,payment_on_delivery:true,collect_on_delivery:true,amount_to_collect:17.5});
+  assert.deepEqual(ifoodVoucherPayment({pending:0,methods:[{...offline,type:"ONLINE",prepaid:true}]}),{});
+  assert.deepEqual(ifoodVoucherPayment({pending:0,methods:[offline]}),{});
+  assert.deepEqual(ifoodVoucherPayment({methods:[{...offline,prepaid:true}]}),{});
+  assert.deepEqual(ifoodVoucherPayment({methods:[{...offline,currency:"USD"}]}),{});
+ }
+});
+test("iFood mixed offline methods are not misrepresented as voucher-only",()=>{
+ assert.deepEqual(ifoodVoucherPayment({methods:[{method:"MEAL_VOUCHER",type:"OFFLINE",value:10,currency:"BRL"},{method:"CASH",type:"OFFLINE",value:5,currency:"BRL"}]}),{});
 });

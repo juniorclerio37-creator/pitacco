@@ -203,23 +203,27 @@ fn play_order_bell(level:Option<u8>,bell:Option<String>)->Result<(),String>{
  }
  #[cfg(not(windows))]{let _=(level,bell);Err("Sino nativo disponível no Windows.".into())}
 }
+#[cfg(windows)]
+static PITACCO_ORDER_AUDIO_QUEUE:std::sync::OnceLock<std::sync::mpsc::Sender<(&'static [u8],&'static [u8])>>=std::sync::OnceLock::new();
 #[tauri::command]
 fn play_order_alert_combo(level:Option<u8>,voice_level:Option<u8>,bell:Option<String>)->Result<(),String>{
  #[cfg(windows)]{
   let name=bell.unwrap_or_else(||"original".into());
   let bell_wav=merchant_bell_bytes(&name,level.unwrap_or(3));
   let voice_wav=merchant_voice_bytes(voice_level.unwrap_or(3));
-  std::thread::spawn(move ||{
-   #[link(name="winmm")]
-   extern "system" {fn PlaySoundA(sound:*const u8,module:*mut std::ffi::c_void,flags:u32)->i32;}
-   // SND_MEMORY | SND_NODEFAULT; synchronous playback on worker thread
-   // guarantees the same fixed recorded voice plays after the selected bell.
-   let played=unsafe{PlaySoundA(bell_wav.as_ptr(),std::ptr::null_mut(),0x0004|0x0002)};
-   if played!=0{
-    let _=unsafe{PlaySoundA(voice_wav.as_ptr(),std::ptr::null_mut(),0x0004|0x0002)};
-   }
+  let queue=PITACCO_ORDER_AUDIO_QUEUE.get_or_init(||{
+   let (tx,rx)=std::sync::mpsc::channel::<(&'static [u8],&'static [u8])>();
+   std::thread::spawn(move ||{
+    #[link(name="winmm")]
+    extern "system" {fn PlaySoundA(sound:*const u8,module:*mut std::ffi::c_void,flags:u32)->i32;}
+    while let Ok((bell,voice))=rx.recv(){
+     let _=unsafe{PlaySoundA(bell.as_ptr(),std::ptr::null_mut(),0x0004|0x0002)};
+     let _=unsafe{PlaySoundA(voice.as_ptr(),std::ptr::null_mut(),0x0004|0x0002)};
+    }
+   });
+   tx
   });
-  Ok(())
+  queue.send((bell_wav,voice_wav)).map_err(|_|"Fila de áudio indisponível".to_string())
  }
  #[cfg(not(windows))]{let _=(level,voice_level,bell);Err("Alertas exigem Windows.".into())}
 }
