@@ -156,3 +156,23 @@ export async function revokeOperationalStaff(client,storeId,row){
  if(row?.active!==true||typeof row.id!=='string'||!Number.isSafeInteger(row.revision)||row.revision<1)throw Error('Perfil indisponível.');
  const {error}=await client.rpc('pitacco_staff_revoke_operational',{p_store:storeId,p_proposal:row.id,p_revision:row.revision});if(error)throw error;
 }
+
+export function normalizeStaffCart(items){
+ if(!Array.isArray(items)||items.length<1||items.length>20)throw Error('Selecione de 1 a 20 produtos.');
+ const seen=new Set();let units=0;
+ const normalized=items.map(row=>{
+  const product_id=String(row?.id??row?.product_id??''),quantity=Number(row?.quantity);
+  if(!product_id||seen.has(product_id)||!Number.isInteger(quantity)||quantity<1||quantity>20)throw Error('Produto ou quantidade inválida.');
+  seen.add(product_id);units+=quantity;return {product_id,quantity};
+ });
+ if(units>100)throw Error('Limite de 100 unidades por pedido.');
+ return normalized.sort((a,b)=>a.product_id.localeCompare(b.product_id));
+}
+export async function createStaffPickupCart(client,storeId,request,items,customer,phone,notes){
+ const normalized=normalizeStaffCart(items),name=String(customer??'').trim(),tel=String(phone??'').replace(/[^0-9]/g,''),note=String(notes??'').trim();
+ if(!request||name.length<2||name.length>120||!(/^[0-9]{10,13}$/).test(tel)||note.length>240)throw Error('Dados inválidos.');
+ const {data,error}=await client.rpc('pitacco_staff_create_pickup_cart',{p_store:storeId,p_request:request,p_items:normalized,p_customer:name,p_phone:tel,p_notes:note});
+ if(error)throw error;
+ if(typeof data!=='string')throw Error('Pedido não confirmado.');
+ return data;
+}

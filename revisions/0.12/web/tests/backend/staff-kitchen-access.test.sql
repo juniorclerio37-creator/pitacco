@@ -773,7 +773,8 @@ insert into public.public_menu_settings(store_id,slug,enabled,delivery_enabled,p
  on conflict(store_id) do update set slug=excluded.slug,enabled=true,pickup_enabled=true,payment_methods=excluded.payment_methods;
 insert into public.products(id,store_id,name,price,cost,menu_active) values
  ('a1300000-0000-0000-0000-000000000001','a1200000-0000-0000-0000-000000000001','A',20,5,true),
- ('a1300000-0000-0000-0000-000000000002','a1200000-0000-0000-0000-000000000002','B',30,10,true);
+ ('a1300000-0000-0000-0000-000000000002','a1200000-0000-0000-0000-000000000002','B',30,10,true),
+ ('a1300000-0000-0000-0000-000000000003','a1200000-0000-0000-0000-000000000001','C',15,4,true);
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a1100000-0000-0000-0000-000000000001',true);
 do $test$ declare s uuid:='a1200000-0000-0000-0000-000000000001'; j jsonb;
@@ -787,19 +788,32 @@ select set_config('request.jwt.claim.sub','a1100000-0000-0000-0000-000000000003'
 do $test$ declare s uuid:='a1200000-0000-0000-0000-000000000001'; begin
  begin perform public.pitacco_staff_create_pickup(s,gen_random_uuid(),'a1300000-0000-0000-0000-000000000001',1,'Cliente','21999990001','');
  raise exception 'unauthorized create' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_create_pickup_cart(s,gen_random_uuid(),'[{"product_id":"a1300000-0000-0000-0000-000000000001","quantity":1}]','Cliente','21999990001','');
+ raise exception 'unauthorized cart' using errcode='P0002';exception when insufficient_privilege then null;end;
  begin perform public.pitacco_staff_pause_store(s,0,true);
  raise exception 'unauthorized pause' using errcode='P0002';exception when insufficient_privilege then null;end;
 end $test$;
 select set_config('request.jwt.claim.sub','a1100000-0000-0000-0000-000000000002',true);
 do $test$ declare s uuid:='a1200000-0000-0000-0000-000000000001'; a uuid:='a1400000-0000-0000-0000-000000000001'; p uuid:='a1300000-0000-0000-0000-000000000001'; o uuid; rev integer;
 begin
- assert jsonb_array_length(public.pitacco_staff_read_module(s,'orders.create',0))=1;
+ assert jsonb_array_length(public.pitacco_staff_read_module(s,'orders.create',0))=2;
  begin perform public.pitacco_staff_create_pickup(s,gen_random_uuid(),'a1300000-0000-0000-0000-000000000002',1,'Cliente','21999990001','');
  raise exception 'cross-store product' using errcode='P0002';exception when insufficient_privilege then null;end;
  o:=public.pitacco_staff_create_pickup(s,a,p,2,'Cliente','21999990001','');
  assert o=public.pitacco_staff_create_pickup(s,a,p,2,'Cliente','21999990001','');
  begin perform public.pitacco_staff_create_pickup(s,a,p,3,'Cliente','21999990001','');
  raise exception 'mismatched request' using errcode='P0002';exception when insufficient_privilege then null;end;
+
+ o:=public.pitacco_staff_create_pickup_cart(s,'a1400000-0000-0000-0000-000000000002','[{"product_id":"a1300000-0000-0000-0000-000000000003","quantity":2},{"product_id":"a1300000-0000-0000-0000-000000000001","quantity":1}]','Cliente','21999990001','');
+ assert o=public.pitacco_staff_create_pickup_cart(s,'a1400000-0000-0000-0000-000000000002','[{"product_id":"a1300000-0000-0000-0000-000000000001","quantity":1},{"product_id":"a1300000-0000-0000-0000-000000000003","quantity":2}]','Cliente','21999990001','');
+ begin perform public.pitacco_staff_create_pickup_cart(s,'a1400000-0000-0000-0000-000000000002','[{"product_id":"a1300000-0000-0000-0000-000000000001","quantity":2}]','Cliente','21999990001','');
+ raise exception 'cart reuse mismatch' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_create_pickup_cart(s,gen_random_uuid(),'[{"product_id":"a1300000-0000-0000-0000-000000000002","quantity":1}]','Cliente','21999990001','');
+ raise exception 'cart cross store' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_create_pickup_cart(s,gen_random_uuid(),'[{"product_id":"a1300000-0000-0000-0000-000000000001","quantity":1,"price":0}]','Cliente','21999990001','');
+ raise exception 'cart price injection' using errcode='P0002';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_staff_create_pickup_cart(s,gen_random_uuid(),'[{"product_id":"a1300000-0000-0000-0000-000000000001","quantity":1},{"product_id":"a1300000-0000-0000-0000-000000000001","quantity":1}]','Cliente','21999990001','');
+ raise exception 'duplicate line' using errcode='P0002';exception when invalid_parameter_value then null;end;
  rev:=(public.pitacco_staff_read_module(s,'store.settings',0)->0->>'revision')::integer;
  perform public.pitacco_staff_pause_store(s,rev,true);
  assert (public.pitacco_staff_read_module(s,'store.settings',0)->0->>'paused')::boolean;
@@ -810,6 +824,8 @@ end $test$;
 reset role;
 do $test$ begin
  assert (select count(*)=1 and min(gross)=40 from public.orders where store_id='a1200000-0000-0000-0000-000000000001' and request_id='a1400000-0000-0000-0000-000000000001');
+ assert (select count(*)=1 and min(gross)=50 from public.orders where store_id='a1200000-0000-0000-0000-000000000001' and request_id='a1400000-0000-0000-0000-000000000002');
+ assert (select count(*)=1 from public.operation_audit where store_id='a1200000-0000-0000-0000-000000000001' and action='staff_pickup_cart_created');
  assert (select count(*)=7 from public.pitacco_opening_periods where store_id='a1200000-0000-0000-0000-000000000001');
  assert not has_function_privilege('authenticated','pitacco_private.staff_checkout_core(uuid,uuid,text,text,text,text,jsonb,text,text,text,uuid,uuid)','EXECUTE');
 end $test$;

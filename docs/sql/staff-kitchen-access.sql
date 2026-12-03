@@ -1008,5 +1008,60 @@ end $staff_operational_revoke$;
 revoke all on function public.pitacco_staff_withdraw_ifood_request(uuid,uuid),public.pitacco_staff_revoke_operational(uuid,uuid,bigint) from public,anon,authenticated;
 grant execute on function public.pitacco_staff_withdraw_ifood_request(uuid,uuid),public.pitacco_staff_revoke_operational(uuid,uuid,bigint) to authenticated;
 
+
+-- Multi-product pickup: server-side price and availability, no client totals.
+-- Keep existing single-product RPC for compatibility during staging.
+create or replace function public.pitacco_staff_create_pickup_cart(p_store uuid,p_request uuid,p_items jsonb,p_customer text,p_phone text,p_notes text)
+returns uuid language plpgsql security definer set search_path='' as $staff_cart$
+declare actor_id uuid:=auth.uid(); result jsonb; oid uuid; customer_value text:=btrim(coalesce(p_customer,'')); phone_value text:=pitacco_private.loyalty_normal_phone(p_phone); notes_value text:=btrim(coalesce(p_notes,'')); prior public.orders%rowtype; fingerprint text; entry jsonb; pid uuid; qty integer; item_count integer; total_qty integer:=0; normalized jsonb:='[]'::jsonb;
+begin
+ if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=actor_id for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'orders.view'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'orders.create'),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_request is null or p_request='00000000-0000-0000-0000-000000000000'::uuid
+ or char_length(customer_value) not between 2 and 120 or coalesce(phone_value,'') !~ '^[1-9][0-9](9[0-9]{8}|[2-9][0-9]{7})$'
+ or char_length(notes_value)>240 or jsonb_typeof(p_items) is distinct from 'array'
+ then raise exception 'Dados inválidos' using errcode='22023';end if;
+ item_count:=jsonb_array_length(p_items);
+ if item_count not between 1 and 20 then raise exception 'Quantidade de produtos inválida' using errcode='22023';end if;
+ for entry in select value from jsonb_array_elements(p_items) loop
+  if jsonb_typeof(entry) is distinct from 'object' then raise exception 'Item inválido' using errcode='22023';end if;
+  if (entry-'product_id'-'quantity')<>'{}'::jsonb or jsonb_typeof(entry->'product_id') is distinct from 'string'
+  or coalesce(entry->>'product_id','') !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+  or jsonb_typeof(entry->'quantity') is distinct from 'number' or coalesce(entry->>'quantity','') !~ '^[0-9]{1,2}$'
+  then raise exception 'Item inválido' using errcode='22023';end if;
+  pid:=(entry->>'product_id')::uuid; qty:=(entry->>'quantity')::integer;
+  if qty not between 1 and 20 or exists(select 1 from jsonb_array_elements(normalized) e where (e->>'product_id')::uuid=pid)
+  then raise exception 'Quantidade inválida ou produto repetido' using errcode='22023';end if;
+  total_qty:=total_qty+qty;
+  normalized:=normalized||jsonb_build_array(jsonb_build_object('product_id',pid,'quantity',qty,'options','[]'::jsonb));
+ end loop;
+ if total_qty>100 then raise exception 'Limite de unidades excedido' using errcode='22023';end if;
+ select jsonb_agg(e order by e->>'product_id') into normalized from jsonb_array_elements(normalized) e;
+ fingerprint:=encode(sha256(convert_to(jsonb_build_array(normalized,customer_value,phone_value,notes_value)::text,'UTF8')),'hex');
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_store::text||p_request::text,0));
+ select * into prior from public.orders where store_id=p_store and request_id=p_request;
+ if found then
+  if exists(select 1 from public.operation_audit a where a.store_id=p_store and a.order_id=prior.id and a.actor=actor_id and a.action='staff_pickup_cart_created' and a.details->>'fingerprint'=fingerprint)
+  then return prior.id;end if;
+  raise exception 'Solicitação já utilizada' using errcode='42501';
+ end if;
+ if exists(select 1 from jsonb_array_elements(normalized) e where not exists(
+  select 1 from public.products p where p.id=(e->>'product_id')::uuid and p.store_id=p_store and p.menu_active
+  and not exists(select 1 from public.product_option_groups g where g.store_id=p_store and g.product_id=p.id and g.enabled)))
+ then raise exception 'Produto indisponível ou exige configuração' using errcode='42501';end if;
+ result:=pitacco_private.staff_checkout_core(p_store,p_request,'retirada',customer_value,phone_value,'',normalized,'dinheiro',notes_value,'',null,null);
+ if result?'error' then raise exception 'Não foi possível registrar o pedido';end if;
+ oid:=(result->>'order_id')::uuid;
+ if oid is null or not exists(select 1 from public.orders where id=oid and store_id=p_store and request_id=p_request and source='proprio') then raise exception 'Pedido não confirmado';end if;
+ insert into public.operation_audit(store_id,order_id,actor,action,details) values(p_store,oid,actor_id,'staff_pickup_cart_created',jsonb_build_object('fingerprint',fingerprint,'items',item_count,'units',total_qty));
+ return oid;
+end $staff_cart$;
+revoke all on function public.pitacco_staff_create_pickup_cart(uuid,uuid,jsonb,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_staff_create_pickup_cart(uuid,uuid,jsonb,text,text,text) to authenticated;
+
 notify pgrst,'reload schema';
 commit;
