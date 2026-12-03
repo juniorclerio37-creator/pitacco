@@ -181,6 +181,14 @@ end $status$;
 revoke all on function public.pitacco_local_service_refund_status(uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_local_service_refund_status(uuid,uuid) to authenticated;
 
+-- Strict allowlist: this anti-abuse policy belongs only to own orders.
+-- Marketplace origin is independent from the delivery/logistics provider.
+create or replace function pitacco_private.flex_own_reversal_source(p_source text)
+returns boolean language sql immutable set search_path='' as $own$
+ select coalesce(p_source='proprio',false);
+$own$;
+revoke all on function pitacco_private.flex_own_reversal_source(text) from public,anon,authenticated,service_role;
+
 -- Internal Flex review, created automatically from a confirmed tab refund.
 -- Each order has its own original sale day. No merchant submission/notification.
 create table pitacco_private.flex_local_refund_reviews(
@@ -212,7 +220,7 @@ begin
  cross join lateral (select cc.id,cc.plan_code from pitacco_private.commercial_contracts cc where cc.store_id=o.store_id
  and cc.effective_from<=d.day_br and (cc.valid_from_at is null or cc.valid_from_at<=o.created_at) and (cc.valid_until_at is null or cc.valid_until_at>o.created_at)
  order by cc.effective_from desc,cc.valid_from_at desc nulls last,cc.id limit 1) c
- where l.store_id=new.store_id and l.tab_id=new.tab_id and o.source='proprio' and o.status='accepted'
+ where l.store_id=new.store_id and l.tab_id=new.tab_id and pitacco_private.flex_own_reversal_source(o.source) and o.status='accepted'
  and o.receipt->>'local_service_closed'='true'
  and coalesce(o.receipt->>'is_test','false')='false' and coalesce(o.receipt->>'test','false')='false' and coalesce(o.receipt->>'ifood_test','false')='false'
  and c.plan_code='free' and pitacco_private.commission_product_base_by_source(o.source,o.receipt) is not null;
@@ -262,7 +270,7 @@ create or replace function pitacco_private.capture_flex_order_reversal()
 returns trigger language plpgsql security definer set search_path='' as $capture$
 declare c pitacco_private.commercial_contracts%rowtype; day_br date; event_at timestamptz:=clock_timestamp(); same boolean; kind text; cents bigint; reason_value text;
 begin
- if old.source<>'proprio' or old.status<>'accepted' or exists(select 1 from pitacco_private.local_service_tab_orders l where l.order_id=old.id) then return new;end if;
+ if not pitacco_private.flex_own_reversal_source(old.source) or old.status<>'accepted' or exists(select 1 from pitacco_private.local_service_tab_orders l where l.order_id=old.id) then return new;end if;
  if coalesce(old.receipt->>'is_test','false')<>'false' or coalesce(old.receipt->>'test','false')<>'false' or coalesce(old.receipt->>'ifood_test','false')<>'false' then return new;end if;
  if new.status in ('cancelled','rejected') and old.status is distinct from new.status then kind:='order_cancelled';
  elsif lower(coalesce(new.receipt->>'payment_status','')) in ('refunded','estornado') and lower(coalesce(old.receipt->>'payment_status','')) not in ('refunded','estornado') then kind:='order_refunded';
@@ -575,7 +583,7 @@ begin
    order by cc.effective_from desc,cc.valid_from_at desc nulls last,cc.id limit 1
   ) c
   where o.created_at>=lo and o.created_at<hi and o.created_at<=now()
-   and (p_store is null or o.store_id=p_store) and o.source='proprio'
+   and (p_store is null or o.store_id=p_store) and pitacco_private.flex_own_reversal_source(o.source)
    and o.status in ('pending','accepted','cancelled','rejected')
    and coalesce(o.receipt->>'is_test','false')='false' and coalesce(o.receipt->>'test','false')='false' and coalesce(o.receipt->>'ifood_test','false')='false'
    and c.plan_code='free' and (o.created_at at time zone 'America/Sao_Paulo')::date>=c.effective_from+coalesce((c.terms->>'trial_days')::int,0)
@@ -657,7 +665,7 @@ begin
   if existing.order_id is distinct from p_order or existing.refund_at is distinct from p_refund_at or existing.cash_cents is distinct from p_cash_cents or existing.product_cents is distinct from p_product_cents or existing.reason is distinct from reason_value then raise exception 'Identificador de estorno reutilizado com dados divergentes' using errcode='22023';end if;
   return existing.id;
  end if;
- if o.source<>'proprio' or p_refund_at<o.created_at or coalesce(o.receipt->>'is_test','false')<>'false' or coalesce(o.receipt->>'test','false')<>'false' or coalesce(o.receipt->>'ifood_test','false')<>'false' then raise exception 'Venda própria não elegível' using errcode='22023';end if;
+ if not pitacco_private.flex_own_reversal_source(o.source) or p_refund_at<o.created_at or coalesce(o.receipt->>'is_test','false')<>'false' or coalesce(o.receipt->>'test','false')<>'false' or coalesce(o.receipt->>'ifood_test','false')<>'false' then raise exception 'Venda própria não elegível' using errcode='22023';end if;
  if exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=o.id) then raise exception 'Pedido com reversão integral; conciliação específica necessária' using errcode='55000';end if;
  select * into s from pitacco_private.flex_partial_refund_sales where order_id=o.id;
  if not found then
