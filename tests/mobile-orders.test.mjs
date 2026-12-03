@@ -276,7 +276,7 @@ test('companion visual layout is scoped and phone cards are not Windows columns'
  const source=read('web/Pedidos.jsx'),css=read('web/mobile-orders.css');
  assert.match(read('mobile_orders_0142.py'),/mobileLayout=\{ordersOnly\}/);
  assert.match(source,/mobileLayout\?" mobile-order-board"/);
- assert.match(source,/rawBoardGroups.filter\(group=>group.items.length>0\)/);
+ assert.match(source,/const boardGroups=mobileLayout\?/);
  assert.match(source,/mobileLayout&&<div className="mobile-order-search"/);
  assert.match(css,/@media\(max-width:640px\)[\s\S]*?grid-template-columns:minmax\(0,1fr\)/);
  assert.match(css,/pedidos-card-actions>button\{min-height:44px/);

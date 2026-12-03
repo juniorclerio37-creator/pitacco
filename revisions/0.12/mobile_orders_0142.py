@@ -32,7 +32,7 @@ assert s.count(a)==1,'Connection banner changed'
 s=s.replace(a,"{!ordersOnly&&!(desktop&&view==='Pedidos')&&<div className=\"connection-bar\">",1)
 a=' return <section hidden={!visible}'
 assert s.count(a)==1,'Operations root changed'
-s=s.replace(a," useEffect(()=>{if(ordersOnly)onMobileStatus?.({storeId,status})},[ordersOnly,onMobileStatus,storeId,status]);\\n"+a,1)
+s=s.replace(a," useEffect(()=>{if(ordersOnly)onMobileStatus?.({storeId,status})},[ordersOnly,onMobileStatus,storeId,status]);\n"+a,1)
 p.write_text(s,encoding='utf-8')
 p=Path('web/Pedidos.jsx')
 s=p.read_text(encoding='utf-8')
