@@ -152,4 +152,47 @@ begin
  begin perform public.pitacco_local_service_financial_breakdown(s,day_br,day_br);raise exception 'waiter financial report accepted' using errcode='P0002';exception when insufficient_privilege then null;end;
 end $financial$;
 reset role;
+-- Full externally completed refund: original receipts are never rewritten.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000001',true);
+do $refund$
+declare s uuid:='a7200000-0000-0000-0000-000000000001'; day_br date:=(now() at time zone 'America/Sao_Paulo')::date; tab uuid; req uuid:=gen_random_uuid(); r jsonb;
+begin
+ tab:=(select (v->>'tab_id')::uuid from jsonb_array_elements(public.pitacco_local_service_history(s,day_br,day_br,0)->'rows') v where (v->>'settled_amount')::numeric=49.72);
+ assert tab is not null;
+ assert public.pitacco_local_service_refund_status(s,tab)->>'status'='not_refunded';
+ begin perform public.pitacco_local_service_record_refund(s,tab,req,4972,'Teste','CX-001',false);raise exception 'unconfirmed refund accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_local_service_record_refund(s,tab,req,4971,'Teste','CX-001',true);raise exception 'partial refund accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
+ perform set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000002',true);
+ begin perform public.pitacco_local_service_record_refund(s,tab,req,4972,'Teste','CX-001',true);raise exception 'waiter refund accepted' using errcode='P0002';exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000001',true);
+ r:=public.pitacco_local_service_record_refund(s,tab,req,4972,'Teste','CX-001',true);
+ assert r->>'status'='refunded' and (r->>'amount')::numeric=49.72;
+ assert r=public.pitacco_local_service_record_refund(s,tab,req,4972,'Teste','CX-001',true);
+ assert r=public.pitacco_local_service_refund_status(s,tab);
+ begin perform public.pitacco_local_service_record_refund(s,tab,gen_random_uuid(),4972,'Teste','CX-001',true);raise exception 'duplicate refund accepted' using errcode='P0002';exception when object_not_in_prerequisite_state then null;end;
+ begin perform public.pitacco_local_service_record_refund(s,tab,req,4972,'Alterado','CX-001',true);raise exception 'changed replay accepted' using errcode='P0002';exception when object_not_in_prerequisite_state then null;end;
+ assert public.pitacco_local_service_financial_breakdown(s,day_br,day_br) @> '{"received_amount":71.72,"refund_count":1,"refund_amount":49.72,"net_received_amount":22}'::jsonb;
+end $refund$;
+reset role;
+do $refund$
+declare s uuid:='a7200000-0000-0000-0000-000000000001';
+begin
+ assert (select count(*)=1 and sum(amount)=49.72 from pitacco_private.local_service_refunds where store_id=s);
+ assert (select count(*)=1 from public.operation_audit where store_id=s and action='local_service_refund_recorded');
+ assert (select count(*)=3 and sum(amount)=71.72 from public.manual_payments where store_id=s);
+ assert (select count(*)=3 and sum(amount)=71.72 from public.store_payment_receipts where store_id=s);
+ assert (select count(*)=3 and sum(gross)=71.72 from public.orders where store_id=s);
+ assert not has_table_privilege('authenticated','pitacco_private.local_service_refunds','insert');
+ -- Simulate a refund recorded on the following Brazilian calendar day.
+ update pitacco_private.local_service_refunds set confirmed_at=(((now() at time zone 'America/Sao_Paulo')::date+1)::timestamp at time zone 'America/Sao_Paulo') where store_id=s;
+end $refund$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000001',true);
+do $refund$ declare s uuid:='a7200000-0000-0000-0000-000000000001'; day_br date:=(now() at time zone 'America/Sao_Paulo')::date;
+begin
+ assert public.pitacco_local_service_financial_breakdown(s,day_br,day_br) @> '{"received_amount":71.72,"refund_amount":0,"net_received_amount":71.72}'::jsonb;
+ assert public.pitacco_local_service_financial_breakdown(s,day_br+1,day_br+1) @> '{"received_amount":0,"refund_amount":49.72,"net_received_amount":-49.72}'::jsonb;
+end $refund$;
+reset role;
 rollback;
