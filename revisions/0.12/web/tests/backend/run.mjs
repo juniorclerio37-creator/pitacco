@@ -145,6 +145,9 @@ console.log('PASS priced local service settlement, revision, allocation and idem
 await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-history.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('local-service-history.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS manager-only local service history and immutable settlement snapshot');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/local-service-optional-service-fee.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('local-service-optional-service-fee.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS optional service fee, cashier authority, receipt allocation and commission base');
 await db.exec('update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton');
 await db.exec(await fs.readFile(new URL('mandatory-plan.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS SQL regression mandatory-plan.test.sql');
