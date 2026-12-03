@@ -163,3 +163,14 @@ test('merchant FCM ingress is separate, scoped, deduplicated and disabled until 
  const audio=read('scripts/build-pedidos-alert-audio.py');
  assert.match(audio,/bell.wav/);assert.match(audio,/voice.ogg/);
 });
+
+test('merchant push payload contains no receipt data or courier notification',async()=>{
+ const {merchantFirebaseMessage}=await import('../supabase/functions/merchant-order-push/message.mjs');
+ const id='a0000000-0000-0000-0000-000000000001';
+ const payload=merchantFirebaseMessage({event_id:id,store_id:id,order_id:id,registration_id:id,created_ms:1000,token:'a'.repeat(60),customer:'secret',receipt:{phone:'secret'}});
+ assert.deepEqual(Object.keys(payload.message.data).sort(),['created_ms','kind','order_id','registration_id','store_id']);
+ assert.equal(payload.message.data.kind,'merchant_order_arrival_v1');
+ assert.equal(payload.message.android.priority,'HIGH');
+ assert.equal(payload.message.notification,undefined);
+ assert.throws(()=>merchantFirebaseMessage({}));
+});
