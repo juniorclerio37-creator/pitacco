@@ -267,7 +267,7 @@ begin
  if not r.same_day and p_decision='waived' then raise exception 'Estorno posterior não abate comissão' using errcode='22023';end if;
  if exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=r.contract_id and i.kind='commission' and i.period_end=r.period_end) then raise exception 'Fatura já emitida; conciliação administrativa separada necessária' using errcode='55000';end if;
  update pitacco_private.flex_local_refund_reviews set decision=p_decision,reviewed_by=auth.uid(),reviewed_at=now(),review_note=btrim(p_note) where order_id=p_order;
- insert into public.operation_audit(store_id,order_id,actor,action,details) values(r.store_id,p_order,auth.uid(),'flex_refund_reviewed',jsonb_build_object('previous',r.decision,'decision',p_decision,'reason',btrim(p_note)));
+ insert into pitacco_private.subscription_admin_audit(store_id,actor_id,action,details) values(r.store_id,auth.uid(),'flex_refund_reviewed',jsonb_build_object('order_id',p_order,'previous',r.decision,'decision',p_decision,'reason',btrim(p_note)));
 end $decide$;
 revoke all on function public.pitacco_owner_decide_flex_refund(uuid,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_decide_flex_refund(uuid,text,text) to authenticated;
@@ -466,7 +466,7 @@ begin
  if invoice_value is not null then
   difference:=pitacco_private.recalculate_flex_review_delta(invoice_value,auth.uid());
  end if;
- insert into public.operation_audit(store_id,order_id,actor,action,details) values(r.store_id,p_order,auth.uid(),'flex_refund_reviewed',jsonb_build_object('previous',r.decision,'decision',p_decision,'reason',btrim(p_note),'invoice_id',invoice_value,'adjustment_cents',difference));
+ insert into pitacco_private.subscription_admin_audit(store_id,actor_id,action,details) values(r.store_id,auth.uid(),'flex_refund_reviewed',jsonb_build_object('order_id',p_order,'previous',r.decision,'decision',p_decision,'reason',btrim(p_note),'invoice_id',invoice_value,'adjustment_cents',difference));
 end $decide$;
 
 -- Carry signed differences into a later ordinary Flex invoice on the SAME
@@ -738,7 +738,7 @@ begin
  if e.decision=p_decision and e.review_note is not distinct from btrim(p_note) then return;end if;
  update pitacco_private.flex_partial_refund_events set decision=p_decision,review_note=btrim(p_note),reviewed_by=auth.uid(),reviewed_at=clock_timestamp() where id=p_event;
  if invoice_value is not null then difference:=pitacco_private.recalculate_flex_review_delta(invoice_value,auth.uid());end if;
- insert into public.operation_audit(store_id,order_id,actor,action,details) values(s.store_id,s.order_id,auth.uid(),'flex_partial_refund_reviewed',jsonb_build_object('event_id',p_event,'previous',e.decision,'decision',p_decision,'reason',btrim(p_note),'invoice_id',invoice_value,'adjustment_cents',difference));
+ insert into pitacco_private.subscription_admin_audit(store_id,actor_id,action,details) values(s.store_id,auth.uid(),'flex_partial_refund_reviewed',jsonb_build_object('order_id',s.order_id,'event_id',p_event,'previous',e.decision,'decision',p_decision,'reason',btrim(p_note),'invoice_id',invoice_value,'adjustment_cents',difference));
 end $decide$;
 revoke all on function public.pitacco_owner_flex_partial_refunds(uuid,integer),public.pitacco_owner_decide_flex_partial_refund(uuid,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_flex_partial_refunds(uuid,integer),public.pitacco_owner_decide_flex_partial_refund(uuid,text,text) to authenticated;
