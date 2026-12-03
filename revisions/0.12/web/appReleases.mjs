@@ -3,7 +3,7 @@ export const RELEASE_LIMIT = 50 * 1024 * 1024;
 export const COURIER_APP_URL = 'https://entregador.pitacco.com.br/';
 export const releasePath = release => release.id + '/' + release.filename;
 export const releaseDate = value => value ? new Intl.DateTimeFormat('pt-BR', {
-  dateStyle:'medium',timeZone:'America/Sao_Paulo'
+  dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'
 }).format(new Date(value)) : '';
 export async function fileSha256(file) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()));
@@ -67,7 +67,11 @@ export async function discoverPublicWindowsInstaller(request = fetch) {
     const url = asset.browser_download_url;
     if(!url.startsWith('https://github.com/juniorclerio37-creator/pitacco/releases/download/')
       || !url.endsWith('/'+WINDOWS_ASSET))continue;
-    return {url,version:null,published_at:release.published_at||release.created_at};
+    const titleVersion=/^Pitacco Windows · v([0-9]+\.[0-9]+\.[0-9]+)(?: · [a-f0-9]{12})?$/.exec(release.name||'')?.[1]||null;
+    const manifest=release.assets?.find(a=>a.name==='latest.json'&&a.browser_download_url===url.replace(/Pitacco-Windows-Setup[.]exe$/,'latest.json'));
+    let version=titleVersion;
+    if(!version&&manifest){try{const response=await request(manifest.browser_download_url,{signal:AbortSignal.timeout(5000)});if(response.ok){const data=await response.json();if(/^[0-9]+[.][0-9]+[.][0-9]+$/.test(data.version||'')&&data.platforms?.['windows-x86_64']?.url===url)version=data.version;}}catch{}}
+    return {url,version,published_at:release.published_at||release.created_at};
   }
   return null;
 }

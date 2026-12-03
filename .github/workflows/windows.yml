@@ -282,6 +282,7 @@ jobs:
           (out/'Pitacco-Windows-Setup.exe.sha256').write_text(computed+'  Pitacco-Windows-Setup.exe\n',encoding='ascii')
           version=next(base.rglob('WINDOWS-VERSION.txt')).read_text(encoding='ascii').strip()
           assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version), 'Versão do instalador inválida'
+          (out/'WINDOWS-VERSION.txt').write_text(version,encoding='ascii')
           signatures=list(base.rglob('*.exe.sig'))
           if signatures:
               assert len(signatures)==1 and signatures[0].stat().st_size>30, 'Assinatura Tauri inválida'
@@ -319,5 +320,5 @@ jobs:
             if [[ -f release-ready/Pitacco-Windows-Setup.exe.sig ]]; then
               files+=(release-ready/Pitacco-Windows-Setup.exe.sig release-ready/latest.json)
             fi
-            gh release create "$tag" "${files[@]}" --repo "$GH_REPO"               --target "$GITHUB_SHA"               --title "Pitacco Windows · ${GITHUB_SHA:0:12}"               --notes "Instalador do Pitacco Windows gerado pelo pipeline do projeto, com testes automatizados, verificação Microsoft Defender e hash SHA-256 disponível para conferência."               --latest
+            gh release create "$tag" "${files[@]}" --repo "$GH_REPO"               --target "$GITHUB_SHA"               --title "Pitacco Windows · v$(cat release-ready/WINDOWS-VERSION.txt) · ${GITHUB_SHA:0:12}"               --notes "Instalador do Pitacco Windows gerado pelo pipeline do projeto, com testes automatizados, verificação Microsoft Defender e hash SHA-256 disponível para conferência."               --latest
           fi

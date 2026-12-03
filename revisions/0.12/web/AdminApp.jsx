@@ -1,3 +1,4 @@
+import AssistedMenu from './AssistedMenu.jsx';
 import React,{useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createClient} from '@supabase/supabase-js';
@@ -229,6 +230,7 @@ function AdminApp(){
    {error&&<p role="alert">{error}</p>}
    {['Painel geral','Crescimento'].includes(page)&&<ControlDashboard key={page} client={client} owner={verified.owner} access={verified} growth={page==='Crescimento'} onStore={openStore} onNavigate={changePage}/>}
    {operations[page]&&verified.owner&&<><OwnerOperations key={page+JSON.stringify(context)} client={client} stores={stores} kind={operations[page]} initialFilters={context.source?{p_source:context.source}:context.range?{p_start:context.range.start,p_end:context.range.end}:{}}/>{page==='Auditoria'&&<><ControlSecurity client={client} access={verified} onVerified={()=>recheckAccess(n=>n+1)}/><ControlData client={client} view="audit" stores={stores} access={verified} onNavigate={changePage}/><ControlData client={client} view="sessions" access={verified}/></>}</>}
+   {page==='Solicitações de cardápio'&&<AssistedMenu client={client} admin access={verified}/>}
    {page==='Comunicados'&&<><ControlData client={client} view="notices" stores={stores} access={verified} onNavigate={changePage}/>{verified.owner&&<details className="cc-card"><summary>Campanhas de push aos entregadores</summary><OwnerCourierCampaigns client={client} stores={stores}/></details>}</>}
    {page==='Financeiro do Pitacco'&&<OwnerFinance client={client} stores={stores}/>}
    

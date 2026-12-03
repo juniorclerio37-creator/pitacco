@@ -9,7 +9,7 @@ export function officialCatalogRows(releases){
   const filename=windows?'Pitacco-Windows-Setup.exe':'Pitacco-Entregador-'+android[1]+'.apk';
   const asset=r.assets?.find(a=>a.name===filename&&a.size>0&&a.browser_download_url===base+r.tag_name+'/'+filename);if(!asset)return [];
   const manifest=windows?r.assets?.find(a=>a.name==='latest.json'&&a.browser_download_url===base+r.tag_name+'/latest.json'):null;
-  return [{id:r.tag_name,app:windows?'windows':'android',version:android?.[1]||null,published_at:r.published_at||r.created_at,url:asset.browser_download_url,size_bytes:asset.size,manifest:manifest?.browser_download_url||null,notes:String(r.body||'').slice(0,1600)}];
+  return [{id:r.tag_name,app:windows?'windows':'android',version:android?.[1]||(/^Pitacco Windows · v([0-9]+[.][0-9]+[.][0-9]+)(?: · [a-f0-9]{12})?$/.exec(r.name||'')?.[1]??null),published_at:r.published_at||r.created_at,url:asset.browser_download_url,size_bytes:asset.size,manifest:manifest?.browser_download_url||null,notes:String(r.body||'').slice(0,1600)}];
  }).sort((a,b)=>(Date.parse(b.published_at)||0)-(Date.parse(a.published_at)||0)).slice(0,30);
 }
 export async function handleControlReleases(request,env,callSupabase){

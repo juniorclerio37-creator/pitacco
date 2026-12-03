@@ -25,7 +25,7 @@ try {
     const errors = [];
     const windowsPings=[];
     let ifoodOrder=null;
-    let windowsSwitchFixture=false;
+    let windowsSwitchFixture=false, startupReads=0;
     const secondOrder={id:'30000000-0000-0000-0000-000000000093',store_id:desktopSecondStore.id,source:'ifood',status:'pending',gross:39,fees:0,created_at:new Date().toISOString(),receipt:{display_number:'SEG-93',customer:'Cliente da segunda loja',items:[]}};
     let logisticsOrders=[],logisticsDeliveries=[];
     let flowGpsFresh=false, readyConfirmationEnabled=false, readyWrites=0;
@@ -129,7 +129,7 @@ try {
       }
       if(origin==='https://api.github.com' && pathname==='/repos/juniorclerio37-creator/pitacco/releases'){
         return route.fulfill({headers:{'access-control-allow-origin':'*'},json:[{
-          tag_name:'pitacco-windows-123abc456def',draft:false,prerelease:false,
+          tag_name:'pitacco-windows-123abc456def',name:'Pitacco Windows · v0.12.51 · 123abc456def',draft:false,prerelease:false,
           published_at:'2026-11-17T16:00:00Z',
           assets:[{name:'Pitacco-Windows-Setup.exe',size:18200000,
             browser_download_url:'https://github.com/juniorclerio37-creator/pitacco/releases/download/pitacco-windows-123abc456def/Pitacco-Windows-Setup.exe'}]
@@ -408,7 +408,11 @@ try {
         return route.fulfill({headers,json:45});
       }
       if(pathname==='/rest/v1/rpc/is_admin')throw new Error('O painel do proprietário consultou a permissão legada');
-      if(pathname==='/rest/v1/rpc/pitacco_my_merchant_stores')return route.fulfill({headers,json:windowsSwitchFixture?[store,desktopSecondStore]:width===1440?[store,readOnlyStore]:[store]});
+      if(pathname==='/rest/v1/rpc/pitacco_my_merchant_stores'){
+        startupReads++;
+        if(startupReads===1){await new Promise(resolve=>setTimeout(resolve,750));return route.fulfill({headers,status:503,json:{message:'Temporary fixture gateway failure'}});}
+        return route.fulfill({headers,json:windowsSwitchFixture?[store,desktopSecondStore]:width===1440?[store,readOnlyStore]:[store]});
+      }
       if(pathname==='/rest/v1/rpc/is_store_manager'){
         assert.equal(origin,api);
         const {s}=route.request().postDataJSON();
@@ -763,6 +767,9 @@ try {
     await page.getByPlaceholder('E-mail', { exact:true }).fill(user.email);
     await page.getByPlaceholder('Senha (mínimo 6 caracteres)').fill('senha-de-teste');
     await page.getByRole('button', { name:'Entrar', exact:true }).click();
+    await page.getByRole('heading',{name:'Carregando seu estabelecimento'}).waitFor();
+    assert.equal(await page.getByText('Nenhuma loja vinculada',{exact:true}).count(),0);
+    assert.equal(await page.getByText(/Nenhuma loja disponível para sua conta/).count(),0);
     await page.locator('.store-identity-copy').getByText(store.name, { exact:true }).waitFor({ state:'attached' });
     await page.getByRole('heading',{name:'Visão Geral',exact:true}).waitFor();
 
@@ -861,7 +868,8 @@ try {
       await navigation.getByRole('button',{name:'Visão Geral',exact:true}).click();
       await page.getByRole('heading',{name:'Visão Geral',exact:true}).waitFor();
       await merchantNavigate('Configurações','Aplicativos e downloads');
-      await page.getByText('Versão para Windows disponível para instalação',{exact:false}).waitFor();
+      await page.getByText('Versão 0.12.51',{exact:false}).waitFor();
+      assert.match(await page.getByText('Versão 0.12.51',{exact:false}).textContent(),/17\/11\/2026.*13:00.*Brasília/);
       await page.getByRole('button',{name:'Baixar Pitacco Windows'}).waitFor();
       assert.equal(await page.getByRole('link',{name:'Abrir Pitacco Entregador'}).getAttribute('href'),'https://entregador.pitacco.com.br/');
       assert.equal(await page.getByRole('button',{name:'Baixar Pitacco Windows'}).count(),1);

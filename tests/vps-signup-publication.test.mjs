@@ -34,3 +34,5 @@ test('production release has an explicit public VPS configuration and rejects in
  assert.equal(productionKey(''),cfg.publishableKey);
  assert.throws(()=>productionKey(jwt('service_role')));
 });
+
+test('signup waits for email verification and requires an explicit login after the callback',()=>{const html=readFileSync(new URL('../marketing/cadastro.html',import.meta.url),'utf8');assert.match(html,/id="confirmation"/);assert.match(html,/Confira seu e-mail/);assert.match(html,/showConfirmation\(\)/);assert.match(html,/email_confirmed_at/);assert.match(html,/signOut\(\{scope:'local'\}\)/);assert.match(html,/showLogin\(true\)/);assert.match(html,/auth\.resend/);assert.doesNotMatch(html,/if\(data\.session\)\{await registerStore/);});
