@@ -9,3 +9,35 @@
 .app-releases code,.release-detail li{overflow-wrap:anywhere}
 .release-notes{white-space:pre-wrap}
 @media(max-width:620px){.release-form{grid-template-columns:minmax(0,1fr)}}
+
+/* Scoped to the merchant downloads screen; owner release forms are unchanged. */
+.app-releases.release-modern{container-type:inline-size;max-width:none;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;gap:16px}
+.release-modern .release-intro,.release-modern .release-status{grid-column:1/-1;margin:0}
+.release-modern .release-intro{color:var(--muted,#657080);font-size:.95rem}
+.release-modern .release-app-card{min-width:0;display:flex;flex-direction:column;gap:14px;margin:0;padding:18px;border:1px solid var(--store-border,#e3e3ed);border-radius:18px;background:var(--store-surface,#fff);box-shadow:0 5px 18px #19172c09}
+.release-modern .release-app-card p,.release-modern .release-app-card h3{margin:0;overflow-wrap:anywhere}
+.release-modern .release-app-header{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:start}
+.release-modern .release-app-art{grid-column:1/-1;min-height:112px;display:grid;place-items:center;background:linear-gradient(135deg,#fff4e9,#ffe2cb);border-radius:13px;color:#b94b0b;position:relative;overflow:hidden}
+.release-modern .release-app-art svg{width:64px;height:64px;z-index:1}
+.release-modern .release-app-heading{min-width:0}
+.release-modern .release-app-heading h3{font-size:clamp(1rem,1.8vw,1.3rem);line-height:1.25;color:inherit}
+.release-modern .release-app-heading p,.release-modern .release-description,.release-modern .release-meta{font-size:.89rem;line-height:1.55}
+.release-modern .release-platform{align-self:start;border-radius:30px;padding:5px 9px;background:#fff0e2;color:#a83b05;font-size:.72rem;font-weight:700;white-space:nowrap}
+.release-modern .release-meta{display:grid;gap:7px;border-radius:12px;background:var(--store-quiet,#f5f4f8);padding:12px}
+.release-modern .release-meta p{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.release-modern .release-integrity{padding:10px;border-radius:10px;background:var(--store-quiet,#f5f4f8)}
+.release-modern .release-integrity summary{cursor:pointer;font-size:.85rem;font-weight:600;line-height:1.4}
+.release-modern .release-integrity summary svg{vertical-align:middle;color:#c45613}
+.release-modern :is(button,a).release-primary{box-sizing:border-box;width:100%;min-height:46px;display:flex;align-items:center;justify-content:center;gap:9px;text-align:center;white-space:normal;overflow-wrap:anywhere;line-height:1.3;font-size:.91rem;font-weight:700;padding:12px 10px;border:1px solid transparent;border-radius:11px;background:#c4510b;color:#fff;text-decoration:none;margin:0;margin-top:auto;box-shadow:none}
+.release-modern :is(button,a).release-primary:hover{background:#aa4205;color:white}
+.release-modern :is(button,a).release-primary:focus-visible,.release-modern :is(button,a).release-secondary:focus-visible{outline:3px solid #e99954;outline-offset:3px}
+.release-modern :is(button,a).release-secondary{box-sizing:border-box;width:100%;display:flex;align-items:center;justify-content:center;gap:7px;min-height:44px;border:1px solid var(--store-border,#d7d7e0);color:var(--store-ink,#373344);background:transparent;text-decoration:none;text-align:center;border-radius:10px;font-weight:600;font-size:.83rem;padding:9px;line-height:1.3;margin:0;white-space:normal;box-shadow:none}
+.release-modern :is(button,a).release-secondary svg,.release-modern .release-primary svg{flex:none}
+.release-modern .release-actions{display:grid;gap:8px;margin:0}
+.release-modern .release-url{font-size:.73rem;line-height:1.35;overflow-wrap:anywhere;color:var(--muted,#667085)}
+/* Container rather than viewport alone: desktop sidebar reduces available space. */
+@media(max-width:1190px){.app-releases.release-modern{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.app-releases.release-modern{grid-template-columns:minmax(0,1fr)}}
+@container (max-width:880px){.release-modern .release-app-header{grid-template-columns:56px minmax(0,1fr) auto;align-items:center}.release-modern .release-app-art{grid-column:auto;min-height:56px;width:56px}.release-modern .release-app-art svg{width:32px;height:32px}}
+@container (max-width:345px){.release-modern .release-app-header{grid-template-columns:48px minmax(0,1fr)}.release-modern .release-app-art{width:48px;min-height:48px}.release-modern .release-platform{grid-column:2;justify-self:start}}
+@media(max-width:380px){.release-modern .release-app-card{padding:14px;gap:12px}}
