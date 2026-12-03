@@ -10,9 +10,9 @@ test('orders-only app exposes local printer setup and a separate gated automatic
 });
 test('download only matches a published official companion release',async()=>{
  const tag='pitacco-pedidos-v1.0.0-123456789abc',filename='Pitacco-Pedidos-1.0.0.apk',url='https://github.com/juniorclerio37-creator/pitacco/releases/download/'+tag+'/'+filename;
- const entry={tag_name:tag,published_at:'2026-12-03',assets:[{name:filename,browser_download_url:url,size:100}]};
+ const entry={tag_name:tag,published_at:'2026-12-03T19:53:26Z',assets:[{name:filename,browser_download_url:url,size:100}]};
  assert.equal(await discoverPublicOrdersApk(async()=>({ok:true,json:async()=>[{...entry,prerelease:true}]})),null);
- assert.deepEqual(await discoverPublicOrdersApk(async()=>({ok:true,json:async()=>[entry]})),{url,version:'1.0.0',filename});
+ assert.deepEqual(await discoverPublicOrdersApk(async()=>({ok:true,json:async()=>[entry]})),{url,version:'1.0.0',filename,published_at:entry.published_at});
 });
 
 test('mobile and Windows share the canonical dispatch policy and backend assignment',()=>{

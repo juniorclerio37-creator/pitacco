@@ -20,7 +20,7 @@ test('store slugs are served at the public domain without redirecting the browse
 });
 
 test('marketing, legacy menu, assets and the application keep their existing routes',async()=>{
- for(const path of ['/', '/cadastro/', '/produtos', '/cardapio/?loja=acaidolinho', '/assets/file.js','/acompanhar/?token=fixture']){
+ for(const path of ['/', '/cadastro/', '/baixar-pedidos', '/baixar-pedidos/', '/assets/app-releases-public.mjs', '/produtos', '/cardapio/?loja=acaidolinho', '/assets/file.js','/acompanhar/?token=fixture']){
   assert.equal(assetPath('https://pitacco.com.br'+path),path);
  }
  assert.equal(await (await assetPath('https://app.pitacco.com.br/app/?aba=Produtos')).text(),'/app/?aba=Produtos');
@@ -43,4 +43,10 @@ test('merchant entry always requests current HTML while hashed assets retain cac
  }
  const asset=await worker.fetch(new Request('https://app.pitacco.com.br/assets/index-abc.js'),env);
  assert.equal(asset.headers.get('cache-control'),'public,max-age=31536000,immutable');
+});
+
+test('former Windows download URL redirects to corrected Pedidos page',()=>{
+ const response=assetPath('https://pitacco.com.br/baixar-windows/');
+ assert.equal(response.status,302);
+ assert.equal(response.headers.get('location'),'https://pitacco.com.br/baixar-pedidos/');
 });

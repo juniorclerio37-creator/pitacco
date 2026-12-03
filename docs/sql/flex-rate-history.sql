@@ -60,7 +60,7 @@ begin
  return start_day;
 end $schedule$;
 revoke all on function pitacco_private.schedule_flex_rate(uuid,integer,text) from public,anon,authenticated,service_role;
--- Apply after the local-service and reversal overlays. Resolve the rate from
+-- Standalone production candidate: no local-service or reversal overlay dependency. Resolve the rate from
 -- the beginning of the original cycle in both paths; never from today's rate.
 do $patch$
 declare d text; a text; b text;
@@ -77,11 +77,7 @@ begin
  d:=replace(d,a,'round(base::numeric*pitacco_private.flex_cycle_rate(c.store_id,wed,(c.terms->>''commission_basis_points'')::int)/10000)::bigint');
  d:=replace(d,b,b||'''commission_basis_points'',pitacco_private.flex_cycle_rate(c.store_id,wed,(c.terms->>''commission_basis_points'')::int),');
  execute d;
- d:=pg_get_functiondef('pitacco_private.capture_flex_invoice_review_baseline()'::regprocedure);
- a:='rate_value:=(c.terms->>''commission_basis_points'')::int;';
- if strpos(d,a)=0 then raise exception 'Flex adjustment snapshot rate anchor changed';end if;
- d:=replace(d,a,'rate_value:=pitacco_private.flex_cycle_rate(c.store_id,new.period_end,(c.terms->>''commission_basis_points'')::int);');
- execute d;
+ -- Future reversal module must snapshot the original cycle rate when deployed.
 end $patch$;
 
 

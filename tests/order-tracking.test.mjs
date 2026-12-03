@@ -73,3 +73,13 @@ test('group tracking shows only approximate position and confirmed other arrival
 test('WhatsApp message is prepared from the token-scoped order',()=>{assert.match(html,/d\.customer_name/);assert.match(html,/d\.public_number/);assert.match(html,/encodeURIComponent\(text\)/);assert.match(html,/d\.store\?\.whatsapp/);});
 
 test('storefront displays only configured social links',()=>{const menu=readFileSync(new URL('../marketing/cardapio.html',import.meta.url),'utf8');assert.match(menu,/shop\.instagram_url/);assert.match(menu,/shop\.facebook_url/);assert.match(menu,/social\.hidden=!social\.children\.length/);});
+
+test('tracking never exposes upstream HTML error messages and offers a safe recovery',()=>{
+ assert.match(html,/id="trackingRetry"/);
+ assert.match(html,/import\{createClient\}from'\/assets\/menu-supabase\.mjs'/);
+ const refresh=html.slice(html.indexOf('async function refresh(){'),html.indexOf("if(!/^[0-9a-f]",html.indexOf('async function refresh(){')));
+ assert.match(refresh,/catch\{/);
+ assert.doesNotMatch(refresh,/e\.message|error\.message|innerHTML/);
+ assert.match(refresh,/últimas informações confirmadas/);
+ assert.match(refresh,/A conexão está temporariamente indisponível/);
+});

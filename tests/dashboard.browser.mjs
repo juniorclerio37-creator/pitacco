@@ -895,11 +895,21 @@ try {
       const apk=page.getByRole('link',{name:'Baixar Pitacco Pedidos',exact:true});
       await apk.waitFor();
       assert.equal(await apk.getAttribute('download'),'Pitacco-Pedidos-1.0.0.apk');
+      assert.match(await page.getByText('Versão 1.0.0',{exact:false}).textContent(),/03\/12\/2026.*16:53.*Brasília/);
+      assert.equal(await page.getByRole('link',{name:'Página de download',exact:true}).getAttribute('href'),'https://pitacco.com.br/baixar-pedidos/');
+      const ordersCard=apk.locator('xpath=ancestor::section');
+      await ordersCard.getByRole('button',{name:'Compartilhar download',exact:true}).waitFor();
+      assert.equal(await ordersCard.getByRole('link',{name:'Página de download',exact:true}).count(),1);
+      assert.equal(await page.getByRole('button',{name:'Compartilhar download',exact:true}).count(),1);
+      assert.equal(await page.getByText('Verificar integridade do arquivo',{exact:true}).count(),0);
+      assert.equal(await page.locator('.release-modern .release-integrity').count(),0);
+      const primary=await apk.evaluate(el=>{const style=getComputedStyle(el),win=getComputedStyle(document.querySelector('.release-modern button.release-primary'));return {background:style.backgroundColor,windows:win.backgroundColor,height:el.getBoundingClientRect().height,decoration:style.textDecorationLine}});
+      assert.ok(primary.height>=44&&primary.background===primary.windows&&primary.decoration==='none',JSON.stringify(primary));
+      await apk.scrollIntoViewIfNeeded();
       const geometry=await apk.evaluate(el=>{
         const bar=document.querySelector('.mn-mobile-bar'), main=el.closest('main');
-        // Scroll to the end of every scrollable ancestor, then the document.
-        for(let p=el.parentElement;p;p=p.parentElement){if(p.scrollHeight>p.clientHeight+1)p.scrollTop=p.scrollHeight;}
-        window.scrollTo(0,document.documentElement.scrollHeight);
+        // Center the APK action now that the share controls follow it.
+        el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
         const r=el.getBoundingClientRect(),n=bar.getBoundingClientRect();
         const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
         return {top:r.top,bottom:r.bottom,barTop:n.top,clickable:hit===el||el.contains(hit),padding:parseFloat(getComputedStyle(main).paddingBottom)};

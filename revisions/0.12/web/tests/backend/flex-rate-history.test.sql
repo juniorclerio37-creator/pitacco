@@ -36,7 +36,6 @@ begin
  select id into inv from pitacco_private.commercial_invoices where contract_id=d and kind='commission' and period_end=wed;
  assert inv is not null,'Individual invoice exists';
  assert (select amount_cents=150 from pitacco_private.commercial_invoices where id=inv),'Invoice matches preview';
- assert (select rate_bps=150 from pitacco_private.flex_invoice_review_baselines where invoice_id=inv),'Refund adjustments retain invoice rate';
  perform pitacco_private.refresh_flex_commission_closings();
  assert (select amount_cents=150 and (details->>'commission_basis_points')::int=150 from pitacco_private.commercial_closings where contract_id=d and kind='commission' and period_end=wed),'Refresh preserves original cycle rate';
  assert not has_table_privilege('authenticated','pitacco_private.flex_rate_history','select');

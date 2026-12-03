@@ -4,7 +4,7 @@ const storefrontHosts = new Set(['pitacco.com.br', 'www.pitacco.com.br']);
 const reserved = new Set([
   'www', 'app', 'entregador', 'pitacco', 'admin', 'api', 'mail', 'cadastro',
   'privacidade', 'termos', 'sistema', 'configuracao', 'produtos', 'complementos',
-  'cardapio', 'pedidos', 'aceite', 'acompanhar', 'identidade', 'assets',
+  'cardapio', 'pedidos', 'aceite', 'acompanhar', 'identidade', 'assets', 'baixar-windows', 'baixar-pedidos',
 ]);
 
 export default {
@@ -12,6 +12,9 @@ export default {
     const {ASSETS}=env;
     if(new URL(request.url).pathname==='/api/intelligence/sales')return handleSalesCoach(request,env);
     const url = new URL(request.url);
+    if(storefrontHosts.has(url.hostname)&&/^\/baixar-windows\/?$/.test(url.pathname)&&['GET','HEAD'].includes(request.method)){
+      return Response.redirect('https://pitacco.com.br/baixar-pedidos/',302);
+    }
     // Social crawlers need metadata in the initial HTML, without executing JS.
     // Ordinary customer visits keep the existing fast static path.
     const socialSlug=storefrontHosts.has(url.hostname)&&request.method==='GET'&&isShareCrawler(request)
