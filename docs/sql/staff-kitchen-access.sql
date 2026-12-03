@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage']::text[]) then
+ if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -137,7 +137,7 @@ returns jsonb language sql stable security definer set search_path='' as $worksp
  from pitacco_private.staff_access_bindings b
  join pitacco_private.staff_access_proposals p on p.id=b.proposal_id and p.revision=b.proposal_revision
  join public.stores s on s.id=p.store_id
- where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view') or pitacco_private.staff_has_capability(p.store_id,'catalog.view') or pitacco_private.staff_has_capability(p.store_id,'inventory.view') or pitacco_private.staff_has_capability(p.store_id,'customers.view') or pitacco_private.staff_has_capability(p.store_id,'reports.view'))
+ where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view') or pitacco_private.staff_has_capability(p.store_id,'catalog.view') or pitacco_private.staff_has_capability(p.store_id,'inventory.view') or pitacco_private.staff_has_capability(p.store_id,'customers.view') or pitacco_private.staff_has_capability(p.store_id,'reports.view') or pitacco_private.staff_has_capability(p.store_id,'cash.view') or pitacco_private.staff_has_capability(p.store_id,'finance.view'))
 $workspaces$;
 
 -- Project preparation details, never the full receipt or modifier objects.
@@ -346,7 +346,7 @@ create or replace function public.pitacco_staff_read_module(p_store uuid,p_modul
 returns jsonb language plpgsql stable security definer set search_path='' as $staff_read_module$
 declare result jsonb;
 begin
- if p_module is null or p_module not in ('catalog.view','inventory.view','customers.view','reports.view')
+ if p_module is null or p_module not in ('catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view')
  or not coalesce(pitacco_private.staff_has_capability(p_store,p_module),false)
  then raise exception 'Sem permissão' using errcode='42501';end if;
  if p_offset is null or p_offset not between 0 and 1000000 then raise exception 'Página inválida' using errcode='22023';end if;
@@ -374,12 +374,39 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object('id',customer_key,'name',name,'phone',phone) order by last_at desc nulls last,customer_key),'[]'::jsonb) into result from page;
  when 'reports.view' then
   -- Gross sales aggregates only. This is not the cashflow or profit ledger.
-  select coalesce(jsonb_agg(jsonb_build_object('id',s.day::text,'day',s.day,'orders',s.entries,'gross',s.gross) order by s.day desc),'[]'::jsonb) into result
-  from (select (created_at at time zone 'America/Sao_Paulo')::date day,count(*) entries,sum(gross) gross
+  select coalesce(jsonb_agg(jsonb_build_object('id',s.sale_date::text,'day',s.sale_date,'orders',s.entries,'gross',s.gross) order by s.sale_date desc),'[]'::jsonb) into result
+  from (select (created_at at time zone 'America/Sao_Paulo')::date as sale_date,count(*) entries,sum(gross) gross
   from public.orders where store_id=p_store and status in ('accepted','historical')
   and created_at>=(((now() at time zone 'America/Sao_Paulo')::date-29)::timestamp at time zone 'America/Sao_Paulo')
   and created_at<(((now() at time zone 'America/Sao_Paulo')::date+1)::timestamp at time zone 'America/Sao_Paulo')
   group by 1 order by 1 desc limit 50 offset p_offset) s;
+
+ when 'cash.view' then
+  -- Recorded receipts, not drawer cash or orders merely marked as accepted.
+  select coalesce(jsonb_agg(jsonb_build_object('id',s.receipt_date::text,'day',s.receipt_date,'entries',s.entries,'amount',s.amount) order by s.receipt_date desc),'[]'::jsonb) into result
+  from (select (recorded_at at time zone 'America/Sao_Paulo')::date as receipt_date,count(*) as entries,sum(amount) as amount
+  from public.store_payment_receipts where store_id=p_store
+  and recorded_at>=(((now() at time zone 'America/Sao_Paulo')::date-29)::timestamp at time zone 'America/Sao_Paulo')
+  and recorded_at<(((now() at time zone 'America/Sao_Paulo')::date+1)::timestamp at time zone 'America/Sao_Paulo')
+  group by 1 order by 1 desc limit 50 offset p_offset) s;
+ when 'finance.view' then
+  -- Accrual and receipts are separate measures; do not add them together.
+  with bounds as (
+   select (((now() at time zone 'America/Sao_Paulo')::date-29)::timestamp at time zone 'America/Sao_Paulo') as start_at,
+   (((now() at time zone 'America/Sao_Paulo')::date+1)::timestamp at time zone 'America/Sao_Paulo') as end_at
+  ), metrics as (
+   select 1 as rank_value,'vendas'::text as metric,coalesce(sum(o.gross),0) as amount,count(*) as entries from public.orders o cross join bounds b
+   where o.store_id=p_store and o.status in ('accepted','historical') and o.created_at>=b.start_at and o.created_at<b.end_at
+   union all select 2,'taxas',coalesce(sum(o.fees),0),count(*) from public.orders o cross join bounds b
+   where o.store_id=p_store and o.status in ('accepted','historical') and o.created_at>=b.start_at and o.created_at<b.end_at
+   union all select 3,'recebimentos',coalesce(sum(r.amount),0),count(*) from public.store_payment_receipts r cross join bounds b
+   where r.store_id=p_store and r.recorded_at>=b.start_at and r.recorded_at<b.end_at
+   union all select 4,'despesas',coalesce(sum(e.amount),0),count(*) from public.expenses e cross join bounds b
+   where e.store_id=p_store and e.created_at>=b.start_at and e.created_at<b.end_at
+   union all select 5,'acertos_entregadores',coalesce(sum(p.amount),0),count(*) from public.pitacco_courier_payouts p cross join bounds b
+   where p.store_id=p_store and p.created_at>=b.start_at and p.created_at<b.end_at
+  ), page as (select * from metrics order by rank_value limit 50 offset p_offset)
+  select coalesce(jsonb_agg(jsonb_build_object('id',metric,'metric',metric,'amount',amount,'entries',entries) order by rank_value),'[]'::jsonb) into result from page;
  end case;
  return result;
 end $staff_read_module$;

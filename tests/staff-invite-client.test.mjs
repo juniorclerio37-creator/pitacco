@@ -2,11 +2,11 @@ import {test} from 'node:test';import assert from 'node:assert/strict';
 import {normalizeStaffCode,canInviteStaff,claimStaffInvite,issueStaffInvite,staffJoinPath} from '../revisions/0.12/web/staffInviteClient.mjs';
 const code='ab'.repeat(24),row={id:'proposal',revision:2,status:'pending',permissions:['orders.view','orders.prepare']};
 test('only supported permission sets can issue invitations',async()=>{
- assert.equal(canInviteStaff(row),true);assert.equal(canInviteStaff({...row,permissions:['orders.view','finance.view']}),false);
+ assert.equal(canInviteStaff(row),true);assert.equal(canInviteStaff({...row,permissions:['orders.view','integrations.manage']}),false);
  assert.equal(canInviteStaff({...row,status:'cancelled'}),false);
  const calls=[];const client={rpc:async(name,args)=>{calls.push([name,args]);return {data:{code,expires_at:'2026-12-05T00:00:00Z'}}}};
  assert.equal((await issueStaffInvite(client,'store',row)).code,code);
- await assert.rejects(issueStaffInvite(client,'store',{...row,permissions:['finance.view']}),/disponíveis/);
+ await assert.rejects(issueStaffInvite(client,'store',{...row,permissions:['integrations.manage']}),/disponíveis/);
  assert.equal(calls.length,1);assert.equal(calls[0][1].p_revision,2);
 });
 test('claim sends code only in authenticated RPC body',async()=>{
@@ -33,3 +33,5 @@ test('delivery-only invitations are allowed, not assignment or order mutations',
 });
 
 test('independent read permissions may be invited but edits stay unavailable',()=>{for(const p of ['catalog.view','inventory.view','customers.view','reports.view'])assert.equal(canInviteStaff({...row,permissions:[p]}),true);assert.equal(canInviteStaff({...row,permissions:['inventory.view','inventory.manage']}),true);assert.equal(canInviteStaff({...row,permissions:['inventory.manage']}),false);});
+
+test('cash and finance read access does not enable payments or expense writes',()=>{for(const p of ['cash.view','finance.view'])assert.equal(canInviteStaff({...row,permissions:[p]}),true);assert.equal(canInviteStaff({...row,permissions:['finance.view','finance.manage']}),false);});

@@ -31,6 +31,6 @@ test('read-only modules send explicit scope and redact unexpected fields',async(
  const calls=[];const client={rpc(name,args){calls.push([name,args]);return {abortSignal:async()=>({data:[{id:'p',name:'Item',price:20,active:true,cost:9,phone:'private'}]})}},from(){throw Error('raw access forbidden')}};
  const rows=await readStaffModule(client,'s','catalog.view',50,new AbortController().signal);
  assert.deepEqual(rows,[{id:'p',name:'Item',price:20,active:true}]);
- await assert.rejects(readStaffModule(client,'s','finance.view',0,new AbortController().signal));
+ await assert.rejects(readStaffModule(client,'s','integrations.manage',0,new AbortController().signal));
  assert.deepEqual(calls,[['pitacco_staff_read_module',{p_store:'s',p_module:'catalog.view',p_offset:50}]]);
 });

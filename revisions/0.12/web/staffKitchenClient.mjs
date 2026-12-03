@@ -42,7 +42,9 @@ export const staffReadModules=[
  {id:'catalog.view',label:'Cardápio',fields:['id','name','price','active']},
  {id:'inventory.view',label:'Estoque',fields:['id','name','unit','balance','minimum']},
  {id:'customers.view',label:'Clientes',fields:['id','name','phone']},
- {id:'reports.view',label:'Relatórios de vendas',fields:['id','day','orders','gross']}
+ {id:'reports.view',label:'Relatórios de vendas',fields:['id','day','orders','gross']},
+ {id:'cash.view',label:'Caixa',fields:['id','day','entries','amount']},
+ {id:'finance.view',label:'Financeiro',fields:['id','metric','entries','amount']}
 ];
 export async function readStaffModule(client,storeId,moduleId,offset,signal){
  const module=staffReadModules.find(m=>m.id===moduleId);

@@ -31,7 +31,7 @@ begin
   perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
   raise exception 'unverified account accepted' using errcode='P0002';
  exception when raise_exception then null;end;
- j:=public.pitacco_save_staff_access_proposal(s,'unsupported@example.invalid','Financeiro',array['finance.view'],0);
+ j:=public.pitacco_save_staff_access_proposal(s,'unsupported@example.invalid','Integrações',array['integrations.manage'],0);
  begin
   perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
   raise exception 'unsupported permissions accepted' using errcode='P0002';
@@ -401,4 +401,53 @@ do $test$ begin
  assert (select count(*)=2 from public.pitacco_stock_movements where store_id='f9200000-0000-0000-0000-000000000001' and actor='f9100000-0000-0000-0000-000000000002');
  assert not has_function_privilege('anon','public.pitacco_staff_stock_movement(uuid,uuid,uuid,numeric,text)','EXECUTE');
 end $test$;
+rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('fa100000-0000-0000-0000-000000000001','finance-owner@example.invalid',now()),
+ ('fa100000-0000-0000-0000-000000000002','finance-worker@example.invalid',now()),
+ ('fa100000-0000-0000-0000-000000000003','cash-worker@example.invalid',now());
+insert into public.stores(id,name) values ('fa200000-0000-0000-0000-000000000001','Finance A'),('fa200000-0000-0000-0000-000000000002','Finance B');
+insert into public.store_members(store_id,user_id,role) values ('fa200000-0000-0000-0000-000000000001','fa100000-0000-0000-0000-000000000001','gestor');
+insert into public.orders(id,store_id,channel,gross,fees,source,status,preparation_status,receipt) values
+ ('fa300000-0000-0000-0000-000000000001','fa200000-0000-0000-0000-000000000001','Delivery próprio',80,5,'proprio','accepted','preparing','{}'),
+ ('fa300000-0000-0000-0000-000000000002','fa200000-0000-0000-0000-000000000002','Delivery próprio',999,20,'proprio','accepted','preparing','{}');
+insert into public.store_payment_receipts(order_id,store_id,amount,recorded_at) values
+ ('fa300000-0000-0000-0000-000000000001','fa200000-0000-0000-0000-000000000001',40,now()),
+ ('fa300000-0000-0000-0000-000000000002','fa200000-0000-0000-0000-000000000002',999,now());
+insert into public.expenses(store_id,description,amount,created_at) values ('fa200000-0000-0000-0000-000000000001','PRIVATE_EXPENSE',12,now());
+set local role authenticated;
+select set_config('request.jwt.claim.sub','fa100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='fa200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'finance-worker@example.invalid','Financeiro',array['finance.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'cash-worker@example.invalid','Caixa',array['cash.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+end $test$;
+select set_config('request.jwt.claim.sub','fa100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='fa200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_staff_read_module(s,'finance.view',0);
+ assert jsonb_array_length(j)=5 and j::text not like '%PRIVATE_EXPENSE%';
+ assert exists(select 1 from jsonb_array_elements(j) v where v->>'metric'='vendas' and (v->>'amount')::numeric=80);
+ assert exists(select 1 from jsonb_array_elements(j) v where v->>'metric'='recebimentos' and (v->>'amount')::numeric=40);
+ assert exists(select 1 from jsonb_array_elements(j) v where v->>'metric'='despesas' and (v->>'amount')::numeric=12);
+ begin perform public.pitacco_staff_read_module('fa200000-0000-0000-0000-000000000002','finance.view',0);
+ raise exception 'cross-store finance read' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_read_module(s,'cash.view',0);
+ raise exception 'finance-only accessed cash workspace' using errcode='P0002';exception when insufficient_privilege then null;end;
+ assert not public.is_store_manager(s);
+end $test$;
+select set_config('request.jwt.claim.sub','fa100000-0000-0000-0000-000000000003',true);
+do $test$ declare s uuid:='fa200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_staff_read_module(s,'cash.view',0);
+ assert jsonb_array_length(j)=1 and (j->0->>'amount')::numeric=40;
+ begin perform public.pitacco_staff_read_module(s,'finance.view',0);
+ raise exception 'cash-only accessed finance' using errcode='P0002';exception when insufficient_privilege then null;end;
+ assert not public.is_store_manager(s);
+end $test$;
+reset role;
 rollback;

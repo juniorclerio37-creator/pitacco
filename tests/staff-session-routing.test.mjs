@@ -12,7 +12,7 @@ test('server route distinguishes manager, worker, and revoked worker',()=>{
 test('invalid or unknown permission data never falls back',async()=>{
  assert.throws(()=>parseStaffRoute(null));
  assert.throws(()=>parseStaffRoute({mode:'legacy',workspaces:[]}));
- assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['orders.view','finance.view']}]}));
+ assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['orders.view','integrations.manage']}]}));
  const client={rpc(name){assert.equal(name,'pitacco_staff_session_route');return {abortSignal:async()=>({error:Error('revoked')})}}};
  await assert.rejects(readStaffRoute(client,new AbortController().signal),/revoked/);
 });
@@ -31,3 +31,5 @@ test('delivery-only account can enter its authorized workspace without orders ac
 });
 
 test('independent read modules do not require orders access or grant writes',()=>{for(const p of ['catalog.view','inventory.view','customers.view','reports.view'])assert.deepEqual(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Consultas',permissions:[p]}]}).workspaces[0].permissions,[p]);assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['catalog.view','catalog.manage']}]}));});
+
+test('finance and cash read-only workspaces are independent',()=>{for(const p of ['cash.view','finance.view'])assert.deepEqual(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Consulta',permissions:[p]}]}).workspaces[0].permissions,[p]);assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Caixa',permissions:['cash.view','cash.manage']}]}));});

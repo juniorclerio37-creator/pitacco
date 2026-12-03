@@ -58,3 +58,6 @@ Quatro capacidades independentes: catalog.view, inventory.view, customers.view, 
 
 ## Etapa 12 — movimentação de estoque (staging)
 Corrigida a expressão regular da consulta de clientes que tinha introduzido um commit indevido dentro da função. Adicionado inventory.manage limitado a entradas e saídas manuais de insumos, com autorização e bloqueio transacional, motivo, autor, proteção de repetição por UUID e ledger existente. A interface permite registrar movimentos. Ainda não inclui edição de fichas técnicas, custos, cadastro de insumos ou estoque de produtos acabados. Testes de negativa, escopo e idempotência adicionados. CI pendente. Não ativar produção.
+
+## Etapa 13 — consultas financeiras e de caixa (staging)
+Corrigido erro de sintaxe do relatório de vendas (alias reservado day, agora sale_date). Duas novas capacidades independentes: cash.view (recebimentos registrados por dia, não saldo físico do caixa) e finance.view (resumo de vendas, taxas, recebimentos, despesas e acertos de entregadores nos últimos 30 dias, sem dados de clientes, credenciais ou descrições privadas). Sem lançamento, edição, baixa, lucro detalhado, ajuste de saldo ou acesso ao gateway. Testes de isolamento e permissão adicionados. A revisão anterior falhou no SQL antes de executar os testes de novas funções; esta revisão aguarda CI. Não ativar produção.

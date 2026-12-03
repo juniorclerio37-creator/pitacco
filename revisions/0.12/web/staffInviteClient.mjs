@@ -6,7 +6,7 @@ export function normalizeStaffCode(raw){
  return value;
 }
 export function canInviteStaff(row){
- return row?.status==='pending'&&Array.isArray(row.permissions)&&['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view'].some(p=>row.permissions.includes(p))&&(!row.permissions.some(p=>p.startsWith('orders.'))||row.permissions.includes('orders.view'))&&(!row.permissions.includes('inventory.manage')||row.permissions.includes('inventory.view'))&&row.permissions.every(p=>['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage'].includes(p));
+ return row?.status==='pending'&&Array.isArray(row.permissions)&&['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view'].some(p=>row.permissions.includes(p))&&(!row.permissions.some(p=>p.startsWith('orders.'))||row.permissions.includes('orders.view'))&&(!row.permissions.includes('inventory.manage')||row.permissions.includes('inventory.view'))&&row.permissions.every(p=>['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view'].includes(p));
 }
 export async function claimStaffInvite(client,code){
  const {data,error}=await client.rpc('pitacco_claim_staff_invite',{p_code:normalizeStaffCode(code)});
