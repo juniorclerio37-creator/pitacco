@@ -103,3 +103,30 @@ test('mobile acceptance is a central policy, never an additional consumer',async
  const code=readFileSync(new URL('../revisions/0.12/web/mobileAcceptance.mjs',import.meta.url),'utf8');
  assert.doesNotMatch(code,/claim_print_jobs|accept_order|pitacco_switch_print_device|pitacco_set_auto_print/);
 });
+
+test('candidate Android queue uses a single authorized job and never resends uncertain output',async()=>{
+ const {processMobilePrintJob}=await import('../revisions/0.12/web/mobileAutomaticPrint.mjs');
+ const job={id:'j',store_id:'s',device_id:'d',sector:'balcao',state:'claimed'};
+ const calls=[];let prior='',authorized=true,active=true,sendFails=true;
+ const rpc=async(n,args)=>{calls.push([n,args.p_state]);if(n==='pitacco_windows_print_authorized_ids')return authorized?['j']:[]};
+ const call=async(n)=>{calls.push([n]);if(n==='jobStatus')return prior;if(n==='prepare')return 'ready';if(n==='send'){if(sendFails)throw Error('timeout');return 'submitted'}};
+ const run=overrides=>processMobilePrintJob({job,storeId:'s',device:'d',rpc,call,render:async()=> 'raster',isActive:()=>active,...overrides});
+ assert.equal(await run(),'uncertain');
+ assert.equal(calls.filter(([n])=>n==='send').length,1);
+ assert.deepEqual(calls.filter(([n])=>n==='ack_print_job').map(x=>x[1]),['saved','uncertain']);
+ prior='uncertain';calls.length=0;assert.equal(await run(),'uncertain');assert.ok(!calls.some(([n])=>n==='send'));
+ prior='';calls.length=0;assert.equal(await run({job:{...job,state:'saved'}}),'uncertain');assert.ok(!calls.some(([n])=>n==='prepare'||n==='send'));
+ authorized=false;calls.length=0;assert.equal(await run(),'skipped');assert.ok(!calls.some(([n])=>n==='send'));
+ authorized=true;active=true;calls.length=0;assert.equal(await run({render:async()=>{active=false;return 'raster'}}),'skipped');assert.ok(!calls.some(([n])=>n==='prepare'||n==='send'));
+});
+test('server candidate serializes claims and refuses Android takeover from an existing Windows binding',()=>{
+ const sql=readFileSync(new URL('../supabase/migrations/20261203002000_mobile_print_device_lock.sql',import.meta.url),'utf8');
+ const claim=sql.slice(sql.indexOf('create or replace function public.claim_print_jobs'),sql.indexOf('alter table public.print_devices'));
+ assert.ok(claim.indexOf('for update;')<claim.indexOf('with picked'));
+ const bind=sql.slice(sql.indexOf('create or replace function public.pitacco_bind_android_print_device'),sql.indexOf('create or replace function public.pitacco_switch_print_device'));
+ assert.match(bind,/for update;[\s\S]*?select \* into binding/);
+ assert.match(bind,/binding.platform='android'/);
+ assert.match(bind,/pitacco_windows_presence[\s\S]*?90 seconds/);
+ assert.match(bind,/state in \('claimed','saved','printing','uncertain'\)/);
+ assert.match(bind,/revoke all on function public.pitacco_bind_android_print_device\(uuid,uuid\) from public,anon,authenticated/);
+});
