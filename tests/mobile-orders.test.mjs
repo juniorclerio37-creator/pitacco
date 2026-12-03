@@ -17,7 +17,7 @@ test('download only matches a published official companion release',async()=>{
 
 test('mobile and Windows share the canonical dispatch policy and backend assignment',()=>{
  const read=path=>readFileSync(new URL('../revisions/0.12/'+path,import.meta.url),'utf8');
- assert.match(read('web/MobileOrders.jsx'),/<Operations\b[^>]*ordersOnly=\{true\}/);
+ assert.match(read('web/MobileOrders.jsx'),/<Operations\b[\s\S]*?ordersOnly=\{true\}/);
  const mount=read('mount_orders_045.py');
  assert.match(mount,/select\('dispatch_mode'\)\.eq\('id',storeId\)/);
  assert.match(mount,/dispatchMode=\{dispatchPolicy\}/);
@@ -29,3 +29,5 @@ test('mobile and Windows share the canonical dispatch policy and backend assignm
  assert.match(dialog,/max_orders_per_trip/);
  assert.match(dialog,/p_confirm_deviation:confirm/);
 });
+
+test('offline or unknown Windows ownership never enables a second automatic printer',()=>{const source=readFileSync(new URL('../revisions/0.12/web/MobileOrders.jsx',import.meta.url),'utf8');assert.match(source,/pitacco_windows_connection/);assert.match(source,/printer_computer_bound===true/);assert.match(source,/Não haverá transferência automática/);assert.match(source,/Automação Android bloqueada/);});

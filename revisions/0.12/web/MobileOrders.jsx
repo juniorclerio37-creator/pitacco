@@ -17,11 +17,20 @@ export default function MobileOrders({client}){
  {error&&<p role="alert">{error}</p>}
  {!client?<p role="alert">Conexão indisponível.</p>:session===undefined?<p role="status">Conectando…</p>:!uid?<form className="panel orders-mobile-login" onSubmit={login}><h2>Entre na sua loja</h2><label>E-mail<input name="email" type="email" autoComplete="username" required/></label><label>Senha<input name="password" type="password" autoComplete="current-password" required/></label><button disabled={busy}>{busy?'Entrando…':'Entrar'}</button></form>:<>
  <label className="orders-mobile-store">Estabelecimento<select value={storeId} onChange={e=>select(e.target.value)}><option value="">Selecione a loja</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
- <div className="orders-mobile-notice">Aceite automático e impressão automática: controlados pelo computador vinculado. Este dispositivo não imprime.</div>
+ {storeId&&access.manager&&<AutomationStatus key={storeId} client={client} storeId={storeId}/>}
  {storeId&&access.status==='error'&&<button onClick={access.retry}>Tentar verificar acesso novamente</button>}
  {storeId&&access.status==='loading'&&<p role="status">Verificando acesso…</p>}
  {storeId&&access.status==='ready'&&!access.manager&&<p role="alert">Solicite acesso de gestor à loja.</p>}
  {storeId&&access.manager&&<>{view==='Novo Pedido'&&<button type="button" className="secondary" onClick={()=>navigate('Pedidos')}>Voltar aos pedidos</button>}<Operations key={storeId} client={client} storeId={storeId} storeName={stores.find(s=>s.id===storeId)?.name||''} manager={true} ordersOnly={true} view={view==='Novo Pedido'?'Cozinha e expedição':'Pedidos'} navigationSection={view==='Novo Pedido'?'new-order':''} onNavigate={navigate}/></>}
  </>}
  </main>
+}
+
+// Connection is informational only: an offline PC never grants Android ownership.
+function AutomationStatus({client,storeId}){
+ const [status,setStatus]=useState(null),[error,setError]=useState(false);
+ useEffect(()=>{let live=true,running=false;async function read(){if(running)return;running=true;try{const {data,error}=await client.rpc('pitacco_windows_connection',{p_store:storeId});if(error||!data||typeof data.printer_computer_bound!=='boolean')throw Error('Vínculo não confirmado');if(live){setStatus(data);setError(false)}}catch{if(live){setStatus(null);setError(true)}}finally{running=false}}void read();const interval=setInterval(read,15000);return()=>{live=false;clearInterval(interval)}},[client,storeId]);
+ const bound=status?.printer_computer_bound===true;
+ const message=error?'Não foi possível verificar o dispositivo responsável. Automação Android bloqueada.':!status?'Verificando dispositivo responsável…':bound?'Impressão automática: Windows vinculado'+(status.bound_computer_connected?' (online).':' (offline). Não haverá transferência automática.') :status.status==='connected'?'Windows conectado. Automação Android bloqueada.':'Nenhum computador de impressão vinculado. Configuração de impressão Android ainda indisponível.';
+ return <section className="orders-mobile-notice" aria-label="Dispositivo responsável pela automação"><strong>{message}</strong><p>Aceite automático é uma política da loja. Este dispositivo não assume nem imprime automaticamente nesta versão.</p></section>
 }
