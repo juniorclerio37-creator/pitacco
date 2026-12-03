@@ -135,4 +135,21 @@ begin
  assert not exists(select 1 from pitacco_private.loyalty_customers where store_id=s),'Anonymous tabs must not create a customer';
  assert not exists(select 1 from public.loyalty_ledger where store_id=s),'Neither closing nor refreshing anonymous tabs may credit loyalty';
 end $loyalty$;
+-- Compare the consolidated cashier breakdown against original ledger receipts.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000001',true);
+do $financial$
+declare s uuid:='a7200000-0000-0000-0000-000000000001'; day_br date:=(now() at time zone 'America/Sao_Paulo')::date; r jsonb;
+begin
+ r:=public.pitacco_local_service_financial_breakdown(s,day_br,day_br);
+ assert r @> '{"closed_count":2,"base_amount":66,"service_amount":4.40,"service_count":1,"payment_increase":1.32,"increase_count":1,"payment_discount":0,"discount_count":0,"received_amount":71.72}'::jsonb;
+ assert (r->>'base_amount')::numeric+(r->>'service_amount')::numeric+(r->>'payment_increase')::numeric-(r->>'payment_discount')::numeric=(r->>'received_amount')::numeric;
+ assert (public.pitacco_local_service_financial_breakdown(s,day_br-1,day_br-1)->>'received_amount')::numeric=0;
+ assert (public.pitacco_local_service_financial_breakdown(s,day_br+1,day_br+1)->>'closed_count')::integer=0;
+ begin perform public.pitacco_local_service_financial_breakdown(s,day_br,day_br-1);raise exception 'invalid report period accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_local_service_financial_breakdown('a7200000-0000-0000-0000-000000000002',day_br,day_br);raise exception 'cross-store report accepted' using errcode='P0002';exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claim.sub','a7100000-0000-0000-0000-000000000002',true);
+ begin perform public.pitacco_local_service_financial_breakdown(s,day_br,day_br);raise exception 'waiter financial report accepted' using errcode='P0002';exception when insufficient_privilege then null;end;
+end $financial$;
+reset role;
 rollback;
