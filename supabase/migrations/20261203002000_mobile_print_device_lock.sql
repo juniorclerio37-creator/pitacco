@@ -98,5 +98,36 @@ end $switch$;
 revoke all on function public.pitacco_switch_print_device(uuid,uuid) from public,anon,authenticated;
 grant execute on function public.pitacco_switch_print_device(uuid,uuid) to authenticated;
 
+
+-- A one-use permit survives a lost response, WebView reload, app restart and
+-- failed ACK. Never expose a second permit for an uncertain send.
+create table if not exists pitacco_private.android_print_send_permits(
+ job_id uuid primary key references public.print_jobs(id) on delete cascade,
+ store_id uuid not null references public.stores(id) on delete cascade,
+ device_id uuid not null,
+ issued_at timestamptz not null default clock_timestamp()
+);
+alter table pitacco_private.android_print_send_permits enable row level security;
+revoke all on pitacco_private.android_print_send_permits from public,anon,authenticated;
+create or replace function public.pitacco_android_begin_print(p_store uuid,p_device uuid,p_job uuid)
+returns boolean language plpgsql security definer set search_path='' as $permit$
+declare j public.print_jobs%rowtype;
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then
+  raise exception 'Dispositivo nao autorizado' using errcode='42501';
+ end if;
+ perform 1 from public.stores where id=p_store for update;
+ if not exists(select 1 from public.print_devices where store_id=p_store and device_id=p_device and platform='android') then
+  raise exception 'Dispositivo nao autorizado' using errcode='42501';
+ end if;
+ select * into j from public.print_jobs where id=p_job and store_id=p_store and device_id=p_device for update;
+ if not found or j.state<>'saved' or not pitacco_private.print_job_is_current(j) then return false;end if;
+ insert into pitacco_private.android_print_send_permits(job_id,store_id,device_id)
+ values(p_job,p_store,p_device) on conflict(job_id) do nothing;
+ return found;
+end $permit$;
+revoke all on function public.pitacco_android_begin_print(uuid,uuid,uuid) from public,anon,authenticated;
+grant execute on function public.pitacco_android_begin_print(uuid,uuid,uuid) to authenticated;
+
 notify pgrst,'reload schema';
 commit;

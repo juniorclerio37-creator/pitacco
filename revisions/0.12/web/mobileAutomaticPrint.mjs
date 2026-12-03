@@ -28,6 +28,13 @@ export async function processMobilePrintJob({job,storeId,device,call,rpc,render,
  if(!isActive())return 'skipped';
  await ack('saved');
  if(!await check())return 'skipped';
+ // The server issues this permit once only, even if its HTTP response is lost.
+ // A false/unknown permit never authorizes bytes on the printer.
+ let allowed;
+ try{allowed=await rpc('pitacco_android_begin_print',{p_store:storeId,p_device:device,p_job:job.id})}catch{
+  await ack('uncertain');return 'uncertain';
+ }
+ if(allowed!==true||!isActive()){await ack('uncertain');return 'uncertain'}
  let state;
  try{state=await call('send',args)}catch{state='uncertain'}
  if(!terminal.has(state))state='uncertain';

@@ -108,7 +108,7 @@ test('candidate Android queue uses a single authorized job and never resends unc
  const {processMobilePrintJob}=await import('../revisions/0.12/web/mobileAutomaticPrint.mjs');
  const job={id:'j',store_id:'s',device_id:'d',sector:'balcao',state:'claimed'};
  const calls=[];let prior='',authorized=true,active=true,sendFails=true;
- const rpc=async(n,args)=>{calls.push([n,args.p_state]);if(n==='pitacco_windows_print_authorized_ids')return authorized?['j']:[]};
+ const rpc=async(n,args)=>{calls.push([n,args.p_state]);if(n==='pitacco_windows_print_authorized_ids')return authorized?['j']:[];if(n==='pitacco_android_begin_print')return true};
  const call=async(n)=>{calls.push([n]);if(n==='jobStatus')return prior;if(n==='prepare')return 'ready';if(n==='send'){if(sendFails)throw Error('timeout');return 'submitted'}};
  const run=overrides=>processMobilePrintJob({job,storeId:'s',device:'d',rpc,call,render:async()=> 'raster',isActive:()=>active,...overrides});
  assert.equal(await run(),'uncertain');
@@ -129,4 +129,18 @@ test('server candidate serializes claims and refuses Android takeover from an ex
  assert.match(bind,/pitacco_windows_presence[\s\S]*?90 seconds/);
  assert.match(bind,/state in \('claimed','saved','printing','uncertain'\)/);
  assert.match(bind,/revoke all on function public.pitacco_bind_android_print_device\(uuid,uuid\) from public,anon,authenticated/);
+});
+
+test('lost one-use permit response cannot lead to a second automatic send',async()=>{
+ const {processMobilePrintJob}=await import('../revisions/0.12/web/mobileAutomaticPrint.mjs');
+ const job={id:'j',store_id:'s',device_id:'d',sector:'balcao',state:'saved'};
+ let permitIssued=false,sends=0,acks=0;
+ const rpc=async(n,args)=>{
+  if(n==='pitacco_windows_print_authorized_ids')return ['j'];
+  if(n==='pitacco_android_begin_print'){if(permitIssued)return false;permitIssued=true;throw Error('lost response')}
+  if(args.p_state==='uncertain'){acks++;if(acks===1)throw Error('lost ACK')}
+ };
+ const call=async n=>{if(n==='jobStatus')return 'ready';if(n==='send'){sends++;return 'submitted'}};
+ const run=()=>processMobilePrintJob({job,storeId:'s',device:'d',rpc,call,render:async()=> 'raster',isActive:()=>true});
+ await assert.rejects(run(),/lost ACK/);assert.equal(await run(),'uncertain');assert.equal(sends,0);
 });
