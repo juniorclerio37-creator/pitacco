@@ -258,6 +258,6 @@ subprocess.run([sys.executable,'revisions/0.12/kitchen_print_0140.py'],check=Tru
 # Do not change cards, order state handling, or the browser sidebar.
 p=pathlib.Path('web/Operations.jsx')
 s=p.read_text(encoding='utf-8')
-old='<Pedidos client={client}'
+old='<Pedidos merchantLayout={!desktop} client={client}'
 assert s.count(old)==1, 'Windows new order header mount anchor changed'
-p.write_text(s.replace(old,"<Pedidos onNewOrder={desktop&&manager?()=>onNavigate('Novo Pedido'):undefined} client={client}",1),encoding='utf-8')
+p.write_text(s.replace(old,"<Pedidos onNewOrder={desktop&&manager?()=>onNavigate('Novo Pedido'):undefined} merchantLayout={!desktop} client={client}",1),encoding='utf-8')
