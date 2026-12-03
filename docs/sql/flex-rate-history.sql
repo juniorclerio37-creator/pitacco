@@ -6,6 +6,7 @@ create table pitacco_private.flex_rate_history(
  store_id uuid references public.stores(id) on delete restrict,
  effective_from date not null check(extract(isodow from effective_from)=3),
  rate_bps integer check(rate_bps between 1 and 10000),
+ catalog_revision text references pitacco_private.plan_catalog_versions(revision),
  actor_id uuid not null,
  reason text not null check(char_length(btrim(reason)) between 3 and 500),
  created_at timestamptz not null default clock_timestamp(),
@@ -23,11 +24,16 @@ returns integer language sql stable set search_path='' as $rate$
  );
 $rate$;
 revoke all on function pitacco_private.flex_cycle_rate(uuid,date,integer) from public,anon,authenticated,service_role;
--- Internal primitive only; no new public mutation endpoint until the
--- catalogue/signup, contract display, billing and owner controls are integrated.
+-- Resolve the immutable offer revision by the same civil-day boundary.
+create or replace function pitacco_private.flex_effective_catalog_revision(p_day date)
+returns text language sql stable set search_path='' as $catalog$
+ select coalesce((select h.catalog_revision from pitacco_private.flex_rate_history h where h.store_id is null and h.catalog_revision is not null and h.effective_from<=p_day order by h.effective_from desc,h.id desc limit 1),
+ (select s.revision from public.pitacco_plan_catalog_signal s where s.singleton));
+$catalog$;
+revoke all on function pitacco_private.flex_effective_catalog_revision(date) from public,anon,authenticated,service_role;
 create or replace function pitacco_private.schedule_flex_rate(p_store uuid,p_rate integer,p_reason text)
 returns date language plpgsql security definer set search_path='' as $schedule$
-declare today_br date; start_day date;
+declare today_br date; start_day date; catalog_rev text; catalog_plans jsonb;
 begin
  if auth.uid() is null or not coalesce(public.pitacco_is_platform_owner(),false) or coalesce(auth.jwt()->>'aal','')<>'aal2' then
   raise exception 'Sem permissão ou segundo fator' using errcode='42501';
@@ -41,8 +47,16 @@ begin
   raise exception 'Estabelecimento sem contrato Flex vigente' using errcode='22023';
  end if;
  start_day:=today_br+(7-((extract(isodow from today_br)::integer-3+7)%7));
- insert into pitacco_private.flex_rate_history(store_id,effective_from,rate_bps,actor_id,reason)
- values(p_store,start_day,p_rate,auth.uid(),btrim(p_reason));
+ if p_store is null then
+  select jsonb_agg(case when x->>'code'='free' then x||jsonb_build_object('commission_basis_points',p_rate,'description','Todas as funcionalidades disponíveis. Comissão sobre vendas elegíveis, conforme a taxa vigente e as regras de apuração semanal.') else x end order by ord)
+  into catalog_plans from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) with ordinality a(x,ord)
+  where v.revision=pitacco_private.flex_effective_catalog_revision(today_br);
+  if catalog_plans is null then raise exception 'Catálogo indisponível';end if;
+  catalog_rev:='flex-rate-'||gen_random_uuid()::text;
+  insert into pitacco_private.plan_catalog_versions(revision,plans,changed_by) values(catalog_rev,catalog_plans,auth.uid());
+ end if;
+ insert into pitacco_private.flex_rate_history(store_id,effective_from,rate_bps,actor_id,reason,catalog_revision)
+ values(p_store,start_day,p_rate,auth.uid(),btrim(p_reason),catalog_rev);
  return start_day;
 end $schedule$;
 revoke all on function pitacco_private.schedule_flex_rate(uuid,integer,text) from public,anon,authenticated,service_role;
@@ -113,4 +127,39 @@ begin
  if strpos(d,a)=0 then raise exception 'Owner subscription rate anchor changed';end if;
  execute replace(d,a,'case when commercial.plan_code=''free'' then pitacco_private.flex_cycle_rate(s.id,(now() at time zone ''America/Sao_Paulo'')::date+(7-((extract(isodow from now() at time zone ''America/Sao_Paulo'')::integer-3+7)%7)),(commercial.terms->>''commission_basis_points'')::integer) else (commercial.terms->>''commission_basis_points'')::integer end');
 end $owner_view$;
+-- Public read-only offer: contains no store, contract or owner identifiers.
+create or replace function public.pitacco_public_plan_offer()
+returns jsonb language sql stable security definer set search_path='' as $offer$
+ select jsonb_build_object('terms_version',v.revision,'plans',v.plans)
+ from pitacco_private.plan_catalog_versions v where v.revision=pitacco_private.flex_effective_catalog_revision((now() at time zone 'America/Sao_Paulo')::date);
+$offer$;
+revoke all on function public.pitacco_public_plan_offer() from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_public_plan_offer() to anon,authenticated;
+do $catalog_paths$
+declare d text; a text; fn regprocedure;
+begin
+ foreach fn in array array['public.pitacco_owner_plan_catalog()'::regprocedure,'public.pitacco_merchant_plan_options(uuid)'::regprocedure] loop
+  d:=pg_get_functiondef(fn);
+  a:='v.revision=s.revision where s.singleton';
+  if strpos(d,a)=0 then raise exception 'Catalog read anchor changed: %',fn;end if;
+  execute replace(d,a,'v.revision=pitacco_private.flex_effective_catalog_revision((now() at time zone ''America/Sao_Paulo'')::date) where s.singleton');
+ end loop;
+ d:=pg_get_functiondef('public.pitacco_register_store_plan(text,text,text,text)'::regprocedure);
+ a:='select revision into rev from public.pitacco_plan_catalog_signal where singleton for share;';
+ if strpos(d,a)=0 then raise exception 'Signup catalog revision anchor changed';end if;
+ d:=replace(d,a,'perform 1 from public.pitacco_plan_catalog_signal where singleton for share; rev:=pitacco_private.flex_effective_catalog_revision((now() at time zone ''America/Sao_Paulo'')::date);');
+ a:='(offer->>''commission_basis_points'')::int is distinct from 200';
+ if strpos(d,a)=0 then raise exception 'Signup Flex rate anchor changed';end if;
+ d:=replace(d,a,'coalesce((offer->>''commission_basis_points'')::int,0) not between 1 and 10000');
+ execute d;
+ d:=pg_get_functiondef('public.pitacco_request_plan_change(uuid,text,text)'::regprocedure);
+ a:='perform 1 from public.pitacco_plan_catalog_signal where singleton and revision=p_terms for share;';
+ if strpos(d,a)=0 then raise exception 'Plan request catalog revision anchor changed';end if;
+ d:=replace(d,a,'perform 1 from public.pitacco_plan_catalog_signal where singleton and pitacco_private.flex_effective_catalog_revision((now() at time zone ''America/Sao_Paulo'')::date)=p_terms for share;');
+ execute d;
+ d:=pg_get_functiondef('pitacco_private.schedule_fixo_to_flex(uuid,text,uuid)'::regprocedure);
+ a:='(offer->>''commission_basis_points'')::int is distinct from 200';
+ if strpos(d,a)=0 then raise exception 'Migration Flex rate anchor changed';end if;
+ execute replace(d,a,'coalesce((offer->>''commission_basis_points'')::int,0) not between 1 and 10000');
+end $catalog_paths$;
 notify pgrst,'reload schema';
