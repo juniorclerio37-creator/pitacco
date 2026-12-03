@@ -4,26 +4,25 @@ const date=v=>v?new Date(v).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const labels={dinheiro:'Dinheiro',cartao_credito:'Crédito',cartao_debito:'Débito',pix_manual:'Pix manual',pix_maquininha:'Pix na maquininha',voucher_alelo:'Alelo',voucher_pluxee:'Pluxee / Sodexo',voucher_vr:'VR',voucher_ticket:'Ticket'};
 function LocalServiceRefund({client,storeId,tabId,settlement}){
- const [status,setStatus]=useState(null),[error,setError]=useState(''),[reason,setReason]=useState(''),[reference,setReference]=useState(''),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[request,setRequest]=useState(null);
+ const [status,setStatus]=useState(null),[error,setError]=useState(''),[reason,setReason]=useState(''),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[request,setRequest]=useState(null);
  useEffect(()=>{let live=true;client.rpc('pitacco_local_service_refund_status',{p_store:storeId,p_tab:tabId}).then(({data,error})=>{if(!live)return;if(error||!['refunded','not_refunded'].includes(data?.status)){setError(error?.message||'Não foi possível consultar o estorno.');return}setStatus(data)}).catch(()=>{if(live)setError('Não foi possível consultar o estorno.')});return()=>{live=false}},[client,storeId,tabId]);
  async function record(e){
-  e.preventDefault();if(busy||!confirmed||reason.trim().length<3||!reference.trim()||status?.status!=='not_refunded')return;
+  e.preventDefault();if(busy||!confirmed||reason.trim().length<3||status?.status!=='not_refunded')return;
   if(!request&&!globalThis.crypto?.randomUUID){setError('Identificador seguro indisponível. Atualize o aplicativo.');return}
   const id=request||globalThis.crypto.randomUUID();setRequest(id);setBusy(true);setError('');
   try{
-   const {data,error}=await client.rpc('pitacco_local_service_record_refund',{p_store:storeId,p_tab:tabId,p_request:id,p_expected_cents:Math.round(Number(settlement.amount)*100),p_reason:reason.trim(),p_reference:reference.trim(),p_confirmed:true});
+   const {data,error}=await client.rpc('pitacco_local_service_record_refund',{p_store:storeId,p_tab:tabId,p_request:id,p_expected_cents:Math.round(Number(settlement.amount)*100),p_reason:reason.trim(),p_reference:'',p_confirmed:true});
    if(error)throw error;if(data?.status!=='refunded'||data?.tab_id!==tabId)throw new Error('Não foi possível confirmar o registro.');
    setStatus(data);
   }catch(e){setError(e?.message||'Não foi possível confirmar o registro. Consulte o histórico antes de devolver novamente.')}finally{setBusy(false)}
  }
  return <section className="panel" aria-label="Estorno da comanda"><h4>Estorno integral</h4>
  {error&&<p role="alert">{error}</p>}
- {status?.status==='refunded'?<><strong>Estorno registrado: {money(status.amount)}</strong><p>{date(status.confirmed_at)} · {status.reason}</p><p>Referência: {status.external_reference}</p></>:status?.status==='not_refunded'?<form onSubmit={record}>
+ {status?.status==='refunded'?<><strong>Estorno registrado: {money(status.amount)}</strong><p>{date(status.confirmed_at)} · {status.reason}</p></>:status?.status==='not_refunded'?<form onSubmit={record}>
  <p>Valor integral: <strong>{money(settlement.amount)}</strong>. O Pitacco apenas registra uma devolução já realizada no dinheiro, Pix ou terminal original. Não devolve dinheiro automaticamente.</p>
  <label>Motivo<input required minLength={3} maxLength={500} disabled={busy||!!request} value={reason} onChange={e=>setReason(e.target.value)}/></label>
- <label>Referência do comprovante ou registro do caixa<input required maxLength={160} disabled={busy||!!request} value={reference} onChange={e=>setReference(e.target.value)}/></label>
  <label><input type="checkbox" checked={confirmed} disabled={busy||!!request} onChange={e=>setConfirmed(e.target.checked)}/> Confirmo que já devolvi integralmente este valor ao cliente.</label>
- <button type="submit" disabled={busy||!confirmed||reason.trim().length<3||!reference.trim()}>{busy?'Registrando…':request?'Tentar confirmar novamente':'Registrar estorno realizado'}</button>
+ <button type="submit" disabled={busy||!confirmed||reason.trim().length<3}>{busy?'Registrando…':request?'Tentar confirmar novamente':'Registrar estorno realizado'}</button>
  </form>:!error&&<p>Consultando registro de estorno…</p>}
  </section>
 }
