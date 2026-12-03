@@ -1,3 +1,4 @@
+import {FlexCommissionLive} from './FlexAccrual.jsx';
 import {MerchantPlanChange} from './PlanChange.jsx';
 import React,{useEffect,useState} from 'react';
 import {Crown,Wallet,CreditCard,QrCode,History,Receipt,CalendarDays,Clock,RefreshCw,ShieldCheck,CheckCircle,Copy,ExternalLink} from 'lucide-react';
@@ -12,7 +13,9 @@ function useBilling(client,name,args){
  const storeId=args?.p_store;
  useEffect(()=>{
   let live=true;
+  let running=false;
   async function load(){
+   if(running||!live)return;running=true;
    setBusy(true);
    setError('');
    try{
@@ -21,10 +24,12 @@ function useBilling(client,name,args){
     if(response.error)throw response.error;
     setResult(response.data);
    }catch(failure){if(live)setError(failure.message||'Não foi possível consultar a assinatura.');}
-   finally{if(live)setBusy(false);}
+   finally{running=false;if(live)setBusy(false);}
   }
   load();
-  return()=>{live=false;};
+  const tick=()=>{if(document.visibilityState==='visible')void load()};
+  const timer=setInterval(tick,30000);window.addEventListener('focus',tick);
+  return()=>{live=false;clearInterval(timer);window.removeEventListener('focus',tick);};
  },[client,name,storeId,revision]);
  return {result,error,busy,refresh:()=>setRevision(value=>value+1)};
 }
@@ -36,7 +41,7 @@ const invoicePlan=r=>r.plan_code==='free'||r.kind==='commission'?'Completo Flex'
 function CommercialPayments({client,storeId,onPaid}){
  const [manual,setManual]=useState(null),[proof,setProof]=useState(null),[pix,setPix]=useState(null),[notice,setNotice]=useState('');
  const [rows,setRows]=useState([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[method,setMethod]=useState('PIX'),[selected,setSelected]=useState(null),[result,setResult]=useState(null),[revision,reload]=useState(0);
- useEffect(()=>{let live=true;setRows([]);setManual(null);setProof(null);setPix(null);setSelected(null);setResult(null);setError('');client.rpc('pitacco_commercial_invoices',{p_store:storeId,p_page:0}).then(({data,error})=>{if(!live)return;if(error)setError('Não foi possível consultar as cobranças.');else setRows(Array.isArray(data?.rows)?data.rows:[])});client.rpc('pitacco_merchant_commercial_billing_state',{p_store:storeId}).then(({data,error})=>{if(live&&!error)setPix(data)});return()=>{live=false}},[client,storeId,revision]);
+ useEffect(()=>{let live=true;setRows([]);setManual(null);setProof(null);setPix(null);setSelected(null);setResult(null);setError('');let running=false;async function load(){if(!live||running)return;running=true;try{const {data,error}=await client.rpc('pitacco_commercial_invoices',{p_store:storeId,p_page:0});if(!live)return;if(error)setError('Não foi possível consultar as cobranças.');else setRows(Array.isArray(data?.rows)?data.rows:[])}catch{if(live)setError('Não foi possível consultar as cobranças.')}finally{running=false}}void load();const tick=()=>{if(document.visibilityState==='visible')void load()};const timer=setInterval(tick,30000);window.addEventListener('focus',tick);client.rpc('pitacco_merchant_commercial_billing_state',{p_store:storeId}).then(({data,error})=>{if(live&&!error)setPix(data)});return()=>{live=false;clearInterval(timer);window.removeEventListener('focus',tick)}},[client,storeId,revision]);
  async function pay(){if(busy||!selected||!(selected.asaas_customer_linked||selected.payer_document_ready))return;setBusy(true);setError('');setResult(null);try{const {data,error}=await client.functions.invoke('pitacco-asaas-commercial-pix',{body:{invoice_id:selected.id,method}});if(error||data?.error)throw Error(data?.error||'Não foi possível gerar ou consultar a cobrança. Tente novamente ou fale com o suporte.');if(['processed','duplicate'].includes(data?.status)){setSelected(null);reload(n=>n+1);onPaid?.();return;}const url=new URL(data.invoice_url);if(url.protocol!=='https:'||!(url.hostname==='asaas.com'||url.hostname.endsWith('.asaas.com'))||url.username||url.password)throw Error('Endereço de pagamento inválido');setResult({...data,invoice_url:url.href});}catch(e){setError(e.message||'Pagamento indisponível.')}finally{setBusy(false)}}
  async function submitProof(){if(busy||!manual||!proof)return;setBusy(true);setError('');try{if(proof.size>2097152||!['application/pdf','image/jpeg','image/png'].includes(proof.type))throw Error('Envie PDF, JPG ou PNG de até 2 MB.');const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(proof)});const {error}=await client.rpc('pitacco_submit_commercial_payment',{p_invoice:manual.id,p_reference:'pitacco:manual:'+manual.id,p_mime:proof.type,p_proof:String(dataUrl).split(',')[1]});if(error)throw error;setNotice('Comprovante enviado. Aguarde a aprovação do Super Admin.');setManual(null);setProof(null);reload(n=>n+1)}catch(e){setError(e.message||'Não foi possível enviar o comprovante.')}finally{setBusy(false)}}
  return <section id="pitacco-commercial-payments" className="sub-card" aria-label="Cobranças e pagamentos"><div className="sub-heading"><span className="sub-icon"><Wallet/></span><div><h3>Cobranças e pagamentos</h3><p>Gerencie suas faturas e mantenha seu plano ativo.</p></div><button type="button" className="sub-refresh secondary" disabled={busy} onClick={()=>reload(n=>n+1)} aria-label="Atualizar cobranças"><RefreshCw size={17}/></button></div>
@@ -58,57 +63,6 @@ function CommercialPayments({client,storeId,onPaid}){
  <p className="sub-secure"><ShieldCheck size={16}/>Pagamento protegido. Não pague a mesma fatura por dois métodos.</p></section>;
 }
 
-
-function FlexCommissionLive({client,storeId}){
- const [snapshot,setSnapshot]=useState(null),[error,setError]=useState(false);
- useEffect(()=>{
-  let live=true,active=false,queued=false,debounce=null,channel=null;
-  const request=async()=>{
-   if(!live||document.visibilityState==='hidden')return;
-   if(active){queued=true;return;}
-   active=true;
-   try{
-    const {data,error}=await client.rpc('pitacco_commercial_amount_preview',{p_store:storeId,p_day:null});
-    if(!live)return;
-    if(error||!data||data.status==='unassigned'||!(Number(data.commission_basis_points)>0))throw Error('Prévia indisponível');
-    setSnapshot({data,at:Date.now()});setError(false);
-   }catch{if(live)setError(true)}
-   finally{active=false;if(live&&queued){queued=false;schedule()}}
-  };
-  const schedule=()=>{if(!live)return;clearTimeout(debounce);debounce=setTimeout(()=>void request(),350);};
-  // No payload is retained; order/delivery events invalidate the server-computed preview.
-  // A visible-only fallback covers disconnects, missed events and the weekly boundary.
-  try{
-   channel=client.channel('flex-commission-'+storeId+'-'+crypto.randomUUID())
-    .on('postgres_changes',{event:'*',schema:'public',table:'orders',filter:'store_id=eq.'+storeId},schedule)
-    .on('postgres_changes',{event:'*',schema:'public',table:'deliveries',filter:'store_id=eq.'+storeId},schedule)
-    .subscribe(status=>{if(status==='SUBSCRIBED')schedule()});
-  }catch{}
-  const timer=setInterval(request,30000);
-  const visible=()=>{if(document.visibilityState!=='hidden')schedule()};
-  document.addEventListener('visibilitychange',visible);window.addEventListener('focus',visible);
-  void request();
-  return()=>{live=false;clearTimeout(debounce);clearInterval(timer);document.removeEventListener('visibilitychange',visible);window.removeEventListener('focus',visible);if(channel)void client.removeChannel(channel)};
- },[client,storeId]);
- const p=snapshot?.data;
- return <section className="sub-card" aria-label="Comissão Flex acumulada">
-  <h3><Receipt size={19}/> Comissão Flex acumulada</h3>
-  <p>Apuração até terça-feira às 23h59. Vencimento na quarta-feira, com 48 horas de tolerância.</p>
-  {error&&<p role="alert">Não foi possível atualizar a comissão. {p?'Último valor consultado abaixo; pode estar desatualizado.':'Aguarde a próxima consulta.'}</p>}
-  {!p&&!error&&<p role="status">Consultando vendas elegíveis…</p>}
-  {p&&<>
-   <div className="line"><b>Comissão acumulada</b><strong>{p.commission_cents==null?'Em conciliação':money.format(Number(p.commission_cents)/100)}</strong></div>
-   <div className="line"><b>Base de produtos e complementos</b><span>{money.format(Number(p.base_cents)/100)}</span></div>
-   <div className="line"><b>Taxa contratada</b><span>{Number(p.commission_basis_points)/100}%</span></div>
-   <div className="line"><b>Pedidos concluídos considerados</b><span>{p.eligible_orders}</span></div>
-   <div className="line"><b>Período</b><span>{invoicePeriod({period_start:p.period_start,period_end:p.period_end_exclusive})}</span></div>
-   <div className="line"><b>Próximo vencimento</b><span>{date.format(new Date(p.due_at))}</span></div>
-   {Number(p.unfinished_orders)>0&&<p>{p.unfinished_orders} pedido(s) ainda em andamento, fora do valor acumulado.</p>}
-   {Number(p.unresolved_orders)>0&&<p>Há pedidos com valores que precisam de conciliação; a comissão final não está confirmada.</p>}
-   <small>Prévia recalculada com alterações de pedidos e entregas, e consulta a cada 30 segundos com a tela aberta. Última consulta: {date.format(new Date(snapshot.at))}. Não é uma fatura.</small>
-  </>}
- </section>;
-}
 
 export default function BillingStatus({client,storeId}){
  const {result,error,busy,refresh}=useBilling(client,'pitacco_merchant_subscription_details',{p_store:storeId});

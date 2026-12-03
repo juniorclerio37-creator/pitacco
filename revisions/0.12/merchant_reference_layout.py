@@ -18,7 +18,7 @@ replace('<div className="brand store-identity">', '''{!nativeAvailable()&&<div c
 </div>}<div className="brand store-identity">''')
 replace('aria-label="Selecionar loja" value={selected}', 'className="store-header-select" aria-label="Selecionar loja" value={selected}')
 replace('<h2>{primary}</h2>', "<h2>{!nativeAvailable()&&tab==='Configurações'?'Impressão e aceite':!nativeAvailable()&&primary==='Motoboys'?'Motoboys e Entregas':primary}</h2>")
-replace("{tab==='Painel'&&active&&<div className=\"approved-dashboard\">", """{tab==='Painel'&&active&&!nativeAvailable()&&<StoreOverview key={selected} store={active}
+replace("{tab==='Painel'&&active&&<div className=\"approved-dashboard\">", """{tab==='Painel'&&active&&!nativeAvailable()&&<StoreOverview key={selected} store={active} client={supabase} manager={manager}
  orders={orders} expenses={expenses} deliveries={deliveries} allowed={allowed} navigate={setTab}
  refresh={()=>Promise.all([loadDetails(),loadDeliveries()])}/>}
 {tab==='Painel'&&active&&nativeAvailable()&&<div className="approved-dashboard">""")
