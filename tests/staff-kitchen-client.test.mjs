@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries} from '../revisions/0.12/web/staffKitchenClient.mjs';
+import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries,readStaffModule} from '../revisions/0.12/web/staffKitchenClient.mjs';
 test('staff kitchen uses restricted RPCs only',async()=>{
  const calls=[];const row={id:'o',number:'A1',stage:'preparing',items:[],can_mark_ready:true};
  const client={rpc(name,args){calls.push([name,args]);return name==='pitacco_staff_kitchen_orders'?{abortSignal:async()=>({data:[row],error:null})}:Promise.resolve({error:null})},from(){throw Error('raw table access forbidden')}};
@@ -25,4 +25,12 @@ test('dispatch reads only its dedicated projection and never raw tables',async()
  const client={rpc(name,args){assert.equal(name,'pitacco_staff_delivery_board');assert.deepEqual(args,{p_store:'s'});return {abortSignal:async()=>({data:[{id:'d',number:'10',status:'pendente',assigned:false,address:'secret'},{id:'x',number:'11',status:'cancelada'}]})}},from(){throw Error('raw access forbidden')}};
  const rows=await readStaffDeliveries(client,'s',new AbortController().signal);
  assert.equal(rows.length,1);assert.equal(rows[0].assigned,false);assert.equal(Object.hasOwn(rows[0],'address'),false);
+});
+
+test('read-only modules send explicit scope and redact unexpected fields',async()=>{
+ const calls=[];const client={rpc(name,args){calls.push([name,args]);return {abortSignal:async()=>({data:[{id:'p',name:'Item',price:20,active:true,cost:9,phone:'private'}]})}},from(){throw Error('raw access forbidden')}};
+ const rows=await readStaffModule(client,'s','catalog.view',50,new AbortController().signal);
+ assert.deepEqual(rows,[{id:'p',name:'Item',price:20,active:true}]);
+ await assert.rejects(readStaffModule(client,'s','finance.view',0,new AbortController().signal));
+ assert.deepEqual(calls,[['pitacco_staff_read_module',{p_store:'s',p_module:'catalog.view',p_offset:50}]]);
 });

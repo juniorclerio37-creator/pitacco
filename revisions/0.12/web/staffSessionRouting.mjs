@@ -5,7 +5,7 @@ export function parseStaffRoute(value){
  if(value?.mode!=='staff'||!Array.isArray(value.workspaces))throw Error('Resposta de autorização inválida.');
  const seen=new Set();
  const workspaces=value.workspaces.map(w=>{
-  if(!uuid.test(w?.store_id||'')||typeof w.store_name!=='string'||!Array.isArray(w.permissions)||(!w.permissions.includes('orders.view')&&!w.permissions.includes('delivery.view'))||(w.permissions.some(p=>typeof p==='string'&&p.startsWith('orders.'))&&!w.permissions.includes('orders.view'))||w.permissions.some(p=>!['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view'].includes(p))||seen.has(w.store_id))throw Error('Permissões de trabalho inválidas.');
+  if(!uuid.test(w?.store_id||'')||typeof w.store_name!=='string'||!Array.isArray(w.permissions)||(!['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view'].some(p=>w.permissions.includes(p)))||(w.permissions.some(p=>typeof p==='string'&&p.startsWith('orders.'))&&!w.permissions.includes('orders.view'))||w.permissions.some(p=>!['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view'].includes(p))||seen.has(w.store_id))throw Error('Permissões de trabalho inválidas.');
   seen.add(w.store_id);
   return {store_id:w.store_id,store_name:w.store_name,permissions:[...w.permissions]};
  });

@@ -37,3 +37,18 @@ export async function readStaffDeliveries(client,storeId,signal){
  id:row.id,order_id:row.order_id,number:row.number,status:row.status,source:row.source,provider:row.provider,assigned:row.assigned===true,updated_at:row.updated_at
  }));
 }
+
+export const staffReadModules=[
+ {id:'catalog.view',label:'Cardápio',fields:['id','name','price','active']},
+ {id:'inventory.view',label:'Estoque',fields:['id','name','unit','balance','minimum']},
+ {id:'customers.view',label:'Clientes',fields:['id','name','phone']},
+ {id:'reports.view',label:'Relatórios de vendas',fields:['id','day','orders','gross']}
+];
+export async function readStaffModule(client,storeId,moduleId,offset,signal){
+ const module=staffReadModules.find(m=>m.id===moduleId);
+ if(!module||!Number.isInteger(offset)||offset<0||offset>1000000)throw Error('Consulta indisponível.');
+ const {data,error}=await client.rpc('pitacco_staff_read_module',{p_store:storeId,p_module:moduleId,p_offset:offset}).abortSignal(signal);
+ if(error)throw error;
+ if(!Array.isArray(data))throw Error('Resposta indisponível.');
+ return data.filter(row=>row&&typeof row.id==='string').map(row=>Object.fromEntries(module.fields.map(k=>[k,row[k]])));
+}

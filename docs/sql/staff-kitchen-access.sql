@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not (profile_row.permissions && array['orders.view','delivery.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view']::text[]) then
+ if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -137,7 +137,7 @@ returns jsonb language sql stable security definer set search_path='' as $worksp
  from pitacco_private.staff_access_bindings b
  join pitacco_private.staff_access_proposals p on p.id=b.proposal_id and p.revision=b.proposal_revision
  join public.stores s on s.id=p.store_id
- where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view'))
+ where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view') or pitacco_private.staff_has_capability(p.store_id,'catalog.view') or pitacco_private.staff_has_capability(p.store_id,'inventory.view') or pitacco_private.staff_has_capability(p.store_id,'customers.view') or pitacco_private.staff_has_capability(p.store_id,'reports.view'))
 $workspaces$;
 
 -- Project preparation details, never the full receipt or modifier objects.
@@ -337,6 +337,55 @@ begin
 end $staff_deliveries$;
 revoke all on function public.pitacco_staff_delivery_board(uuid) from public,anon,authenticated;
 grant execute on function public.pitacco_staff_delivery_board(uuid) to authenticated;
+
+
+-- Independent read-only administrative views. Explicit projections: no raw
+-- product costs, recipes, financial ledger, customer addresses or device tokens.
+-- No dynamic SQL, no membership elevation, no write permissions.
+create or replace function public.pitacco_staff_read_module(p_store uuid,p_module text,p_offset integer default 0)
+returns jsonb language plpgsql stable security definer set search_path='' as $staff_read_module$
+declare result jsonb;
+begin
+ if p_module is null or p_module not in ('catalog.view','inventory.view','customers.view','reports.view')
+ or not coalesce(pitacco_private.staff_has_capability(p_store,p_module),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_offset is null or p_offset not between 0 and 1000000 then raise exception 'Página inválida' using errcode='22023';end if;
+ case p_module
+ when 'catalog.view' then
+  select coalesce(jsonb_agg(jsonb_build_object('id',p.id,'name',p.name,'price',p.price,'active',p.menu_active) order by p.name,p.id),'[]'::jsonb) into result
+  from (select id,name,price,menu_active from public.products where store_id=p_store order by name,id limit 50 offset p_offset) p;
+ when 'inventory.view' then
+  select coalesce(jsonb_agg(jsonb_build_object('id',i.id,'name',i.name,'unit',i.unit,'balance',i.balance,'minimum',i.minimum) order by i.name,i.id),'[]'::jsonb) into result
+  from (select id,name,unit,balance,minimum from public.pitacco_ingredients where store_id=p_store order by name,id limit 50 offset p_offset) i;
+ when 'customers.view' then
+  -- Same own-channel boundary as the merchant CRM. Only basic contact fields,
+  -- not marketplace customers, order contents, purchase value or saved addresses.
+  with own_rows as (
+   select customer_key,customer_name name,phone,created_at last_at from pitacco_private.merchant_customer_order_rows(p_store)
+   union all
+   select 'phone:'||phone,name,phone,updated_at from public.pitacco_v2_customer_profiles
+   where store_id=p_store and phone ~ '^[1-9][0-9](9[0-9]{8}|[2-9][0-9]{7})
+commit;
+
+  ), latest as (
+   select distinct on(customer_key) customer_key,name,phone,last_at from own_rows order by customer_key,last_at desc nulls last,name
+  ), page as (
+   select * from latest order by last_at desc nulls last,customer_key limit 50 offset p_offset
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('id',customer_key,'name',name,'phone',phone) order by last_at desc nulls last,customer_key),'[]'::jsonb) into result from page;
+ when 'reports.view' then
+  -- Gross sales aggregates only. This is not the cashflow or profit ledger.
+  select coalesce(jsonb_agg(jsonb_build_object('id',s.day::text,'day',s.day,'orders',s.entries,'gross',s.gross) order by s.day desc),'[]'::jsonb) into result
+  from (select (created_at at time zone 'America/Sao_Paulo')::date day,count(*) entries,sum(gross) gross
+  from public.orders where store_id=p_store and status in ('accepted','historical')
+  and created_at>=(((now() at time zone 'America/Sao_Paulo')::date-29)::timestamp at time zone 'America/Sao_Paulo')
+  and created_at<(((now() at time zone 'America/Sao_Paulo')::date+1)::timestamp at time zone 'America/Sao_Paulo')
+  group by 1 order by 1 desc limit 50 offset p_offset) s;
+ end case;
+ return result;
+end $staff_read_module$;
+revoke all on function public.pitacco_staff_read_module(uuid,text,integer) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_read_module(uuid,text,integer) to authenticated;
 
 notify pgrst,'reload schema';
 commit;

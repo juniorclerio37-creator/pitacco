@@ -286,3 +286,73 @@ do $test$ begin
  assert not has_function_privilege('anon','public.pitacco_staff_delivery_board(uuid)','EXECUTE');
 end $test$;
 rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('f8100000-0000-0000-0000-000000000001','modules-owner@example.invalid',now()),
+ ('f8100000-0000-0000-0000-000000000002','modules-worker@example.invalid',now()),
+ ('f8100000-0000-0000-0000-000000000003','modules-kitchen@example.invalid',now());
+insert into public.stores(id,name) values ('f8200000-0000-0000-0000-000000000001','Modules A'),('f8200000-0000-0000-0000-000000000002','Modules B');
+insert into public.store_members(store_id,user_id,role) values ('f8200000-0000-0000-0000-000000000001','f8100000-0000-0000-0000-000000000001','gestor');
+insert into public.products(id,store_id,name,price,cost,menu_active) values
+ ('f8300000-0000-0000-0000-000000000001','f8200000-0000-0000-0000-000000000001','Produto A',20,9,true),
+ ('f8300000-0000-0000-0000-000000000002','f8200000-0000-0000-0000-000000000002','Produto B',30,15,true);
+insert into public.pitacco_ingredients(store_id,name,unit,minimum,balance) values
+ ('f8200000-0000-0000-0000-000000000001','Insumo A','g',100,500),
+ ('f8200000-0000-0000-0000-000000000002','Insumo B','g',200,700);
+insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt,created_at) values
+ ('f8400000-0000-0000-0000-000000000001','f8200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','preparing','{"customer":"Cliente A","phone":"21999990001","address":"PRIVATE"}',now()),
+ ('f8400000-0000-0000-0000-000000000002','f8200000-0000-0000-0000-000000000002','Delivery próprio',80,'proprio','accepted','preparing','{"customer":"Cliente B","phone":"21999990002"}',now()),
+ ('f8400000-0000-0000-0000-000000000003','f8200000-0000-0000-0000-000000000001','iFood',30,'ifood','accepted','preparing','{"customer":"MARKETPLACE","phone":"21999990003"}',now());
+set local role authenticated;
+select set_config('request.jwt.claim.sub','f8100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='f8200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'modules-worker@example.invalid','Consultas',array['catalog.view','inventory.view','customers.view','reports.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'modules-kitchen@example.invalid','Cozinha',array['orders.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+end $test$;
+select set_config('request.jwt.claim.sub','f8100000-0000-0000-0000-000000000003',true);
+do $test$ declare m text; begin
+ foreach m in array array['catalog.view','inventory.view','customers.view','reports.view'] loop
+ begin
+ perform public.pitacco_staff_read_module('f8200000-0000-0000-0000-000000000001',m,0);
+ raise exception 'unauthorized module read' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ end loop;
+end $test$;
+select set_config('request.jwt.claim.sub','f8100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='f8200000-0000-0000-0000-000000000001'; j jsonb; m text;
+begin
+ assert jsonb_array_length(public.pitacco_staff_workspaces())=1;
+ assert not public.can_access_store(s);
+ j:=public.pitacco_staff_read_module(s,'catalog.view',0);
+ assert jsonb_array_length(j)=1 and j->0->>'name'='Produto A' and not(j->0?'cost');
+ assert public.pitacco_staff_read_module(s,'catalog.view',50)='[]'::jsonb;
+ j:=public.pitacco_staff_read_module(s,'inventory.view',0);
+ assert jsonb_array_length(j)=1 and (j->0->>'balance')::numeric=500 and not(j->0?'unit_cost');
+ j:=public.pitacco_staff_read_module(s,'customers.view',0);
+ assert jsonb_array_length(j)=1 and j->0->>'name'='Cliente A' and j::text not like '%PRIVATE%' and j::text not like '%MARKETPLACE%';
+ j:=public.pitacco_staff_read_module(s,'reports.view',0);
+ assert jsonb_array_length(j)=1 and (j->0->>'gross')::numeric=50 and (j->0->>'orders')::integer=2;
+ foreach m in array array['catalog.view','inventory.view','customers.view','reports.view'] loop
+ begin
+ perform public.pitacco_staff_read_module('f8200000-0000-0000-0000-000000000002',m,0);
+ raise exception 'cross-store module read' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ end loop;
+ begin
+ perform public.pitacco_staff_read_module(s,'finance.view',0);
+ raise exception 'unsupported module read' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+ perform public.pitacco_staff_kitchen_orders(s);
+ raise exception 'module user read kitchen' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+do $test$ begin
+ assert not has_function_privilege('anon','public.pitacco_staff_read_module(uuid,text,integer)','EXECUTE');
+end $test$;
+rollback;

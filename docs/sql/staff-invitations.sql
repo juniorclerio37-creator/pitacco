@@ -24,7 +24,7 @@ begin
  select * into p from pitacco_private.staff_access_proposals
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil alterado ou indisponível' using errcode='40001';end if;
- if not (p.permissions && array['orders.view','delivery.view']::text[]) or not (p.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view']::text[])
+ if not (p.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view']::text[]) or not (p.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view']::text[])
  then raise exception 'Permissões ainda não homologadas para convite' using errcode='22023';end if;
  if exists(select 1 from pitacco_private.staff_access_bindings b where b.proposal_id=p.id and b.proposal_revision=p.revision)
  then raise exception 'Este perfil já possui vínculo ativo';end if;
@@ -56,8 +56,8 @@ begin
  if not found then raise exception 'Convite inválido ou indisponível' using errcode='42501';end if;
  select * into i from pitacco_private.staff_invitations where proposal_id=target and token_hash=h for update;
  if not found or i.claimed_at is not null or i.expires_at<=now() or i.proposal_revision<>p.revision
- or p.status<>'pending' or p.email<>email_value or not (p.permissions && array['orders.view','delivery.view']::text[])
- or not(p.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view']::text[])
+ or p.status<>'pending' or p.email<>email_value or not (p.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view']::text[])
+ or not(p.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view']::text[])
  or not exists(select 1 from public.store_members m where m.store_id=p.store_id and m.user_id=i.issued_by and m.role='gestor')
  then raise exception 'Convite inválido ou indisponível' using errcode='42501';end if;
  insert into pitacco_private.staff_restricted_identities(user_id) values(actor) on conflict do nothing;
