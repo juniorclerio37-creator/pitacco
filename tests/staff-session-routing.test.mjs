@@ -12,7 +12,7 @@ test('server route distinguishes manager, worker, and revoked worker',()=>{
 test('invalid or unknown permission data never falls back',async()=>{
  assert.throws(()=>parseStaffRoute(null));
  assert.throws(()=>parseStaffRoute({mode:'legacy',workspaces:[]}));
- assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['orders.view','integrations.manage']}]}));
+ assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['orders.view','unknown.permission']}]}));
  const client={rpc(name){assert.equal(name,'pitacco_staff_session_route');return {abortSignal:async()=>({error:Error('revoked')})}}};
  await assert.rejects(readStaffRoute(client,new AbortController().signal),/revoked/);
 });
@@ -41,3 +41,5 @@ test('reprint depends on order visibility',()=>{assert.equal(parseStaffRoute({mo
 test('dispatch assignment and management are independently scoped',()=>{for(const p of ['delivery.assign','delivery.manage']){assert.equal(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Expedição',permissions:['delivery.view',p]}]}).workspaces.length,1);assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['catalog.view',p]}]}));}});
 
 test('customer notes and loyalty have restricted routing',()=>{assert.equal(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['customers.view','customers.manage']}]}).workspaces.length,1);assert.throws(()=>parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['customers.manage']}]}));assert.equal(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:['loyalty.manage']}]}).workspaces.length,1);});
+
+test('integration and supervisor workspaces are independent',()=>{for(const p of ['integrations.manage','staff.manage'])assert.equal(parseStaffRoute({mode:'staff',workspaces:[{store_id:store,store_name:'Loja',permissions:[p]}]}).workspaces.length,1);});

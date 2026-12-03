@@ -50,7 +50,9 @@ export const staffReadModules=[
  {id:'orders.create',label:'Novo pedido',fields:['id','name','price']},
  {id:'store.settings',label:'Funcionamento',fields:['id','name','paused','revision','accepts_scheduled']},
  {id:'customers.manage',label:'Observações de clientes',fields:['id','name','phone','note','revision']},
- {id:'loyalty.manage',label:'Fideliza+',fields:['id','name','title','active']}
+ {id:'loyalty.manage',label:'Fideliza+',fields:['id','name','title','active']},
+ {id:'integrations.manage',label:'Integrações',fields:['id','name','kind','state','can_withdraw']},
+ {id:'staff.manage',label:'Funcionários',fields:['id','name','revision','active']}
 ];
 export async function readStaffModule(client,storeId,moduleId,offset,signal){
  const module=staffReadModules.find(m=>m.id===moduleId);
@@ -144,4 +146,13 @@ export async function saveStaffCustomerNote(client,storeId,row,note){
 export async function suspendStaffCoupon(client,storeId,row){
  if(typeof row?.id!=='string'||row.active!==true)throw Error('Cupom indisponível.');
  const {error}=await client.rpc('pitacco_staff_suspend_coupon',{p_store:storeId,p_coupon:row.id});if(error)throw error;
+}
+
+export async function withdrawStaffIfoodRequest(client,storeId,row){
+ if(row?.kind!=='ifood_request'||row.state!=='pending'||row.can_withdraw!==true||typeof row.id!=='string')throw Error('Solicitação indisponível.');
+ const {error}=await client.rpc('pitacco_staff_withdraw_ifood_request',{p_store:storeId,p_request:row.id});if(error)throw error;
+}
+export async function revokeOperationalStaff(client,storeId,row){
+ if(row?.active!==true||typeof row.id!=='string'||!Number.isSafeInteger(row.revision)||row.revision<1)throw Error('Perfil indisponível.');
+ const {error}=await client.rpc('pitacco_staff_revoke_operational',{p_store:storeId,p_proposal:row.id,p_revision:row.revision});if(error)throw error;
 }

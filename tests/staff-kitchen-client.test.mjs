@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries,readStaffModule,decideStaffOrder,reprintStaffOrder,staffDispatchAction,setStaffProductVisibility,recordStaffExpense,confirmStaffCash,renameStaffCourier,createStaffPickup,pauseStaffStore,saveStaffCustomerNote,suspendStaffCoupon} from '../revisions/0.12/web/staffKitchenClient.mjs';
+import {readStaffKitchen,markStaffKitchenReady,readStaffHistory,cancelStaffOrder,readStaffDeliveries,readStaffModule,decideStaffOrder,reprintStaffOrder,staffDispatchAction,setStaffProductVisibility,recordStaffExpense,confirmStaffCash,renameStaffCourier,createStaffPickup,pauseStaffStore,saveStaffCustomerNote,suspendStaffCoupon,withdrawStaffIfoodRequest,revokeOperationalStaff} from '../revisions/0.12/web/staffKitchenClient.mjs';
 test('staff kitchen uses restricted RPCs only',async()=>{
  const calls=[];const row={id:'o',number:'A1',stage:'preparing',items:[],can_mark_ready:true};
  const client={rpc(name,args){calls.push([name,args]);return name==='pitacco_staff_kitchen_orders'?{abortSignal:async()=>({data:[row],error:null})}:Promise.resolve({error:null})},from(){throw Error('raw table access forbidden')}};
@@ -31,7 +31,7 @@ test('read-only modules send explicit scope and redact unexpected fields',async(
  const calls=[];const client={rpc(name,args){calls.push([name,args]);return {abortSignal:async()=>({data:[{id:'p',name:'Item',price:20,active:true,cost:9,phone:'private'}]})}},from(){throw Error('raw access forbidden')}};
  const rows=await readStaffModule(client,'s','catalog.view',50,new AbortController().signal);
  assert.deepEqual(rows,[{id:'p',name:'Item',price:20,active:true}]);
- await assert.rejects(readStaffModule(client,'s','integrations.manage',0,new AbortController().signal));
+ await assert.rejects(readStaffModule(client,'s','unknown.permission',0,new AbortController().signal));
  assert.deepEqual(calls,[['pitacco_staff_read_module',{p_store:'s',p_module:'catalog.view',p_offset:50}]]);
 });
 
@@ -48,3 +48,5 @@ test('manual cash and name editing use only scoped RPCs',async()=>{const calls=[
 test('creation never sends a client price and store pause sends revision',async()=>{const calls=[];const client={rpc:async(name,args)=>{calls.push([name,args]);return {data:'o',error:null}}};await createStaffPickup(client,'s','a','p',2,'Cliente','21999990001','');await pauseStaffStore(client,'s',{revision:3},true);assert.deepEqual(calls,[['pitacco_staff_create_pickup',{p_store:'s',p_request:'a',p_product:'p',p_quantity:2,p_customer:'Cliente',p_phone:'21999990001',p_notes:''}],['pitacco_staff_pause_store',{p_store:'s',p_expected:3,p_paused:true}]]);});
 
 test('customer notes and public coupon suspension use dedicated RPCs',async()=>{const calls=[];const client={rpc:async(name,args)=>{calls.push([name,args]);return {error:null}}};await saveStaffCustomerNote(client,'s',{phone:'21999990001',revision:0},'Preferência de atendimento');await suspendStaffCoupon(client,'s',{id:'c',active:true});await assert.rejects(suspendStaffCoupon(client,'s',{id:'c',active:false}));assert.deepEqual(calls,[['pitacco_staff_save_customer_note',{p_store:'s',p_phone:'21999990001',p_expected:0,p_note:'Preferência de atendimento'}],['pitacco_staff_suspend_coupon',{p_store:'s',p_coupon:'c'}]]);});
+
+test('integration withdrawal and operational revocation are limited to dedicated RPCs',async()=>{const calls=[];const client={rpc:async(name,args)=>{calls.push([name,args]);return {error:null}}};await assert.rejects(withdrawStaffIfoodRequest(client,'s',{id:'r',kind:'ifood_request',state:'awaiting',can_withdraw:false}));await withdrawStaffIfoodRequest(client,'s',{id:'r',kind:'ifood_request',state:'pending',can_withdraw:true});await revokeOperationalStaff(client,'s',{id:'p',revision:2,active:true});assert.deepEqual(calls,[['pitacco_staff_withdraw_ifood_request',{p_store:'s',p_request:'r'}],['pitacco_staff_revoke_operational',{p_store:'s',p_proposal:'p',p_revision:2}]]);});

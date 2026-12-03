@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view','couriers.manage','store.settings','loyalty.manage']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage','cash.manage','couriers.manage','orders.create','store.settings','customers.manage','loyalty.manage']::text[]) then
+ if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view','couriers.manage','store.settings','loyalty.manage','integrations.manage','staff.manage']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage','cash.manage','couriers.manage','orders.create','store.settings','customers.manage','loyalty.manage','integrations.manage','staff.manage']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage','cash.manage','couriers.manage','orders.create','store.settings','customers.manage','loyalty.manage')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage','cash.manage','couriers.manage','orders.create','store.settings','customers.manage','loyalty.manage','integrations.manage','staff.manage')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -137,7 +137,7 @@ returns jsonb language sql stable security definer set search_path='' as $worksp
  from pitacco_private.staff_access_bindings b
  join pitacco_private.staff_access_proposals p on p.id=b.proposal_id and p.revision=b.proposal_revision
  join public.stores s on s.id=p.store_id
- where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view') or pitacco_private.staff_has_capability(p.store_id,'catalog.view') or pitacco_private.staff_has_capability(p.store_id,'inventory.view') or pitacco_private.staff_has_capability(p.store_id,'customers.view') or pitacco_private.staff_has_capability(p.store_id,'reports.view') or pitacco_private.staff_has_capability(p.store_id,'cash.view') or pitacco_private.staff_has_capability(p.store_id,'finance.view') or pitacco_private.staff_has_capability(p.store_id,'couriers.manage') or pitacco_private.staff_has_capability(p.store_id,'store.settings') or pitacco_private.staff_has_capability(p.store_id,'loyalty.manage'))
+ where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view') or pitacco_private.staff_has_capability(p.store_id,'catalog.view') or pitacco_private.staff_has_capability(p.store_id,'inventory.view') or pitacco_private.staff_has_capability(p.store_id,'customers.view') or pitacco_private.staff_has_capability(p.store_id,'reports.view') or pitacco_private.staff_has_capability(p.store_id,'cash.view') or pitacco_private.staff_has_capability(p.store_id,'finance.view') or pitacco_private.staff_has_capability(p.store_id,'couriers.manage') or pitacco_private.staff_has_capability(p.store_id,'store.settings') or pitacco_private.staff_has_capability(p.store_id,'loyalty.manage') or pitacco_private.staff_has_capability(p.store_id,'integrations.manage') or pitacco_private.staff_has_capability(p.store_id,'staff.manage'))
 $workspaces$;
 
 -- Project preparation details, never the full receipt or modifier objects.
@@ -393,11 +393,20 @@ create table if not exists pitacco_private.staff_customer_notes (
 alter table pitacco_private.staff_customer_notes enable row level security;
 revoke all on table pitacco_private.staff_customer_notes from public,anon,authenticated,service_role;
 
+
+-- Supervisors may revoke operational access only. Never modify privileged
+-- colleagues, their own accounts, store owners, or grant any capability.
+create or replace function pitacco_private.staff_operational_revoke_allowed(p_permissions text[])
+returns boolean language sql immutable set search_path='' as $operational$
+ select cardinality(p_permissions)>0 and p_permissions<@array['orders.view','orders.create','orders.accept','orders.prepare','orders.cancel','orders.history','orders.reprint','delivery.view','delivery.assign','delivery.manage','catalog.view','inventory.view','inventory.manage','customers.view','cash.view','cash.manage']::text[];
+$operational$;
+revoke all on function pitacco_private.staff_operational_revoke_allowed(text[]) from public,anon,authenticated,service_role;
+
 create or replace function public.pitacco_staff_read_module(p_store uuid,p_module text,p_offset integer default 0)
 returns jsonb language plpgsql stable security definer set search_path='' as $staff_read_module$
 declare result jsonb;
 begin
- if p_module is null or p_module not in ('catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view','cash.manage','couriers.manage','orders.create','store.settings','customers.manage','loyalty.manage')
+ if p_module is null or p_module not in ('catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view','cash.manage','couriers.manage','orders.create','store.settings','customers.manage','loyalty.manage','integrations.manage','staff.manage')
  or not coalesce(pitacco_private.staff_has_capability(p_store,p_module),false)
  then raise exception 'Sem permissão' using errcode='42501';end if;
  if p_offset is null or p_offset not between 0 and 1000000 then raise exception 'Página inválida' using errcode='22023';end if;
@@ -492,6 +501,27 @@ begin
   if not pitacco_private.loyalty_available(p_store) then return '[]'::jsonb;end if;
   select coalesce(jsonb_agg(jsonb_build_object('id',c.id,'name',c.code,'title',c.title,'active',c.active) order by c.code,c.id),'[]'::jsonb) into result
   from (select id,code,title,active from public.loyalty_coupons where store_id=p_store and kind='coupon' and target_customer_id is null and reward_request_id is null order by code,id limit 50 offset p_offset) c;
+
+ when 'integrations.manage' then
+  -- Configuration indicators are not a connectivity test. Never return merchant
+  -- identifiers, credentials, OAuth data, or payment keys.
+  with items as (
+   select 'provider:'||p.provider as id,p.provider as name,'payment'::text as kind,case when p.requested_enabled then 'requested_enabled' else 'not_requested' end as state,false as can_withdraw
+   from public.pitacco_store_payment_providers p where p.store_id=p_store
+   union all
+   select 'ifood:configuration','iFood','marketplace',case when exists(select 1 from pitacco_private.ifood_merchants m where m.store_id=p_store and m.enabled and not m.test_only) then 'configured' else 'not_configured' end,false
+   union all
+   select r.id::text,'Solicitação iFood','ifood_request',r.state,r.state='pending'
+   from pitacco_private.ifood_central_requests r where r.store_id=p_store
+  ), page as (select * from items order by kind,id limit 50 offset p_offset)
+  select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'kind',kind,'state',state,'can_withdraw',can_withdraw) order by kind,id),'[]'::jsonb) into result from page;
+ when 'staff.manage' then
+  select coalesce(jsonb_agg(jsonb_build_object('id',p.id,'name',p.display_name,'revision',p.revision,'active',b.proposal_revision=p.revision) order by p.display_name,p.id),'[]'::jsonb) into result
+  from (select x.* from pitacco_private.staff_access_proposals x where x.store_id=p_store and x.status='pending'
+  and pitacco_private.staff_operational_revoke_allowed(x.permissions)
+  and exists(select 1 from pitacco_private.staff_access_bindings y where y.proposal_id=x.id and y.proposal_revision=x.revision and y.user_id<>auth.uid())
+  order by x.display_name,x.id limit 50 offset p_offset) p
+  join pitacco_private.staff_access_bindings b on b.proposal_id=p.id and b.proposal_revision=p.revision;
  end case;
  return result;
 end $staff_read_module$;
@@ -905,6 +935,49 @@ begin
 end $staff_coupon$;
 revoke all on function public.pitacco_staff_save_customer_note(uuid,text,integer,text),public.pitacco_manager_customer_note(uuid,text),public.pitacco_staff_suspend_coupon(uuid,uuid) from public,anon,authenticated;
 grant execute on function public.pitacco_staff_save_customer_note(uuid,text,integer,text),public.pitacco_manager_customer_note(uuid,text),public.pitacco_staff_suspend_coupon(uuid,uuid) to authenticated;
+
+
+create or replace function public.pitacco_staff_withdraw_ifood_request(p_store uuid,p_request uuid)
+returns void language plpgsql security definer set search_path='' as $staff_ifood_withdraw$
+declare actor_id uuid:=auth.uid();
+begin
+ if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=actor_id for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'integrations.manage'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ -- Only unreviewed requests. Do not touch active connections or awaiting
+ -- requests already queued for provider verification.
+ update pitacco_private.ifood_central_requests set state='rejected',updated_at=now()
+ where id=p_request and store_id=p_store and state='pending' and reviewed_by is null;
+ if not found then raise exception 'Solicitação indisponível ou já analisada' using errcode='42501';end if;
+ insert into public.operation_audit(store_id,actor,action,details) values(p_store,actor_id,'staff_ifood_request_withdrawn',jsonb_build_object('request',p_request));
+end $staff_ifood_withdraw$;
+create or replace function public.pitacco_staff_revoke_operational(p_store uuid,p_proposal uuid,p_revision bigint)
+returns void language plpgsql security definer set search_path='' as $staff_operational_revoke$
+declare actor_id uuid:=auth.uid(); target pitacco_private.staff_access_proposals%rowtype; target_user uuid;
+begin
+ if actor_id is null or p_revision is null or p_proposal is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ -- Serialize proposal mutation, and lock actor plus target in deterministic order.
+ perform 1 from pitacco_private.staff_access_proposals p where p.store_id=p_store and
+ (p.id=p_proposal or exists(select 1 from pitacco_private.staff_access_bindings b where b.proposal_id=p.id and b.user_id=actor_id))
+ order by p.id for update;
+ perform 1 from pitacco_private.staff_access_bindings b join pitacco_private.staff_access_proposals p on p.id=b.proposal_id
+ where p.store_id=p_store and (p.id=p_proposal or b.user_id=actor_id) order by b.proposal_id for update of b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'staff.manage'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ select * into target from pitacco_private.staff_access_proposals where id=p_proposal and store_id=p_store and status='pending' and revision=p_revision;
+ if not found or not pitacco_private.staff_operational_revoke_allowed(target.permissions) then raise exception 'Perfil protegido ou indisponível' using errcode='42501';end if;
+ select user_id into target_user from pitacco_private.staff_access_bindings where proposal_id=target.id and proposal_revision=target.revision;
+ if target_user is null or target_user=actor_id or not pitacco_private.staff_is_isolated(target_user) then raise exception 'Perfil protegido ou indisponível' using errcode='42501';end if;
+ update pitacco_private.staff_access_proposals set status='cancelled',revision=revision+1,updated_by=actor_id,updated_at=now() where id=target.id;
+ delete from pitacco_private.staff_access_bindings where proposal_id=target.id;
+ -- Revision invalidates any existing invite; restricted identity marker remains.
+ insert into pitacco_private.staff_access_proposal_audit(store_id,proposal_id,actor_id,action,revision,permissions)
+ values(p_store,target.id,actor_id,'cancelled',target.revision+1,target.permissions);
+ insert into pitacco_private.staff_binding_audit(proposal_id,store_id,user_id,actor_id,action)
+ values(target.id,p_store,target_user,actor_id,'revoked');
+end $staff_operational_revoke$;
+revoke all on function public.pitacco_staff_withdraw_ifood_request(uuid,uuid),public.pitacco_staff_revoke_operational(uuid,uuid,bigint) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_withdraw_ifood_request(uuid,uuid),public.pitacco_staff_revoke_operational(uuid,uuid,bigint) to authenticated;
 
 notify pgrst,'reload schema';
 commit;

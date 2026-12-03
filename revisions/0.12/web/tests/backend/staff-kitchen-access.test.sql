@@ -31,7 +31,7 @@ begin
   perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
   raise exception 'unverified account accepted' using errcode='P0002';
  exception when raise_exception then null;end;
- j:=public.pitacco_save_staff_access_proposal(s,'unsupported@example.invalid','Integrações',array['integrations.manage'],0);
+ j:=public.pitacco_save_staff_access_proposal(s,'unsupported@example.invalid','Sem permissões',array[]::text[],0);
  begin
   perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
   raise exception 'unsupported permissions accepted' using errcode='P0002';
@@ -826,5 +826,72 @@ do $test$ begin
  assert not has_table_privilege('authenticated','pitacco_private.staff_customer_notes','select');
  assert (select count(*)=1 from public.loyalty_coupons where id='a2400000-0000-0000-0000-000000000001' and not active);
  assert (select count(*)=1 from public.operation_audit where actor='a2100000-0000-0000-0000-000000000002' and action='staff_coupon_suspended');
+end $test$;
+rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('a3100000-0000-0000-0000-000000000001','supervisor-owner@example.invalid',now()),
+ ('a3100000-0000-0000-0000-000000000002','supervisor-worker@example.invalid',now()),
+ ('a3100000-0000-0000-0000-000000000003','supervisor-reader@example.invalid',now()),
+ ('a3100000-0000-0000-0000-000000000004','supervisor-protected@example.invalid',now());
+insert into public.stores(id,name) values ('a3200000-0000-0000-0000-000000000001','Supervisor A'),('a3200000-0000-0000-0000-000000000002','Supervisor B');
+insert into public.store_members(store_id,user_id,role) values ('a3200000-0000-0000-0000-000000000001','a3100000-0000-0000-0000-000000000001','gestor');
+insert into public.pitacco_store_payment_providers(store_id,provider,requested_enabled) values ('a3200000-0000-0000-0000-000000000001','pagbank',true);
+insert into pitacco_private.ifood_central_requests(id,store_id,merchant_id,requested_by,state) values
+ ('a3400000-0000-0000-0000-000000000001','a3200000-0000-0000-0000-000000000001','a3500000-0000-0000-0000-000000000001','a3100000-0000-0000-0000-000000000001','pending'),
+ ('a3400000-0000-0000-0000-000000000002','a3200000-0000-0000-0000-000000000001','a3500000-0000-0000-0000-000000000002','a3100000-0000-0000-0000-000000000001','awaiting'),
+ ('a3400000-0000-0000-0000-000000000003','a3200000-0000-0000-0000-000000000002','a3500000-0000-0000-0000-000000000003','a3100000-0000-0000-0000-000000000001','pending');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a3100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='a3200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'supervisor-worker@example.invalid','Supervisor',array['staff.manage','integrations.manage'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'supervisor-reader@example.invalid','Cozinha',array['orders.view','orders.prepare'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ perform set_config('pitacco.test.operational_proposal',j->>'id',true);
+ j:=public.pitacco_save_staff_access_proposal(s,'supervisor-protected@example.invalid','Protegido',array['staff.manage'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ perform set_config('pitacco.test.protected_proposal',j->>'id',true);
+end $test$;
+select set_config('request.jwt.claim.sub','a3100000-0000-0000-0000-000000000003',true);
+do $test$ declare s uuid:='a3200000-0000-0000-0000-000000000001'; begin
+ begin perform public.pitacco_staff_withdraw_ifood_request(s,'a3400000-0000-0000-0000-000000000001');
+ raise exception 'unauthorized withdrawal' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_revoke_operational(s,current_setting('pitacco.test.protected_proposal')::uuid,1);
+ raise exception 'unauthorized revocation' using errcode='P0002';exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claim.sub','a3100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='a3200000-0000-0000-0000-000000000001'; r uuid; j jsonb;
+begin
+ j:=public.pitacco_staff_read_module(s,'integrations.manage',0);
+ assert jsonb_array_length(j)>=4 and j::text not like '%a3500000%' and j::text not like '%merchant_id%';
+ foreach r in array array['a3400000-0000-0000-0000-000000000002'::uuid,'a3400000-0000-0000-0000-000000000003'::uuid] loop
+ begin perform public.pitacco_staff_withdraw_ifood_request(s,r);
+ raise exception 'invalid withdrawal' using errcode='P0002';exception when insufficient_privilege then null;end;
+ end loop;
+ perform public.pitacco_staff_withdraw_ifood_request(s,'a3400000-0000-0000-0000-000000000001');
+ assert jsonb_array_length(public.pitacco_staff_read_module(s,'staff.manage',0))=1;
+ begin perform public.pitacco_staff_revoke_operational(s,current_setting('pitacco.test.protected_proposal')::uuid,1);
+ raise exception 'privileged revocation' using errcode='P0002';exception when insufficient_privilege then null;end;
+ perform public.pitacco_staff_revoke_operational(s,current_setting('pitacco.test.operational_proposal')::uuid,1);
+ assert public.pitacco_staff_read_module(s,'staff.manage',0)='[]'::jsonb;
+ begin perform public.pitacco_save_staff_access_proposal(s,'supervisor-worker@example.invalid','Escalation',array['staff.manage','finance.manage','finance.view'],1);
+ raise exception 'privilege escalation' using errcode='P0002';exception when insufficient_privilege then null;end;
+ assert not public.is_store_manager(s);
+end $test$;
+select set_config('request.jwt.claim.sub','a3100000-0000-0000-0000-000000000003',true);
+do $test$ begin
+ assert public.pitacco_staff_session_route()->>'mode'='staff';
+ assert public.pitacco_staff_workspaces()='[]'::jsonb;
+end $test$;
+reset role;
+do $test$ begin
+ assert (select state='rejected' from pitacco_private.ifood_central_requests where id='a3400000-0000-0000-0000-000000000001');
+ assert (select state='awaiting' from pitacco_private.ifood_central_requests where id='a3400000-0000-0000-0000-000000000002');
+ assert (select state='pending' from pitacco_private.ifood_central_requests where id='a3400000-0000-0000-0000-000000000003');
+ assert (select status='cancelled' and revision=2 from pitacco_private.staff_access_proposals where id=current_setting('pitacco.test.operational_proposal')::uuid);
+ assert exists(select 1 from pitacco_private.staff_access_bindings where proposal_id=current_setting('pitacco.test.protected_proposal')::uuid);
 end $test$;
 rollback;
