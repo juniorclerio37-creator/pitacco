@@ -14,7 +14,7 @@
 .app-releases.release-modern{container-type:inline-size;max-width:none;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;gap:16px}
 .release-modern .release-intro,.release-modern .release-status{grid-column:1/-1;margin:0}
 .release-modern .release-intro{color:var(--muted,#657080);font-size:.95rem}
-.release-modern .release-app-card{min-width:0;display:flex;flex-direction:column;gap:14px;margin:0;padding:18px;border:1px solid var(--store-border,#e3e3ed);border-radius:18px;background:var(--store-surface,#fff);box-shadow:0 5px 18px #19172c09}
+.release-modern .release-app-card{container-type:inline-size;min-width:0;display:flex;flex-direction:column;gap:14px;margin:0;padding:18px;border:1px solid var(--store-border,#e3e3ed);border-radius:18px;background:var(--store-surface,#fff);box-shadow:0 5px 18px #19172c09}
 .release-modern .release-app-card p,.release-modern .release-app-card h3{margin:0;overflow-wrap:anywhere}
 .release-modern .release-app-header{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:start}
 .release-modern .release-app-art{grid-column:1/-1;min-height:112px;display:grid;place-items:center;background:linear-gradient(135deg,#fff4e9,#ffe2cb);border-radius:13px;color:#b94b0b;position:relative;overflow:hidden}
@@ -38,6 +38,6 @@
 /* Container rather than viewport alone: desktop sidebar reduces available space. */
 @media(max-width:1190px){.app-releases.release-modern{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.app-releases.release-modern{grid-template-columns:minmax(0,1fr)}}
-@container (max-width:880px){.release-modern .release-app-header{grid-template-columns:56px minmax(0,1fr) auto;align-items:center}.release-modern .release-app-art{grid-column:auto;min-height:56px;width:56px}.release-modern .release-app-art svg{width:32px;height:32px}}
+@container (max-width:480px){.release-modern .release-app-header{grid-template-columns:56px minmax(0,1fr) auto;align-items:center}.release-modern .release-app-art{grid-column:auto;min-height:56px;width:56px}.release-modern .release-app-art svg{width:32px;height:32px}}
 @container (max-width:345px){.release-modern .release-app-header{grid-template-columns:48px minmax(0,1fr)}.release-modern .release-app-art{width:48px;min-height:48px}.release-modern .release-platform{grid-column:2;justify-self:start}}
 @media(max-width:380px){.release-modern .release-app-card{padding:14px;gap:12px}}
