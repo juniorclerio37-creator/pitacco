@@ -337,3 +337,59 @@ test('merchant native viewport reserves system bars, display cutout and keyboard
  assert.match(java,/APPEARANCE_LIGHT_STATUS_BARS/);
  assert.match(manifest,/android:windowSoftInputMode="adjustResize"/);
 });
+
+test('Bluetooth picker asks for nearby permission, then native activation and lists only after confirmation',()=>{
+ const root='../pedidos/android-app/app/src/main/java/br/com/pitacco/pedidos/';
+ const java=readFileSync(new URL(root+'MainActivity.java',import.meta.url),'utf8');
+ const engine=readFileSync(new URL(root+'PrintEngine.java',import.meta.url),'utf8');
+ const ui=readFileSync(new URL('../revisions/0.12/web/MobilePrinterSetup.jsx',import.meta.url),'utf8');
+ const bridge=readFileSync(new URL('../revisions/0.12/web/mobilePrintBridge.mjs',import.meta.url),'utf8');
+ assert.match(java,/requestPermissions\(new String\[\]\{Manifest.permission.BLUETOOTH_CONNECT\},REQUEST_BT_PERMISSION\)/);
+ assert.match(java,/grantResults\[0\]==PackageManager.PERMISSION_GRANTED\)continuePaired\(true\)/);
+ assert.match(java,/BluetoothAdapter.ACTION_REQUEST_ENABLE/);
+ assert.match(java,/resultCode==RESULT_OK\)continuePaired\(false\)/);
+ assert.match(java,/request.engine.run\("paired",new JSONObject\(\)\)/);
+ assert.doesNotMatch(java,/adapter\.enable\(/);
+ assert.match(engine,/Bluetooth desligado ou indisponível/);
+ assert.match(bridge,/command==='paired'\?120000:45000/);
+ assert.match(ui,/Dispositivos Bluetooth pareados/);
+ assert.match(ui,/Nenhum dispositivo pareado/);
+});
+
+test('Wi-Fi discovery is explicit, bounded to active private Wi-Fi subnet, and does not print',()=>{
+ const root='../pedidos/android-app/app/src/main/';
+ const java=readFileSync(new URL(root+'java/br/com/pitacco/pedidos/MainActivity.java',import.meta.url),'utf8');
+ const engine=readFileSync(new URL(root+'java/br/com/pitacco/pedidos/PrintEngine.java',import.meta.url),'utf8');
+ const manifest=readFileSync(new URL(root+'AndroidManifest.xml',import.meta.url),'utf8');
+ const ui=readFileSync(new URL('../revisions/0.12/web/MobilePrinterSetup.jsx',import.meta.url),'utf8');
+ const discovery=engine.slice(engine.indexOf('private JSONArray discoverWifi()'),engine.indexOf(' synchronized Object run('));
+ assert.match(java,/"discoverWifi"\.equals\(command\)/);
+ assert.match(manifest,/android.permission.ACCESS_NETWORK_STATE/);
+ assert.match(discovery,/getActiveNetwork\(\)/);
+ assert.match(discovery,/TRANSPORT_WIFI/);
+ assert.match(discovery,/TRANSPORT_VPN/);
+ assert.match(discovery,/Math.max\(24,selected.getPrefixLength\(\)\)/);
+ assert.match(discovery,/if\(!localIp\(address\)\)continue/);
+ assert.match(discovery,/network.getSocketFactory\(\).createSocket\(\)/);
+ assert.match(discovery,/InetSocketAddress\(address,9100\),400/);
+ assert.match(discovery,/invokeAll\(tasks,14000,/);
+ assert.doesNotMatch(discovery,/getOutputStream|transmit\(|save\(|setRoute/);
+ assert.match(ui,/mobileCall\('discoverWifi'\)/);
+ assert.match(ui,/Possíveis impressoras Wi-Fi/);
+ assert.match(ui,/IP manual/);
+});
+
+test('merchant push renews only an opted-in matching scope nearing expiry or refreshed token',async()=>{
+ const {shouldRenewMobilePush}=await import('../revisions/0.12/web/mobilePushRegistration.mjs');
+ const store='00000000-0000-4000-8000-000000000001',user='00000000-0000-4000-8000-000000000002',reg='00000000-0000-4000-8000-000000000003',now=1700000000000;
+ const state={storeId:store,userId:user,registrationId:reg,expiresMs:now+24*3600000};
+ assert.equal(shouldRenewMobilePush({},store,user,now),false);
+ assert.equal(shouldRenewMobilePush(state,store,user,now),false);
+ assert.equal(shouldRenewMobilePush({...state,expiresMs:now+5*3600000},store,user,now),true);
+ assert.equal(shouldRenewMobilePush({...state,registrationId:'',expiresMs:0},store,user,now),true);
+ assert.equal(shouldRenewMobilePush({...state,userId:reg},store,user,now),false);
+ const hook=readFileSync(new URL('../revisions/0.12/web/MobilePushSettings.jsx',import.meta.url),'utf8');
+ assert.match(hook,/renewOnly:true/);assert.match(hook,/Date.now\(\)-lastRenew<300000/);
+ const native=readFileSync(new URL('../pedidos/android-app/app/src/main/java/br/com/pitacco/pedidos/MainActivity.java',import.meta.url),'utf8');
+ assert.match(native,/!pushArgs.optBoolean\("renewOnly",false\)/);
+});

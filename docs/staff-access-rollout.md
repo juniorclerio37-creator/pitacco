@@ -94,3 +94,6 @@ Etapa 22: quatro pipelines aprovados. A auditoria das políticas Supabase confir
 
 ## Etapa 24 — regressão de acesso direto (staging)
 Novos testes negativos da conta de cozinha contra checkout legado, confirmação financeira, reimpressão, reivindicação de fila, vínculo Android, prévia comercial e alteração de permissões. Linhas reais de fixture verificam isolamento RLS de catálogo e despesas; erros esperados devem ser de autorização. A revisão 23 passou no PostgreSQL e Windows; novos testes aguardam CI. Não equivale à auditoria integral nem à homologação em produção.
+
+## Etapa 25 — integrar base financeira atual (staging)
+Etapa 24 passou nos quatro pipelines. Incorporada a base main 2f0d630e6fe6c9334e080d0221aacea30aecad58 com as duas correções Flex já instaladas na VPS. Os arquivos alterados pela equipe foram comparados com a base anterior e não houve sobreposição. Novos testes negativos dos RPCs de comissão do lojista e proprietário para identidade restrita de cozinha. Nenhuma alteração de regras financeiras e nenhum deploy de funcionários; flag de staging preservada. CI integrado e testes com usuários reais ainda pendentes.

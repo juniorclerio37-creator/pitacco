@@ -1,6 +1,7 @@
-import React,{useEffect,useMemo,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Bike, CheckCircle2, ChefHat, Clock3, ClipboardList, FileText, Plus, Printer, ShoppingBag, TrendingUp, Truck, UserRound, UtensilsCrossed} from 'lucide-react';
 import './pedidos.css';
+import {observeWindowsBoardHeight} from './windowsBoardHeight.mjs';
 import {scheduleInfo} from './scheduleInfo.mjs';
 import {orderDeadline} from './orderDeadline.mjs';
 import {businessDay,isDailyOrder} from './dailyOrders.mjs';
@@ -144,6 +145,10 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const historyBoardStages=popupLayout?[]:[['completed','Concluídos'],['cancelled','Cancelados']];
  const auxiliaryStages=[['historical','Outros']];
  const showWindowsBoard=filter==='all';
+ const fillWindowsBoard=popupLayout&&!mobileLayout&&showWindowsBoard;
+ const windowsBoardRef=useRef(null);
+ // Measure after each render: alerts, wrapping tabs and grouping controls can move the board.
+ useLayoutEffect(()=>{if(fillWindowsBoard&&windowsBoardRef.current)return observeWindowsBoardHeight(windowsBoardRef.current);});
  const visibleStages=stages.filter(([key])=>!['rejected','scheduled'].includes(key)&&(popupLayout||['completed','cancelled'].includes(key)));
  if(mobileLayout)visibleStages.splice(4,0,['scheduled','Agendados']);
  const rawBoardGroups=showWindowsBoard?
@@ -172,7 +177,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   {groupNotice&&<p role="status" className="notice">{groupNotice}</p>}
   {groupMode&&<div className="group-order-toolbar"><strong>{groupedOrders.length} pedidos selecionados</strong><span>Marque pedidos prontos de entrega própria.</span><button type="button" className="secondary" onClick={clearGroup}>Cancelar</button><button type="button" className="primary" disabled={groupedOrders.length<2||busy} onClick={()=>setGroupOpen(true)}>Selecionar entregador</button></div>}
   {groupOpen&&<GroupDeliveryDialog key={storeId} client={client} storeId={storeId} orders={groupedOrders} deliveryIds={groupedOrders.map(o=>deliveriesByOrder.get(o.id).id)} onClose={()=>setGroupOpen(false)} onSuccess={count=>{clearGroup();setGroupNotice(count+' pedidos agrupados. Aguardando coleta e saída do entregador.')}}/>}
-  <div className="pedidos-split"><div className={"pedidos-list"+(showWindowsBoard&&!mobileLayout?" pedidos-kanban":mobileLayout?" mobile-order-grid":"")} aria-label={showWindowsBoard?(popupLayout?"Quadro de pedidos em andamento":"Quadro de pedidos"):undefined}>
+  <div className="pedidos-split"><div ref={fillWindowsBoard?windowsBoardRef:undefined} className={"pedidos-list"+(showWindowsBoard&&!mobileLayout?" pedidos-kanban":mobileLayout?" mobile-order-grid":"")+(fillWindowsBoard?" windows-fill-board":"")} aria-label={showWindowsBoard?(popupLayout?"Quadro de pedidos em andamento":"Quadro de pedidos"):undefined}>
    {!showWindowsBoard&&filtered.length===0&&<p className="pedidos-list-empty" role="status">{filter==='completed'?'Nenhum pedido concluído encontrado.':filter==='cancelled'?'Nenhum pedido cancelado ou recusado encontrado.':'Nenhum pedido encontrado.'}</p>}
    {mobileLayout&&showWindowsBoard&&filtered.length===0&&<div className="mobile-order-empty" role="status"><ShoppingBag size={34} strokeWidth={1.6}/><strong>Nenhum pedido em andamento</strong><span>Novos pedidos aparecerão aqui.</span></div>}
    {boardGroups.map(group=><section className="pedidos-stage-column" data-stage={group.id} key={group.id}>

@@ -83,6 +83,19 @@ begin
   perform public.pitacco_commercial_amount_preview(s,null);
   raise exception 'legacy commercial preview accepted' using errcode='P0002';
  exception when insufficient_privilege then null;end;
+ -- The current Flex dashboards remain merchant/owner only.
+ begin
+  perform public.pitacco_flex_store_live(s);
+  raise exception 'staff accessed Flex accrual' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+  perform public.pitacco_owner_flex_live(s,0);
+  raise exception 'staff accessed owner Flex accrual' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
+ begin
+  perform public.pitacco_owner_flex_live(null,0);
+  raise exception 'staff accessed global Flex accrual' using errcode='P0002';
+ exception when insufficient_privilege then null;end;
  begin
   perform public.pitacco_save_staff_access_proposal(s,'kitchen-worker@example.invalid','Escalation',array['staff.manage'],1);
   raise exception 'legacy staff escalation accepted' using errcode='P0002';

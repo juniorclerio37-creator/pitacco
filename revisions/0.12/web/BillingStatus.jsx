@@ -1,3 +1,4 @@
+import {FlexCommissionLive} from './FlexAccrual.jsx';
 import {MerchantPlanChange} from './PlanChange.jsx';
 import React,{useEffect,useState} from 'react';
 import {Crown,Wallet,CreditCard,QrCode,History,Receipt,CalendarDays,Clock,RefreshCw,ShieldCheck,CheckCircle,Copy,ExternalLink} from 'lucide-react';
@@ -12,7 +13,9 @@ function useBilling(client,name,args){
  const storeId=args?.p_store;
  useEffect(()=>{
   let live=true;
+  let running=false;
   async function load(){
+   if(running||!live)return;running=true;
    setBusy(true);
    setError('');
    try{
@@ -21,10 +24,12 @@ function useBilling(client,name,args){
     if(response.error)throw response.error;
     setResult(response.data);
    }catch(failure){if(live)setError(failure.message||'Não foi possível consultar a assinatura.');}
-   finally{if(live)setBusy(false);}
+   finally{running=false;if(live)setBusy(false);}
   }
   load();
-  return()=>{live=false;};
+  const tick=()=>{if(document.visibilityState==='visible')void load()};
+  const timer=setInterval(tick,30000);window.addEventListener('focus',tick);
+  return()=>{live=false;clearInterval(timer);window.removeEventListener('focus',tick);};
  },[client,name,storeId,revision]);
  return {result,error,busy,refresh:()=>setRevision(value=>value+1)};
 }
@@ -36,7 +41,7 @@ const invoicePlan=r=>r.plan_code==='free'||r.kind==='commission'?'Completo Flex'
 function CommercialPayments({client,storeId,onPaid}){
  const [manual,setManual]=useState(null),[proof,setProof]=useState(null),[pix,setPix]=useState(null),[notice,setNotice]=useState('');
  const [rows,setRows]=useState([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[method,setMethod]=useState('PIX'),[selected,setSelected]=useState(null),[result,setResult]=useState(null),[revision,reload]=useState(0);
- useEffect(()=>{let live=true;setRows([]);setManual(null);setProof(null);setPix(null);setSelected(null);setResult(null);setError('');client.rpc('pitacco_commercial_invoices',{p_store:storeId,p_page:0}).then(({data,error})=>{if(!live)return;if(error)setError('Não foi possível consultar as cobranças.');else setRows(Array.isArray(data?.rows)?data.rows:[])});client.rpc('pitacco_merchant_commercial_billing_state',{p_store:storeId}).then(({data,error})=>{if(live&&!error)setPix(data)});return()=>{live=false}},[client,storeId,revision]);
+ useEffect(()=>{let live=true;setRows([]);setManual(null);setProof(null);setPix(null);setSelected(null);setResult(null);setError('');let running=false;async function load(){if(!live||running)return;running=true;try{const {data,error}=await client.rpc('pitacco_commercial_invoices',{p_store:storeId,p_page:0});if(!live)return;if(error)setError('Não foi possível consultar as cobranças.');else setRows(Array.isArray(data?.rows)?data.rows:[])}catch{if(live)setError('Não foi possível consultar as cobranças.')}finally{running=false}}void load();const tick=()=>{if(document.visibilityState==='visible')void load()};const timer=setInterval(tick,30000);window.addEventListener('focus',tick);client.rpc('pitacco_merchant_commercial_billing_state',{p_store:storeId}).then(({data,error})=>{if(live&&!error)setPix(data)});return()=>{live=false;clearInterval(timer);window.removeEventListener('focus',tick)}},[client,storeId,revision]);
  async function pay(){if(busy||!selected||!(selected.asaas_customer_linked||selected.payer_document_ready))return;setBusy(true);setError('');setResult(null);try{const {data,error}=await client.functions.invoke('pitacco-asaas-commercial-pix',{body:{invoice_id:selected.id,method}});if(error||data?.error)throw Error(data?.error||'Não foi possível gerar ou consultar a cobrança. Tente novamente ou fale com o suporte.');if(['processed','duplicate'].includes(data?.status)){setSelected(null);reload(n=>n+1);onPaid?.();return;}const url=new URL(data.invoice_url);if(url.protocol!=='https:'||!(url.hostname==='asaas.com'||url.hostname.endsWith('.asaas.com'))||url.username||url.password)throw Error('Endereço de pagamento inválido');setResult({...data,invoice_url:url.href});}catch(e){setError(e.message||'Pagamento indisponível.')}finally{setBusy(false)}}
  async function submitProof(){if(busy||!manual||!proof)return;setBusy(true);setError('');try{if(proof.size>2097152||!['application/pdf','image/jpeg','image/png'].includes(proof.type))throw Error('Envie PDF, JPG ou PNG de até 2 MB.');const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(proof)});const {error}=await client.rpc('pitacco_submit_commercial_payment',{p_invoice:manual.id,p_reference:'pitacco:manual:'+manual.id,p_mime:proof.type,p_proof:String(dataUrl).split(',')[1]});if(error)throw error;setNotice('Comprovante enviado. Aguarde a aprovação do Super Admin.');setManual(null);setProof(null);reload(n=>n+1)}catch(e){setError(e.message||'Não foi possível enviar o comprovante.')}finally{setBusy(false)}}
  return <section id="pitacco-commercial-payments" className="sub-card" aria-label="Cobranças e pagamentos"><div className="sub-heading"><span className="sub-icon"><Wallet/></span><div><h3>Cobranças e pagamentos</h3><p>Gerencie suas faturas e mantenha seu plano ativo.</p></div><button type="button" className="sub-refresh secondary" disabled={busy} onClick={()=>reload(n=>n+1)} aria-label="Atualizar cobranças"><RefreshCw size={17}/></button></div>
@@ -57,6 +62,7 @@ function CommercialPayments({client,storeId,onPaid}){
  <button type="button" className="secondary" disabled={busy} onClick={()=>{setSelected(null);setResult(null)}}>Fechar</button></div>}
  <p className="sub-secure"><ShieldCheck size={16}/>Pagamento protegido. Não pague a mesma fatura por dois métodos.</p></section>;
 }
+
 
 export default function BillingStatus({client,storeId}){
  const {result,error,busy,refresh}=useBilling(client,'pitacco_merchant_subscription_details',{p_store:storeId});
@@ -79,7 +85,7 @@ export default function BillingStatus({client,storeId}){
    {stage==='blocked'&&!result.orders_blocked&&<p role="alert">O prazo de regularização do primeiro pagamento terminou. Efetue o pagamento de R$ 59,90.</p>}
    {needsPlan&&<p role="alert">Escolha e confirme um plano abaixo para receber novos pedidos. A cortesia não substitui a contratação.</p>}{needsPayment&&<p role="alert">Pague a primeira mensalidade do Completo Fixo para ativar o plano.</p>}{result.orders_blocked&&<p role="alert">Novos pedidos bloqueados. Os pedidos em andamento continuam disponíveis.</p>}
    {(result.status==='overdue'||stage==='due_today'||stage==='grace')&&result.regularization_url&&<a href={result.regularization_url} rel="noreferrer">Regularizar assinatura</a>}
-   </div><details className="sub-card sub-paid-history"><summary><History size={19}/>Histórico de pagamentos confirmados</summary>
+   </div>{result.plan_code==='free'&&!needsPlan&&<FlexCommissionLive key={'flex-'+storeId} client={client} storeId={storeId}/>}<details className="sub-card sub-paid-history"><summary><History size={19}/>Histórico de pagamentos confirmados</summary>
    {result.payments?.length?<div style={{overflowX:'auto'}}><table><thead><tr><th>Pagamento</th><th>Provedor</th><th>Valor</th><th>Cobertura até</th></tr></thead><tbody>{result.payments.map((p,i)=><tr key={i}><td>{date.format(new Date(p.confirmed_at))}</td><td>{p.provider}</td><td>{money.format(Number(p.amount))}</td><td>{date.format(new Date(p.paid_until))}</td></tr>)}</tbody></table></div>:<p>Nenhum pagamento confirmado registrado.</p>}</details>
   </>}
   <button type="button" className="secondary" disabled={busy} onClick={refresh}>Atualizar situação</button>

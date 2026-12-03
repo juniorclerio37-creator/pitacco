@@ -81,3 +81,17 @@
 .app:has(.mn-windows-operational)>main>header>.windows-top-status{flex:0 1 auto}
 .app:has(.mn-windows-operational)>main>header>.mn-header-pause{margin-left:0}
 .app:has(.mn-windows-operational)>main>header>.mn-header-pause small{display:none}
+
+
+/* Windows live board: height measured from the board's actual top to the window bottom. */
+.pitacco-pedidos.windows-cards-only:not(.web-compact-orders):not(.mobile-order-board)>.pedidos-split>.pedidos-kanban.windows-fill-board{
+ height:var(--windows-board-height,480px);min-height:0;max-height:none;
+ grid-template-rows:minmax(0,1fr);align-content:stretch;overflow-y:hidden;
+}
+.pitacco-pedidos.windows-cards-only:not(.web-compact-orders):not(.mobile-order-board)>.pedidos-split>.pedidos-kanban.windows-fill-board>.pedidos-stage-column{
+ min-height:0;overflow-y:auto;overscroll-behavior-y:contain;
+}
+.pitacco-pedidos.windows-cards-only:not(.web-compact-orders):not(.mobile-order-board)>.pedidos-split>.pedidos-kanban.windows-fill-board>.pedidos-stage-column>header,
+.pitacco-pedidos.windows-cards-only:not(.web-compact-orders):not(.mobile-order-board)>.pedidos-split>.pedidos-kanban.windows-fill-board>.pedidos-stage-column>.group-orders-start{
+ flex-shrink:0;
+}
