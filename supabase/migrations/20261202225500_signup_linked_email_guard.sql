@@ -46,7 +46,7 @@ begin
   select pg_get_functiondef(signature::regprocedure) into f;
   -- Both functions use PL/pgSQL. Insert the guard at the first block entry,
   -- before either takes its existing user-specific advisory lock.
-  g:=regexp_replace(f,'(^|\n)([[:blank:]]*begin[[:blank:]]*\n)','\1\2 perform pitacco_private.guard_signup_email(auth.uid());'||chr(10),'i');
+  g:=regexp_replace(f,'(^|[\r\n])([[:blank:]]*begin[[:blank:]]*[\r\n]+)','\1\2 perform pitacco_private.guard_signup_email(auth.uid());'||chr(10),'i');
   if f=g then raise exception 'Signup guard anchor missing: %',signature;end if;
   execute g;
  end loop;
