@@ -28,3 +28,6 @@ docs/sql/staff-kitchen-access.sql adds an explicit identity binding to a confirm
 
 ## Etapa 3 — tela restrita e complementos (staging)
 Projeção da cozinha inclui complementos/adicionais/modificadores, grupos/frações de pizza e observações por item. Sem campos estruturados de preço, custo, pagamento ou contato. Observações digitadas pelo cliente podem conter informação pessoal. StaffKitchenWorkspace.jsx usa RPCs restritos, limpa dados em falha de autorização e consulta enquanto visível. Ainda não montado no login dos três clientes: depende da auditoria de endpoints antigos e roteamento de identidade. Testes de projeção e cliente adicionados. Não ativar em produção.
+
+### Correção de validação da etapa 3
+A revisão fec8f02 falhou por duplicação acidental de trechos SQL na geração de funções de projeção. Reconstruído o SQL a partir da revisão anterior, com teste de unicidade das definições. Aguardando nova validação PostgreSQL.
