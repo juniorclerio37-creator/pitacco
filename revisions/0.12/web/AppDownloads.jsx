@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {ORDERS_DOWNLOAD_PAGE,COURIER_APP_URL,discoverPublicOrdersApk,downloadRelease,releaseDate,discoverPublicWindowsInstaller,downloadPublicWindowsInstaller} from './appReleases.mjs';
-import {Monitor, Bike, Smartphone, TabletSmartphone, Download, Share2, ExternalLink, ShieldCheck} from 'lucide-react';
+import {Monitor, Bike, Smartphone, TabletSmartphone, Download, Share2, ExternalLink} from 'lucide-react';
 import './app-releases.css';
 
 export default function AppDownloads({client}){
@@ -63,7 +63,6 @@ export default function AppDownloads({client}){
     {app==='windows'&&<p className="release-description">Gerencie os pedidos no computador, com impressão automática e alertas em tempo real.</p>}
     {row&&!official&&<><div className="release-meta"><p>Versão {row.version}{dateLine(row.published_at)}{row.recommended?' · Atualização recomendada':''}</p>{row.requirements&&<p>{row.requirements}</p>}</div>
      {row.notes&&<p className="release-notes release-description">{row.notes}</p>}
-     <details className="release-integrity"><summary><ShieldCheck size={18}/> Verificar integridade do arquivo</summary><code>{row.sha256}</code></details>
      <button className="release-primary" type="button" disabled={!!busy} onClick={()=>void download(row)}><Download size={19}/>{busy===row.id?'Preparando download…':action}</button></>}
     {app==='windows'&&official&&<>
      <div className="release-meta"><p>{publicWindows.version?'Versão '+publicWindows.version:'Versão não informada no catálogo'}{dateLine(publicWindows.published_at)}</p></div>
