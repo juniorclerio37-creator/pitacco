@@ -66,3 +66,9 @@ test('Windows live board fills the viewport and each stage scrolls independently
  assert.match(css,/min-height:0;overflow-y:auto;overscroll-behavior-y:contain/);
  assert.match(css,/:not\(\.web-compact-orders\):not\(\.mobile-order-board\):has\(>\.pedidos-split>\.pedidos-kanban\)/);
 });
+
+test('viewport ancestor selectors do not nest :has, which Chromium rejects',()=>{
+ const css=read('windows-brand-compact.css').split('/* Windows live board:')[1];
+ assert.ok(css);assert.doesNotMatch(css,/:has\([^{}]*?\.mobile-order-board\):has\(/);
+ assert.match(css,/main:has\(>section:not\(\[hidden\]\) [^{}]*?\.mobile-order-board\)>\.pedidos-split>\.pedidos-kanban\)/);
+});
