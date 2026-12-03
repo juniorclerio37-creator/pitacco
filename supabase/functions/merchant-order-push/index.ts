@@ -1,4 +1,5 @@
 import {createMerchantOrderPush} from './handler.mjs';
+import {managedFirebaseAccount} from './message.mjs';
 // Reuse the server-only Firebase account stored in the existing Vault. No
 // credential is returned to the caller. Authenticate the separate merchant
 // cron bearer before retrieving it.
@@ -19,7 +20,6 @@ Deno.serve(createMerchantOrderPush({
  verifyCron:async(token:string)=>/^[a-f0-9]{64}$/.test(token)&&await rpc('pitacco_verify_merchant_push_cron',{p_token:token})===true,
  loadAccount:async()=>{
   const value=await rpc('pitacco_firebase_runtime_account');
-  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('configuration');
-  return value;
+  return managedFirebaseAccount(value);
  }
 }));

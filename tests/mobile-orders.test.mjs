@@ -247,3 +247,13 @@ test('managed merchant Firebase account is fetched only after authorization and 
  assert.deepEqual(await res.json(),{ready:true,phase:'firebase_oauth',dispatched:false});
  assert.equal(oauth,1);
 });
+
+test('VPS Firebase RPC envelope unwraps only the configured merchant project',async()=>{
+ const {managedFirebaseAccount}=await import('../supabase/functions/merchant-order-push/message.mjs');
+ const account={project_id:'pitacco-f30dd',private_key:'fixture-key',client_email:'fixture@example.invalid'};
+ assert.deepEqual(managedFirebaseAccount({account}),account);
+ assert.throws(()=>managedFirebaseAccount(account),/configuration/);
+ assert.throws(()=>managedFirebaseAccount({account:{...account,project_id:'wrong'}}),/configuration/);
+ assert.throws(()=>managedFirebaseAccount({account:{...account,private_key:''}}),/configuration/);
+ assert.throws(()=>managedFirebaseAccount({account:null}),/configuration/);
+});
