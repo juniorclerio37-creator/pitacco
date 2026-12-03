@@ -88,8 +88,25 @@ begin
   if plan='free' then
     assert e is null;
     assert (select (terms->>'commission_basis_points')::int=200 and (terms->>'monthly_cents')::int=0 from pitacco_private.commercial_contracts where id=c);
+    assert (select valid_from_at=now() and terms->>'commission_scope'='all_sales' from pitacco_private.commercial_contracts where id=c);
+    assert public.pitacco_flex_store_live(s)->'preview'->>'commission_cents'='0';
+    assert public.pitacco_flex_store_live(s)->'gate'->>'orders_blocked'='false';
+    -- No name/slug allowlist and no special treatment of the pilot store.
+    insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values
+    (s,'Delivery próprio',100,'accepted','proprio','completed',now()-interval '1 microsecond','{"subtotal":100,"discount":0}'),
+    (s,'Delivery próprio',50,'accepted','proprio','completed',now(),'{"subtotal":50,"discount":0}'),
+    (s,'iFood',90,'accepted','ifood','completed',now(),'{"subtotal":100,"discount":20,"delivery_fee_original":10,"delivery_fee_discount":10}'),
+    (s,'99Food',40,'accepted','99food','completed',now(),'{"subtotal":40,"discount":0}'),
+    (s,'Balcão',20,'accepted','proprio','completed',now(),'{"subtotal":20,"discount":0}');
+    assert public.pitacco_flex_store_live(s)->'preview'->>'commission_cents'='400','new Flex uses exact activation and all eligible channels';
+    assert public.pitacco_flex_store_live(s)->'preview'->>'eligible_orders'='4';
+    assert not pitacco_private.commercial_orders_blocked(s);
+
   else
     assert e=now()+interval '15 days';
+    assert (select valid_from_at is null and (terms->>'monthly_cents')::int=5990 and (terms->>'commission_basis_points')::int=0 from pitacco_private.commercial_contracts where id=c),'Fixo unchanged';
+    assert public.pitacco_flex_store_live(s)->'preview'->>'commission_basis_points'='0';
+
     assert (select first_due_at=e and first_trial_grace and activated_at is null from pitacco_private.fixo_prepaid_state where contract_id=c);
     update pitacco_private.fixo_prepaid_state set first_due_at=now()-interval '1 hour' where contract_id=c;
     update public.pitacco_signup_trials set ends_at=now()-interval '1 hour' where first_store_id=s;

@@ -47,4 +47,17 @@ begin
 end $owner$;
 revoke all on function public.pitacco_flex_store_live(uuid),public.pitacco_owner_flex_live(uuid,integer) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_flex_store_live(uuid),public.pitacco_owner_flex_live(uuid,integer) to authenticated;
+-- Newly registered Flex stores accrue from the exact signup instant.
+-- No backfill of old contracts, no change to Fixo trial, renewal or due date.
+do $signup$
+declare d text; a text:='insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by)';
+ b text:='values(s,rev,p_plan,(now() at time zone ''America/Sao_Paulo'')::date,offer,u)';
+begin
+ select pg_get_functiondef('public.pitacco_register_store_plan(text,text,text,text)'::regprocedure) into d;
+ if strpos(d,a)=0 or strpos(d,b)=0 then raise exception 'Signup contract signature changed; review before deployment';end if;
+ d:=replace(d,a,'insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by,valid_from_at)');
+ d:=replace(d,b,'values(s,rev,p_plan,(now() at time zone ''America/Sao_Paulo'')::date,offer,u,case when p_plan=''free'' then now() else null end)');
+ execute d;
+end $signup$;
+
 notify pgrst,'reload schema';
