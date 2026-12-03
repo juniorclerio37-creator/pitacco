@@ -401,10 +401,10 @@ end $flex_indicators$;
 rollback;
 
 -- Partial refunds: original product base, event-level idempotency and calendar
--- eligibility. No billing mutation or merchant-callable evidence writer.
+-- eligibility, frozen weekly billing, and no merchant-callable evidence writer.
 begin;
 do $flex_partial$
-declare s uuid; u uuid:=gen_random_uuid(); m uuid:=gen_random_uuid(); c uuid; offer jsonb; today_br date:=(now() at time zone 'America/Sao_Paulo')::date; sold timestamptz; refunded timestamptz; o uuid; e uuid; later uuid; unknown_id uuid; j jsonb; x jsonb;
+declare s uuid; u uuid:=gen_random_uuid(); m uuid:=gen_random_uuid(); c uuid; offer jsonb; today_br date:=(now() at time zone 'America/Sao_Paulo')::date; sold timestamptz; refunded timestamptz; o uuid; e uuid; later uuid; unknown_id uuid; j jsonb; x jsonb; wed date; inv uuid;
 begin
  insert into auth.users(id,email,email_confirmed_at) values(u,'partial-owner@example.invalid',now()),(m,'partial-manager@example.invalid',now());
  insert into pitacco_private.platform_owner(user_id,login_name_hash) values(u,sha256(convert_to(u::text,'UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
@@ -412,7 +412,8 @@ begin
  insert into public.store_members(store_id,user_id,role) values(s,m,'gestor');
  select x.value into strict offer from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x.value->>'code'='free';
  insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,valid_from_at,terms,assigned_by) values(s,'2026-11-24-v4','free',today_br-14,(today_br-14)::timestamp at time zone 'America/Sao_Paulo',offer,u) returning id into c;
- sold:=(today_br-1)::timestamp at time zone 'America/Sao_Paulo'; refunded:=sold+interval '1 hour';
+ wed:=today_br-((extract(isodow from today_br)::int-3+7)%7);
+ sold:=(wed-1)::timestamp at time zone 'America/Sao_Paulo'; refunded:=sold+interval '1 hour';
  insert into public.orders(store_id,channel,gross,status,source,preparation_status,created_at,receipt) values(s,'Delivery próprio',110,'accepted','proprio','completed',sold,'{"subtotal":100,"discount":0,"delivery_fee":10,"payment_status":"paid"}') returning id into o;
  insert into public.store_payment_receipts(order_id,store_id,amount,recorded_at) values(o,s,110,sold);
  e:=pitacco_private.record_verified_flex_partial_refund(o,'verified_provider','partial-test-1',refunded,3000,2500,'Item devolvido');
@@ -431,12 +432,28 @@ begin
  j:=public.pitacco_owner_flex_partial_refunds(s,0);
  assert jsonb_array_length(j->'rows')=3;
  assert (select bool_and((v->>'candidate_product_base_cents')::bigint=7500) from jsonb_array_elements(j->'rows') v);
+ assert (pitacco_private.commercial_amount_calculate(s,wed-1)->>'base_cents')::bigint=7500;
+ assert (pitacco_private.commercial_amount_calculate(s,wed-1)->>'commission_cents')::bigint=150;
  begin perform public.pitacco_owner_decide_flex_partial_refund(later,'waived','Não elegível');raise exception 'Late waiver accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
  begin perform public.pitacco_owner_decide_flex_partial_refund(unknown_id,'waived','Não elegível');raise exception 'Unknown waiver accepted' using errcode='P0002';exception when invalid_parameter_value then null;end;
  perform public.pitacco_owner_decide_flex_partial_refund(e,'charge','Manter comissão');
  j:=public.pitacco_owner_flex_partial_refunds(s,0);
  assert (select bool_and((v->>'candidate_product_base_cents')::bigint=10000) from jsonb_array_elements(j->'rows') v);
+ assert (pitacco_private.commercial_amount_calculate(s,wed-1)->>'commission_cents')::bigint=200;
  perform public.pitacco_owner_decide_flex_partial_refund(e,'waived','Confirmar revisão');
+ perform pitacco_private.refresh_flex_commission_closings();
+ assert (select amount_cents=150 from pitacco_private.commercial_closings where contract_id=c and period_end=wed);
+ insert into pitacco_private.commercial_invoices(contract_id,kind,period_end,amount_cents,due_at,grace_until)
+ select contract_id,kind,period_end,amount_cents,due_at,grace_until from pitacco_private.commercial_closings where contract_id=c and period_end=wed returning id into inv;
+ assert (select count(*)=3 and sum(original_waived_cents)=2500 from pitacco_private.flex_partial_invoice_items where invoice_id=inv);
+ perform public.pitacco_owner_decide_flex_partial_refund(e,'charge','Restabelecer depois da emissão');
+ assert (select delta_cents=50 from pitacco_private.flex_invoice_review_adjustments where invoice_id=inv);
+ assert (pitacco_private.commercial_amount_calculate(s,wed-1)->>'commission_cents')::bigint=150;
+ perform pitacco_private.refresh_flex_commission_closings();
+ assert (select amount_cents=150 from pitacco_private.commercial_closings where contract_id=c and period_end=wed);
+ perform public.pitacco_owner_decide_flex_partial_refund(e,'waived','Reverter decisão');
+ assert (select delta_cents=0 from pitacco_private.flex_invoice_review_adjustments where invoice_id=inv);
+ assert (select amount_cents=150 from pitacco_private.commercial_invoices where id=inv);
  assert not has_function_privilege('authenticated','pitacco_private.record_verified_flex_partial_refund(uuid,text,text,timestamptz,bigint,bigint,text)','execute');
  assert not has_table_privilege('authenticated','pitacco_private.flex_partial_refund_events','insert');
  assert (select gross=110 from public.orders where id=o);
