@@ -44,7 +44,9 @@ export const staffReadModules=[
  {id:'customers.view',label:'Clientes',fields:['id','name','phone']},
  {id:'reports.view',label:'Relatórios de vendas',fields:['id','day','orders','gross']},
  {id:'cash.view',label:'Caixa',fields:['id','day','entries','amount']},
- {id:'finance.view',label:'Financeiro',fields:['id','metric','entries','amount']}
+ {id:'finance.view',label:'Financeiro',fields:['id','metric','entries','amount']},
+ {id:'cash.manage',label:'Receber na retirada',fields:['id','number','amount']},
+ {id:'couriers.manage',label:'Entregadores',fields:['id','name','active','available']}
 ];
 export async function readStaffModule(client,storeId,moduleId,offset,signal){
  const module=staffReadModules.find(m=>m.id===moduleId);
@@ -100,5 +102,18 @@ export async function recordStaffExpense(client,storeId,attempt,description,amou
  const clean=String(description??'').trim(),value=Number(amount);
  if(!attempt||clean.length<3||clean.length>240||!Number.isFinite(value)||value<=0||value>1000000||Math.abs(value*100-Math.round(value*100))>1e-6)throw Error('Despesa inválida.');
  const {error}=await client.rpc('pitacco_staff_record_expense',{p_store:storeId,p_attempt:attempt,p_description:clean,p_amount:value});
+ if(error)throw error;
+}
+
+export async function confirmStaffCash(client,storeId,row,attempt,reference){
+ const clean=String(reference??'').trim(),amount=Number(row?.amount);
+ if(typeof row?.id!=='string'||!attempt||!Number.isFinite(amount)||amount<=0||clean.length<5||clean.length>240)throw Error('Recebimento inválido.');
+ const {error}=await client.rpc('pitacco_staff_confirm_cash',{p_store:storeId,p_order:row.id,p_attempt:attempt,p_amount:amount,p_reference:clean});
+ if(error)throw error;
+}
+export async function renameStaffCourier(client,storeId,row,name){
+ const clean=String(name??'').trim();
+ if(typeof row?.id!=='string'||typeof row.name!=='string'||clean.length<2||clean.length>120)throw Error('Nome inválido.');
+ const {error}=await client.rpc('pitacco_staff_courier_rename',{p_store:storeId,p_courier:row.id,p_expected:row.name,p_name:clean});
  if(error)throw error;
 }

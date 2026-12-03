@@ -657,3 +657,58 @@ do $test$ begin
  assert (select count(*)=2 from public.operation_audit where actor='fe100000-0000-0000-0000-000000000002' and action in ('staff_product_visibility','staff_expense_recorded'));
 end $test$;
 rollback;
+
+begin;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('ff100000-0000-0000-0000-000000000001','cashwrite-owner@example.invalid',now()),
+ ('ff100000-0000-0000-0000-000000000002','cashwrite-worker@example.invalid',now()),
+ ('ff100000-0000-0000-0000-000000000003','cashwrite-reader@example.invalid',now()),
+ ('ff100000-0000-0000-0000-000000000004','cashwrite-driver@example.invalid',now());
+insert into public.stores(id,name) values ('ff200000-0000-0000-0000-000000000001','Cash A'),('ff200000-0000-0000-0000-000000000002','Cash B');
+insert into public.store_members(store_id,user_id,role) values ('ff200000-0000-0000-0000-000000000001','ff100000-0000-0000-0000-000000000001','gestor');
+insert into public.couriers(id,user_id,store_id,name,fleet_type,active,available) values
+ ('ff300000-0000-0000-0000-000000000001','ff100000-0000-0000-0000-000000000004','ff200000-0000-0000-0000-000000000001','Original','propria',true,true);
+insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt) values
+ ('ff400000-0000-0000-0000-000000000001','ff200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','ready','{"logistics":"retirada","payment":"dinheiro"}'),
+ ('ff400000-0000-0000-0000-000000000002','ff200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','ready','{"logistics":"retirada","payment":"pix_manual"}'),
+ ('ff400000-0000-0000-0000-000000000003','ff200000-0000-0000-0000-000000000002','Delivery próprio',20,'proprio','accepted','ready','{"logistics":"retirada","payment":"dinheiro"}');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','ff100000-0000-0000-0000-000000000001',true);
+do $test$ declare s uuid:='ff200000-0000-0000-0000-000000000001'; j jsonb;
+begin
+ j:=public.pitacco_save_staff_access_proposal(s,'cashwrite-worker@example.invalid','Caixa e frota',array['cash.view','cash.manage','couriers.manage'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+ j:=public.pitacco_save_staff_access_proposal(s,'cashwrite-reader@example.invalid','Consulta',array['cash.view'],0);
+ perform public.pitacco_bind_staff_kitchen(s,(j->>'id')::uuid,1);
+end $test$;
+select set_config('request.jwt.claim.sub','ff100000-0000-0000-0000-000000000003',true);
+do $test$ declare s uuid:='ff200000-0000-0000-0000-000000000001'; begin
+ begin perform public.pitacco_staff_confirm_cash(s,'ff400000-0000-0000-0000-000000000001',gen_random_uuid(),20,'Retirada presencial');
+ raise exception 'unauthorized cash' using errcode='P0002';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_staff_courier_rename(s,'ff300000-0000-0000-0000-000000000001','Original','Novo');
+ raise exception 'unauthorized rename' using errcode='P0002';exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claim.sub','ff100000-0000-0000-0000-000000000002',true);
+do $test$ declare s uuid:='ff200000-0000-0000-0000-000000000001'; a uuid:='ff500000-0000-0000-0000-000000000001'; o uuid;
+begin
+ assert jsonb_array_length(public.pitacco_staff_read_module(s,'cash.manage',0))=1;
+ foreach o in array array['ff400000-0000-0000-0000-000000000002'::uuid,'ff400000-0000-0000-0000-000000000003'::uuid] loop
+ begin perform public.pitacco_staff_confirm_cash(s,o,gen_random_uuid(),20,'Retirada presencial');
+ raise exception 'unauthorized order' using errcode='P0002';exception when insufficient_privilege then null;end;
+ end loop;
+ perform public.pitacco_staff_confirm_cash(s,'ff400000-0000-0000-0000-000000000001',a,20,'Retirada presencial');
+ perform public.pitacco_staff_confirm_cash(s,'ff400000-0000-0000-0000-000000000001',a,20,'Retirada presencial');
+ assert public.pitacco_staff_read_module(s,'cash.manage',0)='[]'::jsonb;
+ assert jsonb_array_length(public.pitacco_staff_read_module(s,'couriers.manage',0))=1;
+ perform public.pitacco_staff_courier_rename(s,'ff300000-0000-0000-0000-000000000001','Original','Novo');
+ begin perform public.pitacco_staff_courier_rename(s,'ff300000-0000-0000-0000-000000000001','Original','Outro');
+ raise exception 'stale courier' using errcode='P0002';exception when serialization_failure then null;end;
+ assert not public.is_store_manager(s);
+end $test$;
+reset role;
+do $test$ begin
+ assert (select count(*)=1 from public.manual_payments where order_id='ff400000-0000-0000-0000-000000000001' and request_id='ff500000-0000-0000-0000-000000000001');
+ assert (select name='Novo' and active and available and user_id='ff100000-0000-0000-0000-000000000004' from public.couriers where id='ff300000-0000-0000-0000-000000000001');
+ assert not has_function_privilege('authenticated','pitacco_private.staff_confirm_cash_core(uuid,uuid,numeric,text,uuid)','EXECUTE');
+end $test$;
+rollback;

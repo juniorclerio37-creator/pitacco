@@ -85,7 +85,7 @@ begin
  where id=p_proposal and store_id=p_store and revision=p_revision and status='pending' for update;
  if not found then raise exception 'Perfil indisponível ou alterado' using errcode='40001';end if;
  -- Fail closed until each additional capability has a verified server implementation.
- if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage']::text[]) then
+ if not (profile_row.permissions && array['orders.view','delivery.view','catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view','couriers.manage']::text[]) or not (profile_row.permissions<@array['orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage','cash.manage','couriers.manage']::text[]) then
   raise exception 'Este conjunto de permissões ainda não está disponível para ativação' using errcode='22023';
  end if;
  select u.id into target from auth.users u where lower(btrim(u.email))=profile_row.email
@@ -118,7 +118,7 @@ end $revoke$;
 -- Never infer staff authority from user_metadata or a legacy store membership.
 create or replace function pitacco_private.staff_has_capability(p_store uuid,p_capability text)
 returns boolean language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage')
+ select auth.uid() is not null and p_capability in ('orders.view','orders.prepare','orders.history','orders.cancel','delivery.view','catalog.view','inventory.view','customers.view','reports.view','inventory.manage','cash.view','finance.view','orders.accept','orders.reprint','delivery.assign','delivery.manage','catalog.manage','finance.manage','cash.manage','couriers.manage')
  and pitacco_private.staff_is_isolated(auth.uid())
  and exists(
  select 1 from pitacco_private.staff_access_bindings b
@@ -137,7 +137,7 @@ returns jsonb language sql stable security definer set search_path='' as $worksp
  from pitacco_private.staff_access_bindings b
  join pitacco_private.staff_access_proposals p on p.id=b.proposal_id and p.revision=b.proposal_revision
  join public.stores s on s.id=p.store_id
- where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view') or pitacco_private.staff_has_capability(p.store_id,'catalog.view') or pitacco_private.staff_has_capability(p.store_id,'inventory.view') or pitacco_private.staff_has_capability(p.store_id,'customers.view') or pitacco_private.staff_has_capability(p.store_id,'reports.view') or pitacco_private.staff_has_capability(p.store_id,'cash.view') or pitacco_private.staff_has_capability(p.store_id,'finance.view'))
+ where b.user_id=auth.uid() and (pitacco_private.staff_has_capability(p.store_id,'orders.view') or pitacco_private.staff_has_capability(p.store_id,'delivery.view') or pitacco_private.staff_has_capability(p.store_id,'catalog.view') or pitacco_private.staff_has_capability(p.store_id,'inventory.view') or pitacco_private.staff_has_capability(p.store_id,'customers.view') or pitacco_private.staff_has_capability(p.store_id,'reports.view') or pitacco_private.staff_has_capability(p.store_id,'cash.view') or pitacco_private.staff_has_capability(p.store_id,'finance.view') or pitacco_private.staff_has_capability(p.store_id,'couriers.manage'))
 $workspaces$;
 
 -- Project preparation details, never the full receipt or modifier objects.
@@ -358,11 +358,31 @@ grant execute on function public.pitacco_staff_delivery_board(uuid) to authentic
 -- Independent read-only administrative views. Explicit projections: no raw
 -- product costs, recipes, financial ledger, customer addresses or device tokens.
 -- No dynamic SQL, no membership elevation, no write permissions.
+
+-- Only unpaid own pickup orders explicitly payable in cash; never a gateway
+-- confirmation, marketplace payment, Fiado, or a courier collection.
+create or replace function pitacco_private.staff_cash_pickup_eligible(o public.orders)
+returns boolean language sql stable security definer set search_path='' as $cash_eligible$
+ select coalesce(o.source='proprio' and o.status='accepted' and o.gross>0
+ and o.receipt->>'logistics'='retirada' and o.receipt->>'payment'='dinheiro'
+ and coalesce(o.receipt->>'point_of_sale','false')<>'true'
+ and coalesce(o.receipt->>'merchant_sale_mode','')<>'balcao'
+ and coalesce(o.receipt->>'payment_confirmed','false')<>'true'
+ and coalesce(o.receipt->>'paid','false')<>'true'
+ and coalesce(o.receipt->>'is_paid','false')<>'true'
+ and coalesce(o.receipt->'courier_collection'->>'received','false')<>'true'
+ and lower(coalesce(o.receipt->>'payment_status','')) not in ('paid','approved','captured','confirmed','settled','pago','aprovado','confirmado')
+ and not exists(select 1 from public.deliveries d where d.order_id=o.id)
+ and not exists(select 1 from public.manual_payments m where m.order_id=o.id)
+ and not exists(select 1 from public.store_payment_receipts r where r.order_id=o.id),false);
+$cash_eligible$;
+revoke all on function pitacco_private.staff_cash_pickup_eligible(public.orders) from public,anon,authenticated,service_role;
+
 create or replace function public.pitacco_staff_read_module(p_store uuid,p_module text,p_offset integer default 0)
 returns jsonb language plpgsql stable security definer set search_path='' as $staff_read_module$
 declare result jsonb;
 begin
- if p_module is null or p_module not in ('catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view')
+ if p_module is null or p_module not in ('catalog.view','inventory.view','customers.view','reports.view','cash.view','finance.view','cash.manage','couriers.manage')
  or not coalesce(pitacco_private.staff_has_capability(p_store,p_module),false)
  then raise exception 'Sem permissão' using errcode='42501';end if;
  if p_offset is null or p_offset not between 0 and 1000000 then raise exception 'Página inválida' using errcode='22023';end if;
@@ -423,6 +443,15 @@ begin
    where p.store_id=p_store and p.created_at>=b.start_at and p.created_at<b.end_at
   ), page as (select * from metrics order by rank_value limit 50 offset p_offset)
   select coalesce(jsonb_agg(jsonb_build_object('id',metric,'metric',metric,'amount',amount,'entries',entries) order by rank_value),'[]'::jsonb) into result from page;
+
+ when 'cash.manage' then
+  if not coalesce(pitacco_private.staff_has_capability(p_store,'cash.view'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+  select coalesce(jsonb_agg(jsonb_build_object('id',o.id,'number',left(coalesce(nullif(o.receipt->>'display_number',''),o.id::text),80),'amount',o.gross) order by o.created_at desc,o.id),'[]'::jsonb) into result
+  from (select x.* from public.orders x where x.store_id=p_store and pitacco_private.staff_cash_pickup_eligible(x)
+  order by x.created_at desc,x.id limit 50 offset p_offset) o;
+ when 'couriers.manage' then
+  select coalesce(jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'active',c.active,'available',c.available) order by c.name,c.id),'[]'::jsonb) into result
+  from (select id,name,active,available from public.couriers where store_id=p_store and fleet_type='propria' order by name,id limit 50 offset p_offset) c;
  end case;
  return result;
 end $staff_read_module$;
@@ -665,6 +694,58 @@ begin
 end $staff_expense$;
 revoke all on function public.pitacco_staff_product_visibility(uuid,uuid,boolean,boolean),public.pitacco_staff_record_expense(uuid,uuid,text,numeric) from public,anon,authenticated;
 grant execute on function public.pitacco_staff_product_visibility(uuid,uuid,boolean,boolean),public.pitacco_staff_record_expense(uuid,uuid,text,numeric) to authenticated;
+
+
+do $staff_cash_install$
+declare def text:=pg_get_functiondef('public.confirm_manual_payment(uuid,uuid,numeric,text)'::regprocedure);
+ signature text:='FUNCTION public.confirm_manual_payment(p_order uuid, p_request uuid, p_amount numeric, p_reference text)';
+ gate text:='not found or not public.is_store_manager(o.store_id)';
+begin
+ if strpos(def,signature)=0 or strpos(def,gate)=0 then raise exception 'Unexpected manual payment definition';end if;
+ def:=replace(def,signature,'FUNCTION pitacco_private.staff_confirm_cash_core(p_order uuid, p_request uuid, p_amount numeric, p_reference text, p_store uuid)');
+ def:=replace(def,gate,$g$not found or o.store_id is distinct from p_store or not coalesce(pitacco_private.staff_has_capability(p_store,'cash.view'),false) or not coalesce(pitacco_private.staff_has_capability(p_store,'cash.manage'),false)$g$);
+ execute def;
+end $staff_cash_install$;
+revoke all on function pitacco_private.staff_confirm_cash_core(uuid,uuid,numeric,text,uuid) from public,anon,authenticated,service_role;
+create or replace function public.pitacco_staff_confirm_cash(p_store uuid,p_order uuid,p_attempt uuid,p_amount numeric,p_reference text)
+returns void language plpgsql security definer set search_path='' as $staff_cash$
+declare target public.orders%rowtype; actor_id uuid:=auth.uid(); ref_value text:=btrim(coalesce(p_reference,''));
+begin
+ if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=actor_id for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'cash.view'),false)
+ or not coalesce(pitacco_private.staff_has_capability(p_store,'cash.manage'),false)
+ then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_attempt is null or p_attempt='00000000-0000-0000-0000-000000000000'::uuid or p_amount is null or p_amount='NaN'::numeric
+ or p_amount<=0 or round(p_amount,2)<>p_amount or char_length(ref_value) not between 5 and 240 then raise exception 'Recebimento inválido' using errcode='22023';end if;
+ select * into target from public.orders where id=p_order and store_id=p_store for update;
+ if not found or target.gross<>p_amount or target.source is distinct from 'proprio' or target.receipt->>'payment' is distinct from 'dinheiro'
+ or target.receipt->>'logistics' is distinct from 'retirada' then raise exception 'Pedido indisponível' using errcode='42501';end if;
+ if not pitacco_private.staff_cash_pickup_eligible(target) and not exists(
+ select 1 from public.manual_payments m where m.order_id=p_order and m.store_id=p_store and m.request_id=p_attempt
+ and m.amount=p_amount and m.reference=public.dg_clean_text(ref_value))
+ then raise exception 'Recebimento indisponível ou já registrado' using errcode='42501';end if;
+ perform pitacco_private.staff_confirm_cash_core(p_order,p_attempt,p_amount,ref_value,p_store);
+end $staff_cash$;
+create or replace function public.pitacco_staff_courier_rename(p_store uuid,p_courier uuid,p_expected text,p_name text)
+returns void language plpgsql security definer set search_path='' as $staff_courier_rename$
+declare target public.couriers%rowtype; actor_id uuid:=auth.uid(); name_value text:=btrim(coalesce(p_name,''));
+begin
+ if actor_id is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform 1 from pitacco_private.staff_access_proposals p join pitacco_private.staff_access_bindings b on b.proposal_id=p.id
+ where p.store_id=p_store and b.user_id=actor_id for share of p,b;
+ if not coalesce(pitacco_private.staff_has_capability(p_store,'couriers.manage'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if char_length(name_value) not between 2 and 120 then raise exception 'Nome inválido' using errcode='22023';end if;
+ select * into target from public.couriers where id=p_courier and store_id=p_store and fleet_type='propria' for update;
+ if not found then raise exception 'Entregador indisponível' using errcode='42501';end if;
+ if target.name is distinct from p_expected then raise exception 'Cadastro alterado; atualize a lista' using errcode='40001';end if;
+ if target.name=name_value then return;end if;
+ update public.couriers set name=name_value where id=p_courier and store_id=p_store and fleet_type='propria';
+ insert into public.operation_audit(store_id,actor,action,details) values(p_store,actor_id,'staff_courier_renamed',jsonb_build_object('courier',p_courier,'from',target.name,'to',name_value));
+end $staff_courier_rename$;
+revoke all on function public.pitacco_staff_confirm_cash(uuid,uuid,uuid,numeric,text),public.pitacco_staff_courier_rename(uuid,uuid,text,text) from public,anon,authenticated;
+grant execute on function public.pitacco_staff_confirm_cash(uuid,uuid,uuid,numeric,text),public.pitacco_staff_courier_rename(uuid,uuid,text,text) to authenticated;
 
 notify pgrst,'reload schema';
 commit;

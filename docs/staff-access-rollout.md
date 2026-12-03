@@ -73,3 +73,6 @@ Adicionadas delivery.assign (alocar/realocar) e delivery.manage (retirar entrega
 
 ## Etapa 17 — disponibilidade e despesas (staging)
 Adicionadas implementações parciais de catalog.manage e finance.manage com dependência da consulta correspondente. Controle de publicação do produto com verificação do estado anterior e auditoria, sem editar preço, custo, grupos ou fotos. Registro de despesas com valor, descrição, autor e UUID de tentativa, usando a tabela existente. Não permite edição/exclusão de despesas, estorno ou baixa financeira. Testes adicionados; CI pendente. Não ativar produção.
+
+## Etapa 18 — dinheiro na retirada e nome de entregador (staging)
+Implementações parciais de cash.manage (com cash.view) e couriers.manage (área independente). Recebimento manual de dinheiro apenas para pedidos próprios aceitos de retirada, sem pagamento confirmado, sem entrega ou venda de balcão já paga; reutiliza a rotina canônica, preserva auditoria e repetição por UUID. Não confirma Pix, cartões, pagamentos do entregador, fiado ou gateway. Frota própria: consulta nome, atividade e disponibilidade; edição somente do nome com verificação de estado anterior e auditoria. Não cria entregador nem altera conta, vínculo, turno ou tarifa. Testes adicionados; CI pendente. Não ativar produção.
