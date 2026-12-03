@@ -237,19 +237,6 @@ begin
  if strpos(d,a)=0 then raise exception 'Flex preview anchor changed';end if;
  execute replace(d,a,'pitacco_private.flex_reviewed_local_base(o.id,o.source,o.receipt,c.id,period_end)');
 end $patch$;
-create or replace function public.pitacco_owner_flex_refund_reviews(p_store uuid default null,p_page integer default 0)
-returns jsonb language plpgsql stable security definer set search_path='' as $list$
-declare result jsonb;
-begin
- if auth.uid() is null or not coalesce(public.pitacco_is_platform_owner(),false) then raise exception 'Sem permissão' using errcode='42501';end if;
- if p_page is null or p_page not between 0 and 100000 then raise exception 'Página inválida' using errcode='22023';end if;
- with rows as (
- select r.*,s.name as store_name,exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=r.contract_id and i.kind='commission' and i.period_end=r.period_end) as invoice_issued
- from pitacco_private.flex_local_refund_reviews r join public.stores s on s.id=r.store_id where p_store is null or r.store_id=p_store
- ), page as (select * from rows order by refund_at desc,order_id limit 25 offset p_page*25)
- select jsonb_build_object('rows',coalesce((select jsonb_agg(to_jsonb(page) order by refund_at desc,order_id) from page),'[]'::jsonb),'has_more',(select count(*)>(p_page::bigint+1)*25 from rows)) into result;
- return result;
-end $list$;
 create or replace function public.pitacco_owner_decide_flex_refund(p_order uuid,p_decision text,p_note text)
 returns void language plpgsql security definer set search_path='' as $decide$
 declare r pitacco_private.flex_local_refund_reviews%rowtype;
@@ -264,8 +251,8 @@ begin
  update pitacco_private.flex_local_refund_reviews set decision=p_decision,reviewed_by=auth.uid(),reviewed_at=now(),review_note=btrim(p_note) where order_id=p_order;
  insert into public.operation_audit(store_id,order_id,actor,action,details) values(r.store_id,p_order,auth.uid(),'flex_refund_reviewed',jsonb_build_object('previous',r.decision,'decision',p_decision,'reason',btrim(p_note)));
 end $decide$;
-revoke all on function public.pitacco_owner_flex_refund_reviews(uuid,integer),public.pitacco_owner_decide_flex_refund(uuid,text,text) from public,anon,authenticated,service_role;
-grant execute on function public.pitacco_owner_flex_refund_reviews(uuid,integer),public.pitacco_owner_decide_flex_refund(uuid,text,text) to authenticated;
+revoke all on function public.pitacco_owner_decide_flex_refund(uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_decide_flex_refund(uuid,text,text) to authenticated;
 
 -- Extend the private review queue to confirmed sales outside local service.
 -- Never create a commission on a merely pending/unpaid and unfulfilled order.
@@ -364,6 +351,163 @@ begin
  d:=replace(d,'r.period_end=commercial_amount_calculate.period_end','r.period_end=(period_start+7)');
  execute d;
 end $patch$;
+
+-- Capture the exact rounded commission at invoice issuance. A later decision
+-- is an internal adjustment against that baseline, never a second invoice.
+create table pitacco_private.flex_invoice_review_baselines(
+ invoice_id uuid primary key references pitacco_private.commercial_invoices(id) on delete restrict,
+ contract_id uuid not null references pitacco_private.commercial_contracts(id),
+ period_end date not null, base_cents bigint not null check(base_cents>=0),
+ rate_bps integer not null check(rate_bps between 1 and 10000),
+ invoice_cents bigint not null check(invoice_cents>0),
+ unique(contract_id,period_end)
+);
+create table pitacco_private.flex_invoice_review_items(
+ order_id uuid primary key references pitacco_private.flex_local_refund_reviews(order_id),
+ invoice_id uuid not null references pitacco_private.flex_invoice_review_baselines(invoice_id),
+ original_decision text not null check(original_decision in ('auto_waived','waived','charge')),
+ product_cents bigint not null check(product_cents>=0)
+);
+create table pitacco_private.flex_invoice_review_adjustments(
+ invoice_id uuid primary key references pitacco_private.flex_invoice_review_baselines(invoice_id),
+ delta_cents bigint not null,
+ state text not null check(state in ('pending_reconciliation','no_difference')),
+ updated_at timestamptz not null default now(),
+ updated_by uuid not null references auth.users(id)
+);
+alter table pitacco_private.flex_invoice_review_baselines enable row level security;
+alter table pitacco_private.flex_invoice_review_items enable row level security;
+alter table pitacco_private.flex_invoice_review_adjustments enable row level security;
+revoke all on pitacco_private.flex_invoice_review_baselines,pitacco_private.flex_invoice_review_items,pitacco_private.flex_invoice_review_adjustments from public,anon,authenticated,service_role;
+create or replace function pitacco_private.capture_flex_invoice_review_baseline()
+returns trigger language plpgsql security definer set search_path='' as $capture$
+declare c pitacco_private.commercial_contracts%rowtype; b pitacco_private.commercial_closings%rowtype; base_value bigint; rate_value integer;
+begin
+ if new.kind<>'commission' or pitacco_private.flex_commission_legacy_period(new.contract_id,new.period_end) then return new;end if;
+ select * into c from pitacco_private.commercial_contracts where id=new.contract_id;
+ if not found or c.plan_code<>'free' then return new;end if;
+ select * into b from pitacco_private.commercial_closings where contract_id=new.contract_id and kind=new.kind and period_end=new.period_end;
+ if b.state is distinct from 'calculated' or b.amount_cents is distinct from new.amount_cents or coalesce(b.details->>'base_cents','') !~ '^[0-9]+, not extra revenue. Read the immutable
+-- settlement snapshots rather than multiplying rows through the order join.
+create or replace function public.pitacco_local_service_financial_breakdown(p_store uuid,p_start date,p_end date)
+returns jsonb language plpgsql stable security definer set search_path='' as $report$
+declare result jsonb; lower_bound timestamptz; upper_bound timestamptz;
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_start is null or p_end is null or not isfinite(p_start) or not isfinite(p_end) or p_end<p_start or p_end-p_start>366 then raise exception 'Informe um período válido de até 367 dias' using errcode='22023';end if;
+ lower_bound:=p_start::timestamp at time zone 'America/Sao_Paulo';
+ upper_bound:=(p_end+1)::timestamp at time zone 'America/Sao_Paulo';
+ with settled as (
+  select s.amount,coalesce(s.base_amount,s.amount) as base,s.service_amount,
+   s.amount-coalesce(s.base_amount,s.amount)-s.service_amount as adjustment
+  from pitacco_private.local_service_settlements s
+  join pitacco_private.local_service_tabs t on t.id=s.tab_id and t.store_id=s.store_id
+  where s.store_id=p_store and t.status='closed' and s.confirmed_at>=lower_bound and s.confirmed_at<upper_bound
+ )
+ select jsonb_build_object('closed_count',count(*),'base_amount',coalesce(sum(base),0),
+ 'service_amount',coalesce(sum(service_amount),0),'service_count',count(*) filter(where service_amount>0),
+ 'payment_increase',coalesce(sum(greatest(adjustment,0)),0),'increase_count',count(*) filter(where adjustment>0),
+ 'payment_discount',coalesce(sum(greatest(-adjustment,0)),0),'discount_count',count(*) filter(where adjustment<0),
+ 'received_amount',coalesce(sum(amount),0)) into result from settled;
+ -- Refunds are cash outflows on their own confirmation date, not a rewrite
+ -- of the historical receipt. Net can be negative on refund-only days.
+ return result||(select jsonb_build_object('refund_count',count(*),'refund_amount',coalesce(sum(r.amount),0),
+ 'net_received_amount',(result->>'received_amount')::numeric-coalesce(sum(r.amount),0))
+ from pitacco_private.local_service_refunds r where r.store_id=p_store and r.confirmed_at>=lower_bound and r.confirmed_at<upper_bound);
+end $report$;
+revoke all on function public.pitacco_local_service_financial_breakdown(uuid,date,date) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_local_service_financial_breakdown(uuid,date,date) to authenticated;
+create index local_service_settlement_financial_period on pitacco_private.local_service_settlements(store_id,confirmed_at);
+
+notify pgrst,'reload schema';
+commit;
+ then return new;end if;
+ base_value:=(b.details->>'base_cents')::bigint;rate_value:=(c.terms->>'commission_basis_points')::int;
+ if rate_value is null or rate_value not between 1 and 10000 or round(base_value::numeric*rate_value/10000)::bigint<>new.amount_cents then return new;end if;
+ insert into pitacco_private.flex_invoice_review_baselines values(new.id,c.id,new.period_end,base_value,rate_value,new.amount_cents);
+ insert into pitacco_private.flex_invoice_review_items(order_id,invoice_id,original_decision,product_cents)
+ select r.order_id,new.id,r.decision,r.product_cents
+ from pitacco_private.flex_local_refund_reviews r join public.orders o on o.id=r.order_id and o.store_id=r.store_id
+ where r.contract_id=c.id and r.period_end=new.period_end and r.product_cents is not null
+ and r.sale_at>=greatest((b.period_start::timestamp at time zone 'America/Sao_Paulo'),c.valid_from_at)
+ and r.sale_at<least(new.period_end::timestamp at time zone 'America/Sao_Paulo',coalesce(c.valid_until_at,'infinity'::timestamptz))
+ and (r.tab_id is null or (o.status='accepted' and (o.preparation_status='completed' or exists(select 1 from public.deliveries d where d.order_id=o.id and d.store_id=o.store_id and d.status='entregue')) and not exists(select 1 from public.deliveries d where d.order_id=o.id and d.store_id=o.store_id and d.status='cancelada')));
+ return new;
+end $capture$;
+revoke all on function pitacco_private.capture_flex_invoice_review_baseline() from public,anon,authenticated,service_role;
+create trigger capture_flex_invoice_review_baseline after insert on pitacco_private.commercial_invoices for each row execute function pitacco_private.capture_flex_invoice_review_baseline();
+
+-- Once invoiced, keep using the decision that actually entered the original
+-- invoice for those captured orders. Post-invoice reviews are a separate ledger.
+create or replace function pitacco_private.flex_invoice_effective_decision(p_order uuid,p_current text)
+returns text language sql stable security definer set search_path='' as $decision$
+ select coalesce((select i.original_decision from pitacco_private.flex_invoice_review_items i where i.order_id=p_order),p_current);
+$decision$;
+revoke all on function pitacco_private.flex_invoice_effective_decision(uuid,text) from public,anon,authenticated,service_role;
+create or replace function pitacco_private.flex_reviewed_local_base(p_order uuid,p_source text,p_receipt jsonb,p_contract uuid,p_period_end date)
+returns bigint language sql stable security definer set search_path='' as $base$
+ select case when exists(select 1 from pitacco_private.flex_local_refund_reviews r where r.order_id=p_order and r.contract_id=p_contract and r.period_end=p_period_end and r.same_day and pitacco_private.flex_invoice_effective_decision(r.order_id,r.decision) in ('auto_waived','waived')) then 0
+ else pitacco_private.commission_product_base_by_source(p_source,p_receipt) end;
+$base$;
+do $patch$
+declare d text; a text:='r.decision=''charge''';
+begin
+ d:=pg_get_functiondef('pitacco_private.refresh_flex_commission_closings()'::regprocedure);
+ if strpos(d,a)=0 then raise exception 'Flex snapshot closing anchor changed';end if;
+ execute replace(d,a,'pitacco_private.flex_invoice_effective_decision(r.order_id,r.decision)=''charge''');
+ d:=pg_get_functiondef('pitacco_private.commercial_amount_calculate(uuid,date)'::regprocedure);
+ if strpos(d,a)=0 then raise exception 'Flex snapshot preview anchor changed';end if;
+ execute replace(d,a,'pitacco_private.flex_invoice_effective_decision(r.order_id,r.decision)=''charge''');
+end $patch$;
+
+create or replace function public.pitacco_owner_decide_flex_refund(p_order uuid,p_decision text,p_note text)
+returns void language plpgsql security definer set search_path='' as $decide$
+declare r pitacco_private.flex_local_refund_reviews%rowtype; invoice_value uuid; baseline pitacco_private.flex_invoice_review_baselines%rowtype; difference bigint; delta_base bigint;
+begin
+ if auth.uid() is null or not coalesce(public.pitacco_is_platform_owner(),false) or coalesce(auth.jwt()->>'aal','')<>'aal2' then raise exception 'Sem permissão ou segundo fator' using errcode='42501';end if;
+ if p_decision is null or p_decision not in ('waived','charge') or char_length(btrim(coalesce(p_note,''))) not between 3 and 500 then raise exception 'Decisão inválida' using errcode='22023';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pitacco-commercial-closing-v1',0));
+ select * into r from pitacco_private.flex_local_refund_reviews where order_id=p_order for update;
+ if not found then raise exception 'Estorno indisponível' using errcode='22023';end if;
+ if not r.same_day and p_decision='waived' then raise exception 'Estorno posterior não abate comissão' using errcode='22023';end if;
+ if r.product_cents is null then raise exception 'Base original não identificada; conciliação necessária' using errcode='55000';end if;
+ select i.id into invoice_value from pitacco_private.commercial_invoices i where i.contract_id=r.contract_id and i.kind='commission' and i.period_end=r.period_end for update;
+ if invoice_value is not null then
+  select * into baseline from pitacco_private.flex_invoice_review_baselines where invoice_id=invoice_value;
+  if not found or not exists(select 1 from pitacco_private.flex_invoice_review_items where invoice_id=invoice_value and order_id=p_order) then
+   raise exception 'Fatura sem snapshot deste pedido; conciliação manual necessária' using errcode='55000';end if;
+ end if;
+ if r.decision=p_decision and r.review_note is not distinct from btrim(p_note) then return;end if;
+ update pitacco_private.flex_local_refund_reviews set decision=p_decision,reviewed_by=auth.uid(),reviewed_at=now(),review_note=btrim(p_note) where order_id=p_order;
+ if invoice_value is not null then
+  select coalesce(sum(i.product_cents*(case when rr.decision='charge' then 1 else 0 end-case when i.original_decision='charge' then 1 else 0 end)),0)
+  into delta_base from pitacco_private.flex_invoice_review_items i join pitacco_private.flex_local_refund_reviews rr on rr.order_id=i.order_id where i.invoice_id=invoice_value;
+  if baseline.base_cents+delta_base<0 then raise exception 'Ajuste supera base original' using errcode='55000';end if;
+  difference:=round((baseline.base_cents+delta_base)::numeric*baseline.rate_bps/10000)::bigint-baseline.invoice_cents;
+  insert into pitacco_private.flex_invoice_review_adjustments(invoice_id,delta_cents,state,updated_by)
+  values(invoice_value,difference,case when difference=0 then 'no_difference' else 'pending_reconciliation' end,auth.uid())
+  on conflict(invoice_id) do update set delta_cents=excluded.delta_cents,state=excluded.state,updated_by=excluded.updated_by,updated_at=now();
+ end if;
+ insert into public.operation_audit(store_id,order_id,actor,action,details) values(r.store_id,p_order,auth.uid(),'flex_refund_reviewed',jsonb_build_object('previous',r.decision,'decision',p_decision,'reason',btrim(p_note),'invoice_id',invoice_value,'adjustment_cents',difference));
+end $decide$;
+
+create or replace function public.pitacco_owner_flex_refund_reviews(p_store uuid default null,p_page integer default 0)
+returns jsonb language plpgsql stable security definer set search_path='' as $list$
+declare result jsonb;
+begin
+ if auth.uid() is null or not coalesce(public.pitacco_is_platform_owner(),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_page is null or p_page not between 0 and 100000 then raise exception 'Página inválida' using errcode='22023';end if;
+ with rows as (
+ select r.*,s.name as store_name,exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=r.contract_id and i.kind='commission' and i.period_end=r.period_end) as invoice_issued,
+ exists(select 1 from pitacco_private.flex_invoice_review_items x where x.order_id=r.order_id) as invoice_reviewable,
+ (select a.delta_cents from pitacco_private.flex_invoice_review_adjustments a join pitacco_private.flex_invoice_review_baselines b on b.invoice_id=a.invoice_id where b.contract_id=r.contract_id and b.period_end=r.period_end) as invoice_adjustment_cents
+ from pitacco_private.flex_local_refund_reviews r join public.stores s on s.id=r.store_id where p_store is null or r.store_id=p_store
+ ), page as (select * from rows order by refund_at desc,order_id limit 25 offset p_page*25)
+ select jsonb_build_object('rows',coalesce((select jsonb_agg(to_jsonb(page) order by refund_at desc,order_id) from page),'[]'::jsonb),'has_more',(select count(*)>(p_page::bigint+1)*25 from rows)) into result;
+ return result;
+end $list$;
+revoke all on function public.pitacco_owner_flex_refund_reviews(uuid,integer) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_flex_refund_reviews(uuid,integer) to authenticated;
 
 -- Cash-basis breakdown of closed tabs, not extra revenue. Read the immutable
 -- settlement snapshots rather than multiplying rows through the order join.
