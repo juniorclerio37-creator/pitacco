@@ -1,0 +1,5 @@
+# Confirmação de cadastro por código
+
+O e-mail de cadastro deve manter o layout oficial, mas substituir o link técnico de confirmação por https://pitacco.com.br/cadastro/?confirmar=1 e exibir o código nativo do GoTrue ({{ .Token }}). Não incluir token, endereço do cliente ou redirecionamento controlado pelo usuário na URL. A confirmação é uma ação explícita no site e usa auth.verifyOtp com type email. O token expira conforme a configuração do GoTrue e não é reutilizável. Após confirmar, encerra-se a sessão temporária e o lojista entra com senha antes de provisionar a loja.
+
+Publicar primeiro a interface. Atualizar somente o template de confirmação de cadastro da instância VPS (não o template de recuperação de senha, nem desabilitar confirmação obrigatória). Preservar design, SPF/DKIM/DMARC, SMTP e credenciais. Testar cadastro novo, código inválido e expirado, reenvio, confirmação em outro dispositivo, login explícito e provisionamento. Não instruir o usuário a ignorar alertas de segurança. A reputação do domínio é uma questão independente e não é garantida por esta alteração.
