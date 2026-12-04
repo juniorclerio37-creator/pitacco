@@ -161,6 +161,7 @@ do $test$ declare s uuid:='ac200000-0000-0000-0000-000000000001';o uuid:='ac3000
  begin perform public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,f,'BR_RIO',q||'{"distanceMeters":7001}',repeat('c',64),now()+interval '1 hour');raise exception 'distance accepted';exception when invalid_parameter_value then null;end;
  j:=public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,f,'BR_RIO',q,repeat('c',64),now()+interval '1 hour');
  assert j->>'feeCents'='900' and j->>'providerCalled'='false';
+ begin perform public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,f,'BR_RIO',q||'{"environment":"production"}',repeat('c',64),now()+interval '1 hour');raise exception 'production quote accepted';exception when invalid_parameter_value then null;end;
  perform set_config('test.synthetic_lala_quote',j->>'quoteId',true);
 end $test$;
 reset role;
