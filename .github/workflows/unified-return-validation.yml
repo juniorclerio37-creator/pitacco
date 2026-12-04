@@ -32,6 +32,8 @@ on:
       - 'supabase/functions/ifood-shipping/**'
       - 'tests/control-center-*.test.mjs'
       - 'tests/ifood-shipping-*.test.mjs'
+      - 'tests/catalog-management.test.mjs'
+      - 'tests/courier-startup-performance.test.mjs'
       - 'scripts/verify-unified-release.mjs'
       - 'revisions/0.12/web/IfoodShippingTest.jsx'
 permissions:

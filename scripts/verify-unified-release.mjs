@@ -1,6 +1,7 @@
 // Read-only gate for the one coordinated release. No GitHub/production mutations.
 export const requiredWorkflows=Object.freeze(['.github/workflows/unified-return-validation.yml','.github/workflows/windows.yml','.github/workflows/pedidos-apk.yml','.github/workflows/courier-apk.yml','.github/workflows/entregador-tests.yml']);
 export const requiredArtifacts=Object.freeze({
+ '.github/workflows/unified-return-validation.yml':['Pitacco-Web-Control-Center-validado'],
  '.github/workflows/windows.yml':['Pitacco-Windows-x64'],
  '.github/workflows/pedidos-apk.yml':['Pitacco-Pedidos-1.0.0-assinado-homologacao'],
  '.github/workflows/courier-apk.yml':['Pitacco-Entregador-Android-estavel']
