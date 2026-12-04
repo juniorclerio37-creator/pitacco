@@ -133,3 +133,40 @@ do $test$ begin
 end $test$;
 reset role;
 rollback;
+
+-- Isolated rehearsal of the trusted synthetic quote persistence. No API call.
+begin;
+insert into auth.users(id,email,email_confirmed_at) values('ac100000-0000-0000-0000-000000000001','lala-synthetic@example.invalid',now());
+insert into auth.sessions(id,user_id) values('ac100000-0000-0000-0000-000000000001','ac100000-0000-0000-0000-000000000001') on conflict do nothing;
+insert into public.stores(id,name) values('ac200000-0000-0000-0000-000000000001','Lalamove synthetic fixture');
+insert into public.store_members(store_id,user_id,role) values('ac200000-0000-0000-0000-000000000001','ac100000-0000-0000-0000-000000000001','gestor');
+insert into pitacco_private.platform_owner(user_id,login_name_hash) values('ac100000-0000-0000-0000-000000000001',sha256(convert_to('lala-synthetic','UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
+select set_config('request.jwt.claim.sub','ac100000-0000-0000-0000-000000000001',true);
+select set_config('request.jwt.claims','{"aal":"aal2","session_id":"ac100000-0000-0000-0000-000000000001"}',true);
+select public.pitacco_merchant_confirm_plan_change('ac200000-0000-0000-0000-000000000001','free','2026-11-24-v4');
+insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt) values('ac300000-0000-0000-0000-000000000001','ac200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','ready','{"pitacco_sandbox_fixture":true}');
+insert into pitacco_private.ifood_merchants(merchant_id,store_id,test_only,enabled) values('ac600000-0000-0000-0000-000000000001','ac200000-0000-0000-0000-000000000001',true,true);
+insert into pitacco_private.integration_lalamove_merchant_setup(store_id,environment,account_fingerprint,receiver_id,credential_revision,city_count,receiver_enabled,webhook_verified) values('ac200000-0000-0000-0000-000000000001','sandbox',repeat('a',64),'ac400000-0000-0000-0000-000000000001',1,1,true,true);
+insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext) values('lalamove','sandbox','ac200000-0000-0000-0000-000000000001',1,'test-v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
+insert into pitacco_private.integration_store_connection(store_id,provider,store_eligible,connected,credentials_verified,store_enabled,capabilities) values('ac200000-0000-0000-0000-000000000001','lalamove',true,true,true,false,array['delivery.quote','delivery.dispatch']);
+insert into pitacco_private.integration_lalamove_quote_service(store_id,environment,credential_revision,account_fingerprint,store_city,store_state,city_code,service_type,vehicle,enabled) values('ac200000-0000-0000-0000-000000000001','sandbox',1,repeat('a',64),'Nova Iguaçu','RJ','BR_RIO','MOTORCYCLE','moto',true);
+select set_config('test.synthetic_lala_hash',pitacco_private.integration_hub_order_fingerprint('ac200000-0000-0000-0000-000000000001','ac300000-0000-0000-0000-000000000001'),true);
+do $test$ begin
+ assert not has_function_privilege('authenticated','public.pitacco_lalamove_sandbox_quote_record(uuid,uuid,uuid,uuid,text,text,jsonb,text,timestamptz)','execute');
+end $test$;
+set local role service_role;
+do $test$ declare s uuid:='ac200000-0000-0000-0000-000000000001';o uuid:='ac300000-0000-0000-0000-000000000001';a uuid:='ac100000-0000-0000-0000-000000000001';f text:=current_setting('test.synthetic_lala_hash');q jsonb;j jsonb;begin
+ q:=jsonb_build_object('provider','lalamove','environment','sandbox','storeId',s,'orderId',o,'externalOrderId','pitacco-test-'||o::text,'accountFingerprint',repeat('a',64),'credentialRevision',1,'routeRevision',1,'vehicleVerified',true,'currency','BRL','estimateId','fixture-quote-1','vehicle','moto','serviceType','MOTORCYCLE','distanceMeters',2400,'feeCents',900,'createdAt',floor(extract(epoch from clock_timestamp())*1000)::bigint,'expiresAt',floor(extract(epoch from clock_timestamp()+interval '4 minutes')*1000)::bigint,'stopIds',jsonb_build_array('fixture-a','fixture-b'));
+ begin perform public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,repeat('b',64),'BR_RIO',q,repeat('c',64),now()+interval '1 hour');raise exception 'changed order accepted';exception when serialization_failure then null;end;
+ begin perform public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,f,'BR_RIO',q||'{"distanceMeters":7001}',repeat('c',64),now()+interval '1 hour');raise exception 'distance accepted';exception when invalid_parameter_value then null;end;
+ j:=public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,f,'BR_RIO',q,repeat('c',64),now()+interval '1 hour');
+ assert j->>'feeCents'='900' and j->>'providerCalled'='false';
+ perform set_config('test.synthetic_lala_quote',j->>'quoteId',true);
+end $test$;
+reset role;
+do $test$ begin
+ assert exists(select 1 from pitacco_private.integration_hub_sandbox_fixture where quote_id=current_setting('test.synthetic_lala_quote')::uuid and contact_fingerprint=repeat('c',64));
+ assert not exists(select 1 from pitacco_private.integration_hub_dispatch where quote_id=current_setting('test.synthetic_lala_quote')::uuid);
+ assert (select not store_enabled from pitacco_private.integration_store_connection where store_id='ac200000-0000-0000-0000-000000000001' and provider='lalamove');
+end $test$;
+rollback;
