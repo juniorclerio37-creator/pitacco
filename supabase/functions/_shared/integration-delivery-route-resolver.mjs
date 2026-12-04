@@ -14,6 +14,6 @@ export function createDeliveryRouteResolver({rpc}={}){
   if(!valid(c,storeId,orderId))throw Error('route_basis_unavailable');
   // This is only an endpoint basis, not a measured road route. No estimated
   // distance is returned and no vehicle is considered eligible before quoting.
-  return {storeId,orderId,orderFingerprint:c.orderFingerprint,basisFingerprint:c.basisFingerprint,distanceSource:'partner',routeMeters:null,pickup:c.origin,dropoff:c.destination};
+  return {storeId,orderId,actorId,sessionId,orderFingerprint:c.orderFingerprint,basisFingerprint:c.basisFingerprint,distanceSource:'partner',routeMeters:null,pickup:c.origin,dropoff:c.destination};
  };
 }
