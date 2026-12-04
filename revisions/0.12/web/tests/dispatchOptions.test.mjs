@@ -37,3 +37,17 @@ test('manual dispatch allows a full pre-departure route while automation still b
  assert.equal(dispatchOptions({...data,manual:true})[0].full,true);
  assert.equal(dispatchOptions({...data,manual:true,stops:[{courier_id:'c',status:'retirada'}]})[0].blocked,true);
 });
+
+test('manual dispatch permits available idle courier with stale or absent GPS; automatic remains GPS-gated',()=>{
+ const now=Date.now(),store={max_orders_per_trip:2,latitude:-22.7,longitude:-43.45};
+ const couriers=['stale','missing','fresh','offline','route','inactive'].map(id=>({id,name:id,fleet_type:'propria',active:id!=='inactive',available:id!=='offline'}));
+ const positions=['stale','fresh','offline','route'].map(id=>({courier_id:id,latitude:-22.7,longitude:-43.45,observed_at:new Date(now-(id==='stale'?120000:1000)).toISOString()}));
+ const stops=[{courier_id:'route',status:'retirada'}];
+ const data={couriers,positions,stops,store,now};
+ const manual=dispatchOptions({...data,manual:true}),auto=dispatchOptions(data);
+ for(const id of ['stale','missing']){const m=manual.find(x=>x.c.id===id);assert.equal(m.online,true);assert.equal(m.blocked,false);assert.equal(m.fresh,false);assert.equal(m.distance,null);assert.equal(auto.find(x=>x.c.id===id).blocked,true);}
+ assert.equal(manual.find(x=>x.c.id==='offline').blocked,true);
+ assert.equal(manual.find(x=>x.c.id==='route').blocked,true);
+ assert.equal(manual.some(x=>x.c.id==='inactive'),false);
+ assert.equal(auto.find(x=>x.c.id==='fresh').blocked,false);
+});

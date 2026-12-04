@@ -104,7 +104,10 @@ console.log('PASS deployed Flex baseline before staff overlays');
 // Dedicated CI rehearsal: stop at the pre-staff schema for a schema-only clone.
 // This is a test harness switch, not a migration or production entry point.
 if(process.env.PITACCO_CI_STAFF_BASELINE_ONLY==='1'){
- await db.close();
+ await db.exec(await fs.readFile(new URL('../../../docs/sql/manual-dispatch-stale-gps.sql',import.meta.url),'utf8'));
+await db.exec(`do $test$ begin assert strpos(pg_get_functiondef('public.assign_delivery_batch(uuid,uuid,uuid[])'::regprocedure),'sem GPS recente')=0; assert strpos(pg_get_functiondef('public.assign_delivery_batch(uuid,uuid,uuid[])'::regprocedure),'cr.available')>0; end $test$;`);
+console.log('PASS manual batch GPS compatibility');
+await db.close();
  console.log('PASS pre-staff baseline prepared for rollback rehearsal');
  process.exit(0);
 }

@@ -1052,10 +1052,9 @@ try {
       await card.getByRole('button',{name:'Selecionar entregador',exact:true}).click();
       const dispatch=page.locator('dialog.dispatch-only');
       await dispatch.getByText('Rua do Teste, 50',{exact:true}).waitFor();
-      await dispatch.getByText('GPS desatualizado',{exact:true}).waitFor();
-      assert.equal(await dispatch.getByRole('radio',{name:/Motoboy de teste/}).isDisabled(),true);
-      flowGpsFresh=true;
-      await dispatch.getByRole('button',{name:'Atualizar',exact:true}).click();
+      await dispatch.getByText('GPS desatualizado — alocação manual disponível',{exact:true}).waitFor();
+      assert.equal(await dispatch.getByRole('radio',{name:/Motoboy de teste/}).isDisabled(),false);
+      // Keep stale GPS through the actual manual assignment, not only selection.
       await dispatch.getByRole('radio',{name:/Motoboy de teste/}).check();
       const confirmOwn=dispatch.getByRole('button',{name:'Confirmar entregador próprio',exact:true});
       await dispatch.getByRole('heading',{name:'Entregadores próprios',exact:true}).waitFor();
