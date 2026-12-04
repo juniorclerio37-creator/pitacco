@@ -20,3 +20,18 @@ test('merchant catalog refresh is manager-only, scoped and rejects stale store r
  assert.ok(!ui.includes('localStorage'));
  assert.ok(!ui.includes('service_role'));
 });
+
+test('merchant partner configuration and recovery preferences open in modal dialogs',()=>{
+ const ui=read('web/MerchantIntegrationHub.jsx'),css=read('web/merchant-integration-hub.css');
+ assert.ok(ui.includes('el.showModal()'));
+ assert.ok(ui.includes('aria-haspopup="dialog"'));
+ assert.ok(ui.includes('<dialog ref={detail}'));
+ assert.ok(ui.includes('onCancel={e=>{e.preventDefault();closeDialog()}}'));
+ assert.ok(ui.includes('recoveryOpen?<MerchantDeliveryRecoverySettings'));
+ assert.ok(!ui.includes('scrollIntoView'));
+ assert.ok(css.includes('.mih-config-dialog>.mih-config-body'));
+ assert.ok(css.includes('100dvh'));
+ const modern=read('web/MerchantModern.jsx');
+ assert.ok(modern.includes('export function ModernModal'));
+ assert.ok(modern.includes('el.showModal()'));
+});
