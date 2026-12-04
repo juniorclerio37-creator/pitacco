@@ -1512,7 +1512,19 @@ try {
       assert.match((await download).suggestedFilename(),/^pitacco-financeiro-.*\.csv$/);
     }
     await adminNavigate('Homologação');
-    const food99=page.getByRole('region',{name:'Homologação 99Food',exact:true});
+    const integrationHub=page.getByRole('region',{name:'Central de integrações',exact:true});
+    assert.equal(await integrationHub.locator('#hub-99food, #hub-general, #hub-ifood').count(),0,'Legacy tools are not rendered below the catalog');
+    for(const provider of ['99Entrega','Uber Direct','Lalamove']){
+      await integrationHub.locator('.ih-provider').filter({has:page.getByText(provider,{exact:true})}).click();
+      const modal=page.getByRole('dialog',{name:'Configurar '+provider,exact:true});
+      await modal.waitFor();
+      assert.equal(await modal.evaluate(el=>el.matches(':modal')),true);
+      await modal.getByRole('button',{name:'Fechar',exact:true}).click();
+      await modal.waitFor({state:'detached'});
+    }
+    await integrationHub.locator('.ih-provider').filter({has:page.getByText('99Food',{exact:true})}).click();
+    const food99Modal=page.getByRole('dialog',{name:'Configurar 99Food',exact:true});
+    const food99=food99Modal.getByRole('region',{name:'Homologação 99Food',exact:true});
     await food99.getByRole('link',{name:'Abrir Portal de Desenvolvedores da 99Food'}).waitFor();
     await food99.getByLabel('Loja Pitacco para o teste',{exact:true}).selectOption(store.id);
     await food99.getByLabel('Etapa',{exact:true}).selectOption('99food_entrega_propria');
@@ -1522,7 +1534,11 @@ try {
     await food99.getByText('Teste da 99Food registrado.',{exact:true}).waitFor();
     await food99.getByText('Pedido de teste atribuído a motoboy próprio',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    const homologation=page.getByRole('region',{name:'Homologação do Pitacco'});
+    await food99Modal.getByRole('button',{name:'Fechar',exact:true}).click();
+    await food99Modal.waitFor({state:'detached'});
+    await integrationHub.locator('.ih-provider').filter({has:page.getByText('Asaas',{exact:true})}).click();
+    const generalModal=page.getByRole('dialog',{name:'Configurar Asaas',exact:true});
+    const homologation=generalModal.getByRole('region',{name:'Homologação do Pitacco'});
     await homologation.getByLabel('Loja',{exact:true}).selectOption(store.id);
     await homologation.getByRole('button',{name:'Verificar configuração da loja'}).click();
     await homologation.getByRole('link',{name:'Abrir cardápio'}).waitFor();
@@ -1553,6 +1569,8 @@ try {
       await homologation.getByText('Resultado registrado no histórico.',{exact:true}).waitFor();
       await homologation.getByText('Consulta de teste · '+reference,{exact:false}).waitFor();
     }
+    await generalModal.getByRole('button',{name:'Fechar',exact:true}).click();
+    await generalModal.waitFor({state:'detached'});
     await adminNavigate('Estabelecimentos');
     const storeTabs=page.getByRole('navigation',{name:'Seções do estabelecimento'});
     await storeTabs.getByRole('button',{name:'Catálogo',exact:true}).click();
