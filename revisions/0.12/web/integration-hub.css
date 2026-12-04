@@ -29,3 +29,13 @@
 @media(max-width:480px){.ih-steps{grid-template-columns:1fr 1fr}.ih-wizard-step,.ih-webhook{padding:12px}}
 
 .ih-warning i{background:#ca8a04}.ih-next{font-size:11px;color:var(--cc-muted);line-height:1.5}.ih-webhook input[type=checkbox],.ih-detail input[type=checkbox]{width:auto;min-width:16px;accent-color:var(--ih-accent)}.ih-webhook label:has(input[type=checkbox]){display:flex;align-items:flex-start;gap:8px}.ih-detail button:disabled{cursor:not-allowed;opacity:.65}
+
+/* Provider configuration is modal, never a document-length secondary page. */
+.ih-shell .ih-provider-dialog{position:fixed;inset:0;margin:auto;padding:0;width:min(860px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);border:1px solid var(--cc-line);border-radius:18px;background:var(--cc-paper);color:var(--cc-ink);box-shadow:0 18px 80px #0005;overflow:hidden;box-sizing:border-box}
+.ih-shell .ih-provider-dialog[open]{display:flex;flex-direction:column}
+.ih-provider-dialog::backdrop{background:#10182899}
+.ih-provider-dialog>.ih-detail-head{flex:0 0 auto;padding:18px 22px;margin:0;border-bottom:1px solid var(--cc-line);background:var(--cc-paper);flex-wrap:nowrap}
+.ih-provider-dialog>.ih-detail-head>div{overflow-wrap:anywhere}
+.ih-provider-dialog .ih-dialog-body{flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:20px 22px;scroll-padding:16px}
+.ih-provider-dialog .ih-dialog-body input,.ih-provider-dialog .ih-dialog-body select,.ih-provider-dialog .ih-dialog-body textarea{max-width:100%;box-sizing:border-box}
+@media(max-width:600px){.ih-shell .ih-provider-dialog{width:calc(100vw - 16px);max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);border-radius:14px}.ih-provider-dialog>.ih-detail-head{padding:12px;gap:9px}.ih-provider-dialog .ih-dialog-body{padding:12px}.ih-provider-dialog>.ih-detail-head h2{font-size:17px}}
