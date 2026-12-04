@@ -45,3 +45,21 @@ test('re-test uses only stored encrypted revision and never accepts browser cred
  const r=await handler(req(body));assert.equal(r.status,200);const result=await r.json();assert.equal(result.authenticated,true);assert.equal(result.revision,1);assert.equal(result.homologated,false);
  assert.ok(!JSON.stringify(result).includes('fixture-token'));assert.ok(!JSON.stringify(result).includes('fixture-secret'));assert.equal(calls.length,3);
 });
+
+test('99 store save encrypts with exact store scope and preserves global pilot',async()=>{
+ const store='f4300000-0000-0000-0000-000000000001',calls=[];
+ const handler=createIntegrationVaultPilot({...config,fetcher:async(url,options)=>{
+  calls.push(String(url));const body=JSON.parse(options.body);
+  if(String(url).endsWith('/pitacco_99entrega_store_vault_claim')){assert.deepEqual(body,{p_store:store,p_expected_revision:0,p_action:'save'});return Response.json({claim,revision:1,store_id:store})}
+  if(String(url)==='https://entrega-api.99app.com/oauth/v1/token')return Response.json({errno:0,data:{access_token:'fixture-token',expires_in:7200,scope:'entrega.order',token_type:'Bearer'}});
+  assert.deepEqual(await openCredentials({version:1,key_id:body.p_key_id,iv:body.p_iv,ciphertext:body.p_ciphertext},{provider:'99entrega',environment:'sandbox',storeId:store,revision:1},async()=>masterKey),{client_id:input.client_id,client_secret:input.client_secret});
+  return Response.json({configured:true,revision:1,store_id:store});
+ }});
+ const r=await handler(req({...input,action:'save_99entrega_store_sandbox',store_id:store}));
+ assert.equal(r.status,200);const d=await r.json();assert.equal(d.store_id,store);assert.equal(d.homologated,false);assert.equal(calls.length,3);
+});
+test('mismatched store claim never calls provider',async()=>{
+ const store='f4300000-0000-0000-0000-000000000001';let calls=0;
+ const handler=createIntegrationVaultPilot({...config,fetcher:async()=>{calls++;return Response.json({claim,revision:1,store_id:'f4300000-0000-0000-0000-000000000002'})}});
+ assert.equal((await handler(req({...input,action:'save_99entrega_store_sandbox',store_id:store}))).status,503);assert.equal(calls,1);
+});

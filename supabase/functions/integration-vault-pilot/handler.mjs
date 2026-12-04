@@ -55,6 +55,36 @@ export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,ke
     return reply(200,{configured:true,provider,revision:claim.revision,...probe});
    }catch{return reply(503,{error:'Cofre temporariamente indisponível.'})}
   }
+  if(['save_99entrega_store_sandbox','retest_99entrega_store_sandbox'].includes(input?.action)){
+   const save=input.action==='save_99entrega_store_sandbox',store=input.store_id,rev=input.expected_revision;
+   const keys=save?'action,client_id,client_secret,expected_revision,store_id':'action,expected_revision,store_id';
+   if(Object.keys(input).sort().join(',')!==keys||typeof store!=='string'||!uuid.test(store)||!Number.isSafeInteger(rev)||rev<(save?0:1)||(save&&(typeof input.client_id!=='string'||!input.client_id.length||input.client_id.length>512||typeof input.client_secret!=='string'||!input.client_secret.length||input.client_secret.length>2048)))return reply(400,{error:'Confira a loja, revisão e credenciais.'});
+   let fields;
+   try{
+    const response=await rpc('pitacco_99entrega_store_vault_claim',{p_store:store,p_expected_revision:rev,p_action:save?'save':'retest'},auth,publicKey);
+    if(!response.ok)return reply(403,{error:'Autorização da loja indisponível.'});
+    const claim=await response.json();
+    if(!uuid.test(claim?.claim||'')||claim.store_id!==store||claim.revision!==rev+(save?1:0))return reply(503,{error:'Autorização indisponível.'});
+    const context={provider:'99entrega',environment:'sandbox',storeId:store,revision:claim.revision};
+    if(save)fields={client_id:input.client_id,client_secret:input.client_secret};
+    else{
+     const read=await rpc('pitacco_99entrega_vault_retest_read',{p_claim:claim.claim},'Bearer '+serviceKey,serviceKey);
+     if(!read.ok)return reply(409,{error:'Credencial indisponível.'});
+     const envelope=await read.json();
+     if(envelope?.store_id!==store||envelope.revision!==claim.revision||envelope.key_id!==keyId)return reply(409,{error:'Escopo da credencial divergente.'});
+     fields=await openCredentials(envelope,context,async()=>masterKey);
+    }
+    let probe;try{probe=await probe99Entrega(fields,{fetcher})}catch{return reply(422,{error:'Autenticação não confirmada.'})}
+    if(save){
+     const e=await sealCredentials(fields,context,keyId,masterKey);
+     const committed=await rpc('pitacco_99entrega_vault_commit',{p_claim:claim.claim,p_key_id:e.key_id,p_iv:e.iv,p_ciphertext:e.ciphertext},'Bearer '+serviceKey,serviceKey);
+     if(!committed.ok)return reply(409,{error:'Gravação não confirmada.'});
+     const d=await committed.json();if(d?.configured!==true||d.revision!==claim.revision||d.store_id!==store)return reply(503,{error:'Gravação não confirmada.'});
+    }
+    return reply(200,{configured:true,store_id:store,revision:claim.revision,authenticated:true,scope:probe.scope,expires_at:probe.expires_at,environment_verified:false,homologated:false});
+   }catch{return reply(503,{error:'Cofre indisponível.'})}
+   finally{if(fields){fields.client_id='';fields.client_secret=''}if(save){input.client_id='';input.client_secret=''}}
+  }
   if(input?.action==='retest_99entrega_sandbox'){
    if(Object.keys(input).some(k=>!['action','expected_revision'].includes(k))||!Number.isSafeInteger(input.expected_revision)||input.expected_revision<1)return reply(400,{error:'Revisão inválida.'});
    try{
