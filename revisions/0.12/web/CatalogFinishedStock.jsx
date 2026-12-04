@@ -24,8 +24,12 @@ export default function CatalogFinishedStock({client,storeId,products=[],manager
    updated.balance=Number(updated.balance);updated.minimum=Number(updated.minimum);
    if(!Number.isFinite(updated.balance)||updated.balance<0||!Number.isFinite(updated.minimum)||updated.minimum<0)
      throw Error('Informe quantidades maiores ou iguais a zero.');
-   const {error:err}=await client.from('pitacco_finished_product_stock').upsert(updated,{onConflict:'store_id,product_id'});
-   if(err)throw err;
+   // Never overwrite a concurrent return credit with a stale absolute balance.
+   const existing=stock.find(row=>row.product_id===product.id);
+   const query=client.from('pitacco_finished_product_stock');
+   const result=existing?await query.update(updated).eq('store_id',storeId).eq('product_id',product.id).eq('updated_at',existing.updated_at).select('product_id'):await query.insert(updated).select('product_id');
+   if(result.error)throw result.error;
+   if(!result.data?.length){await refresh();throw Error('Estoque alterado em outro aparelho. Confira o saldo atualizado e repita a ação.');}
    setNotice('Estoque de '+product.name+' atualizado.');
    await refresh();
   }catch(e){setError('Não foi possível salvar: '+(e.message||String(e)))}

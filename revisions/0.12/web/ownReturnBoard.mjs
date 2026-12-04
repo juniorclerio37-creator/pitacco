@@ -29,3 +29,9 @@ export function returnFinancialActions(row){
  const status=returnFinancialStatus(row);
  return {decide:status==='undecided',post:status==='authorized',withdraw:status==='authorized',reverse:status==='posted'};
 }
+
+export function returnRestockQuantity(item,inspection,status){
+ if(!item?.finished_product_id||status?.enabled!==true||status?.restocked===true||inspection?.safety_checked!==true)return 0;
+ const n=inspection.eligible;
+ return Number.isInteger(n)&&n>0&&n<=item.quantity?n:0;
+}

@@ -38,7 +38,7 @@ begin
  for x in select value from jsonb_array_elements(p_receipt->'items') loop
   n:=n+1;
   if jsonb_typeof(x->'name') is distinct from 'string' or coalesce(x->>'quantity','') !~ '^[1-9][0-9]{0,2}$' then return '[]';end if;
-  j:=j||jsonb_build_array(jsonb_build_object('line',n,'name',left(x->>'name',150),'quantity',(x->>'quantity')::integer));
+  j:=j||jsonb_build_array(jsonb_build_object('line',n,'name',left(x->>'name',150),'quantity',(x->>'quantity')::integer,'finished_product_id',case when coalesce(x->>'product_id','') ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' and not (x ?| array['variant_id','combo_id','combo_items','pizza','flavors']) and (not (x ? 'modifiers') or x->'modifiers'='[]'::jsonb) then x->>'product_id' end));
  end loop;
  return j;
 end $f$;

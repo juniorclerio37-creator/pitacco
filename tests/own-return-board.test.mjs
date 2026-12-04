@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {partitionOwnReturns,returnInspectionValid,returnCents,returnFinancialStatus,returnFinancialActions} from '../revisions/0.12/web/ownReturnBoard.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {partitionOwnReturns,returnInspectionValid,returnCents,returnFinancialStatus,returnFinancialActions,returnRestockQuantity} from '../revisions/0.12/web/ownReturnBoard.mjs';
 const rows=[{delivery_id:'a',order_id:'1',state:'returning',customer_name:'Ana'},{delivery_id:'b',order_id:'2',state:'at_store'},{delivery_id:'c',order_id:'3',state:'received'}];
 test('active returns stay visible and historical returns remain separate',()=>{const p=partitionOwnReturns(rows);assert.equal(p.active.length,2);assert.equal(p.active[0].delivery_id,'b');assert.equal(p.received.length,1);assert.equal(p.orderIds.size,3)});
 test('search never reopens underlying normal order',()=>{const p=partitionOwnReturns(rows,'Ana');assert.equal(p.active.length,1);assert.equal(p.orderIds.size,3)});
@@ -15,3 +15,5 @@ test('financial state and available actions distinguish decision, authorization 
  assert.equal(returnFinancialStatus({...row,decision:'waived'}),'waived');assert.equal(returnFinancialActions({...row,decision:'waived'}).decide,false);
  assert.equal(returnFinancialStatus({state:'returning',posted:true}),'not_received');
 });
+
+test('finished stock credit requires eligible exact product, enabled stock and sanitation; never twice',()=>{const item={finished_product_id:'p',quantity:2},inspection={eligible:1,safety_checked:true},status={enabled:true,restocked:false};assert.equal(returnRestockQuantity(item,inspection,status),1);assert.equal(returnRestockQuantity(item,{...inspection,eligible:3},status),0);assert.equal(returnRestockQuantity(item,{...inspection,safety_checked:false},status),0);assert.equal(returnRestockQuantity({...item,finished_product_id:null},inspection,status),0);assert.equal(returnRestockQuantity(item,inspection,{...status,restocked:true}),0);assert.equal(returnRestockQuantity(item,inspection,{...status,enabled:false}),0)});
