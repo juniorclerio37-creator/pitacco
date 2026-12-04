@@ -39,3 +39,26 @@
 .ih-provider-dialog .ih-dialog-body{flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:20px 22px;scroll-padding:16px}
 .ih-provider-dialog .ih-dialog-body input,.ih-provider-dialog .ih-dialog-body select,.ih-provider-dialog .ih-dialog-body textarea{max-width:100%;box-sizing:border-box}
 @media(max-width:600px){.ih-shell .ih-provider-dialog{width:calc(100vw - 16px);max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);border-radius:14px}.ih-provider-dialog>.ih-detail-head{padding:12px;gap:9px}.ih-provider-dialog .ih-dialog-body{padding:12px}.ih-provider-dialog>.ih-detail-head h2{font-size:17px}}
+
+/* Smart integration cards: one action, concise ownership and verified status. */
+.ih-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.app.cc-shell .ih-provider{position:relative;min-height:178px;padding:18px;gap:9px;background:linear-gradient(145deg,var(--cc-soft) 0%,var(--cc-paper) 48%);transition:border-color .18s,box-shadow .18s,transform .18s}
+.app.cc-shell .ih-provider:hover{transform:translateY(-2px);box-shadow:0 7px 22px #10182812}
+.ih-provider-top{align-items:flex-start;gap:8px}
+.ih-status-pill{display:inline-flex;align-items:center;max-width:100%;border-radius:9px;padding:6px 8px;background:var(--cc-soft);font-size:10px;line-height:1.35;overflow-wrap:anywhere}
+.ih-status-pill.ih-success{color:#168254;background:#16825412}.ih-success i{background:#168254}
+.ih-status-pill.ih-warning{color:#b87906;background:#ca8a0415}
+.ih-account-model{font-size:11px;color:var(--cc-muted);font-weight:600}
+.ih-card-action{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;padding-top:10px;border-top:1px solid var(--cc-line);font-weight:750;font-size:13px;color:var(--ih-accent)}
+.ih-step-nav{display:flex;gap:6px;flex:none;padding:10px 22px;border-bottom:1px solid var(--cc-line);background:var(--cc-paper)}
+.app.cc-shell .ih-step-nav button{flex:1;min-width:0;padding:10px 7px;background:var(--cc-soft);color:var(--cc-muted);border:1px solid var(--cc-line);border-radius:10px;font-size:12px;white-space:normal}
+.app.cc-shell .ih-step-nav button[aria-pressed=true]{background:var(--cc-orange-soft);border-color:var(--ih-accent);color:var(--cc-ink);font-weight:800}
+.ih-model-note{border:1px solid var(--cc-line);padding:14px;border-radius:12px;margin-bottom:16px;background:var(--cc-soft)}
+.ih-model-note p{font-size:13px;line-height:1.5;margin:6px 0 10px}
+.ih-model-note>.ih-status-pill{width:max-content}
+.ih-advanced{margin:16px 0;border:1px solid var(--cc-line);border-radius:12px;padding:13px}
+.ih-advanced summary{cursor:pointer;font-size:13px;font-weight:700;overflow-wrap:anywhere}
+.ih-advanced[open] summary{margin-bottom:16px}
+.ih-test-store{display:grid;gap:8px;margin:12px 0}
+@media(max-width:1000px){.ih-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.ih-grid{grid-template-columns:1fr}.ih-step-nav{padding:8px}.app.cc-shell .ih-step-nav button{font-size:11px}.app.cc-shell .ih-provider{min-height:150px}}
