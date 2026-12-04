@@ -19,8 +19,8 @@ export const onboarding={
  portal('Criar ou acessar a conta Uber Direct.'),credentials('Client ID, Client Secret e Customer ID.'),
  webhook('Cadastrar no painel Uber Direct e configurar a assinatura oficial.'),validate,approve]},
  'lalamove':{webhook:true,docs:'https://developers.lalamove.com/',steps:[
- portal('Solicitar acesso ao ambiente de testes.'),credentials('API Key e API Secret específicos do ambiente.'),
- webhook('Registrar a URL pela API autenticada quando o conector estiver pronto.'),validate,approve]},
+ portal('Cada lojista utiliza sua própria conta corporativa e carteira Lalamove. Uma conta Pitacco de teste é opcional.'),credentials('O lojista informa API Key e API Secret de produção da própria conta. O cofre global destina-se somente aos testes.'),
+ webhook('Preparar receptor vinculado à conta de cada loja e registrar pela API autenticada, com autorização do titular.'),validate,step('Entrada em produção','Pitacco / lojista','A documentação recomenda testes em Sandbox, exige saldo para as chaves de produção e orienta comunicar a Lalamove quando a integração estiver pronta. Liberar somente após validação técnica e requisitos comerciais aplicáveis.')]},
  'pagbank':{webhook:true,docs:'https://developer.pagbank.com.br/',steps:[
  portal('Selecionar o produto PagBank e a modalidade de autorização da conta.'),callback,
  credentials('Token ou credenciais Connect, conforme o produto contratado.'),webhook('Configurar as URLs de notificação nas solicitações compatíveis.'),validate,approve]},
