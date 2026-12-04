@@ -1,0 +1,38 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {runDeliveryPreflight} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
+const result=data=>({data,error:null});
+const vault={configured:true,revision:2};
+const registry=p=>[{provider:p,connector_ready:false,production_approved:false,platform_enabled:false}];
+const by=(r,key)=>r.steps.find(s=>s.key===key).status;
+function fixture(p,{rotated=false,missing=false,wrong=false}={}){
+ let reads=0;const calls=[];
+ const rpc=async(name,args)=>{calls.push([name,args]);if(name==='pitacco_owner_integration_catalog')return result(registry(p));if(name.includes('vault_status'))return result(missing?{configured:false,revision:0}:{...vault,revision:rotated&&++reads>1?3:2});return result({verified_accounts:1,received_24h:3,pending:1})};
+ const invoke=async(name,args)=>{calls.push([name,args]);return result({provider:wrong?'lalamove':p,...vault,authenticated:true,environment_verified:p==='lalamove'})};
+ return {rpc,invoke,calls};
+}
+test('stored credential probe checks exact current revision; no dispatch or approval',async()=>{
+ for(const p of ['uber-direct','99entrega','lalamove']){
+  const f=fixture(p),r=await runDeliveryPreflight(p,f);
+  assert.equal(by(r,'authentication'),'passed');
+  assert.equal(by(r,'environment'),p==='lalamove'?'passed':'pending');
+  assert.equal(by(r,'webhook'),'observed');assert.equal(by(r,'dispatch'),'pending');assert.equal(r.fullHomologation,false);
+  assert.equal(f.calls.filter(([n])=>n==='integration-vault-pilot').length,1);
+  assert.equal(f.calls.some(([n])=>/dispatch|cancel_begin|release$/.test(n)),false);
+ }
+});
+test('stale revision, mismatched provider or absent credentials never prove authentication',async()=>{
+ for(const options of [{rotated:true},{wrong:true},{missing:true}]){
+  const f=fixture('uber-direct',options),r=await runDeliveryPreflight('uber-direct',f);
+  assert.notEqual(by(r,'authentication'),'passed');assert.equal(r.fullHomologation,false);
+  if(options.missing)assert.equal(f.calls.some(([n])=>n==='integration-vault-pilot'),false);
+ }
+});
+test('iFood keeps existing selected-store Shipping tools; no fabricated sandbox credentials',async()=>{
+ const f=fixture('ifood-shipping'),r=await runDeliveryPreflight('ifood-shipping',f);
+ assert.equal(by(r,'authentication'),'manual');assert.equal(f.calls.length,1);assert.equal(r.fullHomologation,false);
+});
+test('failed diagnostics cannot appear as success or automatically approve',async()=>{
+ const r=await runDeliveryPreflight('99entrega',{rpc:async()=>{throw Error('offline')},invoke:async()=>{throw Error('unexpected')}});
+ assert.equal(by(r,'credentials'),'unavailable');assert.equal(by(r,'webhook'),'unavailable');assert.equal(r.releaseAvailable,null);assert.equal(r.fullHomologation,false);
+});

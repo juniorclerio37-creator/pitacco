@@ -7,6 +7,9 @@ on:
       - '.github/workflows/unified-return-validation.yml'
       - 'revisions/0.12/web/tests/backend/integration-hub-sandbox-reconciliation.test.sql'
       - 'docs/sql/integration-hub-sandbox-reconciliation.sql'
+      - 'revisions/0.12/web/ControlDeliveryHomologation.jsx'
+      - 'revisions/0.12/web/deliveryHomologationPreflight.mjs'
+      - 'revisions/0.12/web/tests/backend/integration-hub-customer-tracking-notice.test.sql'
 permissions:
   contents: read
 concurrency:

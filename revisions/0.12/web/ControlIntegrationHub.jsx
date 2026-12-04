@@ -8,6 +8,7 @@ import ControlPartnerInbox from './ControlPartnerInbox.jsx';
 import Control99EntregaVault from './Control99EntregaVault.jsx';
 import Control99EntregaInbox from './Control99EntregaInbox.jsx';
 import ControlIntegrationRelease from './ControlIntegrationRelease.jsx';
+import ControlDeliveryHomologation from './ControlDeliveryHomologation.jsx';
 import './integration-hub.css';
 
 export default function ControlIntegrationHub({client,children}){
@@ -69,6 +70,7 @@ export default function ControlIntegrationHub({client,children}){
    {provider.id==='99entrega'&&<><Control99EntregaVault client={client} onChanged={reloadSetup}/><Control99EntregaInbox client={client}/></>}
    {['uber-direct','lalamove'].includes(provider.id)&&<><ControlPartnerVault key={provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/><ControlPartnerInbox key={'inbox-'+provider.id} client={client} provider={provider.id}/></>}
    {!provider.target&&!['99entrega','uber-direct','lalamove'].includes(provider.id)&&<p className="ih-info"><Info size={16}/> Ainda não há ferramenta específica conectada a este cartão. Nenhuma credencial é solicitada nesta etapa.</p>}
+   <ControlDeliveryHomologation key={'preflight-'+provider.id} client={client} provider={provider.id} onOpenIfood={()=>openTool(provider)}/>
    <ControlIntegrationRelease key={'release-'+provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/>
   </section>}
   <div className="ih-tools-head"><h2>Ferramentas de integrações e homologação</h2><p>As conexões, evidências e ações anteriores continuam disponíveis abaixo.</p></div>
