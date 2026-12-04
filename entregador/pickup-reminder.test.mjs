@@ -48,3 +48,12 @@ test("preserva bandeira de voucher selecionada, sem inventar bandeira",()=>{
  assert.equal(voucherLabel(method),expected);assert.equal(pickupReminderType({state:"collect",method}),"card");assert.equal(pickupReminderType({state:"paid",method}),null);
  }
 });
+
+test("inclui todas as bandeiras de voucher e Pix na maquininha sem cobrar pagos online",()=>{
+ for(const method of ["voucher_alelo","voucher_pluxee","voucher_vr","voucher_ticket","voucher_sodexo","Voucher Ben","VR Alimentação","Pix na maquininha","pix_maquininha","Cartão de crédito","Cartão de débito"]){
+  assert.equal(pickupReminderType({state:"collect",method}),"card",method);
+  for(const state of ["paid","no_collect","unknown"])assert.equal(pickupReminderType({state,method}),null,method);
+ }
+ assert.match(html,/if\(error\)throw Error\("Não foi possível conferir o pagamento/);
+ assert.match(html,/if\(!current\?\.payment\)throw Error/);
+});
