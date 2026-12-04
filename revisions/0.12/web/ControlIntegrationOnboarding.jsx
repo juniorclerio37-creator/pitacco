@@ -36,7 +36,7 @@ export default function ControlIntegrationOnboarding({provider}){
    {result==='reachable'?<p role="status"><CheckCircle size={15}/> Receptor HTTPS confirmado. Eventos ainda bloqueados até a configuração do verificador oficial. Não conclui a validação do portal.</p>:result==='unavailable'?<p role="status">Receptor não confirmado. Não use este endereço no cadastro até a publicação e a validação.</p>:<p role="status">Aguardando verificação de disponibilidade.</p>}
   </article>}
   {config.docs&&<a className="ih-doclink" href={config.docs} target="_blank" rel="noopener noreferrer">Abrir documentação oficial <ExternalLink size={14}/></a>}
-  <p className="ih-info"><ShieldCheck size={16}/> Não informe credenciais nesta etapa. O cofre e os testes autenticados serão disponibilizados apenas com o conector seguro.</p>
+  <p className="ih-info"><ShieldCheck size={16}/> Use somente o formulário protegido do fornecedor, quando disponível nesta página. As credenciais de teste e produção são independentes.</p>
   <div className="ih-detail-actions"><button type="button" className="secondary" disabled={!step} onClick={()=>setStep(s=>s-1)}>Voltar</button><button type="button" disabled={step===config.steps.length-1} onClick={()=>setStep(s=>s+1)}>Próxima orientação</button></div>
  </section>
 }
