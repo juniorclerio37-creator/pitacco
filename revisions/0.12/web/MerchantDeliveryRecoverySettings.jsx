@@ -16,7 +16,7 @@ export default function MerchantDeliveryRecoverySettings({client,storeId}){
   }catch{if(seq===generation.current)setPhase('error')}finally{busy.current=false}
  }
  return <section className="mih-detail" aria-label="Recuperação de entregas"><h3>Entregas sob demanda</h3>
-  <p>Os entregadores próprios da loja sempre têm prioridade. Configure o limite de espera e a alternativa quando não houver entregador próprio disponível. Os alertas aparecem somente nos cards dos pedidos.</p>
+  <p>Os entregadores próprios da loja sempre têm prioridade na seleção. A consulta manual aos parceiros permanece disponível. Configure a recuperação de entregas quando ninguém aceitar. Os alertas aparecem somente nos cards dos pedidos.</p>
   {!row?<p role="status">{phase==='loading'?'Consultando preferências…':'Configuração ainda indisponível neste ambiente.'}</p>:<form onSubmit={save}>
    <label>Tempo máximo de espera<select value={wait} disabled={phase==='saving'} onChange={e=>setWait(Number(e.target.value))}>{[5,10,15,20].map(n=><option key={n} value={n}>{n} minutos</option>)}</select></label>
    <label>Quando ninguém aceitar<select value={mode} disabled={phase==='saving'} onChange={e=>setMode(e.target.value)}><option value="manual">Aguardar decisão da loja</option><option value="partner">Buscar outro parceiro se não houver entregador próprio disponível</option><option value="own">Aguardar disponibilidade da equipe própria</option></select></label>
