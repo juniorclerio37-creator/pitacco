@@ -3,6 +3,7 @@ import {Plug,Search,RefreshCw,ArrowRight,ShieldCheck} from 'lucide-react';
 import IfoodConnections from './IfoodConnections.jsx';
 import {integrationCatalog} from './integrationCatalog.mjs';
 import {merchantIntegrationCatalog} from './integrationAvailability.mjs';
+import MerchantDeliveryRecoverySettings from './MerchantDeliveryRecoverySettings.jsx';
 import './merchant-integration-hub.css';
 
 const labels={available:'Disponível para conectar',active:'Ativa',connected:'Conectada',attention:'Precisa de atenção',paused:'Pausada',pending:'Aguardando autorização',unknown:'Status não verificado'};
@@ -60,6 +61,7 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
   {visible.length===0&&<p>Nenhuma integração disponível nesta categoria ou busca.</p>}
   <div className="mih-grid">{visible.map(p=><button type="button" key={p.id} className="mih-provider" aria-expanded={p.id===selected} onClick={()=>open(p.id)}><span className="mih-mark" style={{background:p.color}}>{p.mark}</span><strong>{p.name}</strong><small>{p.description}</small><span className={'mih-state '+(p.state==='active'?'mih-active':'')}>{labels[p.state]||labels.unknown}</span><span className="mih-action">{p.state==='available'?'Conectar':'Gerenciar'}<ArrowRight size={15}/></span></button>)}</div>
   {current&&<div ref={detail} className="mih-detail"><div className="mih-detail-heading"><h3>{current.name}</h3><button type="button" className="secondary" onClick={()=>setSelected('')}>Fechar</button></div>{current.id==='ifood'?<IfoodConnections key={storeId} client={client} storeId={storeId} canRead={manager}/>:<><p>O serviço foi informado pelo servidor. O assistente específico ainda precisa ser disponibilizado; não envie credenciais fora do fluxo oficial.</p>{currentCapabilities.length>0&&<section aria-label="Capacidades verificadas da conexão"><h4>Recursos autorizados nesta loja</h4><ul>{currentCapabilities.map(c=><li key={c.capability}>{capabilityLabels[c.capability]}</li>)}</ul><p>As áreas de operação precisam utilizar esta mesma autorização antes de iniciar novas transações.</p></section>}</>}</div>}
+  {(category==='Todos'||category==='Logística')&&<MerchantDeliveryRecoverySettings key={storeId} client={client} storeId={storeId}/>}
   <footer className="mih-security"><ShieldCheck size={20}/><div><strong>Você decide quais serviços utilizar.</strong><p>Novos parceiros aparecem após a liberação oficial. Suas conexões não ativam outras lojas.</p></div></footer>
  </section>
 }
