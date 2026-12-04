@@ -12,8 +12,10 @@ function relayTarget(env,provider,merchant=null){
  if(!['uber-direct','lalamove'].includes(provider)||env?.PITACCO_PARTNER_WEBHOOK_RELAY_ENABLED!=='true'||typeof env.PITACCO_PARTNER_WEBHOOK_RELAY_KEY!=='string'||!/^[A-Za-z0-9_-]{43,128}$/.test(env.PITACCO_PARTNER_WEBHOOK_RELAY_KEY))return null;
  try{const origin=new URL(env.PITACCO_PARTNER_WEBHOOK_ORIGIN);if(origin.protocol!=='https:'||origin.username||origin.password||origin.port||origin.pathname!=='/'||origin.search||origin.hash||!origin.hostname.endsWith('.pitacco.com.br')||['app.pitacco.com.br','admin.pitacco.com.br','www.pitacco.com.br'].includes(origin.hostname))return null;
  if(merchant){
-  if(provider!=='lalamove'||env.PITACCO_LALAMOVE_MERCHANT_WEBHOOK_RELAY_ENABLED!=='true'||merchant.environment!=='sandbox'||!receiverIdPattern.test(merchant.receiverId))return null;
-  return new URL('/functions/v1/integration-lalamove-merchant-webhook/'+merchant.environment+'/'+merchant.receiverId,origin).href;
+  const routes={'lalamove':['PITACCO_LALAMOVE_MERCHANT_WEBHOOK_RELAY_ENABLED','integration-lalamove-merchant-webhook'],'uber-direct':['PITACCO_UBER_MERCHANT_WEBHOOK_RELAY_ENABLED','integration-uber-merchant-webhook']};
+  const route=routes[provider];
+  if(!route||env[route[0]]!=='true'||merchant.environment!=='sandbox'||!receiverIdPattern.test(merchant.receiverId))return null;
+  return new URL('/functions/v1/'+route[1]+'/'+merchant.environment+'/'+merchant.receiverId,origin).href;
  }
  return new URL('/functions/v1/integration-partner-webhook/'+provider+'/sandbox',origin).href;
  }catch{return null}
@@ -47,13 +49,13 @@ export function handleIntegrationBootstrap(request,env={},fetcher=fetch){
  if(request.headers.get('Origin')==='https://admin.pitacco.com.br')headers['Access-Control-Allow-Origin']='https://admin.pitacco.com.br';
  const respond=(status,data,extra={})=>new Response(request.method==='HEAD'?null:JSON.stringify(data),{status,headers:{...headers,...extra}});
  // Merchant callbacks have no public account readiness or credential metadata.
- const merchantMatch=/^\/api\/integrations\/webhooks\/lalamove\/(sandbox|production)\/([0-9a-f-]{36})$/.exec(url.pathname);
+ const merchantMatch=/^\/api\/integrations\/webhooks\/(lalamove|uber-direct)\/(sandbox|production)\/([0-9a-f-]{36})$/.exec(url.pathname);
  if(merchantMatch){
-  const [,environment,receiverId]=merchantMatch;
+  const [,provider,environment,receiverId]=merchantMatch;
   if(url.protocol!=='https:'||url.search||!receiverIdPattern.test(receiverId))return respond(404,{error:'not_found'});
   if(request.method!=='POST')return respond(405,{error:'method_not_allowed'},{Allow:'POST'});
   // Production disabled until real account and registration validation.
-  return forward(request,env,'lalamove',respond,fetcher,{environment,receiverId});
+  return forward(request,env,provider,respond,fetcher,{environment,receiverId});
  }
  const match=/^\/api\/integrations\/webhooks\/([a-z0-9-]+)\/(sandbox|production)$/.exec(url.pathname);
  if(url.protocol!=='https:'||!match||!providers.has(match[1])||url.search)return respond(404,{error:'not_found'});
