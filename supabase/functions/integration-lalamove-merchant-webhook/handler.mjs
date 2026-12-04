@@ -25,8 +25,12 @@ export function createLalamoveMerchantReceiver({load,record,resolveKey,now=Date.
    if(await lalamoveAccountFingerprint(fields.api_key,environment)!==a.account_fingerprint)return reply(503);
   }catch{return reply(503)}
   let raw;try{raw=await bounded(req)}catch{return reply(413)}
-  // Empty handshake is not enabled here. Registration is a separate, explicitly
-  // authorized operation and must provide a time-limited handshake grant.
+  // An empty registration probe is acknowledged only for a live grant.
+  // It never marks events verified or creates an inbox record.
+  if(raw.length===0){
+   fields.api_key='';fields.api_secret='';
+   return reply(environment==='sandbox'&&Number.isSafeInteger(a.handshake_until)&&a.handshake_until>=now()&&a.handshake_until<=now()+90000?200:400);
+  }
   if(req.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return reply(415);
   let event;try{event=await verifyMerchantLalamoveWebhook(raw,{environment,receiverId,environmentVerified:true,apiKey:fields.api_key,apiSecret:fields.api_secret,now:now()})}catch(e){return reply(e.message==='invalid_signature'?401:400)}
   finally{fields.api_key='';fields.api_secret=''}
