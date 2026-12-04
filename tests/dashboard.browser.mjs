@@ -1050,7 +1050,10 @@ try {
       flowGpsFresh=true;
       await dispatch.getByRole('button',{name:'Atualizar',exact:true}).click();
       await dispatch.getByRole('radio',{name:/Motoboy de teste/}).check();
-      await dispatch.getByRole('button',{name:'Confirmar despacho',exact:true}).click();
+      const confirmOwn=dispatch.getByRole('button',{name:'Confirmar entregador próprio',exact:true});
+      await dispatch.getByRole('heading',{name:'Entregadores próprios',exact:true}).waitFor();
+      await dispatch.getByText('Prioridade',{exact:true}).waitFor();
+      await confirmOwn.click();
       await dispatch.getByText(/Despacho registrado/).waitFor();
       await dispatch.getByRole('button',{name:'Fechar',exact:true}).click();
       await card.getByText('Entregador selecionado · aguardando saída').waitFor();
@@ -1665,7 +1668,8 @@ try {
       assert.ok(!printEvidence.html.includes('*** PAGO ONLINE ***'));
       await ownCard.getByRole('button',{name:'Selecionar entregador',exact:true}).click();
       const dispatch=page.locator('dialog.dispatch-only');
-      await dispatch.getByRole('heading',{name:'Motoboy próprio',exact:true}).waitFor();
+      await dispatch.getByRole('heading',{name:'Entregadores próprios',exact:true}).waitFor();
+      await dispatch.getByText('Prioridade',{exact:true}).waitFor();
       await dispatch.getByText('Rua de Teste, 23 · Centro',{exact:true}).waitFor();
       await page.getByRole('dialog').getByRole('button',{name:'Fechar detalhes',exact:true}).click();
       for(const [number,provider] of [['99-24','99Food'],['IF-25','iFood'],['KT-26','Keeta']]){
