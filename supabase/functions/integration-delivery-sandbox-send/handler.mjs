@@ -8,7 +8,7 @@ async function read(req){
  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>2048)throw Error('invalid_body');raw+=decoder.decode(value,{stream:true})}return JSON.parse(raw+decoder.decode())}
  finally{void reader.cancel().catch(()=>{});reader.releaseLock()}
 }
-export function createSandboxSendHandler({enabled,authorize,loadFixture,run,cancelEnabled=false,authorizeCancel,runCancel,quote99Enabled=false,authorizeQuote99,runQuote99}={}){
+export function createSandboxSendHandler({enabled,authorize,loadFixture,run,cancelEnabled=false,authorizeCancel,runCancel,quote99Enabled=false,authorizeQuote99,runQuote99,send99Enabled=false,authorizeSend99,runSend99}={}){
  return async req=>{
   const origin=req.headers.get('origin'),headers={'cache-control':'no-store','vary':'Origin','x-content-type-options':'nosniff'};
   if(origin===originAllowed){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
@@ -20,6 +20,20 @@ export function createSandboxSendHandler({enabled,authorize,loadFixture,run,canc
   const auth=req.headers.get('authorization');
   if(!auth||!/^Bearer [^\s]+$/.test(auth)||auth.length>8192)return reply(401,'unauthorized');
   let input;try{input=await read(req)}catch{return reply(400,'invalid_request')}
+  if(input?.action==='send99'){
+   if(send99Enabled!==true||typeof authorizeSend99!=='function'||typeof runSend99!=='function')return reply(503,'disabled');
+   if(Object.keys(input).sort().join(',')!=='action,confirmed,fee_cents,scenario_id'||input.confirmed!==true||!uuid(input.scenario_id)||!Number.isSafeInteger(input.fee_cents)||input.fee_cents<0)return reply(400,'invalid_request');
+   const args={p_quote:input.scenario_id,p_fee:input.fee_cents,p_confirmed:true};
+   const valid=a=>a?.authorized===true&&a.environment==='sandbox'&&a.scenario_id===input.scenario_id&&a.fee_cents===input.fee_cents&&uuid(a.reservation_id)&&uuid(a.accountId)&&Number.isSafeInteger(a.credentialRevision)&&a.credentialRevision>0;
+   let a;try{a=await authorizeSend99(args,auth)}catch{return reply(403,'forbidden')}
+   if(!valid(a))return reply(403,'forbidden');
+   try{
+    const recheck=async()=>{const b=await authorizeSend99(args,auth);if(!valid(b)||b.reservation_id!==a.reservation_id||b.accountId!==a.accountId||b.credentialRevision!==a.credentialRevision)throw Error('authorization_changed')};
+    const result=await runSend99({scenarioId:a.scenario_id,reservationId:a.reservation_id,accountId:a.accountId,credentialRevision:a.credentialRevision,feeCents:a.fee_cents,recheck});
+    if(!['submitted','uncertain'].includes(result?.state))return reply(503,'unconfirmed');
+    return reply(200,result.state,{scenario_id:a.scenario_id,environment:'sandbox'});
+   }catch{return reply(503,'unconfirmed')}
+  }
   if(input?.action==='quote99'){
    if(quote99Enabled!==true||typeof authorizeQuote99!=='function'||typeof runQuote99!=='function')return reply(503,'disabled');
    if(Object.keys(input).sort().join(',')!=='action,confirmed'||input.confirmed!==true)return reply(400,'invalid_request');

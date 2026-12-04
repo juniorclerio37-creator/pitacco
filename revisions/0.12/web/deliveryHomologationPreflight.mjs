@@ -103,3 +103,19 @@ export async function quote99Sandbox({invoke,confirmed=false}={}){
  if(r?.error||d?.state!=='quoted'||d.environment!=='sandbox'||!isUuid(d.scenario_id)||!Number.isSafeInteger(d.fee_cents)||d.fee_cents<0||!revision(d.credential_revision))throw Error('quote_unconfirmed');
  return d;
 }
+
+export function canUse99Scenario(report,s,state,now=Date.now()){
+ return !!(report?.provider==='99entrega'&&report.scenarios?.includes(s)&&isUuid(s?.scenario_id)&&s.current_credential===true&&revision(s.credential_revision)&&Number.isFinite(Date.parse(s.quoted_at))&&Date.parse(s.expires_at)>now&&s.reservation_state===state&&Number.isSafeInteger(s.fee_cents)&&s.fee_cents>=0);
+}
+export async function reserve99Scenario(report,s,{rpc,confirmed=false}={}){
+ if(confirmed!==true||!canUse99Scenario(report,s,'not_reserved')||typeof rpc!=='function')throw Error('reservation_not_authorized');
+ const r=await rpc('pitacco_owner_99entrega_reserve',{p_quote:s.scenario_id,p_fee:s.fee_cents,p_confirmed:true}),d=r?.data;
+ if(r?.error||d?.scenario_id!==s.scenario_id||d.environment!=='sandbox'||d.state!=='reserved'||d.provider_called!==false||d.fee_cents!==s.fee_cents)throw Error('reservation_unconfirmed');
+ return d;
+}
+export async function send99Scenario(report,s,{invoke,confirmed=false}={}){
+ if(confirmed!==true||!canUse99Scenario(report,s,'reserved')||typeof invoke!=='function')throw Error('send_not_authorized');
+ const r=await invoke('integration-delivery-sandbox-send',{body:{action:'send99',scenario_id:s.scenario_id,fee_cents:s.fee_cents,confirmed:true}}),d=r?.data;
+ if(r?.error||d?.scenario_id!==s.scenario_id||d.environment!=='sandbox'||!['submitted','uncertain'].includes(d.state))throw Error('send_unconfirmed');
+ return d;
+}

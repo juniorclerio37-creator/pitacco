@@ -29,6 +29,9 @@ create table if not exists pitacco_private.integration_dispatch_test_reservation
 );
 alter table pitacco_private.integration_dispatch_test_reservation enable row level security;
 revoke all on pitacco_private.integration_dispatch_test_reservation from public,anon,authenticated,service_role;
+alter table pitacco_private.integration_dispatch_test_reservation
+ add column if not exists actor_id uuid,
+ add column if not exists actor_session uuid;
 -- Bind the original global 99Entrega sandbox pilot account to a specific
 -- credential revision only after independent provider sandbox confirmation.
 -- An OAuth token or a signed webhook alone never sets this attestation.
@@ -116,6 +119,7 @@ declare r pitacco_private.integration_dispatch_test_reservation%rowtype; q pitac
 begin
  select * into r from pitacco_private.integration_dispatch_test_reservation where id=p_reservation for update;
  if not found or r.state<>'reserved' then raise exception 'Envio já iniciado ou indisponível' using errcode='42501';end if;
+ if r.actor_id is not null and (r.actor_session is null or not pitacco_private.integration_vault_owner_allowed(r.actor_id,r.actor_session::text)) then raise exception 'Sessão indisponível' using errcode='42501';end if;
  select * into q from pitacco_private.integration_dispatch_test_quote where id=r.quote_id;
  if pitacco_private.integration_99entrega_quote_credential(q.id) is null then raise exception 'Credencial de teste alterada' using errcode='42501';end if;
  if q.expires_at<=now() or not exists(select 1 from pitacco_private.integration_webhook_account where id=r.account_id and environment='sandbox' and enabled and verified_at is not null) then raise exception 'Cotação ou conta indisponível' using errcode='42501';end if;
@@ -139,6 +143,49 @@ begin
 end $f$;
 revoke all on function public.pitacco_99entrega_dispatch_reserve(uuid,bigint,text),public.pitacco_99entrega_dispatch_begin(uuid),public.pitacco_99entrega_dispatch_finish(uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_99entrega_dispatch_reserve(uuid,bigint,text),public.pitacco_99entrega_dispatch_begin(uuid),public.pitacco_99entrega_dispatch_finish(uuid,text) to service_role;
+-- Owner's explicit reservation and send authorization for the existing
+-- global pilot. Legacy quotes are historical only in this portal.
+create or replace function public.pitacco_owner_99entrega_reserve(p_quote uuid,p_fee bigint,p_confirmed boolean)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a jsonb;q pitacco_private.integration_dispatch_test_quote%rowtype;j jsonb;
+begin
+ a:=public.pitacco_owner_99entrega_quote_authorize();
+ if a->>'authorized' is distinct from 'true' then raise exception 'Conta indisponível' using errcode='42501';end if;
+ if p_confirmed is distinct from true or p_fee is null or p_fee<0 then raise exception 'Confirme o valor' using errcode='22023';end if;
+ select * into q from pitacco_private.integration_dispatch_test_quote where id=p_quote and account_id=(a->>'accountId')::uuid and credential_revision=(a->>'credentialRevision')::bigint and quoted_at is not null and external_reference='pitacco-test-'||test_order_id::text and not exists(select 1 from public.orders o where o.id=test_order_id) for update;
+ if not found then raise exception 'Cenário indisponível' using errcode='42501';end if;
+ j:=public.pitacco_99entrega_dispatch_reserve(q.id,p_fee,q.request_fingerprint);
+ update pitacco_private.integration_dispatch_test_reservation set actor_id=auth.uid(),actor_session=(auth.jwt()->>'session_id')::uuid where id=(j->>'reservation')::uuid;
+ return jsonb_build_object('scenario_id',q.id,'environment','sandbox','state','reserved','fee_cents',q.fee_cents,'provider_called',false);
+end $f$;
+create or replace function public.pitacco_owner_99entrega_send_authorize(p_quote uuid,p_fee bigint,p_confirmed boolean)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a jsonb;q pitacco_private.integration_dispatch_test_quote%rowtype;r pitacco_private.integration_dispatch_test_reservation%rowtype;
+begin
+ a:=public.pitacco_owner_99entrega_quote_authorize();
+ if a->>'authorized' is distinct from 'true' then raise exception 'Conta indisponível' using errcode='42501';end if;
+ if p_confirmed is distinct from true or p_fee is null or p_fee<0 then raise exception 'Confirme o valor' using errcode='22023';end if;
+ select * into q from pitacco_private.integration_dispatch_test_quote where id=p_quote and account_id=(a->>'accountId')::uuid and credential_revision=(a->>'credentialRevision')::bigint and quoted_at is not null and expires_at>clock_timestamp() and fee_cents=p_fee and external_reference='pitacco-test-'||test_order_id::text and not exists(select 1 from public.orders o where o.id=test_order_id);
+ if not found then raise exception 'Cotação indisponível' using errcode='42501';end if;
+ select * into r from pitacco_private.integration_dispatch_test_reservation where quote_id=q.id and account_id=q.account_id and test_order_id=q.test_order_id and external_reference=q.external_reference and confirmed_fee_cents=p_fee and state='reserved' and actor_id=auth.uid() and actor_session::text=auth.jwt()->>'session_id';
+ if not found then raise exception 'Reserva indisponível' using errcode='42501';end if;
+ return jsonb_build_object('authorized',true,'scenario_id',q.id,'reservation_id',r.id,'accountId',q.account_id,'credentialRevision',q.credential_revision,'environment','sandbox','fee_cents',q.fee_cents);
+end $f$;
+revoke all on function public.pitacco_owner_99entrega_reserve(uuid,bigint,boolean),public.pitacco_owner_99entrega_send_authorize(uuid,bigint,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_99entrega_reserve(uuid,bigint,boolean),public.pitacco_owner_99entrega_send_authorize(uuid,bigint,boolean) to authenticated;
+-- Trusted worker reads only the original reserved synthetic payload binding.
+create or replace function public.pitacco_99entrega_portal_dispatch_context(p_reservation uuid)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare r pitacco_private.integration_dispatch_test_reservation%rowtype;q pitacco_private.integration_dispatch_test_quote%rowtype;
+begin
+ select * into r from pitacco_private.integration_dispatch_test_reservation where id=p_reservation and state='reserved' and actor_id is not null and actor_session is not null;
+ if not found or not pitacco_private.integration_vault_owner_allowed(r.actor_id,r.actor_session::text) then return null;end if;
+ select * into q from pitacco_private.integration_dispatch_test_quote where id=r.quote_id and account_id=r.account_id and test_order_id=r.test_order_id and external_reference=r.external_reference and fee_cents=r.confirmed_fee_cents and quoted_at is not null and expires_at>clock_timestamp() and external_reference='pitacco-test-'||test_order_id::text and not exists(select 1 from public.orders o where o.id=test_order_id);
+ if not found or pitacco_private.integration_99entrega_quote_credential(q.id) is null then return null;end if;
+ return jsonb_build_object('scenario_id',q.id,'reservation_id',r.id,'accountId',q.account_id,'credentialRevision',q.credential_revision,'environment','sandbox','fee_cents',q.fee_cents,'externalOrderId',q.external_reference,'estimateId',q.estimate_reference,'fingerprint',q.request_fingerprint);
+end $f$;
+revoke all on function public.pitacco_99entrega_portal_dispatch_context(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_portal_dispatch_context(uuid) to service_role;
 -- Sandbox-only 99Entrega cancellation: this legacy test account is not a
 -- merchant account. Never map its synthetic order UUID to a real store order.
 create table if not exists pitacco_private.integration_99entrega_test_cancel(

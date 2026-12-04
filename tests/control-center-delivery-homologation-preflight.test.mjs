@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation,canCancelSandboxScenario,cancelSandboxScenario,quote99Sandbox} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
+import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation,canCancelSandboxScenario,cancelSandboxScenario,quote99Sandbox,canUse99Scenario,reserve99Scenario,send99Scenario} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
 const result=data=>({data,error:null});
 const vault={configured:true,revision:2};
 const registry=p=>[{provider:p,connector_ready:false,production_approved:false,platform_enabled:false}];
@@ -110,4 +110,18 @@ test('99 quotation uses the existing portal endpoint without customer or account
  let calls=0;const invoke=async(name,args)=>{calls++;assert.equal(name,'integration-delivery-sandbox-send');assert.equal(JSON.stringify(args.body),JSON.stringify({action:'quote99',confirmed:true}));return result({state:'quoted',environment:'sandbox',scenario_id:'aa000000-0000-0000-0000-000000000001',fee_cents:900,credential_revision:1})};
  let denied=false;try{await quote99Sandbox({invoke})}catch{denied=true}assert.equal(denied,true);assert.equal(calls,0);
  assert.equal((await quote99Sandbox({invoke,confirmed:true})).fee_cents,900);assert.equal(calls,1);
+});
+
+test('99 portal only reserves or sends current unexpired synthetic quote with explicit fee confirmation',async()=>{
+ const s={scenario_id:'aa000000-0000-0000-0000-000000000001',credential_revision:1,current_credential:true,quoted_at:'2026-12-04T00:00:00Z',expires_at:'2099-12-04T00:00:00Z',fee_cents:900,reservation_state:'not_reserved'};
+ const report={provider:'99entrega',scenarios:[s]};
+ assert.equal(canUse99Scenario(report,s,'not_reserved'),true);assert.equal(canUse99Scenario(report,s,'reserved'),false);
+ let calls=0;
+ const rpc=async(name,args)=>{calls++;assert.equal(name,'pitacco_owner_99entrega_reserve');assert.equal(args.p_fee,900);return result({scenario_id:s.scenario_id,environment:'sandbox',state:'reserved',fee_cents:900,provider_called:false})};
+ let denied=false;try{await reserve99Scenario(report,s,{rpc})}catch{denied=true}assert.equal(denied,true);assert.equal(calls,0);
+ assert.equal((await reserve99Scenario(report,s,{rpc,confirmed:true})).state,'reserved');
+ const reserved={...s,reservation_state:'reserved'},r={...report,scenarios:[reserved]};
+ const invoke=async(name,args)=>{assert.equal(args.body.action,'send99');assert.equal(args.body.fee_cents,900);return result({scenario_id:s.scenario_id,environment:'sandbox',state:'uncertain'})};
+ assert.equal((await send99Scenario(r,reserved,{invoke,confirmed:true})).state,'uncertain');
+ for(const changed of [{...reserved,current_credential:false},{...reserved,reservation_state:'uncertain'},{...reserved,expires_at:'2000-01-01T00:00:00Z'}])assert.equal(canUse99Scenario({...report,scenarios:[changed]},changed,'reserved'),false);
 });

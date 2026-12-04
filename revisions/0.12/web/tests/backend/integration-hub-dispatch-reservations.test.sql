@@ -82,7 +82,32 @@ set local role service_role;
 do $test$ declare j jsonb;begin
  j:=public.pitacco_99entrega_test_quote_record('f9200000-0000-0000-0000-000000000001',1,'f9400000-0000-0000-0000-000000000009','pitacco-test-f9400000-0000-0000-0000-000000000009','estimate-9',900,now(),now()+interval '5 minutes',repeat('f',64));
  assert j->>'credentialRevision'='1' and j->>'environment'='sandbox';
+ perform set_config('test.quote99_portal',j->>'quoteId',true);
  begin perform public.pitacco_99entrega_test_quote_record('f9200000-0000-0000-0000-000000000001',2,'f9400000-0000-0000-0000-000000000009','pitacco-test-f9400000-0000-0000-0000-000000000009','estimate-10',900,now(),now()+interval '5 minutes',repeat('f',64));raise exception 'wrong credential accepted';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+set local role authenticated;
+do $test$ declare q uuid:=current_setting('test.quote99_portal')::uuid;j jsonb;begin
+ begin perform public.pitacco_owner_99entrega_reserve(q,899,true);raise exception 'wrong fee';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_owner_99entrega_reserve(q,900,false);raise exception 'missing consent';exception when invalid_parameter_value then null;end;
+ j:=public.pitacco_owner_99entrega_reserve(q,900,true);
+ assert j->>'state'='reserved' and j->>'provider_called'='false';
+ j:=public.pitacco_owner_99entrega_send_authorize(q,900,true);
+ perform set_config('test.reserve99_portal',j->>'reservation_id',true);
+ assert j->>'authorized'='true';
+end $test$;
+reset role;
+set local role service_role;
+do $test$ declare r uuid:=current_setting('test.reserve99_portal')::uuid;begin
+ assert public.pitacco_99entrega_portal_dispatch_context(r)->>'credentialRevision'='1';
+ assert public.pitacco_99entrega_dispatch_begin(r)->>'state'='sending';
+ assert public.pitacco_99entrega_dispatch_finish(r,null)->>'state'='uncertain';
+ assert public.pitacco_99entrega_portal_dispatch_context(r) is null;
+end $test$;
+reset role;
+set local role authenticated;
+do $test$ begin
+ begin perform public.pitacco_owner_99entrega_send_authorize(current_setting('test.quote99_portal')::uuid,900,true);raise exception 'uncertain replay';exception when insufficient_privilege then null;end;
 end $test$;
 reset role;
 update pitacco_private.integration_credential_vault set revoked_at=now() where provider='99entrega' and store_id is null and revision=1;
