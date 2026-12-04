@@ -1,0 +1,58 @@
+name: Pitacco - validar aplicativos nativos sem publicar
+on:
+  push:
+    branches: ['fix/incident-alert-coverage-20261204']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: incident-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Prepare approved audio decoder
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+          }
+          ffmpeg -version
+      - run: python -X utf8 revisions/0.12/restore.py
+      - run: npm ci
+        working-directory: web
+      - run: npm test
+        working-directory: web
+      - run: npm exec -- tauri icon public/pitacco-windows-icon.svg --output src-tauri/icons
+        working-directory: web
+      - name: Compile native Windows without installer or release
+        run: npm run desktop:build -- --no-bundle
+        working-directory: web
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+      - run: python3 entregador/android-app/generate-alert.py
+      - run: python3 entregador/android-app/verify-voice-alert.py
+      - name: Compile courier native app without production signing
+        run: gradle --no-daemon :app:assembleDebug
+        working-directory: entregador/android-app
+      - name: Compile merchant native app without production signing
+        run: gradle --no-daemon :app:assembleDebug -PpitaccoHomologOrigin=https://homologacao.pitacco.com.br
+        working-directory: pedidos/android-app
