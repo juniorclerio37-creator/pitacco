@@ -121,7 +121,7 @@ begin
  if j is null then raise exception 'Cancelamento indisponível' using errcode='42501';end if;
  -- A different current provider ID is allowed only after a direct lookup
  -- of the stable external ID; an unresolved replacement is not eligible.
- if p_preflight is null or p_preflight->>'externalOrderId' is distinct from j->>'externalOrderId' or p_preflight->>'accountId' is distinct from j->>'accountId' or p_preflight->>'revision' is distinct from j->>'revision' or p_preflight->>'orderId' is null or p_preflight->>'orderId' !~ '^[A-Za-z0-9_-]{1,160} or p_preflight->>'status' is null or p_preflight->>'status' not in ('finding','waiting') or not (p_preflight ? 'replacementId') or p_preflight->'replacementId' is distinct from 'null'::jsonb then raise exception 'Situação atual não confirmada' using errcode='55000';end if;
+ if p_preflight is null or p_preflight->>'externalOrderId' is distinct from j->>'externalOrderId' or p_preflight->>'accountId' is distinct from j->>'accountId' or p_preflight->>'revision' is distinct from j->>'revision' or p_preflight->>'orderId' is null or p_preflight->>'orderId' !~ '^[A-Za-z0-9_-]{1,160}$' or p_preflight->>'status' is null or p_preflight->>'status' not in ('finding','waiting') or not (p_preflight ? 'replacementId') or p_preflight->'replacementId' is distinct from 'null'::jsonb then raise exception 'Situação atual não confirmada' using errcode='55000';end if;
  p:=gen_random_uuid();
  update pitacco_private.integration_99entrega_test_cancel set state='sending',permit_id=p,observed_reference=p_preflight->>'orderId',sent_at=clock_timestamp() where id=c.id;
  return j||jsonb_build_object('permitId',p,'state','sending','observedOrderId',p_preflight->>'orderId');
@@ -143,4 +143,37 @@ begin
 end $f$;
 revoke all on function public.pitacco_99entrega_test_cancel_request(uuid,boolean),public.pitacco_99entrega_test_cancel_context(uuid),public.pitacco_99entrega_test_cancel_begin(uuid,jsonb),public.pitacco_99entrega_test_cancel_finish(uuid,uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_99entrega_test_cancel_request(uuid,boolean),public.pitacco_99entrega_test_cancel_context(uuid),public.pitacco_99entrega_test_cancel_begin(uuid,jsonb),public.pitacco_99entrega_test_cancel_finish(uuid,uuid,text) to service_role;
+-- Reconciliation is independent of the cancel HTTP response. The trusted
+-- test worker must query the stable external ID again, not trust the webhook.
+alter table pitacco_private.integration_99entrega_test_cancel
+ add column if not exists cancellation_observed_at timestamptz,
+ add column if not exists cancellation_observed_reference text;
+create or replace function public.pitacco_99entrega_test_cancel_reconcile_context(p_intent uuid)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare c pitacco_private.integration_99entrega_test_cancel%rowtype;r pitacco_private.integration_dispatch_test_reservation%rowtype;d pitacco_private.integration_99entrega_test_delivery%rowtype;
+begin
+ select * into c from pitacco_private.integration_99entrega_test_cancel where id=p_intent and state in ('cancellation_requested','uncertain','sending') and permit_id is not null and sent_at is not null and observed_reference is not null;
+ if not found then return null;end if;
+ select * into r from pitacco_private.integration_dispatch_test_reservation where id=c.reservation_id and state='submitted';
+ if not found or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) then return null;end if;
+ select * into d from pitacco_private.integration_99entrega_test_delivery where account_id=r.account_id and external_reference=r.external_reference and provider_reference=r.provider_reference and environment_verified;
+ if not found or d.status in ('delivering','completed') then return null;end if;
+ return jsonb_build_object('intentId',c.id,'reservationId',r.id,'accountId',r.account_id,'externalOrderId',r.external_reference,'observedOrderId',c.observed_reference,'revision',d.revision,'environment','sandbox','environmentVerified',true);
+end $f$;
+create or replace function public.pitacco_99entrega_test_cancel_reconcile_finish(p_intent uuid,p_evidence jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare j jsonb;c pitacco_private.integration_99entrega_test_cancel%rowtype;
+begin
+ perform pg_catalog.pg_advisory_xact_lock(992026,2);
+ j:=public.pitacco_99entrega_test_cancel_reconcile_context(p_intent);
+ if j is null then return jsonb_build_object('committed',false,'allowNewDispatch',false);end if;
+ if p_evidence is null or p_evidence->>'accountId' is distinct from j->>'accountId' or p_evidence->>'externalOrderId' is distinct from j->>'externalOrderId' or p_evidence->>'orderId' is distinct from j->>'observedOrderId' or p_evidence->>'revision' is distinct from j->>'revision' or p_evidence->>'status' is distinct from 'canceled' or not (p_evidence ? 'replacementId') or p_evidence->'replacementId' is distinct from 'null'::jsonb then return jsonb_build_object('committed',false,'allowNewDispatch',false);end if;
+ select * into c from pitacco_private.integration_99entrega_test_cancel where id=p_intent for update;
+ update pitacco_private.integration_99entrega_test_cancel set cancellation_observed_at=clock_timestamp(),cancellation_observed_reference=p_evidence->>'orderId' where id=c.id;
+ -- This synthetic ledger has no verified merchant order or accounting/custody
+ -- closure. Observing cancellation is NOT authorization to dispatch again.
+ return jsonb_build_object('committed',true,'state','cancellation_observed','allowNewDispatch',false);
+end $f$;
+revoke all on function public.pitacco_99entrega_test_cancel_reconcile_context(uuid),public.pitacco_99entrega_test_cancel_reconcile_finish(uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_test_cancel_reconcile_context(uuid),public.pitacco_99entrega_test_cancel_reconcile_finish(uuid,jsonb) to service_role;
 commit;

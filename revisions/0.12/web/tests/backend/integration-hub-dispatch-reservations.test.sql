@@ -20,4 +20,30 @@ do $test$ begin
  assert (select count(*) from pitacco_private.integration_dispatch_test_reservation)=1;
  assert not has_function_privilege('authenticated','public.pitacco_99entrega_dispatch_reserve(uuid,bigint,text)','execute');
 end $test$;
+-- Separate synthetic reservation, never touches real merchant orders.
+insert into pitacco_private.integration_dispatch_test_quote(id,account_id,test_order_id,provider,external_reference,estimate_reference,fee_cents,expires_at,request_fingerprint) values
+ ('f9300000-0000-0000-0000-000000000004','f9200000-0000-0000-0000-000000000001','f9400000-0000-0000-0000-000000000003','99entrega','fixture-ext-3','estimate-4',800,now()+interval '10 minutes',repeat('d',64));
+set local role service_role;
+do $test$ declare r uuid;i uuid;p uuid;j jsonb;x jsonb;
+begin
+ r:=(public.pitacco_99entrega_dispatch_reserve('f9300000-0000-0000-0000-000000000004',800,repeat('d',64))->>'reservation')::uuid;
+ perform public.pitacco_99entrega_dispatch_begin(r);
+ perform public.pitacco_99entrega_dispatch_finish(r,'fixture-old');
+ i:=(public.pitacco_99entrega_test_cancel_request(r,true)->>'intentId')::uuid;
+ j:=public.pitacco_99entrega_test_cancel_context(i);
+ x:=jsonb_build_object('accountId',j->>'accountId','externalOrderId',j->>'externalOrderId','orderId','fixture-new','revision',j->'revision','status','waiting','replacementId',null);
+ p:=(public.pitacco_99entrega_test_cancel_begin(i,x)->>'permitId')::uuid;
+ assert public.pitacco_99entrega_test_cancel_finish(i,p,'uncertain')->>'allowNewDispatch'='false';
+ assert public.pitacco_99entrega_test_cancel_reconcile_finish(i,x)->>'committed'='false';
+ x:=x||'{"status":"canceled"}'::jsonb;
+ assert public.pitacco_99entrega_test_cancel_reconcile_finish(i,x||'{"replacementId":"fixture-next"}'::jsonb)->>'committed'='false';
+ assert public.pitacco_99entrega_test_cancel_reconcile_finish(i,x||'{"orderId":"fixture-old"}'::jsonb)->>'committed'='false';
+ j:=public.pitacco_99entrega_test_cancel_reconcile_finish(i,x);
+ assert j->>'state'='cancellation_observed' and j->>'allowNewDispatch'='false';
+end $test$;
+reset role;
+do $test$ begin
+ assert (select state='submitted' from pitacco_private.integration_dispatch_test_reservation where external_reference='fixture-ext-3');
+ assert not has_function_privilege('authenticated','public.pitacco_99entrega_test_cancel_reconcile_finish(uuid,jsonb)','execute');
+end $test$;
 rollback;

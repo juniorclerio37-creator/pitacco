@@ -27,3 +27,22 @@ export function create99EntregaCancelRunner({rpc,getToken,fetcher}={}){
   return {state,requiresReconciliation:true,allowNewDispatch:false};
  };
 }
+
+// Read-only confirmation, separate from sending. No automatic mutation retry.
+export function create99EntregaCancelReconciler({rpc,getToken,fetcher}={}){
+ if(typeof rpc!=='function'||typeof getToken!=='function'||typeof fetcher!=='function')throw Error('invalid_runner');
+ return async function reconcile(intentId){
+  if(!uuid(intentId))throw Error('invalid_intent');
+  const c=await rpc('pitacco_99entrega_test_cancel_reconcile_context',{p_intent:intentId});
+  if(c===null)return {state:'unavailable',allowNewDispatch:false};
+  if(c?.intentId!==intentId||!uuid(c.reservationId)||!uuid(c.accountId)||!id(c.externalOrderId)||!id(c.observedOrderId)||c.environment!=='sandbox'||c.environmentVerified!==true||!Number.isSafeInteger(c.revision)||c.revision<1)throw Error('intent_unavailable');
+  const token=await getToken(c);
+  if(token?.accountId!==c.accountId||token.environment!=='sandbox'||token.environmentVerified!==true)throw Error('credential_scope_mismatch');
+  const detail=await query99EntregaDelivery({...c,accessToken:token.accessToken},{fetcher});
+  if(detail.orderId!==c.observedOrderId||detail.replacementId!==null||detail.status!=='canceled')return {state:'checking',allowNewDispatch:false};
+  const saved=await rpc('pitacco_99entrega_test_cancel_reconcile_finish',{p_intent:intentId,p_evidence:{...detail,accountId:c.accountId,revision:c.revision}});
+  if(saved?.committed!==true)return {state:'checking',allowNewDispatch:false};
+  if(saved.state!=='cancellation_observed'||saved.allowNewDispatch!==false)throw Error('reconciliation_unconfirmed');
+  return {state:'cancellation_observed',allowNewDispatch:false};
+ };
+}
