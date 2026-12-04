@@ -962,19 +962,24 @@ async function ifoodDriverAction(delivery,action,code){
  }
  return out;
 }
+let checkingPickupPayment=false;
 async function requestCourierPickup(d){
- if(busy)return false;
- // Consultar pagamento apenas se os dados ainda não estiverem disponíveis.
- // O lembrete jamais modifica o pagamento: a coleta oficial ocorre após confirmar.
- let payment=paymentOf(d);
- if(payment.state==="unknown"){
-  const {data}=await sb.rpc("pitacco_driver_payment_cards");
+ if(busy||checkingPickupPayment)return false;
+ checkingPickupPayment=true;
+ try{
+  // Recheck the authorised payment snapshot before every collection; never
+  // silently skip the reminder when the payment RPC is unavailable.
+  const {data,error}=await sb.rpc("pitacco_driver_payment_cards");
+  if(error)throw Error("Não foi possível conferir o pagamento. Atualize a lista e tente coletar novamente.");
   const current=Array.isArray(data)?data.find(x=>x.delivery_id===d.id):null;
-  if(current?.payment){payment=current.payment;paymentCards.set(d.id,payment);}
- }
- if(pickupReminderType(payment))
-  return showPickupReminder(payment,()=>collectCourierOrder(d));
- return collectCourierOrder(d);
+  if(!current?.payment)throw Error("Pagamento indisponível. Confira com a loja e tente novamente.");
+  const payment=current.payment;paymentCards.set(d.id,payment);
+  if(pickupReminderType(payment))
+   return await showPickupReminder(payment,()=>collectCourierOrder(d));
+  if(payment.state==="unknown"&&!window.confirm("Pagamento a verificar. Confirme com a loja se precisa levar maquininha ou troco antes de coletar. Continuar?"))return false;
+  return await collectCourierOrder(d);
+ }catch(e){message(String(e?.message||"Não foi possível conferir o pagamento."));return false;}
+ finally{checkingPickupPayment=false;}
 }
 async function collectCourierOrder(d){
  if(busy)return false;busy=true;message("");
