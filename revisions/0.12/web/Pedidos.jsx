@@ -2,6 +2,7 @@ import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Bike, CheckCircle2, ChefHat, Clock3, ClipboardList, FileText, Plus, Printer, ShoppingBag, TrendingUp, Truck, UserRound, UtensilsCrossed} from 'lucide-react';
 import './pedidos.css';
 import PartnerDeliveryCard from './PartnerDeliveryCard.jsx';
+import {nativeIfoodCancelCandidate} from './partner-delivery-card.mjs';
 import {usePartnerDeliveryCards} from './usePartnerDeliveryCards.mjs';
 import {observeWindowsBoardHeight} from './windowsBoardHeight.mjs';
 import {scheduleInfo} from './scheduleInfo.mjs';
@@ -219,6 +220,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
      </div>
     </button>
     {partnerCards.has(o.id)&&<PartnerDeliveryCard snapshot={partnerCards.get(o.id)}/>}
+    {nativeIfoodCancelCandidate(o,delivery)&&typeof onDetail==='function'&&<button type="button" className="secondary pdc-cancel" disabled={busy} onClick={()=>onDetail(o)}>Cancelar solicitação de entregador iFood</button>}
     {o.source==='proprio'&&o.status==='pending'&&stage(o)==='analysis'&&<div className="pedidos-card-actions">
      {<button type="button" className="secondary pedidos-reject-button" disabled={busy} onClick={()=>{setSelected(o.id);setDecision({id:o.id,status:'rejected',reason:''})}}>Recusar</button>}
      <button type="button" className="primary pedidos-step-button" disabled={busy} onClick={()=>onAccept(o.id)}>Aceitar</button>

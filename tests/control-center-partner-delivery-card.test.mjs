@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {partnerDeliveryCard,partnerDeliveryDetails,partnerDeliveryProgress} from '../revisions/0.12/web/partner-delivery-card.mjs';
+import {partnerDeliveryCard,partnerDeliveryDetails,partnerDeliveryProgress,nativeIfoodCancelCandidate,partnerCancellationView} from '../revisions/0.12/web/partner-delivery-card.mjs';
 const now=1716535425000;
 const snapshot={verified:true,provider:'99entrega',state:'courier_on_way',vehicle:'moto',assignmentId:'fixture-assignment',driver:{assignmentVerified:true,assignmentId:'fixture-assignment',name:'Entregador Teste',plate:'ABC1D23',phone:'21900000000',contactAllowed:true,pickupEta:now+360000,deliveryEta:now+1200000,pickupCode:'0123',pickupCodeAllowed:true,dropoffCode:'private',photoAllowed:true,photoAvailable:true,trackingAllowed:true,trackingAvailable:true}};
 test('authorized active courier exposes available fields and never dropoff codes',()=>{
@@ -38,4 +38,26 @@ test('ambiguous and recovery states never imply cancellation, collection or perm
  }
  assert.match(partnerDeliveryCard({...snapshot,state:'ready_for_requote'}).recoveryNote,/entregadores próprios/);
  assert.equal(partnerDeliveryProgress('unknown'),null);assert.equal(partnerDeliveryProgress('__proto__'),null);
+});
+
+test('existing iFood test management link is limited to pre-assignment logistics',()=>{
+ const order={id:'o',store_id:'s',source:'ifood',status:'accepted',receipt:{ifood_test:true}};
+ const delivery={order_id:'o',store_id:'s',status:'pendente',external_delivery_status:'REQUEST_DRIVER_SUCCESS'};
+ assert.equal(nativeIfoodCancelCandidate(order,delivery),true);
+ for(const patch of [{external_delivery_status:'ASSIGN_DRIVER'},{external_delivery_status:'DELIVERY_IN_TRANSIT'},{external_delivery_status:'SHIPPING_UNCERTAIN'},{collected_at:'now'},{courier_id:'c'},{batch_id:'b'},{store_id:'other'}])assert.equal(nativeIfoodCancelCandidate(order,{...delivery,...patch}),false);
+ assert.equal(nativeIfoodCancelCandidate({...order,receipt:{}},delivery),false);
+});
+test('partner cancellation card requires explicit operational permission and pre-pickup state',()=>{
+ const cancellation={verified:true,available:true,operational:true,state:'available',feeWarning:true};
+ assert.equal(partnerCancellationView(snapshot),null);
+ assert.equal(partnerCancellationView({...snapshot,cancellation}).canRequest,true);
+ for(const state of ['in_delivery','delivered','attention','ready_for_requote'])assert.equal(partnerCancellationView({...snapshot,state,cancellation}),null);
+ assert.equal(partnerCancellationView({...snapshot,cancellation:{...cancellation,operational:false}}),null);
+ assert.equal(partnerCancellationView({...snapshot,provider:'ifood-shipping',cancellation:{...cancellation,shippingMode:'inside'}}),null);
+ assert.equal(partnerCancellationView({...snapshot,provider:'ifood-shipping',state:'searching',cancellation:{...cancellation,shippingMode:'inside'}}).canRequest,true);
+});
+test('card never announces reallocation solely from a cancellation response',()=>{
+ const c={verified:true,state:'cancellation_confirmed'};
+ assert.match(partnerCancellationView({...snapshot,cancellation:c}).message,/Verificando/);
+ assert.match(partnerCancellationView({...snapshot,state:'ready_for_requote',cancellation:{...c,allowNewDispatch:true}}).message,/Selecione/);
 });

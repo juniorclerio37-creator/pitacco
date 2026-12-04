@@ -56,3 +56,34 @@ export function partnerDeliveryCard(snapshot){
  const current=states[snapshot.state],overdue=snapshot.overdue===true&&['searching','reassigning','checking','ready_for_requote'].includes(snapshot.state);
  return {...current,progress:partnerDeliveryProgress(snapshot.state),recoveryNote:Object.hasOwn(recoveryNotes,snapshot.state)?recoveryNotes[snapshot.state]:null,details:partnerDeliveryDetails(snapshot),channel:'order_card',overdue,waitLabel:overdue?'Tempo máximo de espera excedido':null,tone:overdue?'danger':current.tone};
 }
+
+// A native iFood test order uses the existing shipping manager. This is a UI
+// filter only; the existing backend claim independently checks current state.
+// Do not infer cancellation eligibility from the general order stage alone.
+export function nativeIfoodCancelCandidate(order,delivery){
+ return order?.source==='ifood'&&order?.receipt?.ifood_test===true&&order.status==='accepted'&&
+  delivery?.order_id===order.id&&delivery.store_id===order.store_id&&delivery.status==='pendente'&&
+  !delivery.courier_id&&!delivery.batch_id&&!delivery.collected_at&&
+  ['SHIPPING_SUBMITTED','REQUEST_DRIVER_SUCCESS'].includes(delivery.external_delivery_status);
+}
+const cancellationMessages={
+ awaiting_review:'Aguardando envio da solicitação de cancelamento.',
+ sending:'Enviando solicitação de cancelamento.',
+ cancellation_requested:'Cancelamento solicitado. Aguardando confirmação do parceiro.',
+ uncertain:'Verificando cancelamento. Não solicite outro entregador.',
+ cancellation_rejected:'Cancelamento recusado. Confira a entrega original.',
+ cancellation_confirmed:'Cancelamento confirmado. Selecione um entregador próprio ou consulte parceiros.'
+};
+// No operational capability is inferred from a card state or from the provider.
+export function partnerCancellationView(snapshot){
+ if(snapshot?.verified!==true||!Object.hasOwn(providers,snapshot.provider)||!Object.hasOwn(states,snapshot.state))return null;
+ const c=snapshot.cancellation;
+ if(c?.verified!==true)return null;
+ const beforePickup=['searching','courier_on_way','courier_arrived','reassigning'].includes(snapshot.state);
+ const allowed=beforePickup&&c.available===true&&c.operational===true&&c.state==='available'&&
+  (snapshot.provider!=='ifood-shipping'||c.shippingMode==='outside'||(c.shippingMode==='inside'&&snapshot.state==='searching'));
+ if(allowed)return {canRequest:true,message:null,feeWarning:c.feeWarning===true};
+ if(!Object.hasOwn(cancellationMessages,c.state))return null;
+ if(c.state==='cancellation_confirmed'&&(c.allowNewDispatch!==true||snapshot.state!=='ready_for_requote'))return {canRequest:false,message:cancellationMessages.uncertain};
+ return {canRequest:false,message:cancellationMessages[c.state]};
+}
