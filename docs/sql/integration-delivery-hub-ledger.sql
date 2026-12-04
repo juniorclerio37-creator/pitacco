@@ -93,10 +93,12 @@ returns jsonb language plpgsql security definer set search_path='' as $f$
 declare q jsonb; v pitacco_private.integration_hub_quote%rowtype;r bigint;result jsonb:='[]'::jsonb;t timestamptz:=clock_timestamp();
 begin
  if p_environment is null or p_environment not in ('sandbox','production') or p_quotes is null or jsonb_typeof(p_quotes)<>'array' then raise exception 'Cotações inválidas' using errcode='22023';end if;
- if jsonb_array_length(p_quotes) not between 1 and 64 or p_route_revision is null or p_route_revision<1 or p_route_meters is null or p_route_meters not between 1 and 7000 then raise exception 'Cotações inválidas' using errcode='22023';end if;
+ if jsonb_array_length(p_quotes) not between 1 and 64 or p_route_revision is null or p_route_revision<1 or (p_route_meters is not null and p_route_meters not between 1 and 7000) then raise exception 'Cotações inválidas' using errcode='22023';end if;
  if pitacco_private.integration_hub_order_fingerprint(p_store,p_order) is distinct from p_fingerprint then raise exception 'Pedido alterado' using errcode='40001';end if;
  for q in select value from jsonb_array_elements(p_quotes) loop
   if q->>'storeId' is distinct from p_store::text or q->>'orderId' is distinct from p_order::text or (q->>'routeRevision')::bigint is distinct from p_route_revision or q->>'environment' is distinct from p_environment or q->>'releaseRevision' is null or q->>'currency' is distinct from 'BRL' or q->>'vehicleVerified' is distinct from 'true' then raise exception 'Cotação divergente' using errcode='22023';end if;
+  -- In partner-distance mode every offer must carry a valid measured distance.
+  if p_route_meters is null and (jsonb_typeof(q->'distanceMeters') is distinct from 'number' or (q->>'distanceMeters')::numeric not between 1 and 7000 or (q->>'distanceMeters')::numeric<>trunc((q->>'distanceMeters')::numeric) or (q->>'vehicle'='bike' and (q->>'distanceMeters')::numeric>3000)) then raise exception 'Distância da cotação não confirmada' using errcode='22023';end if;
   r:=pitacco_private.integration_hub_quote_scope(p_store,p_order,q->>'provider',q->>'environment',(q->>'credentialRevision')::bigint,(q->>'connectionRevision')::bigint,(q->>'releaseRevision')::bigint,p_fingerprint,'delivery.quote');
   if (q ? 'serviceType' and (jsonb_typeof(q->'serviceType')<>'string' or q->>'serviceType' !~ '^[A-Za-z0-9_-]{1,160}$')) or (q ? 'stopIds' and jsonb_typeof(q->'stopIds')<>'array') then raise exception 'Dados de continuação inválidos' using errcode='22023';end if;
   if q ? 'stopIds' then
@@ -104,7 +106,7 @@ begin
   end if;
   if (q->>'createdAt')::bigint>floor(extract(epoch from t+interval '1 minute')*1000) or (q->>'expiresAt')::bigint<=floor(extract(epoch from t)*1000) then raise exception 'Cotação vencida' using errcode='22023';end if;
   insert into pitacco_private.integration_hub_quote(store_id,order_id,provider,environment,account_reference,credential_revision,connection_revision,release_revision,route_revision,order_fingerprint,route_meters,provider_quote,external_reference,vehicle,fee_cents,duration_minutes,provider_distance_meters,quoted_at,expires_at,continuation)
-  values(p_store,p_order,q->>'provider',q->>'environment',q->>'accountReference',(q->>'credentialRevision')::bigint,(q->>'connectionRevision')::bigint,r,p_route_revision,p_fingerprint,p_route_meters,q->>'estimateId',q->>'externalOrderId',q->>'vehicle',(q->>'feeCents')::bigint,(q->>'durationMinutes')::integer,(q->>'distanceMeters')::integer,to_timestamp((q->>'createdAt')::double precision/1000),to_timestamp((q->>'expiresAt')::double precision/1000),jsonb_strip_nulls(jsonb_build_object('serviceType',q->'serviceType','stopIds',q->'stopIds')))
+  values(p_store,p_order,q->>'provider',q->>'environment',q->>'accountReference',(q->>'credentialRevision')::bigint,(q->>'connectionRevision')::bigint,r,p_route_revision,p_fingerprint,coalesce(p_route_meters,(q->>'distanceMeters')::integer),q->>'estimateId',q->>'externalOrderId',q->>'vehicle',(q->>'feeCents')::bigint,(q->>'durationMinutes')::integer,(q->>'distanceMeters')::integer,to_timestamp((q->>'createdAt')::double precision/1000),to_timestamp((q->>'expiresAt')::double precision/1000),jsonb_strip_nulls(jsonb_build_object('serviceType',q->'serviceType','stopIds',q->'stopIds')))
   returning * into v;
   result:=result||jsonb_build_array(jsonb_build_object('quoteId',v.id));
  end loop;
