@@ -218,8 +218,8 @@ public final class AssignmentMessagingService extends FirebaseMessagingService {
             PendingIntent click=PendingIntent.getActivity(this,eventId.hashCode(),open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
             Notification notice=new Notification.Builder(this,RETURN_CHANNEL_ID)
               .setSmallIcon(R.drawable.ic_pitacco).setContentTitle("Pedido cancelado")
-              .setContentText("Não siga até o cliente. Retorne à loja com o pedido.")
-              .setStyle(new Notification.BigTextStyle().bigText("Não siga até o cliente. Abra o Pitacco e retorne à loja com o pedido."))
+              .setContentText("Não entregue este pedido. Conclua os demais e retorne à loja.")
+              .setStyle(new Notification.BigTextStyle().bigText("Não entregue o pedido cancelado. Conclua as demais entregas já coletadas e depois retorne à loja."))
               .setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_EVENT)
               .setAutoCancel(true).setContentIntent(click).build();
             manager.notify(eventId.hashCode(),notice);

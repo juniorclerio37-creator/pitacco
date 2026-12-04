@@ -84,7 +84,9 @@ begin
   if r.state='requested' then update pitacco_private.own_delivery_returns set state='returning',approved_by=a,approved_at=clock_timestamp() where delivery_id=d.id returning * into r;
   elsif r.state<>'returning' then raise exception 'Retorno já avançou';end if;
  elsif p_action='arrive' and driver then
-  if r.state='returning' then update pitacco_private.own_delivery_returns set state='at_store',arrived_at=clock_timestamp() where delivery_id=d.id returning * into r;
+  if r.state='returning' then
+   if exists(select 1 from public.deliveries x where x.courier_id=d.courier_id and x.id<>d.id and x.collected_at is not null and x.status not in ('entregue','cancelada') and not exists(select 1 from pitacco_private.own_delivery_returns other_return where other_return.delivery_id=x.id and other_return.state in ('returning','at_store','received'))) then raise exception 'Conclua os demais pedidos já coletados antes de registrar o retorno' using errcode='55000';end if;
+   update pitacco_private.own_delivery_returns set state='at_store',arrived_at=clock_timestamp() where delivery_id=d.id returning * into r;
   elsif r.state<>'at_store' then raise exception 'Retorno não autorizado';end if;
  elsif p_action='receive' and manager then
   if r.state='received' then

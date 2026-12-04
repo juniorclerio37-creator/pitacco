@@ -294,7 +294,7 @@ import {buildNavigationUrl,buildBatchNavigationUrl} from "./navigation.mjs";
 import {suggestedBatchRoutes,compareDeliveryPriority,deliveryPriorityLabel} from "./route-sequence.mjs";
 import {mountCourierSharedMap,freshGps} from "./dispatch-map.mjs";
 import {courierActionStage} from "./delivery-flow.mjs";
-import {ownReturnReasons,returnNavigation,splitCourierReturns} from "./own-return-flow.mjs";
+import {ownReturnReasons,returnNavigation,splitCourierReturns,returnRouteReady,outstandingCollectedStops} from "./own-return-flow.mjs";
 import {arrivalProximity} from "./arrival-proximity.mjs";
 import {paymentSummaryPanel,courierCollectStep} from "./payment-ui.mjs";
 import {deliveryBucket,compactPaymentChip,safeFinishedToday,isNotificationDiagnostic} from "./compact-dashboard.mjs";
@@ -919,6 +919,8 @@ function ownReturnCard(r){
  const box=element('article','card card-modern courier-return-card');
  box.append(element('strong','','Pedido #'+String(r.public_number||'—')+(r.reason==='customer_cancelled'?' · Pedido cancelado':' · Em devolução')),element('p','',returnReasonLabels[r.reason]||'Ocorrência na entrega'),element('p','',returnStateLabels[r.state]||'Em verificação'));
  if(r.state==='returning'){
+  const remaining=outstandingCollectedStops(assignedDeliveries,ownReturnRows).length;
+  if(remaining){box.append(element('p','','Conclua '+remaining+' '+(remaining===1?'entrega já coletada':'entregas já coletadas')+' antes de retornar à loja. Não entregue este pedido cancelado ou em devolução.'));return box;}
   box.append(element('small','','Destino: '+(r.store_name||'Loja de origem')));
   const url=returnNavigation(r,navProvider);
   if(url){const link=element('a','btn secondary','Rota de volta à loja');link.href=url;box.append(link)}
@@ -1450,15 +1452,15 @@ function renderOrderBucket(){
  }
  const returns=splitCourierReturns(assignedDeliveries,ownReturnRows);
  const visibleReturns=orderBucket==='andamento'?returns.active:[];
- for(const row of visibleReturns)target.append(ownReturnCard(row));
  const selected=returns.ordinary.filter(d=>deliveryBucket(d)===orderBucket).sort((a,b)=>compareDeliveryPriority(a,b));
  if(!selected.length){
-  if(visibleReturns.length)return;
+  if(visibleReturns.length){for(const row of visibleReturns)target.append(ownReturnCard(row));return;}
   target.append(element("div","bucket-empty",orderBucket==="coleta"
    ?"Nenhum pedido aguardando coleta.":"Nenhuma entrega em andamento."));
   return;
  }
  for(const delivery of selected.slice(0,50))target.append(card(delivery));
+ for(const row of visibleReturns)target.append(ownReturnCard(row));
 }
 document.querySelectorAll("[data-order-bucket]").forEach(button=>button.addEventListener("click",()=>{
  const next=button.dataset.orderBucket;
@@ -1483,7 +1485,7 @@ function courierMapStatus(){
  else captions.push('A loja ainda precisa confirmar o ponto no mapa do lojista');
  if(summary.deliveries)captions.push(summary.deliveries+' destino(s) com ponto confirmado');
  if(summary.missing)captions.push(summary.missing+' entrega(s) sem coordenadas: abra a rota pelo endereço no cartão');
- if(ownReturnRows.some(r=>r.state==='returning'))captions.push('Retorno à loja em andamento · abra a rota no cartão de devolução');
+ if(ownReturnRows.some(r=>r.state==='returning'))captions.push(returnRouteReady(assignedDeliveries,ownReturnRows)?'Retorno à loja · abra a rota no cartão de devolução':'Devolução pendente · conclua as demais entregas já coletadas primeiro');
  if(!assignedDeliveries.length&&!ownReturnRows.some(r=>r.state!=='received'))captions.push('Nenhuma entrega em andamento');
  $('courierMapStatus').textContent=captions.join(' · ')+'.';
 }
@@ -1562,7 +1564,7 @@ async function refreshSnapshot(){
   ownReturnRows=returnResult.data;
   for(const r of ownReturnRows)if(r.reason==='customer_cancelled'&&r.state==='returning'&&!cancelledReturnSeen.has(r.delivery_id)){
    cancelledReturnSeen.add(r.delivery_id);orderBucket='andamento';
-   message('Pedido #'+String(r.public_number||'—')+' cancelado. Não siga até o cliente. Retorne à loja com o pedido.','warning');
+   message('Pedido #'+String(r.public_number||'—')+' cancelado. Não entregue este pedido. Conclua as demais entregas já coletadas e depois retorne à loja.','warning');
   }
  }
  incidentContacts.clear();if(!incidentContactResult?.error)for(const c of incidentContactResult?.data||[])incidentContacts.set(c.incident_id,c);

@@ -2,41 +2,33 @@
 -- not the sale. Existing cancellation remuneration policy is preserved.
 begin;
 create index if not exists own_return_open_by_courier on pitacco_private.own_delivery_returns(courier_id) where state<>'received';
-create or replace function pitacco_private.own_return_courier_busy(p_courier uuid)
-returns boolean language sql stable security definer set search_path='' as $f$
- select exists(select 1 from pitacco_private.own_delivery_returns r where r.courier_id=p_courier and r.state<>'received')
-$f$;
-revoke all on function pitacco_private.own_return_courier_busy(uuid) from public,anon,authenticated,service_role;
--- Authoritative assignment entry point shared by manual, grouped and auto.
--- Preserve all current route, priority, geographic and permissions checks.
+-- No courier-wide block: returns are not customer stops. Preserve normal
+-- capacity, GPS, collection and route grouping checks for other orders.
+-- Remove the previous staged guard if this script is reapplied in testing.
+drop trigger if exists own_return_assignment_guard on public.deliveries;
+drop function if exists pitacco_private.own_return_assignment_guard();
 do $patch$
-declare f text;anchor text:='if rec.courier_id=c and rec.batch_id is not null then return rec.batch_id;end if;';
+declare f text;gate text:='if pitacco_private.own_return_courier_busy(c) then raise exception ''Entregador aguardando conferência de devolução'' using errcode=''55000'';end if;';
 begin
  select pg_get_functiondef('public.dg_assign_route(uuid,uuid,boolean,boolean)'::regprocedure) into f;
- if strpos(f,'pitacco_private.own_return_courier_busy(c)')>0 then return;end if;
- if strpos(f,anchor)=0 then raise exception 'Unexpected assignment function; review before rollout';end if;
- execute replace(f,anchor,anchor||$gate$
- if pitacco_private.own_return_courier_busy(c) then raise exception 'Entregador aguardando conferência de devolução' using errcode='55000';end if;
- $gate$);
+ if strpos(f,gate)>0 then execute replace(f,gate,'');end if;
+ if strpos(pg_get_functiondef('public.dg_assign_route(uuid,uuid,boolean,boolean)'::regprocedure),'pitacco_private.own_return_courier_busy(c)')>0 then raise exception 'Review previous staged assignment guard';end if;
 end $patch$;
--- Defense in depth for direct writes and alternative assignment paths.
--- Ordinary updates to the current route and terminal synchronization are
--- deliberately unaffected. Serialize new assignment with existing courier lock.
-create or replace function pitacco_private.own_return_assignment_guard()
+drop function if exists pitacco_private.own_return_courier_busy(uuid);
+-- Once a return is authorized, its stop no longer consumes normal dispatch
+-- capacity. Custody remains tracked independently until physical receipt.
+create or replace function pitacco_private.own_return_release_stop()
 returns trigger language plpgsql security definer set search_path='' as $f$
-declare new_assignment boolean;
 begin
- if new.courier_id is null or new.logistics_provider is distinct from 'loja' or new.status in ('entregue','cancelada') then return new;end if;
- if tg_op='INSERT' then new_assignment:=true;
- else new_assignment:=new.courier_id is distinct from old.courier_id or new.batch_id is distinct from old.batch_id or (old.status='pendente' and new.status='atribuida');end if;
- if not new_assignment then return new;end if;
- perform 1 from public.couriers where id=new.courier_id for update;
- if pitacco_private.own_return_courier_busy(new.courier_id) then raise exception 'Entregador aguardando conferência de devolução' using errcode='55000';end if;
+ if new.state='returning' then
+  update public.deliveries d set capacity_released_at=coalesce(d.capacity_released_at,clock_timestamp()),manual_dispatch_hold=true
+  where d.id=new.delivery_id and d.store_id=new.store_id and d.order_id=new.order_id and d.courier_id=new.courier_id and d.logistics_provider='loja' and d.collected_at is not null and d.status<>'entregue';
+ end if;
  return new;
 end $f$;
-revoke all on function pitacco_private.own_return_assignment_guard() from public,anon,authenticated,service_role;
-drop trigger if exists own_return_assignment_guard on public.deliveries;
-create trigger own_return_assignment_guard before insert or update of courier_id,batch_id,status on public.deliveries for each row execute function pitacco_private.own_return_assignment_guard();
+revoke all on function pitacco_private.own_return_release_stop() from public,anon,authenticated,service_role;
+drop trigger if exists own_return_release_stop on pitacco_private.own_delivery_returns;
+create trigger own_return_release_stop after insert or update of state on pitacco_private.own_delivery_returns for each row execute function pitacco_private.own_return_release_stop();
 -- Do not close an entire grouped route while a package is physically out.
 create or replace function pitacco_private.own_return_batch_guard()
 returns trigger language plpgsql security definer set search_path='' as $f$
