@@ -3,9 +3,9 @@ const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 export function createRegistrationHandler({enabled,claim,begin,finish,resolveKey,fetcher=fetch,now=Date.now}){
  return async req=>{
   const origin=req.headers.get('origin'),headers={'cache-control':'no-store','vary':'Origin','x-content-type-options':'nosniff'};
-  if(origin==='https://app.pitacco.com.br'){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
+  if(['https://app.pitacco.com.br','https://admin.pitacco.com.br'].includes(origin)){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
   const reply=(status,body)=>Response.json(body,{status,headers});
-  if(origin&&origin!=='https://app.pitacco.com.br')return reply(403,{error:'Origem não autorizada.'});
+  if(origin&&!['https://app.pitacco.com.br','https://admin.pitacco.com.br'].includes(origin))return reply(403,{error:'Origem não autorizada.'});
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
   if(req.method!=='POST')return reply(405,{error:'Método indisponível.'});
   if(!enabled)return reply(503,{error:'Registro de teste indisponível.'});

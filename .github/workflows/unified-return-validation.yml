@@ -13,6 +13,8 @@ on:
       - 'docs/sql/integration-hub-sandbox-send-permit.sql'
       - 'docs/sql/integration-hub-lalamove-merchant-setup.sql'
       - 'docs/sql/integration-hub-uber-merchant-setup.sql'
+      - 'docs/sql/integration-lalamove-merchant-registration.sql'
+      - 'docs/sql/integration-uber-merchant-inbox.sql'
 permissions:
   contents: read
 concurrency:

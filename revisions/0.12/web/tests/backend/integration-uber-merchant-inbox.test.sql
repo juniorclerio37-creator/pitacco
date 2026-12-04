@@ -3,7 +3,9 @@ insert into auth.users(id,email,email_confirmed_at) values('ba100000-0000-0000-0
 insert into auth.sessions(id,user_id) values('ba100000-0000-0000-0000-000000000001','ba100000-0000-0000-0000-000000000001') on conflict do nothing;
 insert into public.stores(id,name) values('ba200000-0000-0000-0000-000000000001','Uber webhook A'),('ba200000-0000-0000-0000-000000000002','Uber webhook B');
 insert into public.store_members(store_id,user_id,role) values('ba200000-0000-0000-0000-000000000001','ba100000-0000-0000-0000-000000000001','gestor');
-update pitacco_private.integration_provider_release set connector_ready=true,production_approved=true,platform_enabled=true where provider='uber-direct';
+-- Rehearse sandbox webhook setup before any commercial release.
+update pitacco_private.integration_provider_release set connector_ready=false,production_approved=false,platform_enabled=false where provider='uber-direct';
+insert into pitacco_private.platform_owner(user_id,login_name_hash) values('ba100000-0000-0000-0000-000000000001',sha256(convert_to('webhook-test-owner-uber-direct','UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
 insert into pitacco_private.integration_uber_merchant_setup(store_id,environment,customer_id,client_fingerprint,credential_revision,receiver_id) values
  ('ba200000-0000-0000-0000-000000000001','sandbox','ba300000-0000-0000-0000-000000000001',repeat('a',64),1,'ba400000-0000-0000-0000-000000000001'),
  ('ba200000-0000-0000-0000-000000000002','sandbox','ba300000-0000-0000-0000-000000000002',repeat('b',64),1,'ba400000-0000-0000-0000-000000000002');
@@ -13,6 +15,11 @@ insert into pitacco_private.integration_credential_vault(provider,environment,st
 set local role authenticated;
 select set_config('request.jwt.claim.sub','ba100000-0000-0000-0000-000000000001',true);
 select set_config('request.jwt.claims','{"session_id":"ba100000-0000-0000-0000-000000000001","role":"authenticated"}',true);
+do $test$ begin
+ assert public.pitacco_uber_merchant_webhook_status('ba200000-0000-0000-0000-000000000001','sandbox')->>'can_enable'='false';
+ begin perform public.pitacco_uber_merchant_webhook_enable('ba200000-0000-0000-0000-000000000001',1,true);raise exception 'MFA bypass';exception when object_not_in_prerequisite_state then null;end;
+end $test$;
+select set_config('request.jwt.claims','{"aal":"aal2","session_id":"ba100000-0000-0000-0000-000000000001","role":"authenticated"}',true);
 do $test$ declare s uuid:='ba200000-0000-0000-0000-000000000001';j jsonb;begin
  j:=public.pitacco_uber_merchant_webhook_status(s,'sandbox');
  assert j->>'can_enable'='true' and j->>'receiver_enabled'='false' and j->>'callback_url' is null;
@@ -53,5 +60,9 @@ do $test$ begin
  assert (select count(*) from pitacco_private.integration_uber_merchant_inbox where receiver_id='ba400000-0000-0000-0000-000000000001')=1;
  assert not has_table_privilege('authenticated','pitacco_private.integration_uber_merchant_inbox','select');
  assert not has_function_privilege('authenticated','public.pitacco_uber_merchant_receiver_context(uuid,text)','execute');
+end $test$;
+do $test$ begin
+ assert (select not connector_ready and not production_approved and not platform_enabled from pitacco_private.integration_provider_release where provider='uber-direct');
+ assert not exists(select 1 from pitacco_private.integration_store_connection where store_id='ba200000-0000-0000-0000-000000000001' and provider='uber-direct');
 end $test$;
 rollback;
