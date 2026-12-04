@@ -1535,11 +1535,16 @@ try {
       const modal=page.getByRole('dialog',{name:'Configurar '+provider,exact:true});
       await modal.waitFor();
       assert.equal(await modal.evaluate(el=>el.matches(':modal')),true);
+      await modal.getByRole('button',{name:'2. Validar',exact:true}).click();
+      await modal.getByText('Configurações avançadas · credenciais de teste e webhooks',{exact:true}).waitFor();
+      await modal.getByRole('button',{name:'3. Liberar',exact:true}).click();
+      await modal.getByRole('region',{name:'Liberação comercial'}).waitFor();
       await modal.getByRole('button',{name:'Fechar',exact:true}).click();
       await modal.waitFor({state:'detached'});
     }
     await integrationHub.locator('.ih-provider').filter({has:page.getByText('99Food',{exact:true})}).click();
     const food99Modal=page.getByRole('dialog',{name:'Configurar 99Food',exact:true});
+    await food99Modal.getByRole('button',{name:'1. Conectar',exact:true}).click();
     const food99=food99Modal.getByRole('region',{name:'Homologação 99Food',exact:true});
     await food99.getByRole('link',{name:'Abrir Portal de Desenvolvedores da 99Food'}).waitFor();
     await food99.getByLabel('Loja Pitacco para o teste',{exact:true}).selectOption(store.id);
