@@ -230,4 +230,7 @@ console.log('PASS Uber Direct merchant enrollment and cached OAuth token');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-uber-merchant-inbox.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-uber-merchant-inbox.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS Uber merchant webhook inbox and customer isolation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-sandbox-reconciliation.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-sandbox-reconciliation.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS sandbox delivery reconciliation isolation and lease');
 await db.close();
