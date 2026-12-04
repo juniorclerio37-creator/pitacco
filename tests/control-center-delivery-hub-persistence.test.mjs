@@ -24,3 +24,15 @@ test('never stores foreign, revoked, unbound or ambiguous quotes',async()=>{
 test('missing or duplicate persistence acknowledgments fail closed',async()=>{
  for(const result of [null,[],[{quoteId:'invalid'}],[{quoteId},{quoteId}]])await assert.rejects(createDeliveryHubPersistence(async()=>result)({context,quotes:[quote]}),/quote_persistence_unconfirmed/);
 });
+
+test('partner distance persistence uses current actor, endpoint basis and individual distance only',async()=>{
+ const c={...context,distanceSource:'partner',routeMeters:null,basisFingerprint:'b'.repeat(64),actorId:storeId,sessionId:orderId};
+ let calls=0;
+ const persist=createDeliveryHubPersistence(async(name,p)=>{
+  calls++;assert.equal(name,'pitacco_delivery_hub_partner_quote_record');assert.equal(p.p_actor,c.actorId);assert.equal(p.p_session,c.sessionId);assert.equal(p.p_basis,c.basisFingerprint);assert.equal(p.p_quotes[0].distanceMeters,2500);assert.ok(!Object.hasOwn(p,'p_route_meters'));return [{quoteId}];
+ });
+ assert.deepEqual(await persist({context:c,quotes:[quote]}),[{quoteId}]);
+ for(const q of [{...quote,distanceMeters:null},{...quote,distanceMeters:3001}])await assert.rejects(persist({context:c,quotes:[q]}),/invalid_partner_distance/);
+ await assert.rejects(persist({context:{...c,sessionId:null},quotes:[quote]}),/invalid_persistence_context/);
+ assert.equal(calls,1);
+});
