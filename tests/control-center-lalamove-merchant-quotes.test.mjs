@@ -38,3 +38,10 @@ test('No quote from another account, wrong revision, ambiguous mappings or unsup
  assert.equal(f.calls.length,0);
  const r=await quoteMerchantLalamoveModes({...base,serviceMappings:[{...mappings[0],credentialRevision:2},service('bike','MOTORCYCLE'),service('moto','MOTORCYCLE')]},{...f,now});assert.equal(r.reason,'no_verified_service');assert.equal(f.calls.length,1);
 });
+
+test('without external routing, use each Lalamove quote distance and reject unknown or excessive distance',async()=>{
+ const c={...base,routeMeters:null,distanceSource:'partner',serviceMappings:mappings};
+ for(const [distance,expected] of [['3000',['moto','bike']],['3001',['moto']],['7000',['moto']],['7001',[]],['unknown',[]]]){
+  const r=await quoteMerchantLalamoveModes(c,{...fixture({distance}),now});assert.deepEqual(r.quotes.map(q=>q.vehicle),expected);
+ }
+});
