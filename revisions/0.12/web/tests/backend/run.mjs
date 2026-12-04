@@ -200,4 +200,7 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-deliv
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-partner-order-cards.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-delivery-settings.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS integration delivery preferences and order card isolation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-store-activation.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-store-activation.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration store activation and global pause');
 await db.close();
