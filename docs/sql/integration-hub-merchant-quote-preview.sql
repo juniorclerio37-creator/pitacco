@@ -9,6 +9,9 @@ begin
  -- Validate the exact order scope, not a browser-provided order or address.
  f:=pitacco_private.integration_hub_order_fingerprint(p_store,p_order);
  eligible:=exists(select 1 from pitacco_private.integration_effective_capabilities(p_store) c where c.capability='delivery.quote' and c.provider in ('lalamove','uber-direct'));
+ if eligible and pitacco_private.integration_own_courier_available(p_store) then
+  return jsonb_build_object('available',true,'operational',false,'ownPriority',true,'quotes','[]'::jsonb);
+ end if;
  if not eligible then return jsonb_build_object('available',false,'operational',false,'quotes','[]'::jsonb);end if;
  if exists(select 1 from pitacco_private.integration_hub_dispatch where store_id=p_store and order_id=p_order and state<>'released') or exists(select 1 from public.deliveries where store_id=p_store and order_id=p_order and status<>'cancelada' and (status<>'pendente' or courier_id is not null or logistics_provider is distinct from 'loja')) then return jsonb_build_object('available',false,'operational',false,'quotes','[]'::jsonb);end if;
  select coalesce(jsonb_agg(jsonb_build_object('quoteId',q.id,'provider',q.provider,'vehicle',q.vehicle,'feeCents',q.fee_cents,'currency','BRL','durationMinutes',q.duration_minutes,'distanceMeters',q.provider_distance_meters,'expiresAt',floor(extract(epoch from q.expires_at)*1000)::bigint) order by q.fee_cents,q.id),'[]'::jsonb) into offers
