@@ -30,7 +30,7 @@ test("concluded tab can only reuse sanitized, local-day deliveries",()=>{
 test("approved white dashboard retains actual earnings and courier RPC actions",()=>{
  const page=readFileSync(new URL("./painel.html",import.meta.url),"utf8");
  const css=readFileSync(new URL("./painel.css",import.meta.url),"utf8");
- for(const label of ["Saldo do dia","Entregas hoje","Ganhos no mês","Aguardando coleta",
+ for(const label of ["Saldo acumulado","Entregas hoje","Ganhos no mês","Aguardando coleta",
  "Entregas em andamento","Entregas concluídas"]){
   assert.ok(page.includes(label),label);
  }
@@ -38,6 +38,9 @@ test("approved white dashboard retains actual earnings and courier RPC actions",
  assert.match(page,/id="homeTodayCount"/);
  assert.match(page,/id="homeMonthBalance"/);
  assert.match(page,/pitacco_driver_earnings/);
+ assert.match(page,/pitacco_own_return_account_balances/);
+ assert.match(page,/brl\.format\(balance\)/);
+ assert.match(page,/Saldo negativo será compensado pelos próximos ganhos/);
  assert.match(page,/pitacco_driver_history/);
  assert.match(page,/pitacco_driver_collect/);
  assert.match(page,/requestCourierPickup\(d\)/);
