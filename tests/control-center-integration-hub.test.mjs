@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {connectorSetupState} from '../revisions/0.12/web/integrationSetupState.mjs';
+import {connectorSetupState,integrationAccountModel,integrationCardState} from '../revisions/0.12/web/integrationSetupState.mjs';
 import {integrationCatalog,filterIntegrations,integrationStatus} from '../revisions/0.12/web/integrationCatalog.mjs';
 test('99Food marketplace and 99Entrega logistics are independent',()=>{
  const food=integrationCatalog.find(p=>p.id==='99food'),delivery=integrationCatalog.find(p=>p.id==='99entrega');
@@ -40,4 +40,21 @@ test('Setup cards distinguish sandbox credentials and production approval',()=>{
  assert.equal(connectorSetupState(p,{...row,connector_ready:true,production_approved:true},{configured:true}).label,'Pronto para liberar');
  assert.equal(connectorSetupState(p,{...row,connector_ready:true,production_approved:true,platform_enabled:true},null).label,'Liberado para lojistas');
  assert.equal(connectorSetupState(p,{...row,platform_enabled:true},{configured:true}).tone,'warning');
+});
+
+test('smart cards distinguish global, linked and merchant-owned accounts without claiming approval',()=>{
+ for(const id of ['ifood','ifood-shipping','99food','99entrega'])assert.equal(integrationAccountModel(id).type,'linked');
+ assert.equal(integrationAccountModel('99entrega').pending,true);
+ for(const id of ['uber-direct','lalamove','pagbank','mercado-pago'])assert.equal(integrationAccountModel(id).type,'merchant');
+ for(const id of ['asaas','firebase','sendpulse'])assert.equal(integrationAccountModel(id).type,'central');
+ for(const p of integrationCatalog){
+  assert.equal(integrationCardState(p,null,null,null).released,false);
+  assert.ok(integrationCardState(p,null,null,null).label);
+ }
+ const p=integrationCatalog.find(x=>x.id==='uber-direct');
+ const row={provider:p.id,connector_ready:true,production_approved:false,platform_enabled:true};
+ assert.equal(integrationCardState(p,row,null,null).released,false);
+ assert.equal(integrationCardState(p,{...row,production_approved:true},null,null).released,true);
+ const delivery=integrationCatalog.find(x=>x.id==='99entrega');
+ assert.equal(integrationCardState(delivery,null,{configured:false},null).tab,'connect');
 });
