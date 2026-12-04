@@ -1833,7 +1833,28 @@ try {
       assert.equal(await board.locator('.pedidos-kpis').isVisible(),false);
       assert.equal(await board.locator('.pedidos-stage-empty').count(),0);
       const grid=board.locator('.mobile-order-grid');
-      assert.equal(await grid.evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),width===375?1:2);
+      // Each stage now has its own responsive card grid. The outer board
+      // stacks independent sections instead of flattening all cards into one grid.
+      assert.deepEqual(await grid.evaluate(el=>{const s=getComputedStyle(el);return [s.display,s.flexDirection]}),['flex','column']);
+      const stageIds=['analysis','preparing','ready','delivery','scheduled','completed','cancelled','returned'];
+      const sections=grid.locator(':scope > .pedidos-stage-column');
+      const actualStageIds=await sections.evaluateAll(nodes=>nodes.map(el=>el.dataset.stage));
+      assert.deepEqual(actualStageIds.filter(id=>stageIds.includes(id)),stageIds);
+      assert.equal(new Set(actualStageIds).size,actualStageIds.length,'Stage sections must not be duplicated');
+      for(const id of stageIds){
+        const section=grid.locator(':scope > .pedidos-stage-column[data-stage="'+id+'"]');
+        await section.waitFor({state:'visible'});
+        assert.equal(await section.evaluate(el=>getComputedStyle(el).display),'grid');
+        assert.equal(await section.locator('.mobile-stage-toggle').getAttribute('aria-expanded'),'true');
+        assert.ok(await section.evaluate(el=>el.scrollWidth<=el.clientWidth+2),'Stage '+id+' must not overflow horizontally');
+      }
+      const completedToggle=grid.locator('[data-stage="completed"] > .mobile-stage-toggle');
+      const analysisToggle=grid.locator('[data-stage="analysis"] > .mobile-stage-toggle');
+      await completedToggle.click();
+      assert.equal(await completedToggle.getAttribute('aria-expanded'),'false');
+      assert.equal(await analysisToggle.getAttribute('aria-expanded'),'true','Collapsing history must not hide active orders');
+      await completedToggle.click();
+      assert.equal(await completedToggle.getAttribute('aria-expanded'),'true');
       assert.ok(await mobile.evaluate(el=>el.scrollWidth<=el.clientWidth+2),'Companion must not scroll horizontally');
       await gear.click();
       const dialog=mobile.getByRole('dialog',{name:'Configurações'});
