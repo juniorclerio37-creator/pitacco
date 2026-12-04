@@ -25,3 +25,8 @@ test('rate limit and unconfirmed outcomes are redacted, no retries',async()=>{
   const r=await h(request());assert.equal(r.status,status);assert.deepEqual(await r.json(),{state});assert.equal(calls,1);
  }
 });
+
+test('own fleet priority does not call a partner or expose any personal courier data',async()=>{
+ let calls=0;const handler=createMerchantQuoteHandler({enabled:true,authorize:async()=>({available:false,reason:'own_priority',private:'PRIVATE'}),run:async()=>{calls++;return {quotes:[]}}});
+ const r=await handler(request());assert.equal(r.status,200);assert.deepEqual(await r.json(),{state:'own_priority'});assert.equal(calls,0);
+});
