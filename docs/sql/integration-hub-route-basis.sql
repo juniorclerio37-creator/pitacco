@@ -2,7 +2,7 @@
 -- merchant browser. Original checkout quote identifies the exact delivery point;
 -- its distance_m is NOT reused, since circle/polygon pricing may be geometric.
 begin;
--- Conservatively prioritize every active own-fleet courier marked available.
+-- Own-fleet availability is a display priority, not a quotation restriction.
 -- Do not infer trip capacity from GPS, price or number of deliveries. The
 -- existing allocation/grouping workflow remains authoritative.
 create or replace function pitacco_private.integration_own_courier_available(p_store uuid)
@@ -18,7 +18,6 @@ begin
  if not pitacco_private.integration_lalamove_manager_allowed(p_store,p_actor,p_session::text) then raise exception 'Sem permissão' using errcode='42501';end if;
  select * into o from public.orders where id=p_order and store_id=p_store and status='accepted' and preparation_status='ready' and source='proprio' and channel='Delivery próprio' and receipt->>'logistics'='loja' and request_id is not null for share;
  if not found then return null;end if;
- if pitacco_private.integration_own_courier_available(p_store) then return null;end if;
  if not exists(select 1 from pitacco_private.integration_effective_capabilities(p_store) where capability='delivery.quote' and provider in ('lalamove','uber-direct')) then return null;end if;
  if exists(select 1 from pitacco_private.integration_hub_dispatch where order_id=p_order and state<>'released') or exists(select 1 from public.deliveries where order_id=p_order and store_id=p_store and status<>'cancelada' and (status<>'pendente' or courier_id is not null or logistics_provider is distinct from 'loja')) then return null;end if;
  select * into s from public.stores where id=p_store for share;
