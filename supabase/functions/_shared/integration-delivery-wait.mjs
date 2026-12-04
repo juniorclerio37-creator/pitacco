@@ -2,14 +2,14 @@ import {partnerDeliveryRecovery} from './integration-delivery-recovery.mjs';
 // Pure decision helper; backend must persist original search start and confirm all facts.
 // Never directly dispatch, release a reservation or cancel the sale.
 export function evaluateDeliveryWait({snapshot,policy,searchStartedAt,now=Date.now(),orderEligible,ownCourierAvailable,quotes=[]}={}){
- const base={action:'none',sound:false,overdue:false,allowNewDispatch:false};
+ const base={action:'none',cardAlert:false,overdue:false,allowNewDispatch:false};
  if(!policy||![5,10,15,20].includes(policy.max_wait_minutes)||!['manual','partner','own'].includes(policy.fallback_mode)||!Number.isFinite(searchStartedAt)||!Number.isFinite(now)||searchStartedAt>now||orderEligible!==true)return base;
  const recovery=partnerDeliveryRecovery(snapshot);
  const elapsed=now-searchStartedAt,overdue=elapsed>=policy.max_wait_minutes*60000;
  const warning=elapsed>=300000;
- if(recovery.priority==='urgent')return {...base,action:'urgent_review',sound:policy.sound_enabled===true,overdue,reason:recovery.reason};
+ if(recovery.priority==='urgent')return {...base,action:'urgent_review',cardAlert:true,overdue,reason:recovery.reason};
  if(['courier_on_way','courier_arrived','in_delivery','delivered'].includes(recovery.state))return base;
- const common={...base,overdue,sound:warning&&policy.sound_enabled===true};
+ const common={...base,overdue,cardAlert:warning};
  if(!overdue)return {...common,action:warning?'warn_wait':'none'};
  if(!recovery.allowNewDispatch)return {...common,action:'await_verified_closure'};
  if(policy.fallback_mode==='manual')return {...common,action:'manual_review',allowNewDispatch:true};
