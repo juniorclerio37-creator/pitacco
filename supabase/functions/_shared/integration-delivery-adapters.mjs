@@ -7,7 +7,7 @@ export function createPitaccoDeliveryAdapters({loadLalamove,load99Entrega,fetche
  const adapters={};
  if(typeof loadLalamove==='function')adapters.lalamove={async getQuotes(c,x){
   const ctx=await loadLalamove(c,x);
-  if(!ctx||ctx.storeId!==c.storeId||ctx.orderId!==c.orderId||ctx.environment!==c.environment||ctx.credentialRevision!==x.credentialRevision||ctx.accountFingerprint!==x.accountReference||ctx.routeRevision!==c.routeRevision||ctx.routeMeters!==c.routeMeters||ctx.externalOrderId!==c.externalOrderId)throw Error('credential_context_changed');
+  if(!ctx||ctx.storeId!==c.storeId||ctx.orderId!==c.orderId||ctx.environment!==c.environment||ctx.credentialRevision!==x.credentialRevision||ctx.accountFingerprint!==x.accountReference||ctx.routeRevision!==c.routeRevision||ctx.routeMeters!==c.routeMeters||ctx.distanceSource!==c.distanceSource||ctx.basisFingerprint!==c.basisFingerprint||ctx.externalOrderId!==c.externalOrderId)throw Error('credential_context_changed');
   const result=await quoteMerchantLalamoveModes(ctx,{fetcher,now});
   return {quotes:result.quotes.map(q=>({...q,accountReference:x.accountReference,connectionRevision:x.connectionRevision}))};
  }};
