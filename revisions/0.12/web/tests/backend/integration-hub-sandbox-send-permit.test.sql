@@ -37,11 +37,14 @@ end $test$;
 reset role;
 set local role service_role;
 do $test$ declare d uuid:=current_setting('pitacco.test_send_reservation')::uuid;j jsonb;p uuid;begin
+ j:=public.pitacco_delivery_hub_sandbox_dispatch_context(d);
+ assert j->>'reservationId'=d::text and j->>'provider'='lalamove' and j->>'feeCents'='900' and j->'account'->>'revision'='1' and j->'account'?'envelope';
  begin perform public.pitacco_delivery_hub_sandbox_begin(d,repeat('d',64));raise exception 'wrong contact';exception when insufficient_privilege then null;end;
  j:=public.pitacco_delivery_hub_sandbox_begin(d,repeat('c',64));
  assert j->>'state'='sending' and j->>'feeCents'='900' and j->>'environment'='sandbox' and j->>'contactFingerprint'=repeat('c',64);
  assert j->'stopIds'='["stop-a","stop-b"]'::jsonb and j->>'vehicle'='moto';
  p:=(j->>'permitId')::uuid;
+ assert public.pitacco_delivery_hub_sandbox_dispatch_context(d) is null;
  begin perform public.pitacco_delivery_hub_sandbox_begin(d,repeat('c',64));raise exception 'duplicate send';exception when insufficient_privilege then null;end;
  begin perform public.pitacco_delivery_hub_sandbox_finish(d,gen_random_uuid(),'123','submitted');raise exception 'wrong permit';exception when insufficient_privilege then null;end;
  j:=public.pitacco_delivery_hub_sandbox_finish(d,p,null,'uncertain');
