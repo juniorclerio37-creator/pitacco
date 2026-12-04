@@ -1,14 +1,14 @@
 """Final approved modern merchant workspaces, preserving legacy operational functions."""
 from pathlib import Path
 p=Path('web/src.jsx');s=p.read_text(encoding='utf-8')
-s="import {ModernIntegrations,ModernFinance,ModernCustomers} from './MerchantModern.jsx';\n"+s
+s="import {ModernFinance,ModernCustomers} from './MerchantModern.jsx';\n"+s
 def replace(old,new):
  global s
  assert s.count(old)==1, f'Modern layout anchor: {old[:100]} ({s.count(old)})'
  s=s.replace(old,new,1)
 start=s.index("{tab==='Integrações'&&active&&")
 end=s.index("{tab==='Lançamentos'&&active&&",start)
-s=s[:start]+""" {tab==='Integrações'&&active&&<ModernIntegrations key={selected} client={supabase} storeId={selected} manager={manager} menu={storefront.menu} onMenu={()=>setTab('Pagamentos da loja')}/>}
+s=s[:start]+""" {tab==='Integrações'&&active&&<MerchantIntegrationHub key={selected} client={supabase} storeId={selected} storeName={active.name} manager={manager} menu={storefront.menu} onMenu={()=>setTab('Pagamentos da loja')} onOrders={()=>setTab('Pedidos')}/>}
 """+s[end:]
 start=s.index("{tab==='Lançamentos'&&active&&")
 # The old history is a single JSX fragment. Keep the next module untouched.
@@ -26,7 +26,7 @@ import re
 headers=list(re.finditer(r'<h2>\{([^{}\n]*primary[^{}\n]*)\}</h2>',s))
 assert len(headers)==1,'Expected one merchant workspace heading'
 m=headers[0]
-s=s[:m.start()]+"<h2>{tab==='Entrega externa'?'Entregas parceiras':tab==='Ocorrências'?'Central de Ocorrências':("+m.group(1)+")}</h2>"+s[m.end():]
+s=s[:m.start()]+"<h2>{tab==='Integrações'||tab==='Entrega externa'?'Central de integrações':tab==='Ocorrências'?'Central de Ocorrências':("+m.group(1)+")}</h2>"+s[m.end():]
 
 # Replace the obsolete external draft form with the already implemented,
 # server-authorized integration hub. Keep the modern marketplace workspace.
@@ -35,7 +35,7 @@ assert "import MerchantIntegrationHub from './MerchantIntegrationHub.jsx';" in s
 legacy=re.compile(r"(?m)^\s*\{tab==='Entrega externa'&&active&&<div className=\"panel\"><h3>Solicitar entrega externa</h3>[^\n]*?</form></div>\}")
 matches=list(legacy.finditer(s))
 assert len(matches)==1, f'Expected one obsolete external draft form ({len(matches)})'
-replacement="""{tab==='Entrega externa'&&active&&!isDriver&&<><div className="panel"><h3>Entregas parceiras</h3><p>Configure as conexões disponíveis nesta loja. Para despachar um pedido, abra Pedidos e toque em Selecionar entregador. Os entregadores próprios têm prioridade. iFood Sob Demanda, 99Entrega, Uber Direct e Lalamove dependem de liberação e homologação; nenhuma contratação é feita nesta página.</p><button type="button" className="secondary" onClick={()=>setTab('Pedidos')}>Ir para Pedidos</button></div><MerchantIntegrationHub key={selected} client={supabase} storeId={selected} storeName={active.name} manager={manager}/></>}"""
+replacement=""
 s=s[:matches[0].start()]+"\n"+replacement+s[matches[0].end():]
 assert 'Solicitar entrega externa</h3>' not in s
 p.write_text(s,encoding='utf-8')
