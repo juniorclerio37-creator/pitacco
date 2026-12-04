@@ -4,12 +4,20 @@ export function eligiblePartnerVehicles(routeMeters){
  if(!Number.isSafeInteger(routeMeters)||routeMeters<=0||routeMeters>7000)return [];
  return routeMeters<=3000?['bike','moto']:['moto'];
 }
-// Unknown provider vehicle is not a motorcycle. Require explicit provider service
-// support and a quote that guarantees the requested mode before offering it.
+// Only Lalamove has merchant-selectable bicycle and motorcycle services.
+export function partnerVehicleWithinPolicy(provider,vehicle,meters){
+ if(!Number.isSafeInteger(meters)||meters<1||meters>7000)return false;
+ if(provider==='lalamove')return eligiblePartnerVehicles(meters).includes(vehicle);
+ if(provider==='ifood-shipping')return ['bike','moto'].includes(vehicle);
+ return ['99entrega','uber-direct'].includes(provider)&&vehicle==='moto';
+}
+// Verification still required for dispatchable offers; an unknown vehicle
+// may be shown as informational, not falsely attested as a motorcycle.
 export function partnerQuoteVehicleAllowed(quote,routeMeters,distanceSource){
- if(distanceSource==='partner')return routeMeters===null&&quote?.vehicleVerified===true&&eligiblePartnerVehicles(quote.distanceMeters).includes(quote.vehicle);
- return !!quote&&eligiblePartnerVehicles(routeMeters).includes(quote.vehicle)&&quote.vehicleVerified===true&&
- (quote.distanceMeters==null||Number.isSafeInteger(quote.distanceMeters)&&eligiblePartnerVehicles(quote.distanceMeters).includes(quote.vehicle));
+ if(!quote||quote.vehicleVerified!==true)return false;
+ const allowed=m=>partnerVehicleWithinPolicy(quote.provider,quote.vehicle,m);
+ if(distanceSource==='partner')return routeMeters===null&&allowed(quote.distanceMeters);
+ return allowed(routeMeters)&&(quote.distanceMeters==null||allowed(quote.distanceMeters));
 }
 export function planPartnerModalQuotes(routeMeters,services,distanceSource){
  if(!Array.isArray(services))return [];
@@ -17,5 +25,5 @@ export function planPartnerModalQuotes(routeMeters,services,distanceSource){
  const eligible=distanceSource==='partner'&&routeMeters===null?['bike','moto']:eligiblePartnerVehicles(routeMeters);
  const providers=new Set(['99entrega','ifood-shipping','uber-direct','lalamove']);
  const seen=new Set();
- return services.filter(s=>s&&providers.has(s.provider)&&s.authorized===true&&s.serviceVerified===true&&eligible.includes(s.vehicle)&&typeof s.serviceType==='string'&&s.serviceType.length>0&&s.serviceType.length<=160).filter(s=>{const key=JSON.stringify([s.provider,s.vehicle,s.serviceType]);if(seen.has(key))return false;seen.add(key);return true}).map(({provider,vehicle,serviceType})=>({provider,vehicle,serviceType}));
+ return services.filter(s=>s&&providers.has(s.provider)&&s.authorized===true&&s.serviceVerified===true&&(distanceSource==='partner'&&routeMeters===null?partnerVehicleWithinPolicy(s.provider,s.vehicle,1):partnerVehicleWithinPolicy(s.provider,s.vehicle,routeMeters))&&typeof s.serviceType==='string'&&s.serviceType.length>0&&s.serviceType.length<=160).filter(s=>{const key=JSON.stringify([s.provider,s.vehicle,s.serviceType]);if(seen.has(key))return false;seen.add(key);return true}).map(({provider,vehicle,serviceType})=>({provider,vehicle,serviceType}));
 }
