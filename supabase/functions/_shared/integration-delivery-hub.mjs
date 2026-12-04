@@ -69,7 +69,7 @@ export function createDeliveryQuoteHub({factory,resolveContext,persistQuotes,now
   // provider quote IDs, credential identifiers, addresses or raw payloads.
   const stored=await persistQuotes({context:latest,quotes:accepted});
   if(!Array.isArray(stored)||stored.length!==accepted.length||stored.some(s=>!uuid(s?.quoteId))||new Set(stored.map(s=>s.quoteId)).size!==stored.length)throw Error('quote_persistence_unconfirmed');
-  const quotes=accepted.map((q,i)=>({quoteId:stored[i].quoteId,provider:q.provider,vehicle:q.vehicle,feeCents:q.feeCents,currency:'BRL',durationMinutes:q.durationMinutes,expiresAt:q.expiresAt,distanceMeters:q.distanceMeters}));
+  const quotes=accepted.map((q,i)=>({quoteId:stored[i].quoteId,provider:q.provider,vehicle:q.vehicle,feeCents:q.feeCents,currency:'BRL',durationMinutes:q.durationMinutes,expiresAt:q.expiresAt,distanceMeters:q.distanceMeters,...(q.vehicle==='provider_assigned'?{contractible:false,durationMinMinutes:q.durationMinMinutes,durationMaxMinutes:q.durationMaxMinutes}:{})}));
   const duration=q=>q.durationMinutes??Number.MAX_SAFE_INTEGER;
   quotes.sort((a,b)=>priority==='duration'?duration(a)-duration(b)||a.feeCents-b.feeCents:a.feeCents-b.feeCents||duration(a)-duration(b));
   return {quotes,unavailable,reason:null};
