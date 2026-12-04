@@ -21,6 +21,7 @@ begin
  where a.store_id=p_store and a.order_id=p_order and a.environment='production' and a.order_fingerprint=f and a.expires_at>t and a.provider in ('lalamove','uber-direct')
  and not exists(select 1 from pitacco_private.integration_credential_vault n where n.store_id=v.store_id and n.provider=v.provider and n.environment=v.environment and n.revision>v.revision)
  and ((a.provider='lalamove' and a.expires_at<=a.quoted_at+interval '5 minutes' and exists(select 1 from pitacco_private.integration_lalamove_merchant_setup s where s.store_id=a.store_id and s.environment='production' and s.credential_revision=a.credential_revision and s.account_fingerprint=a.account_reference)) or (a.provider='uber-direct' and a.expires_at<=a.quoted_at+interval '15 minutes' and exists(select 1 from pitacco_private.integration_uber_merchant_setup s where s.store_id=a.store_id and s.environment='production' and s.credential_revision=a.credential_revision and s.customer_id::text=a.account_reference)))
+ and (a.route_basis_fingerprint is null or a.route_basis_fingerprint=(public.pitacco_delivery_hub_route_basis(p_store,p_order,auth.uid(),(auth.jwt()->>'session_id')::uuid)->>'basisFingerprint'))
  and not exists(select 1 from pitacco_private.integration_hub_dispatch d where d.quote_id=a.id)
  order by a.provider,a.vehicle,a.quoted_at desc,a.id
  ) q;
