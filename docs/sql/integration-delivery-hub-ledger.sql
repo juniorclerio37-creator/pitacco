@@ -28,6 +28,7 @@ create table if not exists pitacco_private.integration_hub_quote(
  check(vehicle<>'bike' or (route_meters<=3000 and coalesce(provider_distance_meters,route_meters)<=3000)),
  unique(store_id,provider,environment,account_reference,credential_revision,provider_quote)
 );
+alter table pitacco_private.integration_hub_quote add column if not exists route_basis_fingerprint text check(route_basis_fingerprint ~ '^[0-9a-f]{64}$');
 create index if not exists integration_hub_quote_order on pitacco_private.integration_hub_quote(store_id,order_id,expires_at desc);
 alter table pitacco_private.integration_hub_quote enable row level security;
 revoke all on pitacco_private.integration_hub_quote from public,anon,authenticated,service_role;
