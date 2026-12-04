@@ -241,4 +241,7 @@ console.log('PASS one-use Uber sandbox send permits');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-merchant-quote-preview.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-merchant-quote-preview.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS merchant quote preview with current tenant and production account scope');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-route-basis.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-route-basis.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS trusted partner route basis and location isolation');
 await db.close();
