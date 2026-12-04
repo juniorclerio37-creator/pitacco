@@ -1,12 +1,13 @@
 begin;
 insert into auth.users(id,email,email_confirmed_at) values('bb100000-0000-0000-0000-000000000001','reconcile-fixture@example.invalid',now());
+insert into auth.sessions(id,user_id) values('bb100000-0000-0000-0000-000000000001','bb100000-0000-0000-0000-000000000001');
 insert into public.stores(id,name) values('bb200000-0000-0000-0000-000000000001','Sandbox reconciliation');
 insert into public.store_members(store_id,user_id,role) values('bb200000-0000-0000-0000-000000000001','bb100000-0000-0000-0000-000000000001','gestor');
 select set_config('request.jwt.claim.sub','bb100000-0000-0000-0000-000000000001',true);
-select set_config('request.jwt.claims','{"sub":"bb100000-0000-0000-0000-000000000001","role":"authenticated"}',true);
+select set_config('request.jwt.claims','{"sub":"bb100000-0000-0000-0000-000000000001","role":"authenticated","session_id":"bb100000-0000-0000-0000-000000000001"}',true);
 select public.pitacco_merchant_confirm_plan_change('bb200000-0000-0000-0000-000000000001','free','2026-11-24-v4');
 insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt) values('bb300000-0000-0000-0000-000000000001','bb200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','ready','{}');
-insert into pitacco_private.integration_lalamove_merchant_setup(store_id,environment,account_fingerprint,receiver_id,credential_revision,city_count,receiver_enabled) values('bb200000-0000-0000-0000-000000000001','sandbox',repeat('a',64),'bb400000-0000-0000-0000-000000000001',1,1,true);
+insert into pitacco_private.integration_lalamove_merchant_setup(store_id,environment,account_fingerprint,receiver_id,credential_revision,city_count,receiver_enabled,webhook_verified) values('bb200000-0000-0000-0000-000000000001','sandbox',repeat('a',64),'bb400000-0000-0000-0000-000000000001',1,1,true,true);
 insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext) values('lalamove','sandbox','bb200000-0000-0000-0000-000000000001',1,'test-v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
 insert into pitacco_private.integration_hub_quote(id,store_id,order_id,provider,environment,account_reference,credential_revision,connection_revision,release_revision,route_revision,order_fingerprint,route_meters,provider_quote,external_reference,vehicle,fee_cents,quoted_at,expires_at) values('bb500000-0000-0000-0000-000000000001','bb200000-0000-0000-0000-000000000001','bb300000-0000-0000-0000-000000000001','lalamove','sandbox',repeat('a',64),1,1,1,1,repeat('b',64),2500,'fixture_quote','fixture_order','moto',900,now(),now()+interval '5 minutes');
 insert into pitacco_private.integration_hub_dispatch(id,quote_id,store_id,order_id,actor_id,environment,provider,fee_cents,state,provider_reference) values('bb600000-0000-0000-0000-000000000001','bb500000-0000-0000-0000-000000000001','bb200000-0000-0000-0000-000000000001','bb300000-0000-0000-0000-000000000001','bb100000-0000-0000-0000-000000000001','sandbox','lalamove',900,'submitted','123');
@@ -45,6 +46,23 @@ begin
  assert j=k and j->>'state'='awaiting_review';
  perform set_config('pitacco.cancel_test_intent',j->>'intentId',true);
 end $test$;
+-- The same service call cannot use an expired manager session or disabled receiver.
+update auth.sessions set not_after=now()-interval '1 minute' where id='bb100000-0000-0000-0000-000000000001';
+set local role service_role;
+do $test$ begin
+ assert public.pitacco_delivery_hub_sandbox_cancel_context(current_setting('pitacco.cancel_test_intent')::uuid) is null;
+ begin perform public.pitacco_delivery_hub_sandbox_cancel_begin(current_setting('pitacco.cancel_test_intent')::uuid,'{}');raise exception 'TEST FAILURE expired session';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+update auth.sessions set not_after=null where id='bb100000-0000-0000-0000-000000000001';
+update pitacco_private.integration_lalamove_merchant_setup set receiver_enabled=false where receiver_id='bb400000-0000-0000-0000-000000000001';
+set local role service_role;
+do $test$ begin
+ assert public.pitacco_delivery_hub_sandbox_cancel_context(current_setting('pitacco.cancel_test_intent')::uuid) is null;
+ begin perform public.pitacco_delivery_hub_sandbox_cancel_begin(current_setting('pitacco.cancel_test_intent')::uuid,'{}');raise exception 'TEST FAILURE disabled receiver';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+update pitacco_private.integration_lalamove_merchant_setup set receiver_enabled=true where receiver_id='bb400000-0000-0000-0000-000000000001';
 set local role service_role;
 do $test$ declare i uuid:=current_setting('pitacco.cancel_test_intent')::uuid;j jsonb;p uuid;preflight jsonb:=jsonb_build_object('provider','lalamove','providerOrderId','123','accountReference',repeat('a',64),'credentialRevision',1,'status','assigned','environment','sandbox','custody','store','custodyVerified',true,'bindingVerified',true);
 begin
