@@ -154,4 +154,56 @@ begin
 end $f$;
 revoke all on function public.pitacco_delivery_hub_sandbox_cancel_begin(uuid,jsonb),public.pitacco_delivery_hub_sandbox_cancel_finish(uuid,uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_delivery_hub_sandbox_cancel_begin(uuid,jsonb),public.pitacco_delivery_hub_sandbox_cancel_finish(uuid,uuid,text) to service_role;
+-- Exact cancellation observation is distinct from rejection, expiration,
+-- return, or a successful cancellation request. The existing lease validates
+-- the order/account binding; this wrapper adds only a redacted boolean.
+create or replace function public.pitacco_delivery_hub_sandbox_reconcile_finish_v2(p_dispatch uuid,p_lease uuid,p_state text,p_vehicle text,p_cancel_observed boolean)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare j jsonb;
+begin
+ if p_cancel_observed is null or (p_cancel_observed and p_state is distinct from 'attention') then raise exception 'Observação inválida' using errcode='22023';end if;
+ j:=public.pitacco_delivery_hub_sandbox_reconcile_finish(p_dispatch,p_lease,p_state,p_vehicle);
+ if j->>'committed'='true' and j->>'reconciled'='true' then
+  update pitacco_private.integration_hub_sandbox_snapshot set snapshot=snapshot||jsonb_build_object('cancellationObserved',p_cancel_observed) where dispatch_id=p_dispatch;
+ end if;
+ return j;
+end $f$;
+revoke all on function public.pitacco_delivery_hub_sandbox_reconcile_finish_v2(uuid,uuid,text,text,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_delivery_hub_sandbox_reconcile_finish_v2(uuid,uuid,text,text,boolean) to service_role;
+
+-- Manual review rehearsal only. An authorized database reviewer, not a browser
+-- or generic webhook, must verify current package custody, all linked attempts
+-- and final charges independently. No grants or automatic release path.
+create table if not exists pitacco_private.integration_hub_cancel_review(
+ intent_id uuid primary key references pitacco_private.integration_hub_cancel_intent(id) on delete restrict,
+ reviewed_by uuid not null,
+ reviewed_at timestamptz not null default clock_timestamp(),
+ observed_at timestamptz not null,
+ evidence_reference text not null check(evidence_reference ~ '^[A-Za-z0-9_-]{1,160})
+);
+alter table pitacco_private.integration_hub_cancel_review enable row level security;
+revoke all on pitacco_private.integration_hub_cancel_review from public,anon,authenticated,service_role;
+create or replace function pitacco_private.integration_hub_sandbox_cancel_release(p_intent uuid,p_evidence_reference text,p_package_at_store boolean,p_all_attempts_closed boolean,p_charges_resolved boolean)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare i pitacco_private.integration_hub_cancel_intent%rowtype;d pitacco_private.integration_hub_dispatch%rowtype;s pitacco_private.integration_hub_sandbox_snapshot%rowtype;oid uuid;t timestamptz;
+begin
+ if auth.uid() is null or p_evidence_reference is null or p_evidence_reference !~ '^[A-Za-z0-9_-]{1,160} or p_package_at_store is distinct from true or p_all_attempts_closed is distinct from true or p_charges_resolved is distinct from true then raise exception 'Revisão incompleta' using errcode='22023';end if;
+ select x.order_id into oid from pitacco_private.integration_hub_cancel_intent c join pitacco_private.integration_hub_dispatch x on x.id=c.dispatch_id where c.id=p_intent;
+ if not found then raise exception 'Cancelamento indisponível' using errcode='42501';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('delivery-hub:'||oid::text,0));
+ t:=clock_timestamp();
+ select * into i from pitacco_private.integration_hub_cancel_intent where id=p_intent for update;
+ select * into d from pitacco_private.integration_hub_dispatch where id=i.dispatch_id and environment='sandbox' and provider in ('lalamove','uber-direct') for update;
+ if not found or not coalesce(public.is_store_manager(d.store_id),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if d.state='released' and exists(select 1 from pitacco_private.integration_hub_cancel_review where intent_id=i.id) then return jsonb_build_object('state','cancellation_confirmed','allowNewDispatch',true,'environment','sandbox');end if;
+ if d.state<>'submitted' or i.state not in ('cancellation_requested','uncertain') or i.sent_at is null or i.permit_id is null then raise exception 'Cancelamento não reconciliável' using errcode='55000';end if;
+ select * into s from pitacco_private.integration_hub_sandbox_snapshot where dispatch_id=d.id for update;
+ if not found or s.lease_id is not null or s.verified_at is null or s.verified_at<i.sent_at or s.verified_at<t-interval '2 minutes' or s.verified_at>t or s.snapshot->>'verified' is distinct from 'true' or s.snapshot->>'environment' is distinct from 'sandbox' or s.snapshot->>'provider' is distinct from d.provider or s.snapshot->>'state' is distinct from 'attention' or s.snapshot->>'cancellationObserved' is distinct from 'true' then raise exception 'Cancelamento não confirmado pelo parceiro' using errcode='55000';end if;
+ if not exists(select 1 from public.orders where id=d.order_id and store_id=d.store_id and status='accepted') or exists(select 1 from public.deliveries where order_id=d.order_id and store_id=d.store_id and collected_at is not null) then raise exception 'Custódia ou pedido incompatível' using errcode='55000';end if;
+ if exists(select 1 from pitacco_private.integration_hub_dispatch where order_id=d.order_id and id<>d.id and state<>'released') then raise exception 'Outra contratação permanece aberta' using errcode='55000';end if;
+ insert into pitacco_private.integration_hub_cancel_review(intent_id,reviewed_by,observed_at,evidence_reference) values(i.id,auth.uid(),s.verified_at,p_evidence_reference);
+ update pitacco_private.integration_hub_dispatch set state='released',updated_at=t where id=d.id;
+ return jsonb_build_object('state','cancellation_confirmed','allowNewDispatch',true,'environment','sandbox');
+end $f$;
+revoke all on function pitacco_private.integration_hub_sandbox_cancel_release(uuid,text,boolean,boolean,boolean) from public,anon,authenticated,service_role;
 commit;

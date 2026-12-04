@@ -48,7 +48,7 @@ export async function readUberDirectTestCard(c,{fetcher=fetch}={}){
  const active=['courier_on_way','in_delivery'].includes(state);
  const vehicle=active?mode(d.courier?.vehicle_type):null;
  const assignment=id(d.batch_id)?d.batch_id:id(d.route_id)?d.route_id:null;
- return card('uber-direct',state,vehicle,active&&assignment&&d.courier?driver(assignment,d.courier.name,d.courier.vehicle_license_plate,vehicle,eta(d.pickup_eta),eta(d.dropoff_eta)):null);
+ return {...card('uber-direct',state,vehicle,active&&assignment&&d.courier?driver(assignment,d.courier.name,d.courier.vehicle_license_plate,vehicle,eta(d.pickup_eta),eta(d.dropoff_eta)):null),cancellationObserved:d.status==='canceled'};
 }
 async function lalaGet(c,path,fetcher,now,optional=false){
  if(!text(c.apiKey,256)||!c.apiKey.startsWith('pk_test')||!text(c.apiSecret,1024)||!c.apiSecret.startsWith('sk_test'))throw Error('invalid_credentials');
@@ -65,7 +65,7 @@ export async function readLalamoveTestCard(c,{fetcher=fetch,now=Date.now}={}){
  if(order?.orderId!==c.providerOrderId||!Object.hasOwn(states,order.status))throw Error('invalid_response');
  let state=states[order.status];if(state==='searching'&&c.previousAssignmentVerified===true)state='reassigning';
  const vehicle=c.vehicleVerified===true&&['moto','car','bike','van','utility','truck','walking'].includes(c.vehicle)?c.vehicle:null;
- if(!['courier_on_way','in_delivery'].includes(state)||!id(order.driverId))return card('lalamove',state,vehicle);
+ if(!['courier_on_way','in_delivery'].includes(state)||!id(order.driverId))return {...card('lalamove',state,vehicle),cancellationObserved:order.status==='CANCELED'};
  const response=await lalaGet(c,path+'/drivers/'+order.driverId,fetcher,now,true);
  if(response===null)return card('lalamove',state,vehicle);
  const d=response?.data;if(d?.driverId!==order.driverId)throw Error('invalid_response');

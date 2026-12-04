@@ -34,7 +34,7 @@ export function createSandboxReconciler({rpc,keyId,masterKey,fetcher=fetch,now=D
    if(card?.provider!==c.provider||card.verified!==true||!['searching','courier_on_way','courier_arrived','reassigning','checking','in_delivery','delivered','attention'].includes(card.state))throw Error('invalid_snapshot');
   }catch{card=null}
   finally{if(fields)for(const k of Object.keys(fields))fields[k]=''}
-  const result=await rpc('pitacco_delivery_hub_sandbox_reconcile_finish',{p_dispatch:c.dispatch_id,p_lease:c.lease_id,p_state:card?.state??null,p_vehicle:card?.vehicle??null});
+  const result=await rpc('pitacco_delivery_hub_sandbox_reconcile_finish_v2',{p_dispatch:c.dispatch_id,p_lease:c.lease_id,p_state:card?.state??null,p_vehicle:card?.vehicle??null,p_cancel_observed:card?.state==='attention'&&card.cancellationObserved===true});
   if(result?.committed!==true)return {state:'lease_lost'};
   return {state:result.reconciled===true?'reconciled':'deferred'};
  };

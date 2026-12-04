@@ -64,4 +64,31 @@ do $test$ begin
  assert (select state='submitted' from pitacco_private.integration_hub_dispatch where id='bb600000-0000-0000-0000-000000000001');
  assert (select status='accepted' and gross=20 from public.orders where id='bb300000-0000-0000-0000-000000000001');
 end $test$;
+-- A cancellation request or ambiguous response alone cannot release the slot.
+do $test$ declare i uuid:=current_setting('pitacco.cancel_test_intent')::uuid;
+begin
+ assert not has_function_privilege('authenticated','pitacco_private.integration_hub_sandbox_cancel_release(uuid,text,boolean,boolean,boolean)','execute');
+ begin perform pitacco_private.integration_hub_sandbox_cancel_release(i,'fixture_review',true,true,true);raise exception 'TEST FAILURE no provider confirmation';exception when object_not_in_prerequisite_state then null;end;
+end $test$;
+set local role service_role;
+do $test$ declare d uuid:='bb600000-0000-0000-0000-000000000001';j jsonb;l uuid;
+begin
+ perform public.pitacco_lalamove_merchant_inbox_record('bb400000-0000-0000-0000-000000000001','sandbox',1,repeat('f',64),'123',null,'CANCELED',clock_timestamp());
+ j:=public.pitacco_delivery_hub_sandbox_reconcile_claim();l:=(j->>'lease_id')::uuid;
+ assert l is not null;
+ assert public.pitacco_delivery_hub_sandbox_reconcile_finish_v2(d,gen_random_uuid(),'attention','moto',true)->>'committed'='false';
+ assert public.pitacco_delivery_hub_sandbox_reconcile_finish_v2(d,l,'attention','moto',true)->>'reconciled'='true';
+end $test$;
+reset role;
+do $test$ declare i uuid:=current_setting('pitacco.cancel_test_intent')::uuid;j jsonb;
+begin
+ assert (select state='submitted' from pitacco_private.integration_hub_dispatch where id='bb600000-0000-0000-0000-000000000001');
+ begin perform pitacco_private.integration_hub_sandbox_cancel_release(i,'fixture_review',true,true,false);raise exception 'TEST FAILURE unresolved charges';exception when invalid_parameter_value then null;end;
+ begin perform pitacco_private.integration_hub_sandbox_cancel_release(i,'fixture_review',true,false,true);raise exception 'TEST FAILURE open replacement';exception when invalid_parameter_value then null;end;
+ j:=pitacco_private.integration_hub_sandbox_cancel_release(i,'fixture_review',true,true,true);
+ assert j->>'allowNewDispatch'='true' and j->>'environment'='sandbox';
+ assert j=pitacco_private.integration_hub_sandbox_cancel_release(i,'fixture_review',true,true,true);
+ assert (select state='released' from pitacco_private.integration_hub_dispatch where id='bb600000-0000-0000-0000-000000000001');
+ assert (select status='accepted' and gross=20 from public.orders where id='bb300000-0000-0000-0000-000000000001');
+end $test$;
 rollback;

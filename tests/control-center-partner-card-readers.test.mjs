@@ -29,3 +29,13 @@ test('Lalamove protects string IDs and rejects changed assignments between queri
 test('unverified or production context cannot invoke a provider',async()=>{
  let calls=0;for(const fn of [read99EntregaTestCard,readUberDirectTestCard,readLalamoveTestCard])await assert.rejects(fn({...base,environment:'production'},{fetcher:async()=>{calls++}}),/unverified_context/);assert.equal(calls,0);
 });
+
+test('only exact cancellation is observed; return, rejection and expiration are not closure evidence',async()=>{
+ const u={...base,providerOrderId:'del_fixture',customerId:'f1000000-0000-0000-0000-000000000001'};
+ const ur=status=>readUberDirectTestCard(u,{fetcher:async()=>Response.json({id:u.providerOrderId,live_mode:false,status})});
+ assert.equal((await ur('canceled')).cancellationObserved,true);assert.equal((await ur('returned')).cancellationObserved,false);
+ const l={...base,providerOrderId:'123',apiKey:'pk_test_fixture',apiSecret:'sk_test_fixture'};
+ const lr=status=>readLalamoveTestCard(l,{fetcher:async()=>Response.json({data:{orderId:'123',status}})});
+ assert.equal((await lr('CANCELED')).cancellationObserved,true);
+ for(const state of ['REJECTED','EXPIRED','ASSIGNING_DRIVER'])assert.equal((await lr(state)).cancellationObserved,false);
+});
