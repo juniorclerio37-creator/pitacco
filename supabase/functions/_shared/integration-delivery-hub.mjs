@@ -12,15 +12,15 @@ export function createDeliveryAdapterFactory(adapters={}){
  return Object.freeze({get:provider=>registry.get(provider)||null});
 }
 function validContext(c,storeId,orderId,env){
- return c?.authorized===true&&c.bindingVerified===true&&c.routeVerified===true&&c.deliveryEligible===true&&c.marketplaceManaged===false&&c.storeId===storeId&&c.orderId===orderId&&c.environment===env&&rev(c.routeRevision)&&id(c.externalOrderId)&&Number.isSafeInteger(c.routeMeters);
+ return c?.authorized===true&&c.bindingVerified===true&&c.routeVerified===true&&c.deliveryEligible===true&&c.marketplaceManaged===false&&c.storeId===storeId&&c.orderId===orderId&&c.environment===env&&rev(c.routeRevision)&&id(c.externalOrderId)&&(c.distanceSource==='partner'?c.routeMeters===null&&/^[0-9a-f]{64}$/.test(c.basisFingerprint||''):Number.isSafeInteger(c.routeMeters));
 }
 function allowed(c,x){
  return x?.storeId===c.storeId&&x.environment===c.environment&&providers.includes(x.provider)&&x.enabled===true&&x.credentialsVerified===true&&x.quoteAuthorized===true&&rev(x.credentialRevision)&&rev(x.connectionRevision)&&id(x.accountReference);
 }
 function validQuote(q,c,x,t){
- return q?.storeId===c.storeId&&q.orderId===c.orderId&&q.environment===c.environment&&q.externalOrderId===c.externalOrderId&&q.routeRevision===c.routeRevision&&q.provider===x.provider&&q.accountReference===x.accountReference&&q.credentialRevision===x.credentialRevision&&q.connectionRevision===x.connectionRevision&&id(q.estimateId)&&q.currency==='BRL'&&Number.isSafeInteger(q.feeCents)&&q.feeCents>=0&&(q.durationMinutes===null||Number.isSafeInteger(q.durationMinutes)&&q.durationMinutes>=0)&&Number.isSafeInteger(q.createdAt)&&q.createdAt<=t+60000&&Number.isSafeInteger(q.expiresAt)&&q.expiresAt>t&&q.expiresAt>q.createdAt&&q.expiresAt-q.createdAt<=86400000&&partnerQuoteVehicleAllowed(q,c.routeMeters);
+ return q?.storeId===c.storeId&&q.orderId===c.orderId&&q.environment===c.environment&&q.externalOrderId===c.externalOrderId&&q.routeRevision===c.routeRevision&&q.provider===x.provider&&q.accountReference===x.accountReference&&q.credentialRevision===x.credentialRevision&&q.connectionRevision===x.connectionRevision&&id(q.estimateId)&&q.currency==='BRL'&&Number.isSafeInteger(q.feeCents)&&q.feeCents>=0&&(q.durationMinutes===null||Number.isSafeInteger(q.durationMinutes)&&q.durationMinutes>=0)&&Number.isSafeInteger(q.createdAt)&&q.createdAt<=t+60000&&Number.isSafeInteger(q.expiresAt)&&q.expiresAt>t&&q.expiresAt>q.createdAt&&q.expiresAt-q.createdAt<=86400000&&partnerQuoteVehicleAllowed(q,c.routeMeters,c.distanceSource);
 }
-const sameRoute=(a,b)=>a.routeRevision===b.routeRevision&&a.routeMeters===b.routeMeters&&a.externalOrderId===b.externalOrderId&&a.orderFingerprint===b.orderFingerprint;
+const sameRoute=(a,b)=>a.routeRevision===b.routeRevision&&a.routeMeters===b.routeMeters&&a.externalOrderId===b.externalOrderId&&a.orderFingerprint===b.orderFingerprint&&a.basisFingerprint===b.basisFingerprint&&a.distanceSource===b.distanceSource;
 const sameConnection=(a,b)=>a.provider===b.provider&&a.accountReference===b.accountReference&&a.credentialRevision===b.credentialRevision&&a.connectionRevision===b.connectionRevision&&a.releaseRevision===b.releaseRevision;
 function boundedCall(adapter,c,x,timeoutMs){
  const controller=new AbortController();let timer;
@@ -35,7 +35,7 @@ export function createDeliveryQuoteHub({factory,resolveContext,persistQuotes,now
   if(!uuid(storeId)||!uuid(orderId)||!environment(env)||!['price','duration'].includes(priority))throw Error('invalid_request');
   const c=await resolveContext({storeId,orderId,environment:env});
   if(!validContext(c,storeId,orderId,env)||!Array.isArray(c.connections))throw Error('unauthorized_quote');
-  if(!eligiblePartnerVehicles(c.routeMeters).length)return {quotes:[],unavailable:[],reason:'route_outside_policy'};
+  if(c.distanceSource!=='partner'&&!eligiblePartnerVehicles(c.routeMeters).length)return {quotes:[],unavailable:[],reason:'route_outside_policy'};
   const connections=c.connections.filter(x=>allowed(c,x));
   // Reject ambiguous account choice rather than silently choosing one.
   const active=connections.filter(x=>connections.filter(y=>y.provider===x.provider).length===1);
