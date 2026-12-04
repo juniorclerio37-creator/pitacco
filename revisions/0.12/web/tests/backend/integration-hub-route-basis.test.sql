@@ -38,11 +38,27 @@ do $test$ declare s uuid:='ab200000-0000-0000-0000-000000000001';o uuid:='ab3000
  assert j->>'storeId'=s::text and j->>'orderId'=o::text;
  assert (j#>>'{origin,lat}')::numeric=-22.7 and (j#>>'{destination,lat}')::numeric=-22.71;
  assert not (j?'routeMeters') and not (j?'distance_m');
+ assert public.pitacco_delivery_hub_lalamove_quote_context(s,o,a,a) is null;
  perform set_config('pitacco.route_basis_fixture',j->>'basisFingerprint',true);
  perform set_config('pitacco.order_fingerprint_fixture',j->>'orderFingerprint',true);
 
  assert public.pitacco_delivery_hub_route_basis(s,'ab300000-0000-0000-0000-000000000002',a,a) is null;
  begin perform public.pitacco_delivery_hub_route_basis(s,o,a,gen_random_uuid());raise exception 'invalid session accepted';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+insert into pitacco_private.integration_lalamove_quote_service(store_id,environment,credential_revision,account_fingerprint,store_city,store_state,city_code,service_type,vehicle,enabled) values
+ ('ab200000-0000-0000-0000-000000000001','production',1,repeat('a',64),'Nova Iguaçu','RJ','BR RIO','MOTORCYCLE','moto',true),
+ ('ab200000-0000-0000-0000-000000000001','production',1,repeat('a',64),'Nova Iguaçu','RJ','BR RIO','BIKE_FIXTURE','bike',false);
+do $test$ begin
+ assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_lalamove_quote_context(uuid,uuid,uuid,uuid)','execute');
+ assert not has_table_privilege('service_role','pitacco_private.integration_lalamove_quote_service','insert');
+end $test$;
+set local role service_role;
+do $test$ declare s uuid:='ab200000-0000-0000-0000-000000000001';o uuid:='ab300000-0000-0000-0000-000000000001';a uuid:='ab100000-0000-0000-0000-000000000001';j jsonb;begin
+ j:=public.pitacco_delivery_hub_lalamove_quote_context(s,o,a,a);
+ assert j->>'cityCode'='BR RIO' and j->>'accountReference'=repeat('a',64) and jsonb_array_length(j->'serviceMappings')=1 and j->'serviceMappings'->0->>'vehicle'='moto';
+ assert j->'basis'->>'basisFingerprint'=current_setting('pitacco.route_basis_fixture') and j->'envelope'?'ciphertext';
+ assert public.pitacco_delivery_hub_lalamove_quote_context(s,'ab300000-0000-0000-0000-000000000002',a,a) is null;
 end $test$;
 reset role;
 set local role service_role;
