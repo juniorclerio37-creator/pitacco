@@ -5,6 +5,7 @@ on:
     branches: ['work/integration-hub']
     paths:
       - '.github/workflows/unified-return-validation.yml'
+      - 'tests/dashboard.browser.mjs'
       - 'revisions/0.12/web/tests/backend/integration-hub-sandbox-reconciliation.test.sql'
       - 'docs/sql/integration-hub-sandbox-reconciliation.sql'
       - 'revisions/0.12/web/ControlDeliveryHomologation.jsx'
