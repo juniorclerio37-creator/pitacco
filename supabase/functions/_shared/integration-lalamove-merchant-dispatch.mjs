@@ -44,3 +44,15 @@ export async function dispatchMerchantLalamoveSandbox(c,{begin,finish,fetcher=fe
  if(result?.state!==state)throw Error('dispatch_persistence_unconfirmed');
  return {state};
 }
+
+// Production code cannot obtain a send permit through the sandbox ledger.
+// Only the trusted test runner supplies the already-verified synthetic context
+// and service-role RPC client; no browser invocation or arbitrary endpoint.
+export async function dispatchMerchantLalamoveSandboxWithLedger(context,{rpc,fetcher=fetch,now=Date.now}={}){
+ if(typeof rpc!=='function')throw Error('ledger_unavailable');
+ return dispatchMerchantLalamoveSandbox(context,{
+  fetcher,now,
+  begin:(reservationId,contactFingerprint)=>rpc('pitacco_delivery_hub_sandbox_begin',{p_reservation:reservationId,p_contact_fingerprint:contactFingerprint}),
+  finish:({reservationId,permitId,providerReference,state})=>rpc('pitacco_delivery_hub_sandbox_finish',{p_reservation:reservationId,p_permit:permitId,p_reference:providerReference,p_state:state})
+ });
+}
