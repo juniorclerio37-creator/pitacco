@@ -10,8 +10,7 @@ async function rpc(name:string,payload:unknown){
  if(!r.ok)throw Error('unavailable');return r.json();
 }
 function receiver(provider:'uber-direct'|'lalamove',prefix:string){
- return createPartnerWebhookReceiver({provider,
-  loadAccount:async()=>{
+ const loadAccount=async()=>{
    if(env(prefix+'_SANDBOX_ENABLED')!=='true'||!key)return null;
    const id=env(prefix+'_SANDBOX_ACCOUNT_ID');
    if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))return null;
@@ -25,13 +24,23 @@ function receiver(provider:'uber-direct'|'lalamove',prefix:string){
    const signingKey=env(prefix+'_SANDBOX_SIGNING_KEY');
    if(!signingKey)return null;
    return {...base,customerId:a.account_reference,signingKey};
-  },
-  record:(payload:unknown)=>rpc('pitacco_partner_inbox_record',payload)
- });
+  };
+ const receive=createPartnerWebhookReceiver({provider,loadAccount,record:(payload:unknown)=>rpc('pitacco_partner_inbox_record',payload)});
+ return async(req:Request)=>{
+  if(req.method==='GET'){
+   let ready=false;try{ready=!!(await loadAccount())}catch{/* not ready */}
+   return Response.json({protocol:'pitacco-partner-receiver-v1',provider,environment:'sandbox',ready},{headers:{'cache-control':'no-store'}});
+  }
+  return receive(req);
+ };
 }
 const uber=receiver('uber-direct','PITACCO_UBER_WEBHOOK');
 const lalamove=receiver('lalamove','PITACCO_LALAMOVE_WEBHOOK');
-Deno.serve(req=>{
+Deno.serve(async req=>{
+ const configured=env('PITACCO_PARTNER_WEBHOOK_RELAY_KEY'),provided=req.headers.get('x-pitacco-relay-key')||'';
+ if(!/^[A-Za-z0-9_-]{43,128}$/.test(configured)||provided.length!==configured.length)return Response.json({error:'forbidden'},{status:403});
+ const a=new TextEncoder().encode(configured),b=new TextEncoder().encode(provided);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];
+ if(diff!==0)return Response.json({error:'forbidden'},{status:403});
  const p=new URL(req.url).pathname;
  if(p==='/integration-partner-webhook/uber-direct/sandbox'||p==='/functions/v1/integration-partner-webhook/uber-direct/sandbox')return uber(req);
  if(p==='/integration-partner-webhook/lalamove/sandbox'||p==='/functions/v1/integration-partner-webhook/lalamove/sandbox')return lalamove(req);
