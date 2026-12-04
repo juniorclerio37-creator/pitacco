@@ -1,8 +1,7 @@
 {
-  "approved": true,
-  "version": "1.0.0",
-  "approval_date": "2026-12-03",
-  "scope": "Official Pitacco Pedidos APK after successful PR and signed build checks",
-  "owner_request": "Feito isso, já libere a versão final do app",
-  "physical_verification": "Not yet confirmed; do not represent as tested on all devices."
+  "approved": false,
+  "version": "1.0.1",
+  "approval_date": null,
+  "scope": "Consolidated Pitacco release",
+  "physical_verification": "Pending device verification; do not publish independently."
 }

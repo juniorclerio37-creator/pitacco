@@ -35,6 +35,9 @@ on:
       - 'tests/catalog-management.test.mjs'
       - 'tests/courier-startup-performance.test.mjs'
       - 'scripts/verify-unified-release.mjs'
+      - 'scripts/configure-windows-vps.py'
+      - 'entregador/android-app/app/build.gradle'
+      - 'pedidos/android-app/app/build.gradle'
       - 'revisions/0.12/web/IfoodShippingTest.jsx'
 permissions:
   contents: read
