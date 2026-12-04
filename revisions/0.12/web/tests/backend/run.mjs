@@ -221,4 +221,7 @@ console.log('PASS Lalamove merchant credential enrollment and environment isolat
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-lalamove-merchant-inbox.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-lalamove-merchant-inbox.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS Lalamove merchant webhook inbox');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-lalamove-merchant-registration.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-lalamove-merchant-registration.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS Lalamove merchant webhook registration');
 await db.close();
