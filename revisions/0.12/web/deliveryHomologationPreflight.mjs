@@ -39,10 +39,11 @@ export async function runDeliveryPreflight(provider,{rpc,invoke}){
  // Historical evidence is independent of the global vault probe and is
  // presented per scenario, never combined across accounts or used as approval.
  let scenarios=null;
- if(['uber-direct','lalamove'].includes(provider)){
+ {
   const raw=await safe(()=>rpc('pitacco_owner_delivery_sandbox_evidence',{p_provider:provider}));
-  if(Array.isArray(raw)&&raw.length<=10&&raw.every(x=>x?.provider===provider&&x.environment==='sandbox'&&typeof x.scenario_id==='string'&&Number.isFinite(Date.parse(x.quoted_at))&&revision(x.credential_revision)&&['current_credential','dispatch_recorded','tracking_recorded','cancellation_recorded'].every(k=>typeof x[k]==='boolean')&&(!x.tracking_recorded||x.dispatch_recorded)&&(!x.cancellation_recorded||x.tracking_recorded))){
-   scenarios=raw.map(({scenario_id,quoted_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_recorded})=>({scenario_id,quoted_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_recorded}));
+  const legacy=['99entrega','ifood-shipping'].includes(provider);
+  if(Array.isArray(raw)&&raw.length<=10&&raw.every(x=>x?.provider===provider&&x.environment==='sandbox'&&typeof x.scenario_id==='string'&&(legacy?Number.isFinite(Date.parse(x.expires_at))&&x.credential_revision===null&&x.current_credential===null&&x.cancellation_recorded===false:Number.isFinite(Date.parse(x.quoted_at))&&revision(x.credential_revision)&&typeof x.current_credential==='boolean')&&['dispatch_recorded','tracking_recorded','cancellation_recorded','cancellation_observed'].every(k=>typeof x[k]==='boolean')&&(!x.tracking_recorded||x.dispatch_recorded)&&(!x.cancellation_observed||x.tracking_recorded)&&(!x.cancellation_recorded||x.cancellation_observed))){
+   scenarios=raw.map(({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded})=>({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded}));
   }
  }
  return {provider,steps,scenarios,releaseAvailable:releaseKnown?row.platform_enabled:null,fullHomologation:false};

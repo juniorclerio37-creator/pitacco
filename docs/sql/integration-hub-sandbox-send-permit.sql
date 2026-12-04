@@ -102,7 +102,44 @@ create or replace function public.pitacco_owner_delivery_sandbox_evidence(p_prov
 returns jsonb language plpgsql stable security definer set search_path='' as $f$
 begin
  if auth.uid() is null or auth.jwt()->>'aal' is distinct from 'aal2' or not pitacco_private.integration_vault_owner_allowed(auth.uid(),auth.jwt()->>'session_id') then raise exception 'Sem permissão' using errcode='42501';end if;
- if p_provider is null or p_provider not in ('lalamove','uber-direct') then raise exception 'Conector sem projeção de evidências' using errcode='22023';end if;
+ if p_provider is null or p_provider not in ('lalamove','uber-direct','99entrega','ifood-shipping') then raise exception 'Conector sem projeção de evidências' using errcode='22023';end if;
+ if p_provider='99entrega' then
+  -- The original 99 test ledger does not persist the credential revision or
+  -- quote creation time. Never invent either, or infer a final charge.
+  return coalesce((select jsonb_agg(z.j order by z.stamp desc) from (
+   select q.expires_at stamp,jsonb_build_object('scenario_id',q.id,'provider','99entrega','environment','sandbox','expires_at',q.expires_at,
+    'credential_revision',null,'current_credential',null,
+    'dispatch_recorded',coalesce(r.state='submitted' and d.environment_verified,false),
+    'tracking_recorded',coalesce(r.state='submitted' and d.environment_verified and (d.revision>1 or (c.permit_id is not null and c.cancellation_observed_at>=c.sent_at and c.cancellation_observed_reference=c.observed_reference)),false),
+    'cancellation_observed',coalesce(r.state='submitted' and d.environment_verified and c.permit_id is not null and c.cancellation_observed_at>=c.sent_at and c.cancellation_observed_reference=c.observed_reference,false),
+    'cancellation_recorded',false) j
+   from pitacco_private.integration_dispatch_test_quote q
+   join pitacco_private.integration_webhook_account a on a.id=q.account_id and a.provider='99entrega' and a.environment='sandbox' and a.verified_at is not null
+   left join pitacco_private.integration_dispatch_test_reservation r on r.quote_id=q.id and r.account_id=q.account_id and r.test_order_id=q.test_order_id and r.external_reference=q.external_reference
+   left join pitacco_private.integration_99entrega_test_delivery d on d.account_id=r.account_id and d.external_reference=r.external_reference and d.provider_reference=r.provider_reference and d.environment_verified
+   left join pitacco_private.integration_99entrega_test_cancel c on c.reservation_id=r.id
+   where q.provider='99entrega'
+   order by q.expires_at desc,q.id limit 10
+  )z),'[]'::jsonb);
+ elsif p_provider='ifood-shipping' then
+  -- Read the original test merchant's external quote, booking and event
+  -- ledgers; do not include marketplace or production orders.
+  return coalesce((select jsonb_agg(z.j order by z.stamp desc) from (
+   select x.updated_at stamp,jsonb_build_object('scenario_id',x.quote_id,'provider','ifood-shipping','environment','sandbox','expires_at',x.expires_at,
+    'credential_revision',null,'current_credential',null,
+    'dispatch_recorded',b.submitted,
+    'tracking_recorded',b.submitted and (e.tracked or e.cancelled),
+    'cancellation_observed',b.submitted and e.cancelled,
+    'cancellation_recorded',false) j
+   from pitacco_private.ifood_shipping_external_tests x
+   join pitacco_private.ifood_merchants m on m.merchant_id=x.merchant_id and m.store_id=x.store_id and m.test_only and m.credential is null
+   cross join lateral(select coalesce(x.state='submitted' and x.attempt is not null and x.provider_http=202 and x.external_id is not null,false) submitted)b
+   cross join lateral(select
+    exists(select 1 from pitacco_private.ifood_shipping_test_events ev where ev.merchant_id=x.merchant_id and ev.external_id=x.external_id and ev.event_at<=now() and ev.code in ('REQUEST_DRIVER','REQUEST_DRIVER_SUCCESS','ASSIGN_DRIVER','DELIVERY_IN_TRANSIT','DELIVERY_CONCLUDED')) tracked,
+    exists(select 1 from pitacco_private.ifood_shipping_external_actions c join pitacco_private.ifood_shipping_test_events ev on ev.merchant_id=x.merchant_id and ev.external_id=x.external_id and ev.event_at>=c.claimed_at and ev.event_at<=now() and ev.code in ('CANCELLED','DELIVERY_CANCELLED') where c.external_id=x.external_id and c.kind='cancel' and c.request_id=x.external_id) cancelled)e
+   order by x.updated_at desc,x.quote_id limit 10
+  )z),'[]'::jsonb);
+ end if;
  return coalesce((select jsonb_agg(z.j order by z.stamp desc) from (
   select q.quoted_at stamp,jsonb_build_object(
    'scenario_id',q.id,'provider',q.provider,'environment','sandbox','quoted_at',q.quoted_at,
@@ -110,6 +147,7 @@ begin
    'current_credential',exists(select 1 from pitacco_private.integration_credential_vault v where v.provider=q.provider and v.store_id=q.store_id and v.environment='sandbox' and v.revision=q.credential_revision and v.revoked_at is null and not exists(select 1 from pitacco_private.integration_credential_vault newer where newer.provider=v.provider and newer.store_id=v.store_id and newer.environment=v.environment and newer.revision>v.revision)),
    'dispatch_recorded',coalesce(d.send_permit is not null and d.provider_reference is not null and d.state in ('submitted','released'),false),
    'tracking_recorded',coalesce(d.send_permit is not null and s.verified_at is not null and s.snapshot->>'verified'='true' and s.snapshot->>'provider'=q.provider and s.snapshot->>'environment'='sandbox',false),
+   'cancellation_observed',coalesce(d.send_permit is not null and s.snapshot->>'cancellationObserved'='true' and s.verified_at>=i.sent_at and s.snapshot->>'verified'='true' and s.snapshot->>'provider'=q.provider and s.snapshot->>'environment'='sandbox',false),
    'cancellation_recorded',coalesce(d.send_permit is not null and i.permit_id is not null and i.sent_at is not null and s.snapshot->>'cancellationObserved'='true' and s.verified_at>=i.sent_at and s.snapshot->>'verified'='true' and s.snapshot->>'provider'=q.provider and s.snapshot->>'environment'='sandbox' and d.state='released' and r.intent_id is not null and f.intent_id is not null,false),
    'checked_at',s.verified_at) j
   from pitacco_private.integration_hub_quote q

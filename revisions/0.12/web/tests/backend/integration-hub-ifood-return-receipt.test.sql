@@ -21,4 +21,16 @@ begin
  assert j->>'return_state'='returned' and j->'return_receipt'->>'received'='true' and j->>'pre_pickup_eligible'='false' and j->>'allow_new_dispatch'='false';
  assert not has_function_privilege('authenticated','public.pitacco_ifood_shipping_external_return_receipt(uuid,uuid,uuid,text,boolean)','execute');
 end $test$;
+insert into auth.users(id,email,email_confirmed_at) values('10000000-0000-0000-0000-000000000392','evidence-392@example.invalid',now());
+insert into pitacco_private.platform_owner(user_id,login_name_hash) values('10000000-0000-0000-0000-000000000392',sha256(convert_to('evidence-10000000-0000-0000-0000-000000000392','UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
+select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000392',true);
+select set_config('request.jwt.claims','{"aal":"aal2","session_id":"10000000-0000-0000-0000-000000000392"}',true);
+set local role authenticated;
+do $test$ declare j jsonb;v jsonb;begin
+ j:=public.pitacco_owner_delivery_sandbox_evidence('ifood-shipping');
+ select value into v from jsonb_array_elements(j) where value->>'scenario_id'='80000000-0000-0000-0000-000000000391';
+ assert v is not null and v->>'dispatch_recorded'='false' and v->>'tracking_recorded'='false' and v->>'cancellation_recorded'='false';
+ assert v->'credential_revision'='null'::jsonb and not v?'quoted_at';
+end $test$;
+reset role;
 rollback;

@@ -46,4 +46,18 @@ do $test$ begin
  assert (select state='submitted' from pitacco_private.integration_dispatch_test_reservation where external_reference='fixture-ext-3');
  assert not has_function_privilege('authenticated','public.pitacco_99entrega_test_cancel_reconcile_finish(uuid,jsonb)','execute');
 end $test$;
+insert into auth.users(id,email,email_confirmed_at) values('f9100000-0000-0000-0000-000000000001','evidence-001@example.invalid',now());
+insert into pitacco_private.platform_owner(user_id,login_name_hash) values('f9100000-0000-0000-0000-000000000001',sha256(convert_to('evidence-f9100000-0000-0000-0000-000000000001','UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
+select set_config('request.jwt.claim.sub','f9100000-0000-0000-0000-000000000001',true);
+select set_config('request.jwt.claims','{"aal":"aal2","session_id":"f9100000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+do $test$ declare j jsonb;v jsonb;begin
+ j:=public.pitacco_owner_delivery_sandbox_evidence('99entrega');
+ select value into v from jsonb_array_elements(j) where value->>'scenario_id'='f9300000-0000-0000-0000-000000000004';
+ assert v->>'dispatch_recorded'='true' and v->>'tracking_recorded'='true' and v->>'cancellation_observed'='true' and v->>'cancellation_recorded'='false';
+ assert v->'credential_revision'='null'::jsonb and not v?'quoted_at';
+ select value into v from jsonb_array_elements(j) where value->>'scenario_id'='f9300000-0000-0000-0000-000000000001';
+ assert v->>'dispatch_recorded'='false' and v->>'cancellation_observed'='false';
+end $test$;
+reset role;
 rollback;

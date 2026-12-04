@@ -200,8 +200,7 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-recon
 await db.exec(await fs.readFile(new URL('integration-hub-reconciliation-queue.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS integration reconciliation queue leases and retries');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-dispatch-reservations.sql',import.meta.url),'utf8'));
-await db.exec(await fs.readFile(new URL('integration-hub-dispatch-reservations.test.sql',fixtureDirectory),'utf8'));
-console.log('PASS integration confirmed dispatch and duplicate prevention');
+// The dispatch regression also checks the owner evidence projection below.
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-delivery-recovery-policy.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-partner-order-cards.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-delivery-settings.test.sql',fixtureDirectory),'utf8'));
@@ -233,6 +232,8 @@ console.log('PASS Uber merchant webhook inbox and customer isolation');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-sandbox-reconciliation.sql',import.meta.url),'utf8'));
 // Reconciliation cancellation tests require the synthetic scenario table.
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-sandbox-send-permit.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-dispatch-reservations.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration confirmed dispatch and duplicate prevention');
 await db.exec(await fs.readFile(new URL('integration-hub-sandbox-reconciliation.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS sandbox delivery reconciliation isolation and lease');
 await db.exec(await fs.readFile(new URL('integration-hub-sandbox-send-permit.test.sql',fixtureDirectory),'utf8'));
