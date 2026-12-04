@@ -4,7 +4,7 @@ import './pedidos.css';
 import PartnerDeliveryCard from './PartnerDeliveryCard.jsx';
 import {useOwnReturns,OwnReturnCard,OwnReturnDialog} from './OwnReturnBoard.jsx';
 import {partitionOwnReturns} from './ownReturnBoard.mjs';
-import {mobileStageGroups,mobileSectionExpanded} from './mobileStageBoard.mjs';
+import {mobileStageGroups,mobileSectionExpanded,mobileAttentionSnapshot,mobileNewAttentionStages,reopenMobileStages} from './mobileStageBoard.mjs';
 import {nativeIfoodCancelCandidate} from './partner-delivery-card.mjs';
 import {usePartnerDeliveryCards} from './usePartnerDeliveryCards.mjs';
 import {observeWindowsBoardHeight} from './windowsBoardHeight.mjs';
@@ -81,6 +81,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const [layout,setLayout]=useState('columns');
  const [mobileCollapsed,setMobileCollapsed]=useState({});
  const mobileSections=useRef(new Map());
+ const attentionRef=useRef({store:null,entries:new Map()});
  useEffect(()=>{setMobileCollapsed({})},[storeId]);
  const jumpToStage=id=>{
   setMobileCollapsed(prev=>({...prev,[id]:false}));
@@ -91,6 +92,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const [returnSelected,setReturnSelected]=useState(null);
  useEffect(()=>{setReturnSelected(null)},[storeId]);
  const returns=useMemo(()=>partitionOwnReturns(returnRows,search),[returnRows,search]);
+ const allReturns=useMemo(()=>partitionOwnReturns(returnRows),[returnRows]);
  const selectedReturn=returnRows.find(r=>r.delivery_id===returnSelected);
  const openReturn=r=>{setSelected(null);setDecision(null);setReturnSelected(r.delivery_id)};
  const [groupMode,setGroupMode]=useState(false),[groupIds,setGroupIds]=useState([]),[groupOpen,setGroupOpen]=useState(false),[groupNotice,setGroupNotice]=useState('');
@@ -121,8 +123,16 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const number=o=>publicOrderNumber(o,badgeByOrder.get(o?.id));
  const boardStage=o=>stage(o)==='rejected'?'cancelled':stage(o);
  const dailyOrders=useMemo(()=>orders.filter(o=>!returns.orderIds.has(o.id)&&isDailyOrder(o,stage(o),day)),[orders,stage,day,returns]);
- const counts=useMemo(()=>Object.fromEntries(stages.map(([id])=>[id,dailyOrders.filter(o=>boardStage(o)===id).length+(id==='delivery'?returns.active.length:0)])),[dailyOrders,stage,returns]);
- const filtered=useMemo(()=>dailyOrders.filter(o=>(mobileLayout|| (filter==='all'?(!terminal.has(stage(o))||(!popupLayout&&terminal.has(stage(o))&&['completed','cancelled'].includes(boardStage(o)))):boardStage(o)===filter))&&(!search||[number(o),o.receipt?.customer,o.receipt?.phone,...receiptItems(o.receipt).map(i=>i.name)].join(' ').toLowerCase().includes(search.toLowerCase()))),[dailyOrders,filter,search,stage,popupLayout,mobileLayout]);
+ const counts=useMemo(()=>Object.fromEntries(stages.map(([id])=>[id,dailyOrders.filter(o=>boardStage(o)===id).length+(id==='delivery'?allReturns.active.length:0)])),[dailyOrders,stage,allReturns]);
+ useEffect(()=>{
+  if(!mobileLayout)return;
+  const entries=mobileAttentionSnapshot(dailyOrders,boardStage,allReturns),previous=attentionRef.current;
+  attentionRef.current={store:storeId,entries};
+  if(previous.store!==storeId)return;
+  const changed=mobileNewAttentionStages(previous.entries,entries);
+  if(changed.length)setMobileCollapsed(prev=>reopenMobileStages(prev,changed));
+ },[mobileLayout,storeId,dailyOrders,stage,allReturns]);
+ const filtered=useMemo(()=>dailyOrders.filter(o=>(mobileLayout|| (filter==='all'?(!terminal.has(stage(o))||(!popupLayout&&terminal.has(stage(o))&&['completed','cancelled'].includes(boardStage(o)))):boardStage(o)===filter))&&(!search||[number(o),o.receipt?.customer,o.receipt?.phone,...receiptItems(o.receipt).map(i=>i.name)].join(' ').toLowerCase().includes(search.toLowerCase()))),[dailyOrders,filter,search,stage,popupLayout,mobileLayout,badgeByOrder]);
  const current=orders.find(o=>o.id===selected);
  const closeDetails=()=>{setSelected(null);setDecision(null)};
  useEffect(()=>{closeDetails()},[storeId]);
@@ -178,7 +188,8 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   [{id:'all',label:'',items:[...filtered].sort(byPriority)}];
 
  const boardGroups=mobileLayout?mobileStageGroups(filtered,boardStage,byPriority,returns):rawBoardGroups;
- const activeCount=dailyOrders.filter(o=>!terminal.has(stage(o))).length+returns.active.length;
+ const activeCount=dailyOrders.filter(o=>!terminal.has(stage(o))).length+allReturns.active.length;
+ const waitingReturnCount=allReturns.active.filter(r=>r.state==='at_store').length;
  const returnVisible=mobileLayout||filter==='all'||filter==='delivery';
  const activeReturnCards=returnVisible?returns.active:[];
  return <div className={"pitacco-pedidos windows-cards-only"+(popupLayout?"":" web-compact-orders")+(mobileLayout?" mobile-order-board":"")} data-layout={!popupLayout&&client&&storeId?layout:"columns"}>
@@ -194,7 +205,8 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   </button>)}<div className="pedidos-kpi"><TrendingUp size={23} aria-hidden="true"/><span><strong>{brl(total)}</strong>Total registrado*</span></div></div>:
   <div className="pedidos-kpis">{stages.map(([key,label])=><button key={key} className={'pedidos-kpi '+(filter===key?'selected':'')} onClick={()=>setFilter(key)}><strong>{counts[key]}</strong><span>{label}</span></button>)}<div className="pedidos-kpi"><strong>{brl(total)}</strong><span>Total registrado*</span></div></div>}
   {mobileLayout&&<div className="mobile-order-search"><label><span>Buscar pedidos</span><input aria-label="Buscar pedido, cliente ou item" placeholder="Nome, telefone ou código" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>}
-  {mobileLayout?<><details className="mobile-active-overview"><summary><strong>Em andamento</strong><span>{activeCount} pedidos</span></summary><div className="mobile-active-overview-links">{boardGroups.filter(g=>['analysis','preparing','ready','delivery'].includes(g.id)).map(g=><button type="button" key={g.id} onClick={()=>jumpToStage(g.id)}>{g.label} · {counts[g.id]}</button>)}</div></details><nav className="pedidos-tabs mobile-stage-shortcuts" aria-label="Ir para etapa do pedido">{boardGroups.map(g=><button type="button" key={g.id} onClick={()=>jumpToStage(g.id)}>{g.label} ({g.items.length+g.returns.length})</button>)}</nav></>:<div className="pedidos-tabs" aria-label="Filtrar pedidos por situação"><button type="button" aria-pressed={filter==='all'} className={filter==='all'?'selected':''} onClick={()=>setFilter('all')}>{popupLayout?'Em andamento':'Pedidos'}</button>{visibleStages.map(([key,label])=><button type="button" key={key} data-order-filter={key} aria-pressed={filter===key} className={filter===key?'selected':''} onClick={()=>setFilter(key)}>{key==='completed'?'Concluídos':label} ({counts[key]})</button>)}<button type="button" aria-pressed={filter==='returned'} className={filter==='returned'?'selected':''} onClick={()=>setFilter('returned')}>Devoluções ({returns.received.length})</button>{!mobileLayout&&<input aria-label="Buscar pedido, cliente ou item" placeholder="Buscar nome, telefone ou código…" value={search} onChange={e=>setSearch(e.target.value)}/>}</div>}
+  {mobileLayout?<><details className="mobile-active-overview"><summary><strong>Em andamento</strong><span>{activeCount} {activeCount===1?'pedido':'pedidos'}</span></summary><div className="mobile-active-overview-links">{boardGroups.filter(g=>['analysis','preparing','ready','delivery'].includes(g.id)).map(g=><button type="button" key={g.id} onClick={()=>jumpToStage(g.id)}>{g.label} · {counts[g.id]}</button>)}</div></details><nav className="pedidos-tabs mobile-stage-shortcuts" aria-label="Ir para etapa do pedido">{boardGroups.map(g=><button type="button" key={g.id} onClick={()=>jumpToStage(g.id)}>{g.label} ({g.items.length+g.returns.length})</button>)}</nav></>:<div className="pedidos-tabs" aria-label="Filtrar pedidos por situação"><button type="button" aria-pressed={filter==='all'} className={filter==='all'?'selected':''} onClick={()=>setFilter('all')}>{popupLayout?'Em andamento':'Pedidos'}</button>{visibleStages.map(([key,label])=><button type="button" key={key} data-order-filter={key} aria-pressed={filter===key} className={filter===key?'selected':''} onClick={()=>setFilter(key)}>{key==='completed'?'Concluídos':label} ({counts[key]})</button>)}<button type="button" aria-pressed={filter==='returned'} className={filter==='returned'?'selected':''} onClick={()=>setFilter('returned')}>Devoluções ({returns.received.length})</button>{!mobileLayout&&<input aria-label="Buscar pedido, cliente ou item" placeholder="Buscar nome, telefone ou código…" value={search} onChange={e=>setSearch(e.target.value)}/>}</div>}
+  {mobileLayout&&waitingReturnCount>0&&<button type="button" className="mobile-return-banner" onClick={()=>{setSearch('');jumpToStage('delivery')}}><strong>{waitingReturnCount} {waitingReturnCount===1?'devolução aguardando':'devoluções aguardando'} conferência</strong><span>Conferir em Em entrega</span></button>}
   {!!lateOrders.length&&<div className="order-deadline-alert" role="alert"><strong>{lateOrders.length} {lateOrders.length===1?'pedido em atraso':'pedidos em atraso'}</strong> · {lateOrders.map(o=>'#'+number(o)).join(', ')}</div>}
   {groupNotice&&<p role="status" className="notice">{groupNotice}</p>}
   {groupMode&&<div className="group-order-toolbar"><strong>{groupedOrders.length} pedidos selecionados</strong><span>Marque pedidos prontos de entrega própria.</span><button type="button" className="secondary" onClick={clearGroup}>Cancelar</button><button type="button" className="primary" disabled={groupedOrders.length<2||busy} onClick={()=>setGroupOpen(true)}>Selecionar entregador</button></div>}
@@ -202,7 +214,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   <div className="pedidos-split"><div ref={fillWindowsBoard?windowsBoardRef:undefined} className={"pedidos-list"+(showWindowsBoard&&!mobileLayout?" pedidos-kanban":mobileLayout?" mobile-order-grid":"")+(fillWindowsBoard?" windows-fill-board":"")} aria-label={showWindowsBoard?(popupLayout?"Quadro de pedidos em andamento":"Quadro de pedidos"):undefined}>
    {!mobileLayout&&!showWindowsBoard&&filtered.length===0&&!activeReturnCards.length&&filter!=='returned'&&<p className="pedidos-list-empty" role="status">{filter==='completed'?'Nenhum pedido concluído encontrado.':filter==='cancelled'?'Nenhum pedido cancelado ou recusado encontrado.':'Nenhum pedido encontrado.'}</p>}
    {boardGroups.map(group=><section className="pedidos-stage-column" data-stage={group.id} key={group.id} ref={mobileLayout?node=>{if(node)mobileSections.current.set(group.id,node);else mobileSections.current.delete(group.id)}:undefined}>
-    {mobileLayout&&<button type="button" className="mobile-stage-toggle" aria-expanded={mobileSectionExpanded(mobileCollapsed,group.id)} onClick={()=>setMobileCollapsed(prev=>({...prev,[group.id]:mobileSectionExpanded(prev,group.id)}))}><strong>{group.label}</strong>{group.id==='delivery'&&group.returns.length>0&&<small className="mobile-return-warning">{group.returns.length} em devolução</small>}<span>{group.items.length+group.returns.length}</span><ChevronDown size={18} aria-hidden="true"/></button>}
+    {mobileLayout&&<button type="button" className="mobile-stage-toggle" aria-expanded={mobileSectionExpanded(mobileCollapsed,group.id)} onClick={()=>setMobileCollapsed(prev=>({...prev,[group.id]:mobileSectionExpanded(prev,group.id)}))}><strong>{group.label}</strong>{group.id==='delivery'&&allReturns.active.length>0&&<small className="mobile-return-warning">{allReturns.active.length} em devolução</small>}<span>{group.items.length+group.returns.length}</span><ChevronDown size={18} aria-hidden="true"/></button>}
     {(!mobileLayout||mobileSectionExpanded(mobileCollapsed,group.id))&&<>
     {showWindowsBoard&&!mobileLayout&&<header className="pedidos-stage-title"><strong>{group.label}</strong><span>{group.items.length+(group.id==='delivery'?activeReturnCards.length:0)}</span></header>}
     {(group.id==='ready')&&client&&storeId&&!groupMode&&<button type="button" className="group-orders-start secondary" disabled={busy||groupEligible.length<2} onClick={()=>{setGroupNotice('');setGroupMode(true);setGroupIds([])}}>{popupLayout&&<Plus size={16} aria-hidden="true"/>}Agrupar pedidos</button>}
