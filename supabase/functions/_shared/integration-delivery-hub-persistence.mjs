@@ -16,6 +16,7 @@ export function createDeliveryHubPersistence(rpc){
    if(matches.length!==1||!revision(matches[0].releaseRevision)||q.storeId!==c.storeId||q.orderId!==c.orderId||q.environment!==c.environment||q.routeRevision!==c.routeRevision||q.externalOrderId!==c.externalOrderId)throw Error('quote_context_changed');
    const {storeId,orderId,provider,environment,accountReference,credentialRevision,connectionRevision,routeRevision,estimateId,externalOrderId,vehicle,vehicleVerified,currency,feeCents,durationMinutes,distanceMeters,createdAt,expiresAt}=q;
    const row={storeId,orderId,provider,environment,accountReference,credentialRevision,connectionRevision,releaseRevision:matches[0].releaseRevision,routeRevision,estimateId,externalOrderId,vehicle,vehicleVerified,currency,feeCents,durationMinutes,distanceMeters,createdAt,expiresAt};
+   if(q.provider==='ifood-shipping'&&q.vehicle==='provider_assigned'&&q.serviceVerified===true)row.serviceVerified=true;
    // Only known continuation fields go to the ledger, never raw API responses.
    if(q.serviceType!==undefined){if(!ref(q.serviceType))throw Error('invalid_continuation');row.serviceType=q.serviceType}
    if(q.stopIds!==undefined){if(!Array.isArray(q.stopIds)||q.stopIds.length!==2||!q.stopIds.every(ref)||q.stopIds[0]===q.stopIds[1])throw Error('invalid_continuation');row.stopIds=q.stopIds}
