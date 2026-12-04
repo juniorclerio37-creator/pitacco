@@ -66,4 +66,19 @@ begin
 end $f$;
 revoke all on function public.pitacco_partner_inbox_diagnostics(text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_partner_inbox_diagnostics(text) to authenticated;
+-- Service-only runtime credential retrieval. Restrict to active sandbox account,
+-- exact current vault revision and provider. Browser never reads ciphertext.
+create or replace function public.pitacco_partner_webhook_runtime(p_account uuid,p_provider text)
+returns jsonb language plpgsql stable security definer set search_path='' as $f$
+declare a pitacco_private.integration_partner_webhook_account%rowtype;v pitacco_private.integration_credential_vault%rowtype;
+begin
+ select * into a from pitacco_private.integration_partner_webhook_account where id=p_account and provider=p_provider and enabled and verified_at is not null;
+ if not found then raise exception 'Conta indisponível' using errcode='42501';end if;
+ select * into v from pitacco_private.integration_credential_vault where provider=a.provider and environment='sandbox' and store_id is null and revision=a.credential_revision and revoked_at is null;
+ if not found then raise exception 'Revisão indisponível' using errcode='42501';end if;
+ return jsonb_build_object('id',a.id,'provider',a.provider,'environment',a.environment,'revision',a.credential_revision,'account_reference',a.account_reference,'envelope',jsonb_build_object('version',1,'key_id',v.key_id,'iv',v.iv,'ciphertext',v.ciphertext));
+end $f$;
+revoke all on function public.pitacco_partner_webhook_runtime(uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_partner_webhook_runtime(uuid,text) to service_role;
+
 commit;
