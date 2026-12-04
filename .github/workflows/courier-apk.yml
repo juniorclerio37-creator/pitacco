@@ -11,7 +11,7 @@ on:
   pull_request:
     paths: ['entregador/android-app/**', '.github/workflows/courier-apk.yml']
   push:
-    branches: [main, 'work/integration-hub']
+    branches: [main, 'work/integration-hub', 'fix/incident-alert-coverage-20261204']
     paths: ['entregador/android-app/**', '.github/workflows/courier-apk.yml', '.github/workflows/unified-return-validation.yml']
 permissions:
   contents: read
@@ -45,11 +45,11 @@ jobs:
       - name: Verify APK signature and hash
         working-directory: entregador/android-app/app/build/outputs/apk/debug
         run: |
-          mv app-debug.apk Pitacco-Entregador-2.0.18-TESTE-PARALELO.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Pitacco-Entregador-2.0.18-TESTE-PARALELO.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Pitacco-Entregador-2.0.18-TESTE-PARALELO.apk | head -15
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Pitacco-Entregador-2.0.18-TESTE-PARALELO.apk | grep -q "package: name='br.com.pitacco.entregador.teste'"
-          sha256sum Pitacco-Entregador-2.0.18-TESTE-PARALELO.apk > SHA256-ANDROID.txt
+          mv app-debug.apk Pitacco-Entregador-2.0.19-TESTE-PARALELO.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Pitacco-Entregador-2.0.19-TESTE-PARALELO.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Pitacco-Entregador-2.0.19-TESTE-PARALELO.apk | head -15
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Pitacco-Entregador-2.0.19-TESTE-PARALELO.apk | grep -q "package: name='br.com.pitacco.entregador.teste'"
+          sha256sum Pitacco-Entregador-2.0.19-TESTE-PARALELO.apk > SHA256-ANDROID.txt
       - name: Exercise release signing with an isolated test certificate
         if: github.event_name == 'pull_request'
         working-directory: entregador/android-app
@@ -81,13 +81,13 @@ jobs:
         with:
           name: Pitacco-Entregador-Android-teste
           path: |
-            entregador/android-app/app/build/outputs/apk/debug/Pitacco-Entregador-2.0.18-TESTE-PARALELO.apk
+            entregador/android-app/app/build/outputs/apk/debug/Pitacco-Entregador-2.0.19-TESTE-PARALELO.apk
             entregador/android-app/app/build/outputs/apk/debug/SHA256-ANDROID.txt
           if-no-files-found: error
 
   release-preflight:
     name: Verificar credenciais oficiais do Android
-    if: (github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.channel == 'estavel'))) || (github.ref == 'refs/heads/work/integration-hub' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
+    if: (github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.channel == 'estavel'))) || ((github.ref == 'refs/heads/work/integration-hub' || github.ref == 'refs/heads/fix/incident-alert-coverage-20261204') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     outputs:
       ready: ${{ steps.check.outputs.ready }}
@@ -180,10 +180,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apk=distribution/Pitacco-Entregador-2.0.18.apk
+          apk=distribution/Pitacco-Entregador-2.0.19.apk
           aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
           test -s "$apk"
-          "$aapt" dump badging "$apk" | grep -F "package: name='br.com.pitacco.entregador'" | grep -F "versionCode='38'"
+          "$aapt" dump badging "$apk" | grep -F "package: name='br.com.pitacco.entregador'" | grep -F "versionCode='39'"
           "$aapt" dump permissions "$apk" | grep -F "android.permission.ACCESS_FINE_LOCATION"
           "$aapt" dump permissions "$apk" | grep -F "android.permission.ACCESS_COARSE_LOCATION"
           "$aapt" dump permissions "$apk" | grep -F "android.permission.ACCESS_BACKGROUND_LOCATION"

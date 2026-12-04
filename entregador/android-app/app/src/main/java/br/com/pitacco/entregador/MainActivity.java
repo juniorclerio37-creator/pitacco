@@ -403,6 +403,25 @@ public class MainActivity extends Activity {
                                     "channel_disabled");
                         } else reply.postMessage(status);
                     }
+                    else if ("test_return".equals(action)) {
+                        String status=AssignmentMessagingService.returnNotificationStatus(this);
+                        if("ready".equals(status)||"channel_silent".equals(status)) {
+                            boolean posted=AssignmentMessagingService.showReturn(this,java.util.UUID.randomUUID().toString(),true);
+                            reply.postMessage("return_test:"+(posted?status:"channel_disabled"));
+                        } else reply.postMessage("return_test:"+status);
+                    }
+                    else if ("return_settings".equals(action)) {
+                        Intent settings;
+                        if("permission".equals(AssignmentMessagingService.returnNotificationStatus(this))){
+                            settings=new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                            settings.putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName());
+                        } else {
+                            settings=new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS);
+                            settings.putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName());
+                            settings.putExtra(Settings.EXTRA_CHANNEL_ID,AssignmentMessagingService.RETURN_CHANNEL_ID);
+                        }
+                        startActivity(settings);
+                    }
                     else if ("status".equals(action)) {
                         reply.postMessage("notification_status:" +
                                 AssignmentMessagingService.notificationStatus(this));

@@ -12,11 +12,13 @@ import MobileAutoPrintPanel from './MobileAutoPrintPanel.jsx';
 import {useMerchantPush,MobilePushSettings} from './MobilePushSettings.jsx';
 import {mobileNative} from './mobilePrintBridge.mjs';
 import {validReceiptLogoPath} from './receiptBranding.mjs';
+import {useOrdersAppUpdate,OrdersUpdateBanner,OrdersUpdateSettings} from './MobileOrdersUpdate.jsx';
 export const ordersAppMode=()=>new URLSearchParams(location.search).get('pitacco_pedidos')==='1';
 export default function MobileOrders({client}){
  const [session,setSession]=useState(undefined),[stores,setStores]=useState([]),[storeId,setStoreId]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[view,setView]=useState('Pedidos'),[theme,setTheme]=useState(()=>localStorage.getItem('pitacco-orders-theme')||'light');
  const [sound,setSound]=useState(()=>localStorage.getItem('pitacco-orders-sound')!=='off');
  const alerts=useMobileOrderAlerts(storeId,sound);
+ const appUpdate=useOrdersAppUpdate();
  const dialog=useRef(null);
  const [sync,setSync]=useState(null);
  const [toolsOpen,setToolsOpen]=useState(false),[logoFailed,setLogoFailed]=useState(false);
@@ -43,10 +45,12 @@ export default function MobileOrders({client}){
  {uid&&activeStore&&access.manager&&<div className="orders-shop">{logoUrl&&!logoFailed?<img className="orders-store-logo" src={logoUrl} alt="Logotipo da loja" onError={()=>setLogoFailed(true)}/>:<span className="orders-store-initial" aria-hidden="true">{activeStore.name?.slice(0,1)||'L'}</span>}<div className="orders-store-identity"><strong>{activeStore.name}</strong><small><i className="orders-connection-dot" data-connected={sync?.storeId===storeId&&sync?.status==='Conectado · sincronização ativa'}/>{sync?.storeId===storeId&&sync?.status==='Conectado · sincronização ativa'?'Conectado':sync?.storeId===storeId&&sync?.status?.startsWith('Pedidos sincronizados')?'Dados complementares pendentes':sync?.storeId===storeId&&sync?.status?.includes('pendente')?'Sincronização pendente':'Sincronizando…'}</small></div></div>}
  <button type="button" className="orders-icon-button orders-gear" aria-label="Configurações" aria-haspopup="dialog" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(true)}><Settings size={22}/></button>
  </div>
+ <OrdersUpdateBanner update={appUpdate} onOpen={()=>setToolsOpen(true)}/>
  <dialog ref={dialog} className="orders-settings-dialog" aria-labelledby="orders-settings-title" onCancel={()=>setToolsOpen(false)} onClose={()=>setToolsOpen(false)} onClick={e=>{if(e.target===e.currentTarget)setToolsOpen(false)}}>
  <div className="orders-settings-body">
  <div className="orders-settings-head"><h2 id="orders-settings-title">Configurações</h2><button type="button" className="orders-icon-button" aria-label="Fechar configurações" onClick={()=>setToolsOpen(false)}><X size={21}/></button></div>
  <button type="button" className="orders-settings-row" onClick={()=>{const next=theme==='dark'?'light':'dark';setTheme(next);localStorage.setItem('pitacco-orders-theme',next)}}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}<span><strong>Aparência</strong><small>{theme==='dark'?'Modo escuro':'Modo claro'}</small></span><b>{theme==='dark'?'Claro':'Escuro'}</b></button>
+ <OrdersUpdateSettings update={appUpdate}/>
  {uid&&<label className="orders-mobile-store">Estabelecimento<select value={storeId} onChange={e=>void select(e.target.value)}><option value="">Selecione a loja</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
  {storeId&&access.manager&&<>
  {toolsOpen&&<><AutomationStatus key={storeId} client={client} storeId={storeId}/>

@@ -192,6 +192,37 @@ public final class AssignmentMessagingService extends FirebaseMessagingService {
         return true;
     }
 
+    /** Check the specific return channel rather than assuming assignment audio is enabled. */
+    public static String returnNotificationStatus(Context context) {
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) return "permission";
+        NotificationManager manager=context.getSystemService(NotificationManager.class);
+        if(manager==null||!manager.areNotificationsEnabled())return "permission";
+        ensureChannel(context);
+        NotificationChannel channel=manager.getNotificationChannel(RETURN_CHANNEL_ID);
+        if(channel==null||channel.getImportance()==NotificationManager.IMPORTANCE_NONE)return "channel_disabled";
+        if(channel.getImportance()<NotificationManager.IMPORTANCE_DEFAULT||channel.getSound()==null)return "channel_silent";
+        return "ready";
+    }
+
+    public static boolean showReturn(Context context,String eventId,boolean test) {
+        String status=returnNotificationStatus(context);
+        if("permission".equals(status)||"channel_disabled".equals(status))return false;
+        if(!test&&!firstAlertForEvent(eventId))return true;
+        NotificationManager manager=context.getSystemService(NotificationManager.class);
+        Intent open=new Intent(context,MainActivity.class);
+        open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent click=PendingIntent.getActivity(context,eventId.hashCode(),open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        String body=test?"Teste do alerta de cancelamento. Nenhum pedido foi alterado.":"Não entregue o pedido cancelado. Conclua as demais entregas já coletadas e depois retorne à loja.";
+        Notification notice=new Notification.Builder(context,RETURN_CHANNEL_ID)
+          .setSmallIcon(R.drawable.ic_pitacco).setContentTitle(test?"Teste de cancelamento":"Pedido cancelado")
+          .setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body))
+          .setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_EVENT)
+          .setAutoCancel(true).setContentIntent(click).build();
+        manager.notify(eventId.hashCode(),notice);
+        return true;
+    }
+
     @Override public void onMessageReceived(RemoteMessage message) {
         // Opt-out and logout must prevent audible/native delivery alerts, even
         // when an old token remains registered while the device is offline.
@@ -208,21 +239,7 @@ public final class AssignmentMessagingService extends FirebaseMessagingService {
             return;
         }
         if (RETURN_TYPE.equals(kind)) {
-            if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return;
-            NotificationManager manager=getSystemService(NotificationManager.class);
-            if(manager==null||!manager.areNotificationsEnabled())return;
-            ensureChannel(this);
-            if(!firstAlertForEvent(eventId))return;
-            Intent open=new Intent(this,MainActivity.class);
-            open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            PendingIntent click=PendingIntent.getActivity(this,eventId.hashCode(),open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-            Notification notice=new Notification.Builder(this,RETURN_CHANNEL_ID)
-              .setSmallIcon(R.drawable.ic_pitacco).setContentTitle("Pedido cancelado")
-              .setContentText("Não entregue este pedido. Conclua os demais e retorne à loja.")
-              .setStyle(new Notification.BigTextStyle().bigText("Não entregue o pedido cancelado. Conclua as demais entregas já coletadas e depois retorne à loja."))
-              .setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_EVENT)
-              .setAutoCancel(true).setContentIntent(click).build();
-            manager.notify(eventId.hashCode(),notice);
+            showReturn(this,eventId,false);
             return;
         }
         if (!TYPE.equals(kind))return;

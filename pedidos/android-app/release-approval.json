@@ -1,7 +1,7 @@
 {
   "approved": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "approval_date": "2026-12-04",
   "scope": "Consolidated Pitacco release",
-  "physical_verification": "Pending device verification. Owner explicitly requested direct definitive production rollout instead of a separate homologation environment. Physical pilot checks remain outstanding; external provider activation remains gated."
+  "physical_verification": "Pending owner device verification. Owner requested consolidated official release after corrections; no operational store tests performed by assistant."
 }

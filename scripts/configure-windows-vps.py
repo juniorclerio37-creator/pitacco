@@ -45,7 +45,7 @@ print('Windows release configured for VPS, including previously saved official l
 # The updater compares the packaged Tauri version, not the commit ID.
 # The last successfully published installer was 0.12.56.
 import tomllib
-version = '0.12.61'
+version = '0.12.62'
 target = tuple(map(int, version.split('.')))
 def valid_previous(value, location):
     if not isinstance(value, str) or not re.fullmatch(r'\d+\.\d+\.\d+', value):

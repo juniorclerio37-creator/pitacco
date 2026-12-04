@@ -154,3 +154,10 @@
 .pitacco-mobile-orders .mobile-stage-toggle strong{min-width:0;overflow-wrap:anywhere}
 .pitacco-mobile-orders .mobile-order-grid>.pedidos-stage-column{min-width:0}
 @media(max-width:360px){.pitacco-mobile-orders .mobile-stage-toggle{padding:8px}.pitacco-mobile-orders .mobile-stage-toggle .mobile-return-warning{font-size:11px}}
+
+/* Optional application update, never obstruct order actions. */
+.orders-update-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin:10px 12px;border:1px solid currentColor;border-radius:14px}
+.orders-update-banner div{display:grid;gap:4px;min-width:0}
+.orders-update-banner button,.orders-update-panel button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px}
+.orders-update-panel{display:grid;gap:8px}
+.orders-update-panel h3,.orders-update-panel p{margin:0;overflow-wrap:anywhere}

@@ -21,6 +21,7 @@ public final class MainActivity extends Activity {
  private static final String START=ORIGIN+"/app/?pitacco_pedidos=1";
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private WebView web;
+ private PedidosAppUpdater appUpdater;
  private static final int REQUEST_BT_PERMISSION=52, REQUEST_BT_ENABLE=54;
  private final android.os.Handler bluetoothHandler=new android.os.Handler(android.os.Looper.getMainLooper());
  private static final class PairedRequest{
@@ -39,13 +40,14 @@ public final class MainActivity extends Activity {
   if(!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)){
    TextView message=new TextView(this);message.setText("Atualize o Android System WebView para utilizar o Pitacco Pedidos.");setContentView(safeContent(message));return;
   }
+  appUpdater=new PedidosAppUpdater(this);
   web=new WebView(this);setContentView(safeContent(web));
   WebSettings settings=web.getSettings();
   settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
   settings.setJavaScriptCanOpenWindowsAutomatically(false);
   settings.setSupportMultipleWindows(false);
   settings.setMediaPlaybackRequiresUserGesture(false);
-  settings.setUserAgentString(settings.getUserAgentString()+" PitaccoPedidos/1.0.0");
+  settings.setUserAgentString(settings.getUserAgentString()+" PitaccoPedidos/"+appUpdater.installedVersion());
   web.setWebChromeClient(new WebChromeClient());
   web.setWebViewClient(new WebViewClient(){
    @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){
@@ -97,6 +99,23 @@ public final class MainActivity extends Activity {
     }catch(Exception e){try{response.put("ok",false);response.put("error",e.getMessage()==null?"Operação indisponível":e.getMessage());}catch(Exception ignored){}}
     runOnUiThread(()->{try{reply.postMessage(response.toString());}catch(Exception ignored){}});
    });
+  });
+  WebViewCompat.addWebMessageListener(web,"PitaccoPedidosUpdater",Collections.singleton(ORIGIN),(view,message,source,isMainFrame,reply)->{
+   if(!isMainFrame||!trusted(source)||!START.equals(view.getUrl())||isFinishing()||isDestroyed())return;
+   String request=message.getData();
+   if(request==null||request.length()>4096)return;
+   if("version".equals(request)){reply.postMessage("version:"+appUpdater.installedVersion());return;}
+   if(!request.startsWith("install:"))return;
+   if(BuildConfig.DEBUG){reply.postMessage("update:error:Atualização oficial indisponível no APK de homologação.");return;}
+   try{
+    JSONObject release=new JSONObject(request.substring(8));
+    new android.app.AlertDialog.Builder(this)
+      .setTitle("Atualizar Pitacco Pedidos?")
+      .setMessage("O aplicativo será reiniciado durante a instalação. Escolha um momento em que não esteja registrando ou imprimindo pedidos. O Android solicitará sua confirmação.")
+      .setPositiveButton("Baixar atualização",(d,w)->appUpdater.install(release,reply::postMessage))
+      .setNegativeButton("Agora não",(d,w)->reply.postMessage("update:postponed"))
+      .setOnCancelListener(d->reply.postMessage("update:postponed")).show();
+   }catch(Exception e){reply.postMessage("update:error:Dados da atualização inválidos.");}
   });
   web.loadUrl(START);
  }
@@ -207,5 +226,6 @@ public final class MainActivity extends Activity {
  }
  private static boolean trusted(Uri u){return u!=null&&"https".equals(u.getScheme())&&u.getHost()!=null&&u.getHost().equals(Uri.parse(ORIGIN).getHost())&&(u.getPort()==-1||u.getPort()==443)&&u.getUserInfo()==null;}
  @Override public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else super.onBackPressed();}
- @Override public void onDestroy(){pendingPaired=null;bluetoothHandler.removeCallbacksAndMessages(null);worker.shutdown();if(web!=null){web.destroy();web=null;}super.onDestroy();}
+ @Override protected void onResume(){super.onResume();if(appUpdater!=null)appUpdater.onResume();}
+ @Override public void onDestroy(){if(appUpdater!=null)appUpdater.close();pendingPaired=null;bluetoothHandler.removeCallbacksAndMessages(null);worker.shutdown();if(web!=null){web.destroy();web=null;}super.onDestroy();}
 }

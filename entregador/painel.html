@@ -247,6 +247,9 @@ a.btn{text-decoration:none}
   <p class="note-inline">O rastreamento contínuo funciona enquanto você estiver online e a notificação persistente “GPS ativo” estiver visível. Ao ficar offline ou sair da conta, o serviço é encerrado. O Android pode interromper o serviço por bateria, falta de GPS ou encerramento forçado.</p>
   <span class="eyebrow">AJUDA E SINCRONIZAÇÃO</span>
   <p id="nativePushStatus" role="status" aria-live="polite"></p>
+  <button type="button" class="settings-row" id="testReturnSound"><span>Testar alerta de cancelamento</span><span class="setting-arrow">♪</span></button>
+  <button type="button" class="settings-row" id="returnSoundSettings"><span>Configurar som de cancelamento</span><span class="setting-arrow">›</span></button>
+  <p id="returnSoundStatus" role="status" aria-live="polite"></p>
   <button type="button" class="settings-row" id="checkNativePush"><span>Verificar recebimento de novas entregas</span><span class="setting-arrow">↻</span></button>
   <p id="nativePushReadiness" role="status" aria-live="polite">Verificação automática do aparelho após o login.</p>
   <section class="courier-admin-inbox" aria-label="Comunicados do Pitacco">
@@ -933,7 +936,7 @@ function ownReturnCard(r){
 function incidentWhatsApp(i){const c=incidentContacts.get(i.id);if(!c?.phone)return element('small','','WhatsApp da loja não cadastrado ou indisponível.');const platform={ifood:'iFood','99food':'99Food',keeta:'Keeta',proprio:'Loja'}[c.source]||'Loja';const kind=incidentKinds.find(x=>x[0]===i.kind)?.[1]||'Ocorrência';const a=element('a','btn incident-whatsapp','Falar com a loja pelo WhatsApp');a.href='https://wa.me/'+c.phone+'?text='+encodeURIComponent('Olá! Estou com uma ocorrência no pedido #'+c.order_number+' — '+platform+'. '+kind+'.');return a;}
 const incidentKinds=[['customer_missing','Não localizei o cliente'],['wrong_address','Endereço incorreto'],['payment','Problema com pagamento'],['customer_refused','Cliente recusou o pedido'],['code','Problema com código'],['vehicle','Problema com veículo'],['system_error','Pedido travado / erro do sistema'],['other','Outra ocorrência']];
 async function reportIncident(d,kind){
- if(busy||!window.confirm('Avisar a loja? O pedido continuará em andamento.'))return;
+ if(busy||(incidentRows.get(d.id)||[]).length||!window.confirm('Avisar a loja? O pedido continuará em andamento.'))return;
  busy=true;try{const {error}=await sb.rpc('pitacco_report_delivery_incident',{p_delivery:d.id,p_kind:kind});if(error)throw error;await refresh(true);message('Ocorrência registrada. A loja poderá acompanhar.','success');}catch(e){message(String(e?.message||'Não foi possível avisar a loja.'));}finally{busy=false;}
 }
 async function resolveIncident(i){if(busy)return;busy=true;try{const {error}=await sb.rpc('pitacco_update_delivery_incident',{p_incident:i.id,p_state:'resolved'});if(error)throw error;await refresh(true);message('Ocorrência resolvida.','success');}catch(e){message(String(e?.message||'Não foi possível resolver.'));}finally{busy=false;}}
@@ -959,19 +962,24 @@ async function ifoodDriverAction(delivery,action,code){
  }
  return out;
 }
+let checkingPickupPayment=false;
 async function requestCourierPickup(d){
- if(busy)return false;
- // Consultar pagamento apenas se os dados ainda não estiverem disponíveis.
- // O lembrete jamais modifica o pagamento: a coleta oficial ocorre após confirmar.
- let payment=paymentOf(d);
- if(payment.state==="unknown"){
-  const {data}=await sb.rpc("pitacco_driver_payment_cards");
+ if(busy||checkingPickupPayment)return false;
+ checkingPickupPayment=true;
+ try{
+  // Recheck the authorised payment snapshot before every collection; never
+  // silently skip the reminder when the payment RPC is unavailable.
+  const {data,error}=await sb.rpc("pitacco_driver_payment_cards");
+  if(error)throw Error("Não foi possível conferir o pagamento. Atualize a lista e tente coletar novamente.");
   const current=Array.isArray(data)?data.find(x=>x.delivery_id===d.id):null;
-  if(current?.payment){payment=current.payment;paymentCards.set(d.id,payment);}
- }
- if(pickupReminderType(payment))
-  return showPickupReminder(payment,()=>collectCourierOrder(d));
- return collectCourierOrder(d);
+  if(!current?.payment)throw Error("Pagamento indisponível. Confira com a loja e tente novamente.");
+  const payment=current.payment;paymentCards.set(d.id,payment);
+  if(pickupReminderType(payment))
+   return await showPickupReminder(payment,()=>collectCourierOrder(d));
+  if(payment.state==="unknown"&&!window.confirm("Pagamento a verificar. Confirme com a loja se precisa levar maquininha ou troco antes de coletar. Continuar?"))return false;
+  return await collectCourierOrder(d);
+ }catch(e){message(String(e?.message||"Não foi possível conferir o pagamento."));return false;}
+ finally{checkingPickupPayment=false;}
 }
 async function collectCourierOrder(d){
  if(busy)return false;busy=true;message("");
@@ -1384,10 +1392,12 @@ function card(d){
  if(['atribuida','aceita','retirada'].includes(d.status)){
   const live=incidentRows.get(d.id)||[];
   for(const i of live){const kind=incidentKinds.find(x=>x[0]===i.kind)?.[1]||'Ocorrência';stageExtras.append(element('p','compact-arrival-notice',kind+' · '+(i.state==='acknowledged'?'Loja está verificando':'Aguardando loja')));stageExtras.append(incidentWhatsApp(i));stageExtras.append(createAction(i.kind==='customer_missing'?'Cliente localizado':'Ocorrência resolvida','secondary',()=>resolveIncident(i)));}
-  if(d.arrived_at&&!live.some(i=>i.kind==='customer_missing'))stageExtras.append(createAction('Não localizei o cliente','secondary',()=>reportIncident(d,'customer_missing')));
-  const incidentMenu=element('details','courier-secondary-tools');incidentMenu.append(element('summary','','Informar outra ocorrência'));
-  for(const [kind,label] of incidentKinds.slice(1))if(!live.some(i=>i.kind===kind))incidentMenu.append(createAction(label,'secondary',()=>reportIncident(d,kind)));
-  stageExtras.append(incidentMenu);
+  if(!live.length){
+   if(d.arrived_at)stageExtras.append(createAction('Não localizei o cliente','secondary',()=>reportIncident(d,'customer_missing')));
+   const incidentMenu=element('details','courier-secondary-tools');incidentMenu.append(element('summary','','Informar ocorrência'));
+   for(const [kind,label] of incidentKinds.slice(1))incidentMenu.append(createAction(label,'secondary',()=>reportIncident(d,kind)));
+   stageExtras.append(incidentMenu);
+  }
   const reasons=ownReturnsReady?ownReturnReasons(d,courier):[];
   if(reasons.length){
    const menu=element('details','courier-secondary-tools');menu.append(element('summary','','Solicitar devolução à loja'));
@@ -1787,6 +1797,11 @@ function initializeNativePush(){
  };
  native.onmessage=async event=>{
   const value=String(event.data||"");
+  if(value.startsWith("return_test:")){
+   const state=value.slice("return_test:".length);
+   $("returnSoundStatus").textContent=state==="ready"?"Notificação de teste enviada pelo Android. Confirme se ouviu a voz de cancelamento. Nenhum pedido foi alterado.":state==="channel_silent"?"O canal de cancelamento está sem som. Abra as configurações.":state==="channel_disabled"?"Canal de cancelamento desativado.": "Permita notificações no Android.";
+   return;
+  }
   if(value.startsWith("shift_sound:"))return;
   if(value.startsWith("shift_test:")){
    nativeTestPending=false;
@@ -1909,6 +1924,8 @@ async function boot(){
   void verifyGpsUploadOnServer();
 });
   $("checkNativePush").addEventListener("click",requestPushQuickCheck);
+  $("testReturnSound").addEventListener("click",()=>{if(window.PitaccoPush?.postMessage){$("returnSoundStatus").textContent="Solicitando teste ao Android…";window.PitaccoPush.postMessage("test_return")}else $("returnSoundStatus").textContent="Teste exclusivo do aplicativo Android."});
+  $("returnSoundSettings").addEventListener("click",()=>{if(window.PitaccoPush?.postMessage)window.PitaccoPush.postMessage("return_settings");else $("returnSoundStatus").textContent="Configuração exclusiva do aplicativo Android."});
   $("pushQuickCheck").addEventListener("click",requestPushQuickCheck);
   observePushQuick();
   // Network diagnostics must never delay the dispatch / delivery screen.

@@ -294,6 +294,10 @@ for(const [sql,regression] of [
  [
   "own-delivery-return-tracking.sql",
   "own-return-tracking.test.sql"
+ ],
+ [
+  "incident-own-return-resolution.sql",
+  "incident-own-return-resolution.test.sql"
  ]
 ]){
  try{

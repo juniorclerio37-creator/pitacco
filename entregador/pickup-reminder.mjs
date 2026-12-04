@@ -18,9 +18,9 @@ export function voucherMethod(method) {
 }
 export function pickupReminderType(payment) {
  if (payment?.state !== "collect") return null;
- const method=String(payment.method||"").toLocaleLowerCase("pt-BR");
- if (/dinheiro|cash|espécie/.test(method)) return "cash";
- if (voucherMethod(method)||/cart[aã]o|maquininha|credit|debit|card/.test(method)) return "card";
+ const method=String(payment.method||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[_-]/g," ");
+ if (voucherMethod(method)||/cartao|maquininha|credit|debit|card|\bvr\b/.test(method)) return "card";
+ if (/dinheiro|cash|especie/.test(method)) return "cash";
  return null;
 }
 
@@ -46,6 +46,7 @@ export async function showPickupReminder(payment,onConfirm){
  if(!kind||activeDialog)return false;
  const isCard=kind==="card";
  const isVoucher=isCard&&voucherMethod(payment.method);
+ const isPixTerminal=isCard&&/pix.*maquininha|maquininha.*pix/i.test(String(payment.method||''));
  const dialog=el("dialog","pitacco-pickup-modal");
  dialog.setAttribute("aria-labelledby","pitacco-pickup-title");
  dialog.setAttribute("aria-describedby","pitacco-pickup-description");
@@ -58,7 +59,7 @@ export async function showPickupReminder(payment,onConfirm){
  const title=el("h2","pickup-reminder-title",isCard?"Leve a maquininha":"Leve o troco");
  title.id="pitacco-pickup-title";
  const desc=el("p","pickup-reminder-description",isCard
-  ?(isVoucher?"Este pedido será pago com voucher na entrega. Confira se você está com a maquininha habilitada para voucher antes de coletar o pedido.":"Este pedido será pago no cartão na entrega. Confira se você está com a maquininha antes de coletar o pedido.")
+  ?(isVoucher?"Este pedido será pago com voucher na entrega. Confira se você está com a maquininha habilitada para voucher antes de coletar o pedido.":isPixTerminal?"Este pedido será pago via Pix na maquininha. Confira se está com a maquininha antes de coletar o pedido.":"Este pedido será pago no cartão na entrega. Confira se você está com a maquininha antes de coletar o pedido.")
   :"Este pedido será pago em dinheiro na entrega.");
  desc.id="pitacco-pickup-description";
  const summary=el("div","pickup-reminder-data");
@@ -67,7 +68,7 @@ export async function showPickupReminder(payment,onConfirm){
   const cardSvg=el("span","pickup-reminder-card-icon");
   cardSvg.innerHTML='<svg viewBox="0 0 26 24" fill="none" aria-hidden="true"><rect x="2" y="4" width="22" height="16" rx="3" stroke="currentColor" stroke-width="2"/><path d="M3 9h20M6 15h6" stroke="currentColor" stroke-width="2"/></svg>';
   const label=el("span","","Forma de pagamento: ");
-  const value=el("strong","",isVoucher?voucherLabel(payment.method):"Cartão na entrega");
+  const value=el("strong","",isVoucher?voucherLabel(payment.method):isPixTerminal?"Pix na maquininha":String(payment.method||"Cartão na entrega"));
   cardRow.append(cardSvg,label,value);summary.append(cardRow);
  }else{
   summary.append(dataRow("Valor a cobrar:",payment.amount!=null?money(payment.amount):"A confirmar","is-accent"));
