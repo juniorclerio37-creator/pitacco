@@ -53,9 +53,12 @@ Deno.serve(async req=>{
   if(['external_status','external_reasons','external_decision'].includes(d.action)){
    if(!uuid.test(d.external_id??''))return reply(400,{error:'Selecione um pedido externo de teste.'});
    const op=(action:string,data:unknown={})=>rpc('pitacco_ifood_shipping_external_operation',{p_store:d.store_id,p_actor:actor,p_external:d.external_id,p_action:action,p_data:data});
-   let state:any;try{state=await op('status')}catch{return reply(403,{error:'Pedido externo não vinculado à homologação.'})}
+   const prePickup=(action:string,data:unknown={})=>rpc('pitacco_ifood_shipping_external_cancel_pre_pickup',{p_store:d.store_id,p_actor:actor,p_external:d.external_id,p_action:action,p_data:data});
+   let state:any;try{state=await op('status');try{state=await prePickup('status')}catch{state={...state,pre_pickup_eligible:false}}}catch{return reply(403,{error:'Pedido externo não vinculado à homologação.'})}
    if(d.action==='external_status')return reply(200,state);
    if(state.terminal)return reply(409,{error:'Pedido de teste encerrado.'});
+   if((d.action==='external_reasons'||d.decision==='cancel')&&state.pre_pickup_eligible!==true)return reply(409,{error:'Não foi confirmado que a entrega ainda está antes da coleta.'});
+   if(d.decision==='cancel'&&d.package_at_store!==true)return reply(400,{error:'Confirme que o pedido ainda está na loja.'});
    const details=await provider(buildShippingRequest('details',{orderId:d.external_id}));
    if(!details.ok)return reply(200,{available:false,provider_http:details.status,provider_code:details.code});
    if(details.data?.id!==d.external_id||details.data?.merchant?.id!==ctx.merchant_id||details.data?.isTest!==true||details.data?.salesChannel!=='POS')return reply(409,{error:'Pedido externo de teste não confirmado pelo iFood.'});
@@ -69,7 +72,7 @@ Deno.serve(async req=>{
    if(d.confirmed!==true||!['accept_address','deny_address','cancel'].includes(d.decision))return reply(400,{error:'Confirme a ação de homologação.'});
    let request:any;
    try{request=buildShippingRequest(d.decision,{orderId:d.external_id,reasonCode:d.reason_code,reasons,pendingAddress:{orderId:d.external_id,createdAt:state.address_requested_at},now:Date.now()})}catch{return reply(409,{error:'Motivo inválido ou solicitação de endereço expirada.'})}
-   let claim:any;try{claim=await op('claim',{action:d.decision,request_id:d.request_id,reason_code:d.reason_code})}catch{return reply(409,{error:'Ação já solicitada, expirada ou indisponível. Atualize o estado.'})}
+   let claim:any;try{const payload={action:d.decision,request_id:d.request_id,reason_code:d.reason_code,package_at_store:d.package_at_store===true};claim=d.decision==='cancel'?await prePickup('claim',payload):await op('claim',payload)}catch{return reply(409,{error:'Ação já solicitada, expirada ou indisponível. Atualize o estado.'})}
    let http=0,code=null;
    try{const r=await provider(request);http=r.status;code=r.code}catch{/* ambiguous operation is never retried automatically */}
    const result=await op('finish',{action:d.decision,request_id:claim.request_id,attempt:claim.attempt,http});

@@ -179,7 +179,7 @@ create table if not exists pitacco_private.integration_hub_cancel_review(
  reviewed_by uuid not null,
  reviewed_at timestamptz not null default clock_timestamp(),
  observed_at timestamptz not null,
- evidence_reference text not null check(evidence_reference ~ '^[A-Za-z0-9_-]{1,160})
+ evidence_reference text not null check(evidence_reference ~ '^[A-Za-z0-9_-]{1,160}$')
 );
 alter table pitacco_private.integration_hub_cancel_review enable row level security;
 revoke all on pitacco_private.integration_hub_cancel_review from public,anon,authenticated,service_role;
@@ -187,7 +187,7 @@ create or replace function pitacco_private.integration_hub_sandbox_cancel_releas
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare i pitacco_private.integration_hub_cancel_intent%rowtype;d pitacco_private.integration_hub_dispatch%rowtype;s pitacco_private.integration_hub_sandbox_snapshot%rowtype;oid uuid;t timestamptz;
 begin
- if auth.uid() is null or p_evidence_reference is null or p_evidence_reference !~ '^[A-Za-z0-9_-]{1,160} or p_package_at_store is distinct from true or p_all_attempts_closed is distinct from true or p_charges_resolved is distinct from true then raise exception 'Revisão incompleta' using errcode='22023';end if;
+ if auth.uid() is null or p_evidence_reference is null or p_evidence_reference !~ '^[A-Za-z0-9_-]{1,160}$' or p_package_at_store is distinct from true or p_all_attempts_closed is distinct from true or p_charges_resolved is distinct from true then raise exception 'Revisão incompleta' using errcode='22023';end if;
  select x.order_id into oid from pitacco_private.integration_hub_cancel_intent c join pitacco_private.integration_hub_dispatch x on x.id=c.dispatch_id where c.id=p_intent;
  if not found then raise exception 'Cancelamento indisponível' using errcode='42501';end if;
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('delivery-hub:'||oid::text,0));
