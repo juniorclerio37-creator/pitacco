@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation,canCancelSandboxScenario,cancelSandboxScenario,quote99Sandbox,canUse99Scenario,reserve99Scenario,send99Scenario,canCancel99Scenario,cancel99Scenario,previewPartnerSandboxQuote} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
+import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation,canCancelSandboxScenario,cancelSandboxScenario,quote99Sandbox,canUse99Scenario,reserve99Scenario,send99Scenario,canCancel99Scenario,cancel99Scenario,previewPartnerSandboxQuote,enrollLalamoveSandboxQuote} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
 const result=data=>({data,error:null});
 const vault={configured:true,revision:2};
 const registry=p=>[{provider:p,connector_ready:false,production_approved:false,platform_enabled:false}];
@@ -150,4 +150,14 @@ test('partner preview never permits reservation or invents Uber distance',async(
  }
  const bike={...quote,vehicle:'bike',distance_meters:3001};
  let denied=false;try{await previewPartnerSandboxQuote('lalamove',store,{confirmed:true,invoke:async()=>result({...base,provider:'lalamove',quotes:[bike]})})}catch{denied=true}assert.equal(denied,true);
+});
+
+test('Lalamove enrollment explicitly selects a modal and never claims dispatch',async()=>{
+ const store='aa000000-0000-0000-0000-000000000001',scenario='aa000000-0000-0000-0000-000000000002';
+ let calls=0;
+ const data={state:'enrolled',scenario_id:scenario,provider:'lalamove',store_id:store,environment:'sandbox',vehicle:'bike',fee_cents:900,expires_at:'2099-01-01T00:00:00Z',dispatch_sent:false};
+ const invoke=async(name,args)=>{calls++;assert.equal(JSON.stringify(args.body),JSON.stringify({action:'lalamoveEnroll',store_id:store,vehicle:'bike',confirmed:true}));return result(data)};
+ let denied=false;try{await enrollLalamoveSandboxQuote(store,'bike',{invoke})}catch{denied=true}assert.equal(denied,true);assert.equal(calls,0);
+ assert.equal((await enrollLalamoveSandboxQuote(store,'bike',{invoke,confirmed:true})).scenario_id,scenario);
+ denied=false;try{await enrollLalamoveSandboxQuote(store,'bike',{confirmed:true,invoke:async()=>result({...data,dispatch_sent:true})})}catch{denied=true}assert.equal(denied,true);
 });

@@ -204,7 +204,7 @@ begin
  else raise exception 'Parceiro inválido' using errcode='22023';
  end if;
  if a is null or a->>'store_id' is distinct from p_store::text or a->>'receiver_id' is distinct from r::text or a->>'environment' is distinct from 'sandbox' or a->>'revision' is distinct from v::text then return jsonb_build_object('authorized',false);end if;
- return jsonb_build_object('authorized',true,'storeId',p_store,'provider',p_provider,'environment','sandbox','receiverId',r,'credentialRevision',v,'accountReference',account,'serviceMappings',coalesce(m,'[]'::jsonb));
+ return jsonb_build_object('authorized',true,'storeId',p_store,'provider',p_provider,'environment','sandbox','receiverId',r,'credentialRevision',v,'accountReference',account,'serviceMappings',coalesce(m,'[]'::jsonb),'actorId',auth.uid(),'sessionId',auth.jwt()->>'session_id');
 end $f$;
 revoke all on function public.pitacco_owner_partner_sandbox_quote_authorize(uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_partner_sandbox_quote_authorize(uuid,text) to authenticated;

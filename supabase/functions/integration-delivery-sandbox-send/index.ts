@@ -1,5 +1,5 @@
 import {create99EntregaQuoteRunner,create99EntregaPortalDispatchRunner,create99EntregaPortalCancelRunner} from '../_shared/integration-99entrega-quote-runner.mjs';
-import {createPartnerSandboxQuotePreview} from '../_shared/integration-partner-sandbox-quote-preview.mjs';
+import {createPartnerSandboxQuotePreview,resolveLalamoveEnrolledFixture} from '../_shared/integration-partner-sandbox-quote-preview.mjs';
 import {createSandboxSendHandler} from './handler.mjs';
 import {createSandboxCancelRunner} from '../_shared/integration-delivery-sandbox-cancel-runner.mjs';
 import {createSandboxDispatchRunner} from '../_shared/integration-delivery-sandbox-dispatch-runner.mjs';
@@ -14,7 +14,7 @@ async function rpc(name:string,body:unknown,auth:string,key:string){
  const r=await fetch(new URL('/rest/v1/rpc/'+name,url),{method:'POST',headers:{authorization:auth,apikey:key,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(6000)});
  if(!r.ok)throw Error('rpc_unavailable');return r.json();
 }
-const enabled=env('PITACCO_DELIVERY_SANDBOX_SEND_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey)&&Object.keys(fixtures).length>0;
+const sendConfigured=env('PITACCO_DELIVERY_SANDBOX_SEND_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey);
 const cancelEnabled=env('PITACCO_DELIVERY_SANDBOX_CANCEL_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey);
 // Independently approved provider sandbox fixture, never an actual sale.
 let fixture99:{accountId:string,credentialRevision:number,fixture:Record<string,unknown>}|null=null;
@@ -24,14 +24,16 @@ const send99Enabled=env('PITACCO_99ENTREGA_SANDBOX_SEND_ENABLED')==='true'&&!!(u
 const cancel99Enabled=env('PITACCO_99ENTREGA_SANDBOX_CANCEL_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey);
 const reconcile99Enabled=env('PITACCO_99ENTREGA_SANDBOX_RECONCILE_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey);
 // Explicitly approved synthetic test addresses only, never browser input.
-type PartnerQuoteFixture={provider:string,storeId:string,credentialRevision:number,accountReference:string,approvedUntil:string,cityCode?:string,pickup:Record<string,unknown>,dropoff:Record<string,unknown>};
+type PartnerQuoteFixture={provider:string,storeId:string,credentialRevision:number,accountReference:string,approvedUntil:string,cityCode?:string,orderId?:string,orderFingerprint?:string,dispatchFixture?:Record<string,unknown>,pickup:Record<string,unknown>,dropoff:Record<string,unknown>};
 let quoteFixtures:PartnerQuoteFixture[]=[];
 try{const raw=env('PITACCO_PARTNER_SANDBOX_QUOTE_FIXTURES');if(raw&&raw.length<=32000){const v=JSON.parse(raw);if(Array.isArray(v)&&v.length<=32)quoteFixtures=v}}catch{/* unavailable */}
 const partnerQuoteEnabled=env('PITACCO_PARTNER_SANDBOX_QUOTE_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey&&quoteFixtures.length);
-Deno.serve(createSandboxSendHandler({partnerQuoteEnabled,
+const lalamoveEnrollEnabled=partnerQuoteEnabled&&env('PITACCO_LALAMOVE_SANDBOX_ENROLL_ENABLED')==='true';
+const enabled=sendConfigured&&(Object.keys(fixtures).length>0||quoteFixtures.some(f=>f?.provider==='lalamove'&&f.orderId&&f.dispatchFixture));
+Deno.serve(createSandboxSendHandler({partnerQuoteEnabled,lalamoveEnrollEnabled,
  authorizePartnerQuote:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_partner_sandbox_quote_authorize',body,auth,publicKey)},
- runPartnerQuote:async(input:{scope:{provider:string,storeId:string,credentialRevision:number,accountReference:string},recheck:()=>Promise<void>})=>{
-  if(!partnerQuoteEnabled||!masterKey)throw Error('disabled');
+ runPartnerQuote:async(input:{scope:{provider:string,storeId:string,credentialRevision:number,accountReference:string},recheck:()=>Promise<void>,enrollVehicle?:string|null})=>{
+  if(!partnerQuoteEnabled||!masterKey||(input.enrollVehicle!=null&&!lalamoveEnrollEnabled))throw Error('disabled');
   return createPartnerSandboxQuotePreview({keyId,masterKey,rpc:(name:string,body:unknown)=>rpc(name,body,'Bearer '+serviceKey,serviceKey),loadFixture:async(s:PartnerQuoteFixture)=>{const matches=quoteFixtures.filter(f=>f&&f.provider===s.provider&&f.storeId===s.storeId&&f.credentialRevision===s.credentialRevision&&f.accountReference===s.accountReference);return matches.length===1?matches[0]:null}})(input);
  },
  enabled,cancelEnabled,quote99Enabled,send99Enabled,cancel99Enabled,reconcile99Enabled,
@@ -56,7 +58,14 @@ Deno.serve(createSandboxSendHandler({partnerQuoteEnabled,
   return createSandboxCancelRunner({keyId,masterKey,rpc:async(name:string,body:unknown)=>{if(name==='pitacco_delivery_hub_sandbox_cancel_begin')await recheck();return rpc(name,body,'Bearer '+serviceKey,serviceKey)}})(intentId);
  },
  authorize:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_delivery_sandbox_send_authorize',body,auth,publicKey)},
- loadFixture:(id:string,provider:string,store:string)=>{const f=Object.hasOwn(fixtures,id)?fixtures[id]:null;return f?.provider===provider&&f.store_id===store?f.fixture:null},
+ loadFixture:async(id:string,provider:string,store:string,reservationId:string)=>{
+  const f=Object.hasOwn(fixtures,id)?fixtures[id]:null;
+  if(f)return f.provider===provider&&f.store_id===store?f.fixture:null;
+  if(provider!=='lalamove')return null;
+  const c=await rpc('pitacco_delivery_hub_sandbox_dispatch_context',{p_reservation:reservationId},'Bearer '+serviceKey,serviceKey);
+  if(c?.reservationId!==reservationId||c.storeId!==store)return null;
+  return resolveLalamoveEnrolledFixture(c,quoteFixtures);
+ },
  run:async({reservationId,fixture,recheck}:{reservationId:string,fixture:Record<string,unknown>,recheck:()=>Promise<void>})=>{
   if(!enabled||!masterKey)throw Error('disabled');
   const runner=createSandboxDispatchRunner({keyId,masterKey,rpc:async(name:string,body:unknown)=>{

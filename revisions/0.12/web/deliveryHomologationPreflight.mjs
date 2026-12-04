@@ -137,3 +137,10 @@ export async function previewPartnerSandboxQuote(provider,storeId,{invoke,confir
  if(r?.error||d?.state!=='preview'||d.provider!==provider||d.store_id!==storeId||d.environment!=='sandbox'||!revision(d.credential_revision)||d.persisted!==false||!Array.isArray(d.quotes)||d.quotes.length>8||d.quotes.some(q=>q?.contractible!==false||!Number.isSafeInteger(q.fee_cents)||q.fee_cents<0||!Number.isFinite(Date.parse(q.expires_at))||Date.parse(q.expires_at)<=now||(provider==='uber-direct'?(q.distance_meters!==null||q.vehicle!==null):(!['bike','moto'].includes(q.vehicle)||!Number.isSafeInteger(q.distance_meters)||q.distance_meters<1||q.distance_meters>(q.vehicle==='bike'?3000:7000)))))throw Error('quote_unconfirmed');
  return d;
 }
+
+export async function enrollLalamoveSandboxQuote(storeId,vehicle,{invoke,confirmed=false,now=Date.now()}={}){
+ if(!isUuid(storeId)||!['bike','moto'].includes(vehicle)||confirmed!==true||typeof invoke!=='function')throw Error('enrollment_not_authorized');
+ const r=await invoke('integration-delivery-sandbox-send',{body:{action:'lalamoveEnroll',store_id:storeId,vehicle,confirmed:true}}),d=r?.data;
+ if(r?.error||d?.state!=='enrolled'||!isUuid(d.scenario_id)||d.provider!=='lalamove'||d.store_id!==storeId||d.environment!=='sandbox'||d.vehicle!==vehicle||d.dispatch_sent!==false||!Number.isSafeInteger(d.fee_cents)||d.fee_cents<0||!Number.isFinite(Date.parse(d.expires_at))||Date.parse(d.expires_at)<=now)throw Error('enrollment_unconfirmed');
+ return d;
+}

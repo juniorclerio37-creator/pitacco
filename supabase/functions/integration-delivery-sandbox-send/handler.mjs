@@ -8,7 +8,7 @@ async function read(req){
  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>2048)throw Error('invalid_body');raw+=decoder.decode(value,{stream:true})}return JSON.parse(raw+decoder.decode())}
  finally{void reader.cancel().catch(()=>{});reader.releaseLock()}
 }
-export function createSandboxSendHandler({enabled,authorize,loadFixture,run,cancelEnabled=false,authorizeCancel,runCancel,quote99Enabled=false,authorizeQuote99,runQuote99,send99Enabled=false,authorizeSend99,runSend99,cancel99Enabled=false,reconcile99Enabled=false,authorizeCancel99,runCancel99,partnerQuoteEnabled=false,authorizePartnerQuote,runPartnerQuote}={}){
+export function createSandboxSendHandler({enabled,authorize,loadFixture,run,cancelEnabled=false,authorizeCancel,runCancel,quote99Enabled=false,authorizeQuote99,runQuote99,send99Enabled=false,authorizeSend99,runSend99,cancel99Enabled=false,reconcile99Enabled=false,authorizeCancel99,runCancel99,partnerQuoteEnabled=false,authorizePartnerQuote,runPartnerQuote,lalamoveEnrollEnabled=false}={}){
  return async req=>{
   const origin=req.headers.get('origin'),headers={'cache-control':'no-store','vary':'Origin','x-content-type-options':'nosniff'};
   if(origin===originAllowed){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
@@ -20,6 +20,20 @@ export function createSandboxSendHandler({enabled,authorize,loadFixture,run,canc
   const auth=req.headers.get('authorization');
   if(!auth||!/^Bearer [^\s]+$/.test(auth)||auth.length>8192)return reply(401,'unauthorized');
   let input;try{input=await read(req)}catch{return reply(400,'invalid_request')}
+  if(input?.action==='lalamoveEnroll'){
+   if(lalamoveEnrollEnabled!==true||typeof authorizePartnerQuote!=='function'||typeof runPartnerQuote!=='function')return reply(503,'disabled');
+   if(Object.keys(input).sort().join(',')!=='action,confirmed,store_id,vehicle'||input.confirmed!==true||!uuid(input.store_id)||!['bike','moto'].includes(input.vehicle))return reply(400,'invalid_request');
+   const args={p_store:input.store_id,p_provider:'lalamove'};
+   const valid=a=>a?.authorized===true&&a.environment==='sandbox'&&a.provider==='lalamove'&&a.storeId===input.store_id&&uuid(a.receiverId)&&uuid(a.actorId)&&uuid(a.sessionId)&&Number.isSafeInteger(a.credentialRevision)&&a.credentialRevision>0&&typeof a.accountReference==='string';
+   let a;try{a=await authorizePartnerQuote(args,auth)}catch{return reply(403,'forbidden')}
+   if(!valid(a))return reply(403,'forbidden');
+   try{
+    const recheck=async()=>{const b=await authorizePartnerQuote(args,auth);if(!valid(b)||b.actorId!==a.actorId||b.sessionId!==a.sessionId||b.receiverId!==a.receiverId||b.credentialRevision!==a.credentialRevision||b.accountReference!==a.accountReference||JSON.stringify(b.serviceMappings)!==JSON.stringify(a.serviceMappings))throw Error('authorization_changed')};
+    const q=await runPartnerQuote({scope:a,recheck,enrollVehicle:input.vehicle});
+    if(!uuid(q?.scenario_id)||q.vehicle!==input.vehicle||q.dispatch_sent!==false||!Number.isSafeInteger(q.fee_cents)||q.fee_cents<0||!Number.isFinite(Date.parse(q.expires_at)))return reply(503,'unconfirmed');
+    return reply(200,'enrolled',{scenario_id:q.scenario_id,provider:'lalamove',store_id:a.storeId,environment:'sandbox',vehicle:q.vehicle,fee_cents:q.fee_cents,expires_at:q.expires_at,dispatch_sent:false});
+   }catch{return reply(503,'unconfirmed')}
+  }
   if(input?.action==='partnerQuote'){
    if(partnerQuoteEnabled!==true||typeof authorizePartnerQuote!=='function'||typeof runPartnerQuote!=='function')return reply(503,'disabled');
    if(Object.keys(input).sort().join(',')!=='action,confirmed,provider,store_id'||input.confirmed!==true||!uuid(input.store_id)||!['lalamove','uber-direct'].includes(input.provider))return reply(400,'invalid_request');
@@ -98,7 +112,7 @@ export function createSandboxSendHandler({enabled,authorize,loadFixture,run,canc
   let a;try{a=await authorize(args,auth)}catch{return reply(403,'forbidden')}
   if(!matches(a))return reply(403,'forbidden');
   try{
-   const fixture=await loadFixture(a.scenario_id,a.provider,a.store_id);
+   const fixture=await loadFixture(a.scenario_id,a.provider,a.store_id,a.reservation_id);
    if(!fixture)return reply(503,'fixture_unavailable');
    const recheck=async()=>{const current=await authorize(args,auth);if(!matches(current)||current.reservation_id!==a.reservation_id)throw Error('authorization_changed')};
    const result=await run({reservationId:a.reservation_id,fixture,recheck});

@@ -42,3 +42,14 @@ test('partner comparison uses exact authorized store and strips booking path',as
  assert.equal((await handle(request({...input,address:'real customer'}))).status,400);
  const r=await handle(request(input));assert.equal(r.status,200);assert.equal((await r.json()).persisted,false);assert.equal(calls,1);
 });
+
+test('Lalamove enrollment requires same owner session and does not dispatch',async()=>{
+ const input={action:'lalamoveEnroll',store_id:id(1),vehicle:'bike',confirmed:true};
+ const scope={authorized:true,environment:'sandbox',provider:'lalamove',storeId:id(1),receiverId:id(2),actorId:id(3),sessionId:id(4),credentialRevision:1,accountReference:'test-account',serviceMappings:[]};
+ let calls=0;
+ const make=changed=>{let reads=0;return createSandboxSendHandler({lalamoveEnrollEnabled:true,authorizePartnerQuote:async()=>changed&&++reads>1?{...scope,sessionId:id(9)}:scope,runPartnerQuote:async({enrollVehicle,recheck})=>{await recheck();calls++;return {scenario_id:id(5),vehicle:enrollVehicle,fee_cents:900,expires_at:'2099-01-01T00:00:00Z',dispatch_sent:false}}})};
+ assert.equal((await make(false)(request({...input,order_id:id(9)}))).status,400);
+ assert.equal((await make(true)(request(input))).status,503);
+ assert.equal(calls,0);
+ const r=await make(false)(request(input));assert.equal(r.status,200);assert.equal((await r.json()).dispatch_sent,false);assert.equal(calls,1);
+});
