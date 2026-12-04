@@ -53,3 +53,10 @@ test('only Lalamove distinguishes bicycle range; other partners have their own s
  }
  assert.equal(partnerQuoteVehicleAllowed({...bike,provider:'ifood-shipping',vehicleVerified:false},2500),false);
 });
+
+test('provider-assigned iFood estimates only qualify for verified sandbox comparison',()=>{
+ const q={...moto,provider:'ifood-shipping',environment:'sandbox',vehicle:'provider_assigned',vehicleVerified:false,serviceVerified:true,distanceMeters:7000};
+ assert.equal(partnerQuoteVehicleAllowed(q,null,'partner'),true);
+ for(const changes of [{environment:'production'},{provider:'uber-direct'},{serviceVerified:false},{vehicleVerified:true},{distanceMeters:7001},{distanceMeters:null}])assert.equal(partnerQuoteVehicleAllowed({...q,...changes},null,'partner'),false);
+ assert.equal(partnerQuoteVehicleAllowed(q,2500),false);
+});
