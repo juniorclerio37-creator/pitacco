@@ -10,7 +10,6 @@ create table if not exists pitacco_private.integration_lalamove_merchant_setup(
  credential_revision bigint not null check(credential_revision>0),
  verified_at timestamptz not null default now(),
  city_count integer not null check(city_count between 0 and 500),
- preferred_vehicle text not null default 'moto' check(preferred_vehicle in ('moto','car','van')),
  webhook_verified boolean not null default false
 );
 alter table pitacco_private.integration_lalamove_merchant_setup enable row level security;
@@ -36,7 +35,7 @@ begin
  if p_environment is null or p_environment not in ('sandbox','production') then raise exception 'Ambiente inválido' using errcode='22023';end if;
  if auth.uid() is null or not coalesce(public.is_store_manager(p_store),false) or not pitacco_private.integration_lalamove_manager_allowed(p_store,auth.uid(),auth.jwt()->>'session_id') then raise exception 'Sem permissão' using errcode='42501';end if;
  select * into s from pitacco_private.integration_lalamove_merchant_setup where store_id=p_store and environment=p_environment;
- return jsonb_build_object('configured',found,'revision',coalesce(s.credential_revision,0),'verified_at',s.verified_at,'city_count',s.city_count,'preferred_vehicle',coalesce(s.preferred_vehicle,'moto'),'webhook_verified',coalesce(s.webhook_verified,false),'dispatch_enabled',false,'setup_available',exists(select 1 from pitacco_private.integration_provider_release where provider='lalamove' and connector_ready and production_approved and platform_enabled));
+ return jsonb_build_object('configured',found,'revision',coalesce(s.credential_revision,0),'verified_at',s.verified_at,'city_count',s.city_count,'webhook_verified',coalesce(s.webhook_verified,false),'dispatch_enabled',false,'setup_available',exists(select 1 from pitacco_private.integration_provider_release where provider='lalamove' and connector_ready and production_approved and platform_enabled));
 end $f$;
 create or replace function public.pitacco_lalamove_merchant_setup_claim(p_store uuid,p_environment text,p_revision bigint)
 returns jsonb language plpgsql security definer set search_path='' as $f$
@@ -55,7 +54,7 @@ begin
  insert into pitacco_private.integration_lalamove_merchant_claim(store_id,environment,actor,session_id,revision) values(p_store,p_environment,a,sid::uuid,1) returning id into c;
  return jsonb_build_object('claim',c,'store_id',p_store,'environment',p_environment,'revision',1);
 end $f$;
-create or replace function public.pitacco_lalamove_merchant_setup_commit(p_claim uuid,p_store uuid,p_environment text,p_fingerprint text,p_city_count integer,p_vehicle text,p_key_id text,p_iv text,p_ciphertext text)
+create or replace function public.pitacco_lalamove_merchant_setup_commit(p_claim uuid,p_store uuid,p_environment text,p_fingerprint text,p_city_count integer,p_key_id text,p_iv text,p_ciphertext text)
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare c pitacco_private.integration_lalamove_merchant_claim%rowtype;
 begin
@@ -66,24 +65,12 @@ begin
  perform 1 from pitacco_private.integration_provider_release where provider='lalamove' and connector_ready and production_approved and platform_enabled for share;
  if not found then raise exception 'Configuração indisponível' using errcode='55000';end if;
  if exists(select 1 from pitacco_private.integration_credential_vault where provider='lalamove' and environment=p_environment and store_id=p_store) then raise exception 'Atualize a situação' using errcode='40001';end if;
- insert into pitacco_private.integration_lalamove_merchant_setup(store_id,environment,account_fingerprint,credential_revision,city_count,preferred_vehicle) values(p_store,p_environment,p_fingerprint,c.revision,p_city_count,p_vehicle);
+ insert into pitacco_private.integration_lalamove_merchant_setup(store_id,environment,account_fingerprint,credential_revision,city_count) values(p_store,p_environment,p_fingerprint,c.revision,p_city_count);
  insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext) values('lalamove',p_environment,p_store,c.revision,p_key_id,p_iv,p_ciphertext);
  update pitacco_private.integration_lalamove_merchant_claim set consumed_at=now() where id=c.id;
  return jsonb_build_object('configured',true,'revision',c.revision,'webhook_verified',false,'dispatch_enabled',false);
 end $f$;
-revoke all on function public.pitacco_lalamove_merchant_setup_status(uuid,text),public.pitacco_lalamove_merchant_setup_claim(uuid,text,bigint),public.pitacco_lalamove_merchant_setup_commit(uuid,uuid,text,text,integer,text,text,text,text) from public,anon,authenticated,service_role;
+revoke all on function public.pitacco_lalamove_merchant_setup_status(uuid,text),public.pitacco_lalamove_merchant_setup_claim(uuid,text,bigint),public.pitacco_lalamove_merchant_setup_commit(uuid,uuid,text,text,integer,text,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_lalamove_merchant_setup_status(uuid,text),public.pitacco_lalamove_merchant_setup_claim(uuid,text,bigint) to authenticated;
-grant execute on function public.pitacco_lalamove_merchant_setup_commit(uuid,uuid,text,text,integer,text,text,text,text) to service_role;
--- Generic modal preference only; each quote resolves the current city service key.
-create or replace function public.pitacco_lalamove_merchant_vehicle(p_store uuid,p_environment text,p_vehicle text)
-returns jsonb language plpgsql security definer set search_path='' as $f$
-begin
- if auth.uid() is null or not coalesce(public.is_store_manager(p_store),false) or not pitacco_private.integration_lalamove_manager_allowed(p_store,auth.uid(),auth.jwt()->>'session_id') then raise exception 'Sem permissão' using errcode='42501';end if;
- if p_environment is null or p_environment not in ('sandbox','production') or p_vehicle is null or p_vehicle not in ('moto','car','van') then raise exception 'Preferência inválida' using errcode='22023';end if;
- update pitacco_private.integration_lalamove_merchant_setup set preferred_vehicle=p_vehicle where store_id=p_store and environment=p_environment;
- if not found then raise exception 'Conexão indisponível' using errcode='55000';end if;
- return jsonb_build_object('preferred_vehicle',p_vehicle);
-end $f$;
-revoke all on function public.pitacco_lalamove_merchant_vehicle(uuid,text,text) from public,anon,authenticated,service_role;
-grant execute on function public.pitacco_lalamove_merchant_vehicle(uuid,text,text) to authenticated;
+grant execute on function public.pitacco_lalamove_merchant_setup_commit(uuid,uuid,text,text,integer,text,text,text) to service_role;
 commit;
