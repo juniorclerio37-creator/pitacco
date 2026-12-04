@@ -43,3 +43,13 @@ test('Lalamove without a confirmed bicycle service offers only motorcycle, even 
  assert.deepEqual(planPartnerModalQuotes(3000,[{...unverifiedBike,serviceVerified:true},motoService]).map(x=>x.vehicle),['bike','moto']);
  assert.deepEqual(planPartnerModalQuotes(3001,[{...unverifiedBike,serviceVerified:true},motoService]).map(x=>x.vehicle),['moto']);
 });
+
+test('only Lalamove distinguishes bicycle range; other partners have their own service policy',()=>{
+ assert.equal(partnerQuoteVehicleAllowed({...bike,provider:'ifood-shipping',distanceMeters:7000},null,'partner'),true);
+ assert.equal(partnerQuoteVehicleAllowed({...bike,provider:'ifood-shipping',distanceMeters:7001},null,'partner'),false);
+ for(const provider of ['uber-direct','99entrega']){
+  assert.equal(partnerQuoteVehicleAllowed({...bike,provider},2500),false);
+  assert.equal(partnerQuoteVehicleAllowed({...moto,provider},2500),true);
+ }
+ assert.equal(partnerQuoteVehicleAllowed({...bike,provider:'ifood-shipping',vehicleVerified:false},2500),false);
+});
