@@ -105,9 +105,9 @@ a.btn{text-decoration:none}
     <span id="availableHelp">Sua loja organiza as entregas para você.</span>
   </div>
   <section class="courier-dashboard-balances" aria-label="Resumo financeiro e entregas de hoje">
-    <button class="balance-stat balance-stat--today" id="homeBalanceLink" type="button" aria-label="Abrir ganhos e saldo de hoje">
+    <button class="balance-stat balance-stat--today" id="homeBalanceLink" type="button" aria-label="Abrir ganhos e saldo acumulado">
       <span class="balance-stat-icon" aria-hidden="true">▣</span>
-      <span class="balance-stat-copy"><small>Saldo do dia</small><strong id="homeTodayBalance">R$ 0,00</strong></span>
+      <span class="balance-stat-copy"><small>Saldo acumulado</small><strong id="homeTodayBalance">R$ 0,00</strong></span>
     </button>
     <div class="balance-stat">
       <span class="balance-stat-icon balance-stat-icon--bike" aria-hidden="true">🛵</span>
@@ -761,10 +761,10 @@ function renderEarnings(report){
  const from=report.period_start?shortDate(report.period_start):"";
  const to=report.period_end?shortDate(report.period_end):"";
  $("earnRange").textContent=from&&to?(from===to?from:from+" – "+to):"Entregas concluídas";
- $("homeTodayBalance").textContent=brl.format(numValue(report.today.amount));
+ $("homeTodayBalance").textContent="A conferir";
  $("homeTodayCount").textContent=String(Number(report.today.count??0));
  $("homeMonthBalance").textContent=brl.format(numValue(report.month.amount));
- $("miniToday").textContent=brl.format(numValue(report.today.amount));
+ $("miniToday").textContent="A conferir";
  renderOrderBucketCounts();
  $("miniTodayCount").textContent=countLabel(Number(report.today.count??0));
  $("done").textContent=String(Number(report.today.count??0));
@@ -824,11 +824,14 @@ async function loadEarnings(){
   if(ticket!==earnRequest)return;
   if(error)throw new Error(error.message??"Não foi possível consultar os ganhos");
   renderEarnings(data);
-  const adjustments=await sb.rpc('pitacco_own_return_financial_entries',{p_store:null,p_start:data.period_start,p_end:data.period_end}).catch(()=>({error:true}));
+  const [adjustments,account]=await Promise.all([sb.rpc('pitacco_own_return_financial_entries',{p_store:null,p_start:data.period_start,p_end:data.period_end}).catch(()=>({error:true})),sb.rpc('pitacco_own_return_account_balances',{p_store:null}).catch(()=>({error:true}))]);
   if(ticket!==earnRequest)return;
   let section=$('earnReturnAdjustments');
   if(!section){section=element('section','card');section.id='earnReturnAdjustments';$('earnHistory').after(section)}
   section.replaceChildren(element('strong','','Descontos e reversões por devolução'));
+  const row=!account.error&&Array.isArray(account.data)&&account.data.length===1?account.data[0]:null;
+  const balance=row&&row.balance!=null&&Number.isFinite(Number(row.balance))?Number(row.balance):null;
+  if(balance!==null){$('homeTodayBalance').textContent=brl.format(balance);$('miniToday').textContent=brl.format(balance);section.append(element('p','','Saldo acumulado a receber: '+brl.format(balance)));if(balance<0)section.append(element('p','','Saldo negativo será compensado pelos próximos ganhos.'))}else section.append(element('p','','Saldo acumulado indisponível.'));
   if(adjustments.error||!Array.isArray(adjustments.data)){section.append(element('p','','Conferência de descontos indisponível.'));return}
   const net=adjustments.data.reduce((n,x)=>n+(x.kind==='debit'?1:-1)*Number(x.cents||0)/100,0);
   section.append(element('p','','Descontos líquidos no período: '+brl.format(net)));

@@ -66,7 +66,9 @@ create table public.store_payment_receipts (
  id uuid primary key default gen_random_uuid(), method text check(method in ('dinheiro','pix','cartao_debito','cartao_credito','outro')),
  reference text, recorded_by uuid, request_id uuid, unique(store_id,request_id)
 );
-create table public.pitacco_courier_payouts (store_id uuid not null, amount numeric, period_start date, period_end date, created_at timestamptz);
+-- Legacy report fixtures may omit the courier; settlement tests use a specific courier ID.
+-- This compatibility column mirrors the real payout ledger without modifying production.
+create table public.pitacco_courier_payouts (store_id uuid not null, courier_id uuid references public.couriers(id), amount numeric, period_start date, period_end date, created_at timestamptz);
 create table public.pitacco_order_costs (
  order_id uuid primary key, store_id uuid not null, merchant_discount numeric not null default 0,
  processing_fees numeric not null default 0, delivery_cost numeric not null default 0,

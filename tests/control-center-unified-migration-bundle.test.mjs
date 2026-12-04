@@ -6,10 +6,10 @@ const rev='a'.repeat(40);
 test('review bundle matches the existing tested SQL overlay order; excludes all fixtures and commit',async()=>{
  const runner=await readFile(new URL('../revisions/0.12/web/tests/backend/run.mjs',import.meta.url),'utf8');
  const block=runner.slice(runner.indexOf("await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-release.sql"),runner.lastIndexOf('await db.close();'));
- const paths=[...block.matchAll(/(?:docs\/sql\/|")((?:integration-|own-delivery-return-|incident-own-return-)[a-z-]+\.sql)(?:'|")/g)].map(m=>m[1]);
+ const paths=[...block.matchAll(/(?:docs\/sql\/|")((?:integration-|own-delivery-return-|own-return-|incident-own-return-)[a-z-]+\.sql)(?:'|")/g)].map(m=>m[1]);
  assert.deepEqual(paths,unifiedSqlFiles);
  const {sql,manifest}=await loadUnifiedSql({revision:rev});
- assert.equal(manifest.files.length,34);assert.equal(manifest.productionApproved,false);assert.equal(manifest.rollbackOnly,true);
+ assert.equal(manifest.files.length,35);assert.equal(manifest.productionApproved,false);assert.equal(manifest.rollbackOnly,true);
  assert.match(sql,/^-- REVIEW ONLY/);assert.match(sql,/\nROLLBACK;\n$/);
  assert.equal([...sql.matchAll(/^begin;$/gmi)].length,1);
  assert.doesNotMatch(sql,/^commit;$/gmi);
