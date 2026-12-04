@@ -32,9 +32,9 @@ export async function quoteMerchantLalamoveModes(c,{fetcher=fetch,now=Date.now}=
    const createdAt=now();
    const response=await lalamoveSignedRequest(c.fields,c.environment,'POST','/v3/quotations',{data:{serviceType:s.serviceType,language:'pt_BR',stops}},{fetcher,now});
    if(!response.ok)return {unavailable:{vehicle:s.vehicle,reason:'quotation_unavailable'}};
-   const d=(await response.json())?.data,expiresAt=Date.parse(d?.expiresAt);
+   const d=(await response.json())?.data,providerExpiresAt=Date.parse(d?.expiresAt),expiresAt=Math.min(providerExpiresAt,createdAt+300000);
    const distanceMeters=d?.distance?.unit==='m'&&typeof d.distance.value==='string'&&/^\d{1,9}$/.test(d.distance.value)?Number(d.distance.value):null;
-   if(!id(d?.quotationId)||d.serviceType!==s.serviceType||d.priceBreakdown?.currency!=='BRL'||!Number.isFinite(expiresAt)||expiresAt<=now()||expiresAt<=createdAt||expiresAt-createdAt>600000||!Array.isArray(d.stops)||d.stops.length!==2||!d.stops.every(x=>id(x.stopId))||d.stops[0].stopId===d.stops[1].stopId||distanceMeters===null)throw Error('invalid_response');
+   if(!id(d?.quotationId)||d.serviceType!==s.serviceType||d.priceBreakdown?.currency!=='BRL'||!Number.isFinite(expiresAt)||expiresAt<=now()||expiresAt<=createdAt||expiresAt-createdAt>300000||!Array.isArray(d.stops)||d.stops.length!==2||!d.stops.every(x=>id(x.stopId))||d.stops[0].stopId===d.stops[1].stopId||distanceMeters===null)throw Error('invalid_response');
    const quote={provider:'lalamove',storeId:c.storeId,orderId:c.orderId,externalOrderId:c.externalOrderId,environment:c.environment,accountFingerprint:c.accountFingerprint,credentialRevision:c.credentialRevision,routeRevision:c.routeRevision,estimateId:d.quotationId,serviceType:s.serviceType,vehicle:s.vehicle,vehicleVerified:true,currency:'BRL',feeCents:decimalBRLCents(d.priceBreakdown.total),createdAt,expiresAt,distanceMeters,durationMinutes:null,stopIds:d.stops.map(x=>x.stopId)};
    return partnerQuoteVehicleAllowed(quote,c.routeMeters)?{quote}:{unavailable:{vehicle:s.vehicle,reason:'distance_outside_policy'}};
   }catch{return {unavailable:{vehicle:s.vehicle,reason:'quotation_unconfirmed'}}}
