@@ -67,8 +67,16 @@ export async function runDeliveryPreflight(provider,{rpc,invoke,storeId=null}){
 }
 
 const isUuid=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
-export function canPrepareSandboxReservation(report,scenario,storeId){
- return !!(report&&['lalamove','uber-direct'].includes(report.provider)&&isUuid(storeId)&&report.merchant?.storeId===storeId&&report.merchant.configured===true&&report.merchant.eventsVerified===true&&report.merchant.receiverPrepared===true&&scenario&&report.scenarios?.includes(scenario)&&scenario.store_id===storeId&&isUuid(scenario.scenario_id)&&scenario.current_credential===true&&scenario.credential_revision===report.merchant.revision&&scenario.scenario_window_open===true&&scenario.reservation_state==='not_reserved'&&Number.isSafeInteger(scenario.fee_cents)&&scenario.fee_cents>=0);
+function canUseSandboxScenario(report,scenario,storeId,state){
+ return !!(report&&['lalamove','uber-direct'].includes(report.provider)&&isUuid(storeId)&&report.merchant?.storeId===storeId&&report.merchant.configured===true&&report.merchant.eventsVerified===true&&report.merchant.receiverPrepared===true&&scenario&&report.scenarios?.includes(scenario)&&scenario.store_id===storeId&&isUuid(scenario.scenario_id)&&scenario.current_credential===true&&scenario.credential_revision===report.merchant.revision&&scenario.scenario_window_open===true&&scenario.reservation_state===state&&Number.isSafeInteger(scenario.fee_cents)&&scenario.fee_cents>=0);
+}
+export function canPrepareSandboxReservation(report,scenario,storeId){return canUseSandboxScenario(report,scenario,storeId,'not_reserved')}
+export function canSendSandboxReservation(report,scenario,storeId){return canUseSandboxScenario(report,scenario,storeId,'reserved')}
+export async function sendSandboxReservation(report,scenario,storeId,{invoke,confirmed=false}={}){
+ if(confirmed!==true||!canSendSandboxReservation(report,scenario,storeId)||typeof invoke!=='function')throw Error('send_not_authorized');
+ const r=await invoke('integration-delivery-sandbox-send',{body:{store_id:storeId,provider:report.provider,scenario_id:scenario.scenario_id,fee_cents:scenario.fee_cents,confirmed:true}});
+ if(r?.error||r.data?.scenario_id!==scenario.scenario_id||r.data?.environment!=='sandbox'||!['submitted','uncertain'].includes(r.data.state))throw Error('send_unconfirmed');
+ return r.data;
 }
 export async function prepareSandboxReservation(report,scenario,storeId,{rpc,confirmed=false}={}){
  if(confirmed!==true||!canPrepareSandboxReservation(report,scenario,storeId)||typeof rpc!=='function')throw Error('reservation_not_authorized');

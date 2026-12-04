@@ -49,6 +49,9 @@ do $test$ declare s uuid:='bb200000-0000-0000-0000-000000000001';o uuid:='bb3000
  j:=public.pitacco_owner_delivery_sandbox_reserve(s,'lalamove',q,900,true);
  assert j->>'state'='reserved' and j->>'provider_called'='false' and j->>'environment'='sandbox';
  perform set_config('pitacco.test_send_reservation',j->>'reservation_id',true);
+ assert public.pitacco_owner_delivery_sandbox_send_authorize(s,'lalamove',q,900,true)->>'reservation_id'=j->>'reservation_id';
+ begin perform public.pitacco_owner_delivery_sandbox_send_authorize(s,'lalamove',q,899,true);raise exception 'wrong send fee';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_owner_delivery_sandbox_send_authorize(s,'lalamove',q,900,false);raise exception 'send without consent';exception when invalid_parameter_value then null;end;
  begin perform public.pitacco_delivery_hub_sandbox_reserve(s,o,q,900);raise exception 'duplicate reservation';exception when unique_violation then null;end;
 end $test$;
 reset role;
@@ -72,6 +75,7 @@ end $test$;
 reset role;
 set local role authenticated;
 do $test$ begin
+ begin perform public.pitacco_owner_delivery_sandbox_send_authorize('bb200000-0000-0000-0000-000000000001','lalamove','bb500000-0000-0000-0000-000000000001',900,true);raise exception 'uncertain send reauthorized';exception when insufficient_privilege then null;end;
  begin perform public.pitacco_delivery_hub_release_unsent('bb200000-0000-0000-0000-000000000001','bb300000-0000-0000-0000-000000000001',current_setting('pitacco.test_send_reservation')::uuid);raise exception 'uncertain released';exception when object_not_in_prerequisite_state then null;end;
 end $test$;
 reset role;

@@ -54,3 +54,7 @@ verify_jwt = false
 # Data API verifies the user's JWT and live merchant session before provider I/O.
 [functions.integration-delivery-merchant-quote]
 verify_jwt = false
+
+# User JWT and live owner/manager session verified through Data API; sandbox only.
+[functions.integration-delivery-sandbox-send]
+verify_jwt = false

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
+import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
 const result=data=>({data,error:null});
 const vault={configured:true,revision:2};
 const registry=p=>[{provider:p,connector_ready:false,production_approved:false,platform_enabled:false}];
@@ -80,4 +80,18 @@ test('portal reserves only exact approved sandbox scenario with selected store, 
  let denied=false;try{await prepareSandboxReservation(report,scenario,storeId,{rpc})}catch{denied=true}assert.equal(denied,true);assert.equal(calls,0);
  assert.equal((await prepareSandboxReservation(report,scenario,storeId,{rpc,confirmed:true})).state,'reserved');assert.equal(calls,1);
  denied=false;try{await prepareSandboxReservation(report,scenario,storeId,{confirmed:true,rpc:async()=>result({state:'reserved',provider_called:true})})}catch{denied=true}assert.equal(denied,true);
+});
+
+test('send uses only an explicitly confirmed reserved scenario; uncertain is never retried',async()=>{
+ const storeId='aa000000-0000-0000-0000-000000000001',scenario={scenario_id:'aa000000-0000-0000-0000-000000000002',store_id:storeId,credential_revision:2,current_credential:true,scenario_window_open:true,reservation_state:'reserved',fee_cents:900};
+ const report={provider:'uber-direct',merchant:{storeId,configured:true,eventsVerified:true,receiverPrepared:true,revision:2},scenarios:[scenario]};
+ assert.equal(canSendSandboxReservation(report,scenario,storeId),true);
+ for(const state of ['not_reserved','sending','submitted','uncertain','released']){
+  const s={...scenario,reservation_state:state};assert.equal(canSendSandboxReservation({...report,scenarios:[s]},s,storeId),false);
+ }
+ let calls=0;
+ const invoke=async(name,args)=>{calls++;assert.equal(name,'integration-delivery-sandbox-send');assert.equal(args.body.scenario_id,scenario.scenario_id);assert.equal(args.body.fee_cents,900);return result({scenario_id:scenario.scenario_id,environment:'sandbox',state:'uncertain'})};
+ let denied=false;try{await sendSandboxReservation(report,scenario,storeId,{invoke})}catch{denied=true}
+ assert.equal(denied,true);assert.equal(calls,0);
+ assert.equal((await sendSandboxReservation(report,scenario,storeId,{invoke,confirmed:true})).state,'uncertain');assert.equal(calls,1);
 });

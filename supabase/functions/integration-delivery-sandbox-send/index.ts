@@ -1,0 +1,26 @@
+import {createSandboxSendHandler} from './handler.mjs';
+import {createSandboxDispatchRunner} from '../_shared/integration-delivery-sandbox-dispatch-runner.mjs';
+const env=(k:string)=>Deno.env.get(k)||'';
+const url=env('SUPABASE_URL'),publicKey=env('SUPABASE_ANON_KEY'),serviceKey=env('SUPABASE_SERVICE_ROLE_KEY'),keyId=env('PITACCO_INTEGRATION_MASTER_KEY_ID');
+let masterKey:Uint8Array|null=null;
+try{const s=env('PITACCO_INTEGRATION_MASTER_KEY');if(/^[A-Za-z0-9+/]{43}=$/.test(s)){const b=Uint8Array.from(atob(s),c=>c.charCodeAt(0));if(b.length===32&&btoa(String.fromCharCode(...b))===s)masterKey=b}}catch{/* unavailable */}
+type FixtureEntry={provider:string,store_id:string,fixture:Record<string,unknown>};
+let fixtures:Record<string,FixtureEntry>={};
+try{const raw=env('PITACCO_DELIVERY_SANDBOX_FIXTURES');if(raw&&raw.length<=65536){const parsed=JSON.parse(raw);if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))fixtures=parsed}}catch{/* unavailable */}
+async function rpc(name:string,body:unknown,auth:string,key:string){
+ const r=await fetch(new URL('/rest/v1/rpc/'+name,url),{method:'POST',headers:{authorization:auth,apikey:key,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(6000)});
+ if(!r.ok)throw Error('rpc_unavailable');return r.json();
+}
+const enabled=env('PITACCO_DELIVERY_SANDBOX_SEND_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey)&&Object.keys(fixtures).length>0;
+Deno.serve(createSandboxSendHandler({enabled,
+ authorize:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_delivery_sandbox_send_authorize',body,auth,publicKey)},
+ loadFixture:(id:string,provider:string,store:string)=>{const f=Object.hasOwn(fixtures,id)?fixtures[id]:null;return f?.provider===provider&&f.store_id===store?f.fixture:null},
+ run:async({reservationId,fixture,recheck}:{reservationId:string,fixture:Record<string,unknown>,recheck:()=>Promise<void>})=>{
+  if(!enabled||!masterKey)throw Error('disabled');
+  const runner=createSandboxDispatchRunner({keyId,masterKey,rpc:async(name:string,body:unknown)=>{
+   if(name==='pitacco_delivery_hub_sandbox_begin')await recheck();
+   return rpc(name,body,'Bearer '+serviceKey,serviceKey);
+  }});
+  return runner({reservationId,fixture});
+ }
+}));

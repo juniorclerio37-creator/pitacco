@@ -1,0 +1,37 @@
+// Owner-authorized entrypoint; browser cannot provide contacts, addresses,
+// tokens, provider URLs, a permit, or a reservation ID.
+const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
+const originAllowed='https://admin.pitacco.com.br';
+async function read(req){
+ const reader=req.body?.getReader();if(!reader)throw Error('invalid_body');
+ let size=0,raw='';const decoder=new TextDecoder('utf-8',{fatal:true});
+ try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>2048)throw Error('invalid_body');raw+=decoder.decode(value,{stream:true})}return JSON.parse(raw+decoder.decode())}
+ finally{void reader.cancel().catch(()=>{});reader.releaseLock()}
+}
+export function createSandboxSendHandler({enabled,authorize,loadFixture,run}={}){
+ return async req=>{
+  const origin=req.headers.get('origin'),headers={'cache-control':'no-store','vary':'Origin','x-content-type-options':'nosniff'};
+  if(origin===originAllowed){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
+  const reply=(status,state,extra={})=>Response.json({state,...extra},{status,headers});
+  if(origin&&origin!==originAllowed)return reply(403,'forbidden');
+  if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
+  if(req.method!=='POST')return reply(405,'method_not_allowed');
+  if(enabled!==true||![authorize,loadFixture,run].every(f=>typeof f==='function'))return reply(503,'disabled');
+  const auth=req.headers.get('authorization');
+  if(!auth||!/^Bearer [^\s]+$/.test(auth)||auth.length>8192)return reply(401,'unauthorized');
+  let input;try{input=await read(req)}catch{return reply(400,'invalid_request')}
+  if(!input||Object.keys(input).sort().join(',')!=='confirmed,fee_cents,provider,scenario_id,store_id'||!uuid(input.store_id)||!uuid(input.scenario_id)||!['lalamove','uber-direct'].includes(input.provider)||!Number.isSafeInteger(input.fee_cents)||input.fee_cents<0||input.confirmed!==true)return reply(400,'invalid_request');
+  const args={p_store:input.store_id,p_provider:input.provider,p_quote:input.scenario_id,p_fee:input.fee_cents,p_confirmed:true};
+  const matches=a=>a?.authorized===true&&a.store_id===input.store_id&&a.scenario_id===input.scenario_id&&a.provider===input.provider&&a.environment==='sandbox'&&a.fee_cents===input.fee_cents&&uuid(a.reservation_id);
+  let a;try{a=await authorize(args,auth)}catch{return reply(403,'forbidden')}
+  if(!matches(a))return reply(403,'forbidden');
+  try{
+   const fixture=await loadFixture(a.scenario_id,a.provider,a.store_id);
+   if(!fixture)return reply(503,'fixture_unavailable');
+   const recheck=async()=>{const current=await authorize(args,auth);if(!matches(current)||current.reservation_id!==a.reservation_id)throw Error('authorization_changed')};
+   const result=await run({reservationId:a.reservation_id,fixture,recheck});
+   if(!['submitted','uncertain'].includes(result?.state))return reply(503,'unconfirmed');
+   return reply(200,result.state,{scenario_id:a.scenario_id,environment:'sandbox'});
+  }catch{return reply(503,'unconfirmed')}
+ };
+}

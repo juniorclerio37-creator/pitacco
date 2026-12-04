@@ -153,6 +153,23 @@ begin
 end $f$;
 revoke all on function public.pitacco_owner_delivery_sandbox_reserve(uuid,text,uuid,bigint,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_delivery_sandbox_reserve(uuid,text,uuid,bigint,boolean) to authenticated;
+-- The portal can start only its own already approved sandbox reservation.
+-- The Edge Function checks this again immediately before the existing send permit.
+create or replace function public.pitacco_owner_delivery_sandbox_send_authorize(p_store uuid,p_provider text,p_quote uuid,p_fee bigint,p_confirmed boolean)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare d pitacco_private.integration_hub_dispatch%rowtype;q pitacco_private.integration_hub_quote%rowtype;
+begin
+ if auth.uid() is null or auth.jwt()->>'aal' is distinct from 'aal2' or not coalesce(pitacco_private.integration_sandbox_enrollment_allowed(p_store,auth.uid(),auth.jwt()->>'session_id'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_confirmed is distinct from true or p_provider is null or p_provider not in ('lalamove','uber-direct') or p_fee is null or p_fee<0 then raise exception 'Confirme a solicitação de teste' using errcode='22023';end if;
+ select * into q from pitacco_private.integration_hub_quote where id=p_quote and store_id=p_store and provider=p_provider and environment='sandbox' and fee_cents=p_fee and expires_at>clock_timestamp()+interval '2 seconds';
+ if not found then raise exception 'Cotação indisponível' using errcode='42501';end if;
+ select * into d from pitacco_private.integration_hub_dispatch where quote_id=q.id and store_id=q.store_id and order_id=q.order_id and provider=q.provider and environment='sandbox' and state='reserved' and send_permit is null and fee_cents=p_fee and actor_id=auth.uid() and actor_session::text=auth.jwt()->>'session_id';
+ if not found then raise exception 'Reserva indisponível; consulte a situação' using errcode='42501';end if;
+ perform pitacco_private.integration_hub_sandbox_dispatch_scope(q.id);
+ return jsonb_build_object('authorized',true,'store_id',p_store,'provider',p_provider,'scenario_id',q.id,'environment','sandbox','reservation_id',d.id,'fee_cents',d.fee_cents);
+end $f$;
+revoke all on function public.pitacco_owner_delivery_sandbox_send_authorize(uuid,text,uuid,bigint,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_delivery_sandbox_send_authorize(uuid,text,uuid,bigint,boolean) to authenticated;
 -- Owner-only historical projection of the SAME sandbox ledger. No new table,
 -- no duplicated report, no write, no provider call, no commercial approval.
 create or replace function public.pitacco_owner_delivery_sandbox_evidence(p_provider text)
