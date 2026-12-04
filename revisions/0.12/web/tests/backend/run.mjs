@@ -273,9 +273,10 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-uber-merc
 await db.exec(await fs.readFile(new URL('integration-uber-merchant-inbox.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS Uber merchant webhook inbox and customer isolation');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-sandbox-reconciliation.sql',import.meta.url),'utf8'));
+// Reconciliation cancellation tests require the synthetic scenario table.
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-sandbox-send-permit.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-sandbox-reconciliation.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS sandbox delivery reconciliation isolation and lease');
-await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-sandbox-send-permit.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-sandbox-send-permit.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS one-use Lalamove sandbox send permits');
 await db.exec(await fs.readFile(new URL('integration-hub-uber-send-permit.test.sql',fixtureDirectory),'utf8'));

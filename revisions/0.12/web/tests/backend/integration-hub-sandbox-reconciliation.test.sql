@@ -1,6 +1,7 @@
 begin;
 insert into auth.users(id,email,email_confirmed_at) values('bb100000-0000-0000-0000-000000000001','reconcile-fixture@example.invalid',now());
-insert into auth.sessions(id,user_id) values('bb100000-0000-0000-0000-000000000001','bb100000-0000-0000-0000-000000000001');
+-- The shared CI fixture creates the signed session on user insertion.
+insert into auth.sessions(id,user_id) values('bb100000-0000-0000-0000-000000000001','bb100000-0000-0000-0000-000000000001') on conflict (id) do nothing;
 insert into public.stores(id,name) values('bb200000-0000-0000-0000-000000000001','Sandbox reconciliation');
 insert into public.store_members(store_id,user_id,role) values('bb200000-0000-0000-0000-000000000001','bb100000-0000-0000-0000-000000000001','gestor');
 select set_config('request.jwt.claim.sub','bb100000-0000-0000-0000-000000000001',true);

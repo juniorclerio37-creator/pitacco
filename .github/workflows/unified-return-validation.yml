@@ -3,7 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: ['work/integration-hub']
-    paths: ['.github/workflows/unified-return-validation.yml']
+    paths:
+      - '.github/workflows/unified-return-validation.yml'
+      - 'revisions/0.12/web/tests/backend/integration-hub-sandbox-reconciliation.test.sql'
 permissions:
   contents: read
 concurrency:
