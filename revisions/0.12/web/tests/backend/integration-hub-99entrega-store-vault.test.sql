@@ -16,12 +16,12 @@ do $test$ declare s uuid:='ad200000-0000-0000-0000-000000000001';j jsonb;begin
  assert public.pitacco_99entrega_store_vault_status(s)->>'configured'='false';
  j:=public.pitacco_99entrega_store_vault_claim(s,0,'save');
  assert j->>'store_id'=s::text;
- perform set_config('test.99_store_claim',j->>'claim',true);
+ perform set_config('test.store99_claim',j->>'claim',true);
 end $test$;
 reset role;
 set local role service_role;
 do $test$ declare j jsonb;begin
- j:=public.pitacco_99entrega_vault_commit(current_setting('test.99_store_claim')::uuid,'v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
+ j:=public.pitacco_99entrega_vault_commit(current_setting('test.store99_claim')::uuid,'v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
  assert j->>'store_id'='ad200000-0000-0000-0000-000000000001';
 end $test$;
 reset role;
@@ -30,18 +30,40 @@ do $test$ begin
  assert not exists(select 1 from pitacco_private.integration_credential_vault where provider='99entrega' and store_id='ad200000-0000-0000-0000-000000000002');
  assert exists(select 1 from pitacco_private.integration_vault_audit where store_id='ad200000-0000-0000-0000-000000000001');
 end $test$;
-update pitacco_private.integration_vault_claim set created_at=now()-interval '31 seconds' where id=current_setting('test.99_store_claim')::uuid;
+update pitacco_private.integration_vault_claim set created_at=now()-interval '31 seconds' where id=current_setting('test.store99_claim')::uuid;
 set local role authenticated;
 do $test$ declare s uuid:='ad200000-0000-0000-0000-000000000001';j jsonb;begin
  assert public.pitacco_99entrega_store_vault_status(s)->>'configured'='true';
  assert public.pitacco_99entrega_vault_status()->>'configured'='false';
  j:=public.pitacco_99entrega_store_vault_claim(s,1,'retest');
- perform set_config('test.99_store_retest',j->>'claim',true);
+ perform set_config('test.store99_retest',j->>'claim',true);
 end $test$;
 reset role;
 set local role service_role;
 do $test$ begin
- assert public.pitacco_99entrega_vault_retest_read(current_setting('test.99_store_retest')::uuid)->>'store_id'='ad200000-0000-0000-0000-000000000001';
+ assert public.pitacco_99entrega_vault_retest_read(current_setting('test.store99_retest')::uuid)->>'store_id'='ad200000-0000-0000-0000-000000000001';
+end $test$;
+reset role;
+insert into pitacco_private.integration_webhook_account(id,provider,environment,store_id,account_reference,signature_encoding,verified_at,enabled,sandbox_credential_revision,sandbox_credential_verified_at) values('ad300000-0000-0000-0000-000000000001','99entrega','sandbox','ad200000-0000-0000-0000-000000000001','fixture-store99','base64',now(),true,1,now());
+set local role service_role;
+do $test$ declare a uuid:='ad300000-0000-0000-0000-000000000001';s uuid:='ad200000-0000-0000-0000-000000000001';t bigint:=floor(extract(epoch from now()));begin
+ assert public.pitacco_99entrega_webhook_context(a,s,1)->>'store_id'=s::text;
+ assert public.pitacco_99entrega_webhook_context(a,null,null) is null;
+ assert public.pitacco_99entrega_webhook_context(a,s,2) is null;
+ begin perform public.pitacco_99entrega_scoped_inbox_record(a,s,1,'hex','wrong-encoding','DriverAccepted',t,'fixture-order',null,null);raise exception 'wrong encoding accepted';exception when insufficient_privilege then null;end;
+ assert public.pitacco_99entrega_scoped_inbox_record(a,s,1,'base64','store-event','DriverAccepted',t,'fixture-order',null,null)->>'recorded'='true';
+end $test$;
+reset role;
+set local role authenticated;
+do $test$ begin
+ assert public.pitacco_owner_99entrega_store_webhook_status('ad200000-0000-0000-0000-000000000001')->>'account_bound'='true';
+ assert public.pitacco_owner_99entrega_store_webhook_status('ad200000-0000-0000-0000-000000000001')->>'received_24h'='1';
+end $test$;
+reset role;
+update pitacco_private.integration_credential_vault set revoked_at=now() where provider='99entrega' and store_id='ad200000-0000-0000-0000-000000000001';
+set local role service_role;
+do $test$ begin
+ assert public.pitacco_99entrega_webhook_context('ad300000-0000-0000-0000-000000000001','ad200000-0000-0000-0000-000000000001',1) is null;
 end $test$;
 reset role;
 rollback;

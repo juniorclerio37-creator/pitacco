@@ -63,6 +63,50 @@ begin
  return q.credential_revision;
 end $f$;
 revoke all on function pitacco_private.integration_99entrega_quote_credential(uuid) from public,anon,authenticated,service_role;
+-- Independently provisioned per-store webhook accounts. No OAuth success alone
+-- or browser action can set the verified account/credential attestation.
+create or replace function public.pitacco_99entrega_webhook_context(p_account uuid,p_store uuid,p_revision bigint)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a pitacco_private.integration_webhook_account%rowtype;
+begin
+ select * into a from pitacco_private.integration_webhook_account x where x.id=p_account and x.provider='99entrega' and x.environment='sandbox' and x.store_id is not distinct from p_store and x.enabled and x.verified_at is not null and x.verified_at<=clock_timestamp() for share;
+ if not found then return null;end if;
+ if p_store is null then
+  if p_revision is not null then return null;end if;
+ else
+  if p_revision is null or p_revision<1 or a.sandbox_credential_revision is distinct from p_revision or a.sandbox_credential_verified_at is null or a.sandbox_credential_verified_at>clock_timestamp() then return null;end if;
+  perform 1 from pitacco_private.integration_credential_vault v where v.provider='99entrega' and v.environment='sandbox' and v.store_id=p_store and v.revision=p_revision and v.revoked_at is null and not exists(select 1 from pitacco_private.integration_credential_vault n where n.provider=v.provider and n.environment=v.environment and n.store_id=v.store_id and n.revision>v.revision) for share;
+  if not found then return null;end if;
+ end if;
+ return jsonb_build_object('account_id',a.id,'store_id',a.store_id,'credential_revision',p_revision,'environment','sandbox','encoding',a.signature_encoding);
+end $f$;
+revoke all on function public.pitacco_99entrega_webhook_context(uuid,uuid,bigint) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_webhook_context(uuid,uuid,bigint) to service_role;
+-- Recheck the exact store, encoding and credential revision in the durable
+-- receipt transaction. No business state mutation or new event ledger.
+create or replace function public.pitacco_99entrega_scoped_inbox_record(p_account uuid,p_store uuid,p_revision bigint,p_encoding text,p_event_id text,p_event_type text,p_timestamp bigint,p_order text,p_replacement text,p_external text)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare j jsonb;
+begin
+ j:=public.pitacco_99entrega_webhook_context(p_account,p_store,p_revision);
+ if j is null or j->>'encoding' is distinct from p_encoding then raise exception 'Conta de webhook indisponível' using errcode='42501';end if;
+ return public.pitacco_99entrega_inbox_record(p_account,p_event_id,p_event_type,p_timestamp,p_order,p_replacement,p_external);
+end $f$;
+revoke all on function public.pitacco_99entrega_scoped_inbox_record(uuid,uuid,bigint,text,text,text,bigint,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_scoped_inbox_record(uuid,uuid,bigint,text,text,text,bigint,text,text,text) to service_role;
+create or replace function public.pitacco_owner_99entrega_store_webhook_status(p_store uuid)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a record;j jsonb;n integer:=0;account uuid;
+begin
+ if p_store is null or auth.uid() is null or auth.jwt()->>'aal' is distinct from 'aal2' or not coalesce(pitacco_private.integration_sandbox_enrollment_allowed(p_store,auth.uid(),auth.jwt()->>'session_id'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ for a in select id,sandbox_credential_revision from pitacco_private.integration_webhook_account where provider='99entrega' and environment='sandbox' and store_id=p_store loop
+  j:=public.pitacco_99entrega_webhook_context(a.id,p_store,a.sandbox_credential_revision);
+  if j is not null then n:=n+1;account:=a.id;end if;
+ end loop;
+ return jsonb_build_object('store_id',p_store,'account_bound',n=1,'receiver_id',case when n=1 then account end,'received_24h',(select count(*) from pitacco_private.integration_webhook_inbox i join pitacco_private.integration_webhook_account wa on wa.id=i.account_id where wa.provider='99entrega' and wa.environment='sandbox' and wa.store_id=p_store and i.received_at>=now()-interval '24 hours'));
+end $f$;
+revoke all on function public.pitacco_owner_99entrega_store_webhook_status(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_99entrega_store_webhook_status(uuid) to authenticated;
 -- Resolve the one independently attested global pilot account. Do not choose
 -- arbitrarily when multiple accounts are configured; no browser account input.
 create or replace function public.pitacco_owner_99entrega_quote_authorize()
