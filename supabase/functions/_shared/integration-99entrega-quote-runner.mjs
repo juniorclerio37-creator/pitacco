@@ -1,4 +1,5 @@
 // Reuse the existing 99Entrega quote, dispatch fingerprint and token manager.
+import {create99EntregaCancelRunner,create99EntregaCancelReconciler} from './integration-99entrega-cancel-runner.mjs';
 import {openCredentials} from './integration-credential-crypto.mjs';
 import {create99EntregaTokenManager} from './integration-99entrega-token-manager.mjs';
 import {quote99Entrega} from './integration-99entrega-quote.mjs';
@@ -55,5 +56,23 @@ export function create99EntregaPortalDispatchRunner({rpc,keyId,masterKey,loadFix
    begin:async id=>{await recheck();const claim=await rpc('pitacco_99entrega_dispatch_begin',{p_reservation:id});if(claim?.credentialRevision!==credentialRevision)throw Error('credential_changed');return claim},
    finish:(id,reference)=>rpc('pitacco_99entrega_dispatch_finish',{p_reservation:id,p_provider_reference:reference})
   });
+ };
+}
+
+export function create99EntregaPortalCancelRunner({rpc,keyId,masterKey,fetcher=fetch,now=Date.now}={}){
+ return async({intentId,accountId,credentialRevision,reconcile,recheck})=>{
+  if(!uuid(intentId)||!uuid(accountId)||!Number.isSafeInteger(credentialRevision)||credentialRevision<1||typeof reconcile!=='boolean'||typeof recheck!=='function')throw Error('invalid_scope');
+  const getToken=async c=>{
+   if(c.accountId!==accountId||c.credentialRevision!==credentialRevision||c.intentId!==intentId)throw Error('credential_scope_mismatch');
+   await recheck();
+   const token=await boundManager({rpc,keyId,masterKey,accountId,credentialRevision,fetcher,now}).get();
+   return {...token,accountId,credentialRevision,environment:'sandbox',environmentVerified:true};
+  };
+  const guardedRpc=async(name,body)=>{
+   if(['pitacco_99entrega_test_cancel_begin','pitacco_99entrega_test_cancel_reconcile_finish'].includes(name))await recheck();
+   return rpc(name,body);
+  };
+  const make=reconcile?create99EntregaCancelReconciler:create99EntregaCancelRunner;
+  return make({rpc:guardedRpc,getToken,fetcher})(intentId);
  };
 }

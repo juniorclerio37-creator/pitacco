@@ -26,3 +26,12 @@ test('cancel uses separate enable flag and exact intent; no new booking allowed'
  assert.equal((await h(request({...cancelInput,store_has_package:false}))).status,400);
  const r=await h(request(cancelInput));assert.equal(r.status,200);assert.equal((await r.json()).allowNewDispatch,false);assert.equal(calls,1);
 });
+
+test('99 cancellation and reconciliation independent of send flag; exact scope and confirmations',async()=>{
+ const input={action:'cancel99',scenario_id:id(2),fee_ack:true,store_has_package:true};
+ let calls=0;
+ const handle=createSandboxSendHandler({enabled:false,cancel99Enabled:true,reconcile99Enabled:true,authorizeCancel99:async args=>({authorized:true,scenario_id:id(2),intent_id:id(3),accountId:id(4),credentialRevision:1,environment:'sandbox',reconcile:args.p_reconcile}),runCancel99:async({reconcile,recheck})=>{await recheck();calls++;return {state:reconcile?'cancellation_observed':'uncertain',allowNewDispatch:false}}});
+ assert.equal((await handle(request({...input,store_has_package:false}))).status,400);
+ assert.equal((await handle(request(input))).status,200);
+ const r=await handle(request({action:'reconcile99',scenario_id:id(2)}));assert.equal(r.status,200);assert.equal((await r.json()).allowNewDispatch,false);assert.equal(calls,2);
+});

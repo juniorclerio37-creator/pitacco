@@ -43,11 +43,11 @@ export async function runDeliveryPreflight(provider,{rpc,invoke,storeId=null}){
   const raw=await safe(()=>rpc('pitacco_owner_delivery_sandbox_evidence',{p_provider:provider}));
   const legacy=['99entrega','ifood-shipping'].includes(provider);
   if(Array.isArray(raw)&&raw.length<=10&&raw.every(x=>x?.provider===provider&&x.environment==='sandbox'&&typeof x.scenario_id==='string'&&(legacy?Number.isFinite(Date.parse(x.expires_at))&&x.cancellation_recorded===false&&((x.credential_revision===null&&x.current_credential===null)||(provider==='99entrega'&&Number.isFinite(Date.parse(x.quoted_at))&&revision(x.credential_revision)&&typeof x.current_credential==='boolean')):Number.isFinite(Date.parse(x.quoted_at))&&revision(x.credential_revision)&&typeof x.current_credential==='boolean')&&['dispatch_recorded','tracking_recorded','cancellation_recorded','cancellation_observed'].every(k=>typeof x[k]==='boolean')&&(!x.tracking_recorded||x.dispatch_recorded)&&(!x.cancellation_observed||x.tracking_recorded)&&(!x.cancellation_recorded||x.cancellation_observed))){
-   scenarios=raw.map(({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded,reservation_state,scenario_window_open,approval_expires_at,store_id,fee_cents,cancel_available,cancel_state})=>({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded,
+   scenarios=raw.map(({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded,reservation_state,scenario_window_open,approval_expires_at,store_id,fee_cents,cancel_available,cancel_state,reconcile_available})=>({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded,
     reservation_state:['not_reserved','reserved','sending','submitted','uncertain','released'].includes(reservation_state)?reservation_state:null,
     scenario_window_open:typeof scenario_window_open==='boolean'?scenario_window_open:null,
     approval_expires_at:Number.isFinite(Date.parse(approval_expires_at))?approval_expires_at:null,
-    cancel_available:cancel_available===true,cancel_state:typeof cancel_state==='string'?cancel_state:null,
+    reconcile_available:reconcile_available===true,cancel_available:cancel_available===true,cancel_state:typeof cancel_state==='string'?cancel_state:null,
     store_id:typeof store_id==='string'?store_id:null,fee_cents:Number.isSafeInteger(fee_cents)&&fee_cents>=0?fee_cents:null}));
   }
  }
@@ -117,5 +117,16 @@ export async function send99Scenario(report,s,{invoke,confirmed=false}={}){
  if(confirmed!==true||!canUse99Scenario(report,s,'reserved')||typeof invoke!=='function')throw Error('send_not_authorized');
  const r=await invoke('integration-delivery-sandbox-send',{body:{action:'send99',scenario_id:s.scenario_id,fee_cents:s.fee_cents,confirmed:true}}),d=r?.data;
  if(r?.error||d?.scenario_id!==s.scenario_id||d.environment!=='sandbox'||!['submitted','uncertain'].includes(d.state))throw Error('send_unconfirmed');
+ return d;
+}
+
+export function canCancel99Scenario(report,s,reconcile=false){
+ return !!(report?.provider==='99entrega'&&report.scenarios?.includes(s)&&isUuid(s?.scenario_id)&&s.current_credential===true&&revision(s.credential_revision)&&Number.isFinite(Date.parse(s.quoted_at))&&s.reservation_state==='submitted'&&(reconcile?s.reconcile_available===true&&!s.cancellation_observed:s.cancel_available===true&&s.cancel_state===null));
+}
+export async function cancel99Scenario(report,s,{invoke,reconcile=false,feeAck=false,storeHasPackage=false}={}){
+ if(!canCancel99Scenario(report,s,reconcile)||typeof invoke!=='function'||(!reconcile&&(feeAck!==true||storeHasPackage!==true)))throw Error('cancel_not_authorized');
+ const body=reconcile?{action:'reconcile99',scenario_id:s.scenario_id}:{action:'cancel99',scenario_id:s.scenario_id,fee_ack:true,store_has_package:true};
+ const r=await invoke('integration-delivery-sandbox-send',{body}),d=r?.data;
+ if(r?.error||d?.scenario_id!==s.scenario_id||d.environment!=='sandbox'||d.allowNewDispatch!==false||!(reconcile?['checking','unavailable','cancellation_observed']:['cancellation_requested','cancellation_rejected','uncertain']).includes(d.state))throw Error('cancel_unconfirmed');
  return d;
 }

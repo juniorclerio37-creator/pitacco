@@ -1,4 +1,4 @@
-import {create99EntregaQuoteRunner,create99EntregaPortalDispatchRunner} from '../_shared/integration-99entrega-quote-runner.mjs';
+import {create99EntregaQuoteRunner,create99EntregaPortalDispatchRunner,create99EntregaPortalCancelRunner} from '../_shared/integration-99entrega-quote-runner.mjs';
 import {createSandboxSendHandler} from './handler.mjs';
 import {createSandboxCancelRunner} from '../_shared/integration-delivery-sandbox-cancel-runner.mjs';
 import {createSandboxDispatchRunner} from '../_shared/integration-delivery-sandbox-dispatch-runner.mjs';
@@ -20,7 +20,14 @@ let fixture99:{accountId:string,credentialRevision:number,fixture:Record<string,
 try{const raw=env('PITACCO_99ENTREGA_SANDBOX_QUOTE_FIXTURE');if(raw&&raw.length<=16000)fixture99=JSON.parse(raw)}catch{/* unavailable */}
 const quote99Enabled=env('PITACCO_99ENTREGA_SANDBOX_QUOTE_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey&&fixture99);
 const send99Enabled=env('PITACCO_99ENTREGA_SANDBOX_SEND_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey&&fixture99);
-Deno.serve(createSandboxSendHandler({enabled,cancelEnabled,quote99Enabled,send99Enabled,
+const cancel99Enabled=env('PITACCO_99ENTREGA_SANDBOX_CANCEL_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey);
+const reconcile99Enabled=env('PITACCO_99ENTREGA_SANDBOX_RECONCILE_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey);
+Deno.serve(createSandboxSendHandler({enabled,cancelEnabled,quote99Enabled,send99Enabled,cancel99Enabled,reconcile99Enabled,
+ authorizeCancel99:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_99entrega_cancel_authorize',body,auth,publicKey)},
+ runCancel99:async(input:{intentId:string,accountId:string,credentialRevision:number,reconcile:boolean,recheck:()=>Promise<void>})=>{
+  if(!(input.reconcile?reconcile99Enabled:cancel99Enabled)||!masterKey)throw Error('disabled');
+  return create99EntregaPortalCancelRunner({keyId,masterKey,rpc:(name:string,body:unknown)=>rpc(name,body,'Bearer '+serviceKey,serviceKey)})(input);
+ },
  authorizeSend99:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_99entrega_send_authorize',body,auth,publicKey)},
  runSend99:async(input:{scenarioId:string,reservationId:string,accountId:string,credentialRevision:number,feeCents:number,recheck:()=>Promise<void>})=>{
   if(!send99Enabled||!masterKey)throw Error('disabled');

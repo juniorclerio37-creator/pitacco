@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation,canCancelSandboxScenario,cancelSandboxScenario,quote99Sandbox,canUse99Scenario,reserve99Scenario,send99Scenario} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
+import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation,canCancelSandboxScenario,cancelSandboxScenario,quote99Sandbox,canUse99Scenario,reserve99Scenario,send99Scenario,canCancel99Scenario,cancel99Scenario} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
 const result=data=>({data,error:null});
 const vault={configured:true,revision:2};
 const registry=p=>[{provider:p,connector_ready:false,production_approved:false,platform_enabled:false}];
@@ -124,4 +124,17 @@ test('99 portal only reserves or sends current unexpired synthetic quote with ex
  const invoke=async(name,args)=>{assert.equal(args.body.action,'send99');assert.equal(args.body.fee_cents,900);return result({scenario_id:s.scenario_id,environment:'sandbox',state:'uncertain'})};
  assert.equal((await send99Scenario(r,reserved,{invoke,confirmed:true})).state,'uncertain');
  for(const changed of [{...reserved,current_credential:false},{...reserved,reservation_state:'uncertain'},{...reserved,expires_at:'2000-01-01T00:00:00Z'}])assert.equal(canUse99Scenario({...report,scenarios:[changed]},changed,'reserved'),false);
+});
+
+test('99 cancellation is independent of quote expiry and reconciliation is read-only',async()=>{
+ const s={scenario_id:'aa000000-0000-0000-0000-000000000001',credential_revision:1,current_credential:true,quoted_at:'2026-12-04T00:00:00Z',expires_at:'2000-01-01T00:00:00Z',reservation_state:'submitted',cancel_available:true,cancel_state:null};
+ const report={provider:'99entrega',scenarios:[s]};
+ assert.equal(canCancel99Scenario(report,s),true);
+ let calls=0;const invoke=async(name,args)=>{calls++;assert.equal(args.body.action,'cancel99');return result({scenario_id:s.scenario_id,environment:'sandbox',state:'uncertain',allowNewDispatch:false})};
+ let denied=false;try{await cancel99Scenario(report,s,{invoke,feeAck:true})}catch{denied=true}assert.equal(denied,true);assert.equal(calls,0);
+ assert.equal((await cancel99Scenario(report,s,{invoke,feeAck:true,storeHasPackage:true})).state,'uncertain');
+ const pending={...s,cancel_state:'uncertain',cancel_available:false,reconcile_available:true},r={...report,scenarios:[pending]};
+ assert.equal(canCancel99Scenario(r,pending),false);assert.equal(canCancel99Scenario(r,pending,true),true);
+ const d=await cancel99Scenario(r,pending,{reconcile:true,invoke:async(name,args)=>{assert.equal(JSON.stringify(args.body),JSON.stringify({action:'reconcile99',scenario_id:s.scenario_id}));return result({scenario_id:s.scenario_id,environment:'sandbox',state:'cancellation_observed',allowNewDispatch:false})}});
+ assert.equal(d.allowNewDispatch,false);
 });

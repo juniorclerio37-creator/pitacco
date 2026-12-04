@@ -110,6 +110,49 @@ do $test$ begin
  begin perform public.pitacco_owner_99entrega_send_authorize(current_setting('test.quote99_portal')::uuid,900,true);raise exception 'uncertain replay';exception when insufficient_privilege then null;end;
 end $test$;
 reset role;
+set local role service_role;
+do $test$ declare j jsonb;begin
+ j:=public.pitacco_99entrega_test_quote_record('f9200000-0000-0000-0000-000000000001',1,'f9400000-0000-0000-0000-000000000010','pitacco-test-f9400000-0000-0000-0000-000000000010','estimate-portal-cancel',900,now(),now()+interval '5 minutes',repeat('f',64));
+ perform set_config('test.quote99_cancel',j->>'quoteId',true);
+end $test$;
+reset role;
+set local role authenticated;
+do $test$ declare q uuid:=current_setting('test.quote99_cancel')::uuid;j jsonb;begin
+ perform public.pitacco_owner_99entrega_reserve(q,900,true);
+ j:=public.pitacco_owner_99entrega_send_authorize(q,900,true);
+ perform set_config('test.reserve99_cancel',j->>'reservation_id',true);
+end $test$;
+reset role;
+set local role service_role;
+do $test$ declare r uuid:=current_setting('test.reserve99_cancel')::uuid;begin
+ perform public.pitacco_99entrega_dispatch_begin(r);
+ perform public.pitacco_99entrega_dispatch_finish(r,'fixture-portal-cancel');
+end $test$;
+reset role;
+-- Cancellation remains possible after the quote has expired.
+update pitacco_private.integration_dispatch_test_quote set expires_at=now()-interval '1 second' where id=current_setting('test.quote99_cancel')::uuid;
+set local role authenticated;
+do $test$ declare q uuid:=current_setting('test.quote99_cancel')::uuid;j jsonb;begin
+ begin perform public.pitacco_owner_99entrega_cancel_authorize(q,true,false,false);raise exception 'custody missing';exception when invalid_parameter_value then null;end;
+ j:=public.pitacco_owner_99entrega_cancel_authorize(q,true,true,false);
+ perform set_config('test.intent99_cancel',j->>'intent_id',true);
+ assert j->>'authorized'='true';
+end $test$;
+reset role;
+set local role service_role;
+do $test$ declare i uuid:=current_setting('test.intent99_cancel')::uuid;j jsonb;x jsonb;p uuid;begin
+ j:=public.pitacco_99entrega_test_cancel_context(i);
+ x:=jsonb_build_object('accountId',j->>'accountId','externalOrderId',j->>'externalOrderId','orderId',j->>'orderId','revision',j->'revision','status','waiting','replacementId',null);
+ p:=(public.pitacco_99entrega_test_cancel_begin(i,x)->>'permitId')::uuid;
+ assert public.pitacco_99entrega_test_cancel_finish(i,p,'uncertain')->>'allowNewDispatch'='false';
+end $test$;
+reset role;
+set local role authenticated;
+do $test$ declare q uuid:=current_setting('test.quote99_cancel')::uuid;begin
+ begin perform public.pitacco_owner_99entrega_cancel_authorize(q,true,true,false);raise exception 'cancel replay';exception when object_not_in_prerequisite_state then null;end;
+ assert public.pitacco_owner_99entrega_cancel_authorize(q,false,false,true)->>'reconcile'='true';
+end $test$;
+reset role;
 update pitacco_private.integration_credential_vault set revoked_at=now() where provider='99entrega' and store_id is null and revision=1;
 set local role service_role;
 do $test$ begin

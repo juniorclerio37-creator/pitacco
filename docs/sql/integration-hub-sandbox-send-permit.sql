@@ -200,6 +200,8 @@ begin
    select q.expires_at stamp,jsonb_build_object('scenario_id',q.id,'provider','99entrega','environment','sandbox','expires_at',q.expires_at,
     'credential_revision',case when q.quoted_at is not null then q.credential_revision end,'current_credential',case when q.quoted_at is not null and q.credential_revision is not null then pitacco_private.integration_99entrega_quote_credential(q.id) is not null end,
     'fee_cents',q.fee_cents,'reservation_state',coalesce(r.state,'not_reserved'),
+    'cancel_available',coalesce(q.quoted_at is not null and q.external_reference='pitacco-test-'||q.test_order_id::text and r.actor_id is not null and r.state='submitted' and d.environment_verified and d.status in ('finding','waiting') and c.id is null,false),
+    'cancel_state',c.state,'reconcile_available',coalesce(q.quoted_at is not null and r.actor_id is not null and r.state='submitted' and c.permit_id is not null and c.state in ('sending','uncertain','cancellation_requested') and c.cancellation_observed_at is null,false),
     'dispatch_recorded',coalesce(r.state='submitted' and d.environment_verified,false),
     'tracking_recorded',coalesce(r.state='submitted' and d.environment_verified and (d.revision>1 or (c.permit_id is not null and c.cancellation_observed_at>=c.sent_at and c.cancellation_observed_reference=c.observed_reference)),false),
     'cancellation_observed',coalesce(r.state='submitted' and d.environment_verified and c.permit_id is not null and c.cancellation_observed_at>=c.sent_at and c.cancellation_observed_reference=c.observed_reference,false),
