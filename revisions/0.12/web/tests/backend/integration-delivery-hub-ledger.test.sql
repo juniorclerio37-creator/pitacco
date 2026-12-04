@@ -15,11 +15,12 @@ insert into public.orders(id,store_id,channel,gross,source,status,preparation_st
  ('ab300000-0000-0000-0000-000000000001','ab200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','ready','{}'),
  ('ab300000-0000-0000-0000-000000000002','ab200000-0000-0000-0000-000000000002','Delivery próprio',20,'proprio','accepted','ready','{}'),
  ('ab300000-0000-0000-0000-000000000003','ab200000-0000-0000-0000-000000000001','iFood',20,'ifood','accepted','ready','{}');
-update pitacco_private.integration_provider_release set connector_ready=true,production_approved=true,platform_enabled=true where provider in ('lalamove','uber-direct');
+update pitacco_private.integration_provider_release set connector_ready=true,production_approved=true,platform_enabled=true where provider in ('lalamove','uber-direct','ifood-shipping');
 insert into pitacco_private.integration_store_connection(store_id,provider,store_eligible,connected,credentials_verified,store_enabled,capabilities)
- select 'ab200000-0000-0000-0000-000000000001',p,true,true,true,true,array['delivery.quote','delivery.dispatch'] from unnest(array['lalamove','uber-direct']) p;
+ select 'ab200000-0000-0000-0000-000000000001',p,true,true,true,true,array['delivery.quote','delivery.dispatch'] from unnest(array['lalamove','uber-direct','ifood-shipping']) p;
 insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext)
  select p,'production','ab200000-0000-0000-0000-000000000001',1,'fixture','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA' from unnest(array['lalamove','uber-direct']) p;
+insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext) values('ifood-shipping','sandbox','ab200000-0000-0000-0000-000000000001',1,'fixture','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
 do $test$ begin
  assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_reserve(uuid,uuid,uuid,bigint)','execute');
  assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_quote_record(uuid,uuid,text,text,bigint,integer,jsonb)','execute');
@@ -41,6 +42,13 @@ begin
  assert jsonb_array_length(j)=2;
  perform set_config('pitacco.hub_test_q1',j->0->>'quoteId',true);
  perform set_config('pitacco.hub_test_q2',j->1->>'quoteId',true);
+ q:=(q-'serviceType'-'stopIds')||'{"provider":"ifood-shipping","environment":"sandbox","accountReference":"fixture-ifood","estimateId":"ifood_fixture","vehicle":"provider_assigned","vehicleVerified":false,"serviceVerified":true,"distanceMeters":7000,"durationMinutes":30}'::jsonb;
+ begin perform public.pitacco_delivery_hub_quote_record(s,o,'sandbox',f,1,null,jsonb_build_array(q||'{"serviceVerified":false}'::jsonb));raise exception 'unverified service accepted';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_delivery_hub_quote_record(s,o,'production',f,1,null,jsonb_build_array(q||'{"environment":"production"}'::jsonb));raise exception 'live assigned vehicle accepted';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_delivery_hub_quote_record(s,o,'sandbox',f,1,null,jsonb_build_array(q||'{"distanceMeters":7001}'::jsonb));raise exception 'distance over limit';exception when invalid_parameter_value then null;end;
+ j:=public.pitacco_delivery_hub_quote_record(s,o,'sandbox',f,1,null,jsonb_build_array(q));
+ assert jsonb_array_length(j)=1;
+ perform set_config('pitacco.hub_test_ifood',j->0->>'quoteId',true);
 end $test$;
 reset role;
 grant execute on function public.pitacco_delivery_hub_reserve(uuid,uuid,uuid,bigint),public.pitacco_delivery_hub_release_unsent(uuid,uuid,uuid) to authenticated;
@@ -48,6 +56,7 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub','ab100000-0000-0000-0000-000000000001',true);
 do $test$ declare s uuid:='ab200000-0000-0000-0000-000000000001';o uuid:='ab300000-0000-0000-0000-000000000001';q1 uuid:=current_setting('pitacco.hub_test_q1')::uuid;q2 uuid:=current_setting('pitacco.hub_test_q2')::uuid;j jsonb;
 begin
+ begin perform public.pitacco_delivery_hub_reserve(s,o,current_setting('pitacco.hub_test_ifood')::uuid,700);raise exception 'informational estimate reserved';exception when object_not_in_prerequisite_state then null;end;
  begin perform public.pitacco_delivery_hub_reserve(s,o,q1,1);raise exception 'wrong fee';exception when invalid_parameter_value then null;end;
  j:=public.pitacco_delivery_hub_reserve(s,o,q1,700);
  assert j->>'operational'='false' and j->>'state'='reserved';
