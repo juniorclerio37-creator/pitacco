@@ -15,3 +15,14 @@ test('POS address request is durably saved before acknowledgment without unrelat
  const p=createShippingTestPoller({rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];return {handled:true}},token:async()=>'fixture',timeout:()=>undefined,fetcher:async(u)=>{calls.push([u]);return u.endsWith(':polling')?{status:200,ok:true,json:async()=>[addressEvent]}:{status:200,ok:true}},enqueue:async()=>{throw Error('POS duplicate')},process:async()=>{},logger:{warn:()=>{}}});
  await p.poll();const i=calls.findIndex(x=>x[0].endsWith('address_event'));assert.ok(i>=0&&i<calls.findIndex(x=>x[0].endsWith('/acknowledgment')));assert.equal(calls[i][1].p_address.streetName,'Rua teste');assert.equal(calls[i][1].p_address.secret,undefined);
 });
+
+for(const [short,full] of [['DRGO','DELIVERY_RETURNING_TO_ORIGIN'],['DRDO','DELIVERY_RETURNED_TO_ORIGIN'],['DRCR','DELIVERY_RETURN_CODE_REQUESTED']])test('Shipping persists '+full+' without storing codes or duplicating a POS sale',async()=>{
+ const calls=[],e={...event,fullCode:undefined,code:short,metadata:{returnCode:'fixture-secret'}};
+ const p=createShippingTestPoller({rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];return {handled:true}},token:async()=>'fixture',timeout:()=>undefined,fetcher:async(u)=>{calls.push([u]);return u.endsWith(':polling')?{status:200,ok:true,json:async()=>[e]}:{status:200,ok:true}},enqueue:async()=>{throw Error('POS duplicate')},process:async()=>{},logger:{warn:()=>{}}});
+ await p.poll();const i=calls.findIndex(x=>x[0].endsWith('test_return_event'));assert.ok(i>=0&&i<calls.findIndex(x=>x[0].endsWith('/acknowledgment')));assert.equal(calls[i][1].p_code,full);assert.ok(!JSON.stringify(calls[i]).includes('fixture-secret'));
+});
+test('return event cannot be acknowledged if its ledger is unavailable',async()=>{
+ const calls=[],e={...event,fullCode:'DELIVERY_RETURNED_TO_ORIGIN'};
+ const p=createShippingTestPoller({rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];if(n.endsWith('return_event'))throw Error('db');return true},token:async()=>'fixture',timeout:()=>undefined,fetcher:async(u)=>{calls.push([u]);return u.endsWith(':polling')?{status:200,ok:true,json:async()=>[e]}:{status:200,ok:true}},enqueue:async()=>{},process:async()=>{},logger:{warn:()=>{}}});
+ await p.poll();assert.equal(calls.some(x=>x[0].endsWith('/acknowledgment')),false);
+});
