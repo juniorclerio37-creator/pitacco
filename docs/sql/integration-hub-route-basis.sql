@@ -26,4 +26,19 @@ begin
 end $f$;
 revoke all on function public.pitacco_delivery_hub_route_basis(uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_delivery_hub_route_basis(uuid,uuid,uuid,uuid) to service_role;
+-- Atomically revalidate the current store pin, checkout point, session and
+-- order fingerprint before accepting any partner-measured quote.
+create or replace function public.pitacco_delivery_hub_partner_quote_record(p_store uuid,p_order uuid,p_environment text,p_actor uuid,p_session uuid,p_fingerprint text,p_basis text,p_route_revision bigint,p_quotes jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare b jsonb;result jsonb;
+begin
+ b:=public.pitacco_delivery_hub_route_basis(p_store,p_order,p_actor,p_session);
+ if b is null or b->>'basisFingerprint' is distinct from p_basis or b->>'orderFingerprint' is distinct from p_fingerprint then raise exception 'Endereço ou pedido alterado' using errcode='40001';end if;
+ result:=public.pitacco_delivery_hub_quote_record(p_store,p_order,p_environment,p_fingerprint,p_route_revision,null,p_quotes);
+ update pitacco_private.integration_hub_quote q set route_basis_fingerprint=p_basis
+ where q.store_id=p_store and q.order_id=p_order and q.id in (select (x->>'quoteId')::uuid from jsonb_array_elements(result) x);
+ return result;
+end $f$;
+revoke all on function public.pitacco_delivery_hub_partner_quote_record(uuid,uuid,text,uuid,uuid,text,text,bigint,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_delivery_hub_partner_quote_record(uuid,uuid,text,uuid,uuid,text,text,bigint,jsonb) to service_role;
 commit;
