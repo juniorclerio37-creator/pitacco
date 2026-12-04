@@ -1,4 +1,5 @@
 import {money} from "./payment-ui.mjs";
+import {pickupReminderType,voucherMethod} from "./pickup-reminder.mjs";
 import {courierActionStage} from "./delivery-flow.mjs";
 
 // Um teste interno de FCM não é pedido comercial, não tem cliente real nem PIN.
@@ -20,12 +21,13 @@ export function paymentChipInfo(payment){
  const method=String(p.method||"Não informada");
  const name=method.toLocaleLowerCase("pt-BR");
  const collect=p.state==="collect",paid=p.state==="paid";
- const card=/cartão|cartao|crédito|credito|débito|debito|maquininha/.test(name);
+ const card=pickupReminderType({state:"collect",method})==="card";
+ const voucher=voucherMethod(method);
  const cash=/dinheiro|cash/.test(name);
  return {
   tone:p.state==="no_collect"?"paid":paid?"paid":collect?"collect":"unknown",
   label:p.state==="no_collect"?"Sem cobrança na entrega":paid?"Pago"+(name==="online"?" (Online)":""):collect
-   ?card?"Cartão na entrega":cash?"Dinheiro na entrega":"A cobrar":"Pagamento a verificar",
+   ?card?(voucher?"Voucher na entrega":/pix/.test(name)?"Pix na maquininha":"Cartão na entrega"):cash?"Dinheiro na entrega":"A cobrar":"Pagamento a verificar",
   hint:p.state==="no_collect"?"Não cobrar o cliente":collect?(card?"Leve a maquininha":cash?"Leve o troco":method):paid?method:"Confira com a loja",
   value:p.amount!=null&&Number.isFinite(Number(p.amount))?money(p.amount):null,
   icon:p.state==="no_collect"?"✓":paid?"✓":card?"▤":cash?"R$":"!"
