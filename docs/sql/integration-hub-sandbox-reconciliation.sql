@@ -78,4 +78,80 @@ begin
 end $f$;
 revoke all on function public.pitacco_delivery_hub_sandbox_reconcile_claim(),public.pitacco_delivery_hub_sandbox_reconcile_finish(uuid,uuid,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_delivery_hub_sandbox_reconcile_claim(),public.pitacco_delivery_hub_sandbox_reconcile_finish(uuid,uuid,text,text) to service_role;
+-- Cancellation rehearsal for the two providers with a shared sandbox dispatch
+-- ledger. 99Entrega and iFood retain their separate homologation flows.
+-- No production or browser grant; a subsequent worker must do a fresh provider
+-- GET, confirm the exact binding and only then consume the one-use permit.
+alter table pitacco_private.integration_hub_cancel_intent
+ add column if not exists state text not null default 'awaiting_review' check(state in ('awaiting_review','sending','cancellation_requested','cancellation_rejected','uncertain')),
+ add column if not exists fee_acknowledged boolean not null default false,
+ add column if not exists store_custody_confirmed_at timestamptz,
+ add column if not exists permit_id uuid,
+ add column if not exists sent_at timestamptz,
+ add column if not exists finished_at timestamptz;
+create or replace function pitacco_private.integration_hub_sandbox_cancel_request(p_store uuid,p_order uuid,p_dispatch uuid,p_fee_ack boolean,p_store_has_package boolean)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare d pitacco_private.integration_hub_dispatch%rowtype;i pitacco_private.integration_hub_cancel_intent%rowtype;j jsonb;
+begin
+ if p_store is null or p_order is null or p_dispatch is null or auth.uid() is null or not coalesce(public.is_store_manager(p_store),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_fee_ack is distinct from true or p_store_has_package is distinct from true then raise exception 'Confirme eventual taxa e pedido ainda na loja' using errcode='22023';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('delivery-hub:'||p_order::text,0));
+ select * into d from pitacco_private.integration_hub_dispatch where id=p_dispatch and store_id=p_store and order_id=p_order and environment='sandbox' and provider in ('lalamove','uber-direct') and state='submitted' for update;
+ if not found then raise exception 'Entrega de teste indisponível' using errcode='42501';end if;
+ if not exists(select 1 from pitacco_private.integration_hub_sandbox_fixture where quote_id=d.quote_id and approved_until>clock_timestamp()) then raise exception 'Cenário sintético indisponível' using errcode='42501';end if;
+ j:=pitacco_private.integration_hub_request_cancel(p_store,p_order,p_dispatch);
+ select * into i from pitacco_private.integration_hub_cancel_intent where id=(j->>'intentId')::uuid for update;
+ -- Repeated clicks return the same intent; never refresh a stale physical
+ -- custody confirmation implicitly or re-arm an already consumed permit.
+ if i.store_custody_confirmed_at is null and i.state='awaiting_review' and i.actor_id=auth.uid() then
+  update pitacco_private.integration_hub_cancel_intent set fee_acknowledged=true,store_custody_confirmed_at=clock_timestamp() where id=i.id returning * into i;
+ end if;
+ return jsonb_build_object('intentId',i.id,'state',i.state,'operational',false,'allowNewDispatch',false);
+end $f$;
+revoke all on function pitacco_private.integration_hub_sandbox_cancel_request(uuid,uuid,uuid,boolean,boolean) from public,anon,authenticated,service_role;
+
+create or replace function public.pitacco_delivery_hub_sandbox_cancel_begin(p_intent uuid,p_preflight jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare i pitacco_private.integration_hub_cancel_intent%rowtype;d pitacco_private.integration_hub_dispatch%rowtype;q pitacco_private.integration_hub_quote%rowtype;s pitacco_private.integration_hub_sandbox_snapshot%rowtype;oid uuid;permit uuid;t timestamptz:=clock_timestamp();status text;
+begin
+ select x.order_id into oid from pitacco_private.integration_hub_cancel_intent c join pitacco_private.integration_hub_dispatch x on x.id=c.dispatch_id where c.id=p_intent;
+ if not found then raise exception 'Cancelamento indisponível' using errcode='42501';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('delivery-hub:'||oid::text,0));
+ select * into i from pitacco_private.integration_hub_cancel_intent where id=p_intent for update;
+ select * into d from pitacco_private.integration_hub_dispatch where id=i.dispatch_id and environment='sandbox' and provider in ('lalamove','uber-direct') and state='submitted' for update;
+ if not found or d.provider_reference is null or i.state<>'awaiting_review' or i.permit_id is not null or not i.fee_acknowledged or i.store_custody_confirmed_at is null or i.store_custody_confirmed_at<t-interval '2 minutes' or not coalesce(exists(select 1 from public.store_members m where m.store_id=d.store_id and m.user_id=i.actor_id and m.role='gestor'),false) then raise exception 'Autorização de cancelamento indisponível' using errcode='42501';end if;
+ select * into q from pitacco_private.integration_hub_quote where id=d.quote_id and store_id=d.store_id and order_id=d.order_id and provider=d.provider and environment='sandbox' for share;
+ if not found or not exists(select 1 from pitacco_private.integration_hub_sandbox_fixture where quote_id=q.id and approved_until>t) then raise exception 'Cenário sintético indisponível' using errcode='42501';end if;
+ -- Credential rotation or account mismatch must be reviewed; global pause of
+ -- new bookings must not prevent cancellation of an existing delivery.
+ if not exists(select 1 from pitacco_private.integration_credential_vault v where v.store_id=d.store_id and v.provider=d.provider and v.environment='sandbox' and v.revision=q.credential_revision and v.revoked_at is null and not exists(select 1 from pitacco_private.integration_credential_vault n where n.store_id=v.store_id and n.provider=v.provider and n.environment=v.environment and n.revision>v.revision)) then raise exception 'Credencial alterada' using errcode='42501';end if;
+ select * into s from pitacco_private.integration_hub_sandbox_snapshot where dispatch_id=d.id for update;
+ if not found or s.verified_at is null or s.verified_at<t-interval '30 seconds' or s.verified_at>t or s.snapshot->>'verified' is distinct from 'true' or s.snapshot->>'provider' is distinct from d.provider or s.snapshot->>'environment' is distinct from 'sandbox' or s.lease_id is not null then raise exception 'Atualize a situação da entrega' using errcode='55000';end if;
+ status:=case s.snapshot->>'state' when 'searching' then 'searching' when 'courier_on_way' then 'assigned' when 'courier_arrived' then 'arrived' when 'reassigning' then 'reassigning' end;
+ if status is null or p_preflight is null or p_preflight->>'provider' is distinct from d.provider or p_preflight->>'providerOrderId' is distinct from d.provider_reference or p_preflight->>'accountReference' is distinct from q.account_reference or p_preflight->>'credentialRevision' is distinct from q.credential_revision::text or p_preflight->>'status' is distinct from status or p_preflight->>'environment' is distinct from 'sandbox' or p_preflight->>'custody' is distinct from 'store' or p_preflight->>'custodyVerified' is distinct from 'true' or p_preflight->>'bindingVerified' is distinct from 'true' then raise exception 'Coleta ou vínculo não confirmado' using errcode='55000';end if;
+ if exists(select 1 from public.deliveries where order_id=d.order_id and store_id=d.store_id and collected_at is not null) then raise exception 'Pedido já coletado' using errcode='55000';end if;
+ if not exists(select 1 from public.orders where id=d.order_id and store_id=d.store_id and status='accepted') then raise exception 'Pedido indisponível' using errcode='55000';end if;
+ permit:=gen_random_uuid();
+ update pitacco_private.integration_hub_cancel_intent set state='sending',permit_id=permit,sent_at=clock_timestamp() where id=i.id;
+ return jsonb_build_object('state','sending','permitId',permit,'intentId',i.id,'dispatchId',d.id,'storeId',d.store_id,'orderId',d.order_id,'provider',d.provider,'providerOrderId',d.provider_reference,'accountReference',q.account_reference,'credentialRevision',q.credential_revision,'environment','sandbox','possibleFeeAcknowledged',true,'custody','store','custodyVerified',true,'status',status);
+end $f$;
+
+create or replace function public.pitacco_delivery_hub_sandbox_cancel_finish(p_intent uuid,p_permit uuid,p_state text)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare i pitacco_private.integration_hub_cancel_intent%rowtype;oid uuid;
+begin
+ if p_permit is null or p_state is null or p_state not in ('cancellation_requested','cancellation_rejected','uncertain') then raise exception 'Resultado inválido' using errcode='22023';end if;
+ select d.order_id into oid from pitacco_private.integration_hub_cancel_intent c join pitacco_private.integration_hub_dispatch d on d.id=c.dispatch_id where c.id=p_intent and d.environment='sandbox' and d.provider in ('lalamove','uber-direct');
+ if not found then raise exception 'Cancelamento indisponível' using errcode='42501';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('delivery-hub:'||oid::text,0));
+ select * into i from pitacco_private.integration_hub_cancel_intent where id=p_intent and permit_id=p_permit for update;
+ if not found then raise exception 'Autorização indisponível' using errcode='42501';end if;
+ if i.state=p_state then return jsonb_build_object('committed',true,'state',i.state,'allowNewDispatch',false);end if;
+ if i.state<>'sending' then raise exception 'Resultado já registrado' using errcode='55000';end if;
+ update pitacco_private.integration_hub_cancel_intent set state=p_state,finished_at=clock_timestamp() where id=i.id;
+ -- A 2xx, a timeout, or a rejection is never evidence of closed custody and charges.
+ return jsonb_build_object('committed',true,'state',p_state,'allowNewDispatch',false);
+end $f$;
+revoke all on function public.pitacco_delivery_hub_sandbox_cancel_begin(uuid,jsonb),public.pitacco_delivery_hub_sandbox_cancel_finish(uuid,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_delivery_hub_sandbox_cancel_begin(uuid,jsonb),public.pitacco_delivery_hub_sandbox_cancel_finish(uuid,uuid,text) to service_role;
 commit;

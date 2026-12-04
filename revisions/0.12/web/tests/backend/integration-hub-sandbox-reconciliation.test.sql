@@ -32,4 +32,36 @@ do $test$ begin
  assert (select count(*) from pitacco_private.integration_lalamove_merchant_inbox where receiver_id='bb400000-0000-0000-0000-000000000001' and state='reconciled')=1;
  assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_sandbox_reconcile_claim()','execute');
 end $test$;
+-- Exercise the persisted one-use cancellation permit without provider I/O.
+insert into pitacco_private.integration_hub_sandbox_fixture(quote_id,contact_fingerprint,approved_until) values('bb500000-0000-0000-0000-000000000001',repeat('e',64),clock_timestamp()+interval '10 minutes');
+do $test$ declare s uuid:='bb200000-0000-0000-0000-000000000001';o uuid:='bb300000-0000-0000-0000-000000000001';d uuid:='bb600000-0000-0000-0000-000000000001';j jsonb;k jsonb;
+begin
+ assert not has_function_privilege('authenticated','pitacco_private.integration_hub_sandbox_cancel_request(uuid,uuid,uuid,boolean,boolean)','execute');
+ assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_sandbox_cancel_begin(uuid,jsonb)','execute');
+ begin perform pitacco_private.integration_hub_sandbox_cancel_request(s,o,d,false,true);raise exception 'TEST FAILURE fee not confirmed';exception when invalid_parameter_value then null;end;
+ begin perform pitacco_private.integration_hub_sandbox_cancel_request(s,o,d,true,false);raise exception 'TEST FAILURE custody not confirmed';exception when invalid_parameter_value then null;end;
+ j:=pitacco_private.integration_hub_sandbox_cancel_request(s,o,d,true,true);
+ k:=pitacco_private.integration_hub_sandbox_cancel_request(s,o,d,true,true);
+ assert j=k and j->>'state'='awaiting_review';
+ perform set_config('pitacco.cancel_test_intent',j->>'intentId',true);
+end $test$;
+set local role service_role;
+do $test$ declare i uuid:=current_setting('pitacco.cancel_test_intent')::uuid;j jsonb;p uuid;preflight jsonb:=jsonb_build_object('provider','lalamove','providerOrderId','123','accountReference',repeat('a',64),'credentialRevision',1,'status','assigned','environment','sandbox','custody','store','custodyVerified',true,'bindingVerified',true);
+begin
+ begin perform public.pitacco_delivery_hub_sandbox_cancel_begin(i,preflight||'{"status":"collected"}'::jsonb);raise exception 'TEST FAILURE collected';exception when object_not_in_prerequisite_state then null;end;
+ begin perform public.pitacco_delivery_hub_sandbox_cancel_begin(i,preflight||'{"providerOrderId":"999"}'::jsonb);raise exception 'TEST FAILURE wrong order';exception when object_not_in_prerequisite_state then null;end;
+ j:=public.pitacco_delivery_hub_sandbox_cancel_begin(i,preflight);p:=(j->>'permitId')::uuid;
+ assert j->>'status'='assigned' and j->>'state'='sending';
+ begin perform public.pitacco_delivery_hub_sandbox_cancel_begin(i,preflight);raise exception 'TEST FAILURE permit reused';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_delivery_hub_sandbox_cancel_finish(i,gen_random_uuid(),'cancellation_requested');raise exception 'TEST FAILURE invalid permit';exception when insufficient_privilege then null;end;
+ j:=public.pitacco_delivery_hub_sandbox_cancel_finish(i,p,'uncertain');
+ assert j->>'committed'='true' and j->>'allowNewDispatch'='false';
+ assert j=public.pitacco_delivery_hub_sandbox_cancel_finish(i,p,'uncertain');
+ begin perform public.pitacco_delivery_hub_sandbox_cancel_finish(i,p,'cancellation_requested');raise exception 'TEST FAILURE conflicting finish';exception when object_not_in_prerequisite_state then null;end;
+end $test$;
+reset role;
+do $test$ begin
+ assert (select state='submitted' from pitacco_private.integration_hub_dispatch where id='bb600000-0000-0000-0000-000000000001');
+ assert (select status='accepted' and gross=20 from public.orders where id='bb300000-0000-0000-0000-000000000001');
+end $test$;
 rollback;

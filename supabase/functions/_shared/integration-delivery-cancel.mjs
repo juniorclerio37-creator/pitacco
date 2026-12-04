@@ -57,3 +57,14 @@ export async function cancelPartnerSandbox(c,{begin,finish,fetcher,now=Date.now}
  if(saved?.state!==state||saved?.committed!==true)throw Error('cancel_persistence_unconfirmed');
  return result(state);
 }
+
+// Bridge for the staged shared sandbox ledger. The caller must derive the
+// context from a freshly verified provider read, not browser inputs.
+export function sandboxCancelLedger(rpc,context){
+ if(typeof rpc!=='function'||!['lalamove','uber-direct'].includes(context?.provider))throw Error('unsupported_ledger');
+ const preflight=Object.fromEntries(['provider','providerOrderId','accountReference','credentialRevision','status','environment','custody','custodyVerified','bindingVerified'].map(k=>[k,context[k]]));
+ return {
+  begin:intentId=>rpc('pitacco_delivery_hub_sandbox_cancel_begin',{p_intent:intentId,p_preflight:preflight}),
+  finish:({intentId,permitId,state})=>rpc('pitacco_delivery_hub_sandbox_cancel_finish',{p_intent:intentId,p_permit:permitId,p_state:state})
+ };
+}
