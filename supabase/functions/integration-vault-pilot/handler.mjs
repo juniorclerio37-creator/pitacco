@@ -1,4 +1,5 @@
 import {sealCredentials,openCredentials} from '../_shared/integration-credential-crypto.mjs';
+import {validatePartnerCredentialFields,probePartnerSandbox} from '../_shared/integration-partner-credential-probe.mjs';
 import {probe99Entrega} from '../_shared/integration-99entrega-auth.mjs';
 const originAllowed='https://admin.pitacco.com.br';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -26,6 +27,34 @@ export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,ke
   if(!auth||!/^Bearer [^\s]+$/.test(auth)||auth==='Bearer '+serviceKey)return reply(401,{error:'Sessão administrativa necessária.'});
   let input;
   try{input=await readBounded(request)}catch{return reply(400,{error:'Solicitação inválida.'})}
+  if(['save_partner_sandbox','retest_partner_sandbox'].includes(input?.action)){
+   const {provider,expected_revision,fields}=input,save=input.action==='save_partner_sandbox';
+   if(!['uber-direct','lalamove'].includes(provider)||!Number.isSafeInteger(expected_revision)||expected_revision<(save?0:1)||Object.keys(input).some(k=>!['action','provider','expected_revision',...(save?['fields']:[])].includes(k))||(save&&!validatePartnerCredentialFields(provider,fields)))return reply(400,{error:'Confira os campos de homologação.'});
+   try{
+    const response=await rpc('pitacco_partner_vault_claim',{p_provider:provider,p_revision:expected_revision,p_action:save?'save':'retest'},auth,publicKey);
+    if(!response.ok)return reply(403,{error:'Autorização indisponível. Confirme o segundo fator e atualize.'});
+    const claim=await response.json();
+    if(!uuid.test(claim?.claim||'')||claim.provider!==provider||claim.revision!==expected_revision+(save?1:0))return reply(503,{error:'Autorização indisponível.'});
+    const context={provider,environment:'sandbox',storeId:null,revision:claim.revision};
+    let credentials=fields;
+    if(!save){
+     const read=await rpc('pitacco_partner_vault_retest_read',{p_claim:claim.claim,p_provider:provider},'Bearer '+serviceKey,serviceKey);
+     if(!read.ok)return reply(409,{error:'Credencial indisponível.'});
+     const envelope=await read.json();
+     if(envelope?.revision!==claim.revision||envelope.key_id!==keyId)return reply(409,{error:'Revisão ou chave indisponível.'});
+     credentials=await openCredentials(envelope,context,async()=>masterKey);
+    }
+    let probe;try{probe=await probePartnerSandbox(provider,credentials,{fetcher})}catch{return reply(422,{error:'Autenticação não confirmada pelo parceiro.'})}
+    if(save){
+     const envelope=await sealCredentials(credentials,context,keyId,masterKey);
+     const committed=await rpc('pitacco_partner_vault_commit',{p_claim:claim.claim,p_provider:provider,p_key_id:envelope.key_id,p_iv:envelope.iv,p_ciphertext:envelope.ciphertext},'Bearer '+serviceKey,serviceKey);
+     if(!committed.ok)return reply(409,{error:'Gravação não confirmada. Atualize a situação.'});
+     const result=await committed.json();
+     if(result?.configured!==true||result.revision!==claim.revision||result.provider!==provider)return reply(503,{error:'Gravação não confirmada.'});
+    }
+    return reply(200,{configured:true,provider,revision:claim.revision,...probe});
+   }catch{return reply(503,{error:'Cofre temporariamente indisponível.'})}
+  }
   if(input?.action==='retest_99entrega_sandbox'){
    if(Object.keys(input).some(k=>!['action','expected_revision'].includes(k))||!Number.isSafeInteger(input.expected_revision)||input.expected_revision<1)return reply(400,{error:'Revisão inválida.'});
    try{
