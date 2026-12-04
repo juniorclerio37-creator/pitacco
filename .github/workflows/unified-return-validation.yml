@@ -2,9 +2,17 @@ name: Pitacco - validar pacote consolidado
 on:
   workflow_dispatch:
   push:
-    branches: ['work/integration-hub']
+    branches: ['work/integration-hub','fix/incident-alert-coverage-20261204']
     paths:
       - '.github/workflows/unified-return-validation.yml'
+      - 'revisions/0.12/web/IncidentCenter.jsx'
+      - 'revisions/0.12/incident-voice-owner.opus.gz.b64'
+      - 'revisions/0.12/native_background_order_alert_0131.py'
+      - 'revisions/0.12/web/tests/backend/incident-own-return-resolution.test.sql'
+      - 'revisions/0.12/web/tests/backend/run.mjs'
+      - 'docs/sql/incident-own-return-resolution.sql'
+      - 'supabase/migrations/20261204*.sql'
+      - 'entregador/painel.html'
       - 'tests/dashboard.browser.mjs'
       - 'revisions/0.12/web/tests/backend/integration-hub-sandbox-reconciliation.test.sql'
       - 'docs/sql/integration-hub-sandbox-reconciliation.sql'
@@ -120,3 +128,7 @@ jobs:
           sudo apt-get install -y ffmpeg
           python3 entregador/android-app/generate-alert.py
           python3 entregador/android-app/verify-voice-alert.py
+      - name: Verify dedicated merchant occurrence voice source
+        run: |
+          python3 -c "import base64,gzip,hashlib,pathlib; p=pathlib.Path('revisions/0.12/incident-voice-owner.opus.gz.b64'); b=gzip.decompress(base64.b64decode(p.read_text().strip(),validate=True)); assert hashlib.sha256(b).hexdigest()=='464b4d34bba74adebe2953e1beb224d06747c8b98f86280042f742a977deee90'; pathlib.Path('/tmp/incident-voice.opus').write_bytes(b)"
+          ffmpeg -v error -i /tmp/incident-voice.opus -f null -
