@@ -166,10 +166,10 @@ begin
 end $f$;
 revoke all on function public.pitacco_own_return_list(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_own_return_list(uuid) to authenticated;
--- One atomic receipt and optional damage decision, never an actual debit.
+-- One atomic receipt and optional damage decision. Posting is enabled only with the separate finance SQL.
 create or replace function public.pitacco_own_return_confirm(p_delivery uuid,p_inspection jsonb,p_decision text,p_loss_cents bigint default null,p_debit_cents bigint default 0,p_justification text default null,p_exclusive_fault boolean default false,p_driver_heard boolean default false,p_legal_basis text default null,p_evidence_reference text default null)
 returns jsonb language plpgsql security definer set search_path='' as $f$
-declare j jsonb;v jsonb;h text;
+declare j jsonb;v jsonb;h text;posting jsonb:='{"posted":false}';
 begin
  if p_decision is null or p_decision not in ('waived','pending','approved_pending_posting') then raise exception 'Selecione uma decisão' using errcode='22023';end if;
  j:=public.pitacco_own_return_action(p_delivery,'receive',null,p_inspection);
@@ -178,12 +178,13 @@ begin
    if length(btrim(coalesce(p_evidence_reference,''))) not between 5 and 200 then raise exception 'Informe referência da apuração' using errcode='22023';end if;
    h:=encode(sha256(convert_to(btrim(p_evidence_reference),'UTF8')),'hex');
    v:=public.pitacco_own_return_damage_decide(p_delivery,p_decision,p_loss_cents,p_debit_cents,p_justification,p_exclusive_fault,p_driver_heard,p_legal_basis,h);
+   if to_regprocedure('public.pitacco_own_return_post_damage(uuid)') is not null then posting:=public.pitacco_own_return_post_damage(p_delivery);end if;
   else
    v:=public.pitacco_own_return_damage_decide(p_delivery,'waived',0,0,'Loja optou por não descontar; perda não quantificada.');
   end if;
  elsif p_decision='approved_pending_posting' then raise exception 'Não há dano para desconto' using errcode='22023';
  end if;
- return j||jsonb_build_object('decision',coalesce(v->>'decision',case when j->>'damage_review_pending'='true' then 'pending' else 'not_applicable' end),'posted',false);
+ return j||jsonb_build_object('decision',coalesce(v->>'decision',case when j->>'damage_review_pending'='true' then 'pending' else 'not_applicable' end),'posted',false)||posting;
 end $f$;
 revoke all on function public.pitacco_own_return_confirm(uuid,jsonb,text,bigint,bigint,text,boolean,boolean,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_own_return_confirm(uuid,jsonb,text,bigint,bigint,text,boolean,boolean,text,text) to authenticated;

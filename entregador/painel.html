@@ -821,6 +821,17 @@ async function loadEarnings(){
   if(ticket!==earnRequest)return;
   if(error)throw new Error(error.message??"Não foi possível consultar os ganhos");
   renderEarnings(data);
+  const adjustments=await sb.rpc('pitacco_own_return_financial_entries',{p_store:null,p_start:data.period_start,p_end:data.period_end}).catch(()=>({error:true}));
+  if(ticket!==earnRequest)return;
+  let section=$('earnReturnAdjustments');
+  if(!section){section=element('section','card');section.id='earnReturnAdjustments';$('earnHistory').after(section)}
+  section.replaceChildren(element('strong','','Descontos e reversões por devolução'));
+  if(adjustments.error||!Array.isArray(adjustments.data)){section.append(element('p','','Conferência de descontos indisponível.'));return}
+  const net=adjustments.data.reduce((n,x)=>n+(x.kind==='debit'?1:-1)*Number(x.cents||0)/100,0);
+  section.append(element('p','','Descontos líquidos no período: '+brl.format(net)));
+  for(const x of adjustments.data){section.append(element('p','','Pedido #'+String(x.public_number||'—')+' · '+(x.kind==='debit'?'Desconto':'Reversão')+' · '+brl.format(Number(x.cents||0)/100)+' · '+String(x.reason||'')))}
+  const selected=data[{hoje:'today',semana:'week',mes:'month'}[period]];
+  section.append(element('p','','Ganhos após ajustes (antes de pagamentos): '+brl.format(Number(selected.amount||0)-net)));
  }catch(err){
   if(ticket!==earnRequest)return;
   $("earnUpdated").textContent="Indisponível";
