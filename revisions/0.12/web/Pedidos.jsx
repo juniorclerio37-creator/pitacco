@@ -2,7 +2,6 @@ import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Bike, CheckCircle2, ChefHat, Clock3, ClipboardList, FileText, Plus, Printer, ShoppingBag, TrendingUp, Truck, UserRound, UtensilsCrossed} from 'lucide-react';
 import './pedidos.css';
 import PartnerDeliveryCard from './PartnerDeliveryCard.jsx';
-import PartnerQuotePreview from './PartnerQuotePreview.jsx';
 import {usePartnerDeliveryCards} from './usePartnerDeliveryCards.mjs';
 import {observeWindowsBoardHeight} from './windowsBoardHeight.mjs';
 import {scheduleInfo} from './scheduleInfo.mjs';
@@ -242,7 +241,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
      {stage(o)==='preparing'&&<button type="button" className="primary pedidos-step-button" disabled={busy} onClick={()=>onReady(o.id)}>Marcar pronto</button>}
      {stage(o)==='ready'&&o.source==='proprio'&&o.receipt?.logistics==='retirada'&&<span role="status" className="pickup-ready-note">Disponível para retirada</span>}
      {stage(o)==='ready'&&o.source==='proprio'&&o.receipt?.logistics==='retirada'&&<button type="button" className="primary pedidos-step-button pedidos-pickup-finish" disabled={busy||!onPickup} onClick={()=>onPickup?.(o.id)}>Finalizar</button>}
-     {stage(o)==='ready'&&canDispatch(o,delivery,dispatchMode)&&<button type="button" className="primary pedidos-step-button" title="Despachar entrega" disabled={busy} onClick={()=>onAssign(o)}>Selecionar entregador</button>}
+     {stage(o)==='ready'&&canDispatch(o,delivery,dispatchMode)&&<button type="button" className="primary pedidos-step-button" title="Selecionar entregador e consultar parceiros" disabled={busy} onClick={()=>onAssign(o)}><Bike size={16} aria-hidden="true"/> Selecionar entregador</button>}
      {stage(o)==='ready'&&delivery&&(delivery.courier_id||shippingReserved(delivery)||(o.source==='ifood'&&o.receipt?.ifood_test===true&&o.receipt?.ifood_shipping_state==='allocated'))&&<button type="button" className="secondary pedidos-step-button" disabled={busy} onClick={()=>onDetail(o)}>Gerenciar entrega</button>}
      {stage(o)==='ready'&&canAssign(o,delivery)&&isAutomaticDispatch(dispatchMode)&&!delivery.manual_dispatch_hold&&<span role="status">Atribuição automática ativa · seleção manual também disponível</span>}
      {stage(o)==='ready'&&delivery?.courier_id&&<span role="status">Entregador selecionado · aguardando saída</span>}
@@ -291,7 +290,6 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  { !ifoodExpired&&<button className="primary" disabled={busy||!onAcceptIfood} onClick={()=>onAcceptIfood?.(current.id)}>Aceitar pedido no iFood</button>}
  </>}{canCancelIfood&&!ifoodRequestPending&&!ifoodCancelPending&&<button type="button" className="secondary" disabled={busy||!onRejectIfood||!onGetIfoodReasons} aria-label="Cancelar pedido no iFood" onClick={()=>void openIfoodReject(current)}>Cancelar</button>}
   </>}>
-{client&&storeId&&current.source==='proprio'&&current.channel==='Delivery próprio'&&stage(current)==='ready'&&canAssign(current,currentDelivery)&&<PartnerQuotePreview key={storeId+':'+current.id} client={client} storeId={storeId} orderId={current.id} onAssignOwn={()=>onAssign(current)} assignmentBusy={busy}/>} 
 {stage(current)==='ready'&&current.source==='proprio'&&current.receipt?.logistics==='retirada'&&<p role="status" className="order-detail-note">Disponível para retirada. Clique em Finalizar somente após entregar o pedido ao cliente.</p>}
 {stage(current)==='ready'&&currentDelivery?.courier_id&&<p role="status" className="order-detail-note">Entregador atribuído · aguardando saída</p>}
 {stage(current)==='ready'&&currentDelivery?.logistics_provider==='marketplace'&&<p role="status" className="order-detail-note">Aguardando retirada pelo parceiro</p>}
