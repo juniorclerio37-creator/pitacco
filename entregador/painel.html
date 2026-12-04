@@ -80,7 +80,7 @@ a.btn{text-decoration:none}
 #courierUpdateStatus[data-kind="available"]{color:#a14b11;font-weight:800}
 #courierUpdateStatus[data-kind="success"]{color:#17603d;font-weight:700}
 #courierUpdateStatus[data-kind="error"]{color:#af2436}
-</style><link rel="stylesheet" href="./painel.css"><link rel="stylesheet" href="./pedido-detalhe.css"></head>
+</style><link rel="stylesheet" href="./painel.css"><link rel="stylesheet" href="./pedido-detalhe.css"><style>.courier-return-card{border:1px solid #dc2626!important;background:#fff0f0!important;color:#7f1d1d!important;display:grid;gap:10px}.courier-return-card p{margin:0}.courier-return-card .btn{min-height:44px;width:100%;text-align:center}.courier-return-card .primary{background:#b91c1c;color:white}</style></head>
 <body>
 <header class="bar">
   <div class="barinner">
@@ -294,6 +294,7 @@ import {buildNavigationUrl,buildBatchNavigationUrl} from "./navigation.mjs";
 import {suggestedBatchRoutes,compareDeliveryPriority,deliveryPriorityLabel} from "./route-sequence.mjs";
 import {mountCourierSharedMap,freshGps} from "./dispatch-map.mjs";
 import {courierActionStage} from "./delivery-flow.mjs";
+import {ownReturnReasons,returnNavigation,splitCourierReturns} from "./own-return-flow.mjs";
 import {arrivalProximity} from "./arrival-proximity.mjs";
 import {paymentSummaryPanel,courierCollectStep} from "./payment-ui.mjs";
 import {deliveryBucket,compactPaymentChip,safeFinishedToday,isNotificationDiagnostic} from "./compact-dashboard.mjs";
@@ -885,6 +886,36 @@ function element(tag,cls,txt){
  const el=document.createElement(tag);if(cls)el.className=cls;if(txt!==undefined)el.textContent=txt;return el;
 }
 const incidentRows=new Map(),incidentContacts=new Map();
+let ownReturnRows=[],ownReturnsReady=false,ownReturnCourierId=null;
+const returnReasonLabels={customer_missing:'Cliente não localizado',customer_cancelled:'Pedido cancelado',damaged:'Pedido danificado'};
+const returnStateLabels={requested:'Aguardando autorização da loja',returning:'Retornando à loja',at_store:'Aguardando conferência da loja',received:'Devolução conferida'};
+async function ownReturnAction(delivery,action,reason=null){
+ if(busy||!ownReturnsReady)return;
+ busy=true;
+ try{
+  const {data,error}=await sb.rpc('pitacco_own_return_action',{p_delivery:delivery,p_action:action,p_reason:reason});
+  if(error||!['requested','returning','at_store','received'].includes(data?.state))throw Error(error?.message||'Retorno não confirmado.');
+  // Suppress legacy actions immediately after authoritative success even if a subsequent read fails.
+  const prior=ownReturnRows.find(r=>r.delivery_id===delivery),d=assignedDeliveries.find(x=>x.id===delivery);
+  const row={...prior,delivery_id:delivery,state:data.state,reason:prior?.reason||reason,public_number:prior?.public_number||orderCardBadges.get(delivery)?.public_number,store_name:prior?.store_name||d?.store_name};
+  ownReturnRows=[...ownReturnRows.filter(r=>r.delivery_id!==delivery),row];orderBucket='andamento';renderOrderBucket();
+  try{await refresh(true)}catch{}
+  message(data.state==='at_store'?'Chegada registrada. Aguarde a conferência da loja.':'Retorno registrado. Acompanhe a autorização da loja.','success');
+ }catch(e){message(String(e?.message||'Não foi possível registrar a devolução.'))}finally{busy=false}
+}
+function ownReturnCard(r){
+ const box=element('article','card card-modern courier-return-card');
+ box.append(element('strong','','Pedido #'+String(r.public_number||'—')+' · Em devolução'),element('p','',returnReasonLabels[r.reason]||'Ocorrência na entrega'),element('p','',returnStateLabels[r.state]||'Em verificação'));
+ if(r.state==='returning'){
+  box.append(element('small','','Destino: '+(r.store_name||'Loja de origem')));
+  const url=returnNavigation(r,navProvider);
+  if(url){const link=element('a','btn secondary','Rota de volta à loja');link.href=url;box.append(link)}
+  else box.append(element('p','','Ponto da loja indisponível. Confirme o endereço com a loja.'));
+  box.append(createAction('Cheguei na loja','primary',()=>{if(window.confirm('Confirma que retornou fisicamente à loja com o pedido?'))void ownReturnAction(r.delivery_id,'arrive')},!ownReturnsReady));
+ }
+ if(!ownReturnsReady)box.append(element('small','','Sincronização pendente. Atualize antes de alterar a devolução.'));
+ return box;
+}
 function incidentWhatsApp(i){const c=incidentContacts.get(i.id);if(!c?.phone)return element('small','','WhatsApp da loja não cadastrado ou indisponível.');const platform={ifood:'iFood','99food':'99Food',keeta:'Keeta',proprio:'Loja'}[c.source]||'Loja';const kind=incidentKinds.find(x=>x[0]===i.kind)?.[1]||'Ocorrência';const a=element('a','btn incident-whatsapp','Falar com a loja pelo WhatsApp');a.href='https://wa.me/'+c.phone+'?text='+encodeURIComponent('Olá! Estou com uma ocorrência no pedido #'+c.order_number+' — '+platform+'. '+kind+'.');return a;}
 const incidentKinds=[['customer_missing','Não localizei o cliente'],['wrong_address','Endereço incorreto'],['payment','Problema com pagamento'],['customer_refused','Cliente recusou o pedido'],['code','Problema com código'],['vehicle','Problema com veículo'],['system_error','Pedido travado / erro do sistema'],['other','Outra ocorrência']];
 async function reportIncident(d,kind){
@@ -1343,6 +1374,12 @@ function card(d){
   const incidentMenu=element('details','courier-secondary-tools');incidentMenu.append(element('summary','','Informar outra ocorrência'));
   for(const [kind,label] of incidentKinds.slice(1))if(!live.some(i=>i.kind===kind))incidentMenu.append(createAction(label,'secondary',()=>reportIncident(d,kind)));
   stageExtras.append(incidentMenu);
+  const reasons=ownReturnsReady?ownReturnReasons(d,courier):[];
+  if(reasons.length){
+   const menu=element('details','courier-secondary-tools');menu.append(element('summary','','Solicitar devolução à loja'));
+   for(const reason of reasons)menu.append(createAction(returnReasonLabels[reason],'secondary',()=>{if(window.confirm('Solicitar autorização da loja para devolver este pedido?'))void ownReturnAction(d.id,'request',reason)}));
+   stageExtras.append(menu);
+  }
  }
  if(actions.children.length)actionSlot.append(actions);
  box.append(compact);
@@ -1352,8 +1389,9 @@ function card(d){
 
 
 function renderOrderBucketCounts(){
- const pending=assignedDeliveries.filter(d=>deliveryBucket(d)==="coleta").length;
- const progress=assignedDeliveries.filter(d=>deliveryBucket(d)==="andamento").length;
+ const returns=splitCourierReturns(assignedDeliveries,ownReturnRows);
+ const pending=returns.ordinary.filter(d=>deliveryBucket(d)==="coleta").length;
+ const progress=returns.ordinary.filter(d=>deliveryBucket(d)==="andamento").length+returns.active.length;
  const complete=lastEarningsReport?Number(lastEarningsReport.today?.count||0):finishedToday.length;
  $("bucketCollectCount").textContent=String(pending);
  $("bucketProgressCount").textContent=String(progress);
@@ -1398,8 +1436,12 @@ function renderOrderBucket(){
   for(const result of finishedToday)target.append(renderFinishedCompact(result));
   return;
  }
- const selected=assignedDeliveries.filter(d=>deliveryBucket(d)===orderBucket).sort((a,b)=>compareDeliveryPriority(a,b));
+ const returns=splitCourierReturns(assignedDeliveries,ownReturnRows);
+ const visibleReturns=orderBucket==='andamento'?returns.active:[];
+ for(const row of visibleReturns)target.append(ownReturnCard(row));
+ const selected=returns.ordinary.filter(d=>deliveryBucket(d)===orderBucket).sort((a,b)=>compareDeliveryPriority(a,b));
  if(!selected.length){
+  if(visibleReturns.length)return;
   target.append(element("div","bucket-empty",orderBucket==="coleta"
    ?"Nenhum pedido aguardando coleta.":"Nenhuma entrega em andamento."));
   return;
@@ -1419,7 +1461,7 @@ function courierMapStatus(){
  const summary=sharedCourierMap.setData({
   origins:[...routeOrigins.values()].map(point=>({...point,
    name:permittedStores.get(point.store_id)||'Loja de origem'})),
-  deliveries:assignedDeliveries,
+  deliveries:splitCourierReturns(assignedDeliveries,ownReturnRows).ordinary,
   numbers:Object.fromEntries([...orderCardBadges.entries()].map(([id,badge])=>[
    id,String(badge?.public_number||'')
   ]))
@@ -1429,7 +1471,8 @@ function courierMapStatus(){
  else captions.push('A loja ainda precisa confirmar o ponto no mapa do lojista');
  if(summary.deliveries)captions.push(summary.deliveries+' destino(s) com ponto confirmado');
  if(summary.missing)captions.push(summary.missing+' entrega(s) sem coordenadas: abra a rota pelo endereço no cartão');
- if(!assignedDeliveries.length)captions.push('Nenhuma entrega em andamento');
+ if(ownReturnRows.some(r=>r.state==='returning'))captions.push('Retorno à loja em andamento · abra a rota no cartão de devolução');
+ if(!assignedDeliveries.length&&!ownReturnRows.some(r=>r.state!=='received'))captions.push('Nenhuma entrega em andamento');
  $('courierMapStatus').textContent=captions.join(' · ')+'.';
 }
 function mountCourierMapIfNeeded(){
@@ -1486,10 +1529,11 @@ async function refreshSnapshot(){
  const records=await driver.myCourierRecords();
  if(records.length!==1){await driver.signOut().catch(()=>{});location.replace("./acesso.html");return;}
  courier=records[0];
+ if(ownReturnCourierId!==courier.id){ownReturnRows=[];ownReturnsReady=false;ownReturnCourierId=courier.id;}
  void refreshControlNotices();
  void reportControlNativeVersion();
  // Independent, RLS-protected reads run concurrently to shorten launch time.
- const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult]=await Promise.all([
+ const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,returnResult]=await Promise.all([
   driver.myAllowedStores(),
   driver.myDeliveries([courier.id]),
   sb.rpc("pitacco_driver_card_badges"),
@@ -1498,8 +1542,11 @@ async function refreshSnapshot(){
    .eq('courier_id',courier.id).maybeSingle(),
   sb.rpc("pitacco_driver_payment_cards"),
   Promise.resolve(sb.from("pitacco_delivery_incidents").select("id,delivery_id,kind,state").eq("courier_id",courier.id).in("state",["open","acknowledged"])).catch(()=>({error:true})),
-  Promise.resolve(sb.rpc("pitacco_incident_whatsapp_contacts")).catch(()=>({error:true}))
+  Promise.resolve(sb.rpc("pitacco_incident_whatsapp_contacts")).catch(()=>({error:true})),
+  Promise.resolve(sb.rpc("pitacco_own_return_list",{p_store:null})).catch(()=>({error:true}))
  ]);
+ ownReturnsReady=!returnResult?.error&&Array.isArray(returnResult?.data);
+ if(ownReturnsReady)ownReturnRows=returnResult.data;
  incidentContacts.clear();if(!incidentContactResult?.error)for(const c of incidentContactResult?.data||[])incidentContacts.set(c.incident_id,c);
  if(!incidentResult?.error){incidentRows.clear();for(const row of incidentResult?.data||[]){const group=incidentRows.get(row.delivery_id)||[];group.push(row);incidentRows.set(row.delivery_id,group);}}
  permittedStores=new Map(authorized.map(row=>[row.store_id,row.store_name]));
@@ -1548,7 +1595,8 @@ async function refreshSnapshot(){
  }
  if(!current.some(d=>d.source==="ifood")
    && /Aguardando o iFood confirmar a entrega/i.test($("notice").textContent||""))message("");
- orderDetails.keepActive(current);
+ const normalCurrent=splitCourierReturns(current,ownReturnRows).ordinary;
+ orderDetails.keepActive(normalCurrent);
  routeOrigins=new Map(!originsResult.error&&Array.isArray(originsResult.data)?
   originsResult.data.filter(p=>p?.store_id).map(p=>[p.store_id,p]):[]);
  if(!gpsResult.error&&freshGps(gpsResult.data)){
@@ -1560,9 +1608,9 @@ async function refreshSnapshot(){
   mapLastGps=null;
   sharedCourierMap?.clearGps();
  }
- nearbyArrival=arrivalProximity(current,mapLastGps,arrivalSignals);
+ nearbyArrival=arrivalProximity(normalCurrent,mapLastGps,arrivalSignals);
  if(!document.querySelector(".app-view[data-view=rotas]")?.hidden)mountCourierMapIfNeeded();
- renderRouteSuggestions(current);
+ renderRouteSuggestions(normalCurrent);
  renderOrderBucket();
  await Promise.all([loadEarnings(),loadSafeHistory()]);
 }

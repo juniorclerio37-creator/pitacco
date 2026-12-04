@@ -160,8 +160,8 @@ begin
  return coalesce((select jsonb_agg(j order by stamp desc) from (
  select jsonb_build_object('delivery_id',r.delivery_id,'order_id',r.order_id,'courier_name',case when p_store is not null then c.name end,'customer_name',case when p_store is not null then o.receipt->>'customer' end,'requested_at',r.requested_at,'state',r.state,'reason',r.reason,'store_name',s.name,'latitude',s.latitude,'longitude',s.longitude,'public_number',public.pitacco_order_public_label(o.receipt,o.source),'items',case when p_store is not null then r.items end,'inspection',case when p_store is not null then r.inspection end,'damage_review_pending',r.damage_review_pending,'decision',v.decision,'debit_cents',v.debit_cents,'posted',false) j,r.requested_at stamp
  from pitacco_private.own_delivery_returns r join public.stores s on s.id=r.store_id join public.orders o on o.id=r.order_id and o.store_id=r.store_id join public.couriers c on c.id=r.courier_id left join pitacco_private.own_return_damage_decisions v on v.delivery_id=r.delivery_id
- where (p_store is not null and r.store_id=p_store) or (p_store is null and c.user_id=auth.uid() and c.active and c.store_id=r.store_id and c.fleet_type='propria' and r.state<>'received')
- order by r.requested_at desc limit 100
+ where (p_store is not null and r.store_id=p_store) or (p_store is null and c.user_id=auth.uid() and c.active and c.store_id=r.store_id and c.fleet_type='propria' and (r.state<>'received' or exists(select 1 from public.deliveries d where d.id=r.delivery_id and d.status not in ('entregue','cancelada'))))
+ order by (r.state='received'),r.requested_at desc limit 100
  )q),'[]'::jsonb);
 end $f$;
 revoke all on function public.pitacco_own_return_list(uuid) from public,anon,authenticated,service_role;
