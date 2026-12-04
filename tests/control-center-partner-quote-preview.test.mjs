@@ -18,3 +18,7 @@ test('expired, invalid modal, duplicate and unavailable quotes cannot be selecte
  assert.deepEqual(previewQuotes({...result([a]),available:false},t),[]);
  assert.deepEqual(previewQuotes({...result([a]),operational:true},t),[]);
 });
+
+test('own-fleet highlight does not hide valid external quotations',()=>{
+ assert.deepEqual(previewQuotes({...result([a,b]),ownPriority:true},t).map(q=>q.quoteId),[id(1),id(2)]);
+});
