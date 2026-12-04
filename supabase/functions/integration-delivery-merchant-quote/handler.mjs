@@ -20,7 +20,7 @@ export function createMerchantQuoteHandler({enabled,authorize,run}={}){
   let input;try{input=await read(req)}catch{return reply(400,{state:'invalid_request'})}
   if(!input||Object.keys(input).sort().join(',')!=='order_id,store_id'||!uuid(input.store_id)||!uuid(input.order_id))return reply(400,{state:'invalid_request'});
   let a;try{a=await authorize({p_store:input.store_id,p_order:input.order_id},auth)}catch{return reply(403,{state:'forbidden'})}
-  if(a?.available===false)return reply(200,{state:a.reason==='own_priority'?'own_priority':'unavailable'});
+  if(a?.available===false)return reply(200,{state:'unavailable'});
   if(a?.available!==true||a.storeId!==input.store_id||a.orderId!==input.order_id||!uuid(a.actorId)||!uuid(a.sessionId))return reply(403,{state:'forbidden'});
   try{
    const result=await run({storeId:a.storeId,orderId:a.orderId,actorId:a.actorId,sessionId:a.sessionId});
