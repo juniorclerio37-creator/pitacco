@@ -1423,9 +1423,12 @@ try {
     await teamEditor.waitFor({state:'detached'});
     assert.equal(await page.getByRole('heading',{name:'Autorizar acesso à loja',exact:true}).count(),0);
     assert.equal(await page.getByRole('heading',{name:'Acessos vinculados',exact:true}).count(),0);
-    await merchantNavigate('Integrações','Entregas parceiras');
+    await merchantNavigate('Integrações','Central de integrações');
     const merchantHub=page.getByRole('region',{name:'Integrações da loja',exact:true});
     await merchantHub.waitFor();
+    await merchantHub.getByRole('button',{name:/Cardápio digital/}).waitFor();
+    await merchantHub.getByRole('button',{name:/99Food/}).waitFor();
+    assert.equal(await page.getByRole('navigation',{name:'Menu principal'}).getByRole('button',{name:'Entregas parceiras',exact:true}).count(),0);
     assert.equal(await merchantHub.getByRole('region',{name:'Recuperação de entregas'}).count(),0);
     await merchantHub.locator('.mih-provider').filter({has:page.getByText('iFood',{exact:true})}).click();
     const merchantIntegrationDialog=merchantHub.getByRole('dialog',{name:'Configurar iFood',exact:true});
