@@ -273,3 +273,14 @@ subprocess.run([sys.executable,'revisions/0.12/mobile_orders_0142.py'],check=Tru
 
 # Read-only metadata for current Windows printer health (no queue or spooler mutation).
 subprocess.run([sys.executable,'revisions/0.12/windows_print_indicator_0143.py'],check=True)
+
+# One team workspace, after the historical navigation/auth overlays.
+# Retain the server's independent authorization paths for staff and store management.
+ui=pathlib.Path('web/src.jsx')
+content=ui.read_text(encoding='utf-8')
+pattern=r"\{tab==='Equipe'&&active&&manager&&<><StaffAccessProfiles\b[^>]*?/>[^\n]*?Acessos vinculados[^\n]*?</>\}"
+matches=list(re.finditer(pattern,content))
+assert len(matches)==1, f'Expected one legacy team workspace ({len(matches)})'
+replacement="""{tab==='Equipe'&&active&&manager&&<StaffAccessProfiles key={selected} client={supabase} storeId={selected} members={members} currentUserId={session.user.id} currentUserName={profile?.full_name||profile?.email||session.user.email} onMembersChanged={loadDetails}/>}"""
+content=content[:matches[0].start()]+replacement+content[matches[0].end():]
+ui.write_text(content,encoding='utf-8')
