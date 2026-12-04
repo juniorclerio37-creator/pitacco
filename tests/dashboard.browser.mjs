@@ -1409,6 +1409,20 @@ try {
       await support.getByText('Chamado criado.',{exact:false}).waitFor();
     }
     if (width <= 800) await page.getByRole('navigation',{name:'Atalhos do celular'}).getByRole('button',{name:'Mais',exact:true}).click();
+    await merchantNavigate('Configurações','Usuários e permissões');
+    const team=page.getByRole('region',{name:'Perfis de acesso individuais',exact:true});
+    await team.getByRole('button',{name:'Novo acesso',exact:true}).click();
+    const teamEditor=page.getByRole('dialog',{name:'Novo acesso',exact:true});
+    await teamEditor.waitFor();
+    assert.equal(await teamEditor.evaluate(el=>el.matches(':modal')),true);
+    await teamEditor.getByRole('button',{name:/Acesso ao painel/}).click();
+    await teamEditor.getByLabel('E-mail cadastrado',{exact:true}).fill('novo@example.com');
+    await teamEditor.getByLabel('Tipo de acesso',{exact:true}).selectOption('lojista');
+    assert.equal(await teamEditor.getByRole('button',{name:'Vincular acesso',exact:true}).isEnabled(),true);
+    await teamEditor.getByRole('button',{name:'Cancelar',exact:true}).click();
+    await teamEditor.waitFor({state:'detached'});
+    assert.equal(await page.getByRole('heading',{name:'Autorizar acesso à loja',exact:true}).count(),0);
+    assert.equal(await page.getByRole('heading',{name:'Acessos vinculados',exact:true}).count(),0);
     await merchantNavigate('Integrações','Entregas parceiras');
     const merchantHub=page.getByRole('region',{name:'Integrações da loja',exact:true});
     await merchantHub.waitFor();
