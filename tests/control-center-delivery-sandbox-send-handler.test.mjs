@@ -18,3 +18,11 @@ test('forged body, foreign origin, missing fixture, changed authorization and di
   const f=fixture(options);const r=await f.handle(request(body,origin));assert.ok(r.status>=400);assert.ok(!f.calls.includes('send'));
  }
 });
+
+test('cancel uses separate enable flag and exact intent; no new booking allowed',async()=>{
+ let calls=0;
+ const cancelInput={action:'cancel',store_id:id(1),provider:'lalamove',scenario_id:id(2),fee_ack:true,store_has_package:true};
+ const h=createSandboxSendHandler({enabled:false,cancelEnabled:true,authorizeCancel:async()=>({...auth,intent_id:id(4)}),runCancel:async({intentId,recheck})=>{assert.equal(intentId,id(4));await recheck();calls++;return {state:'cancellation_requested'}}});
+ assert.equal((await h(request({...cancelInput,store_has_package:false}))).status,400);
+ const r=await h(request(cancelInput));assert.equal(r.status,200);assert.equal((await r.json()).allowNewDispatch,false);assert.equal(calls,1);
+});

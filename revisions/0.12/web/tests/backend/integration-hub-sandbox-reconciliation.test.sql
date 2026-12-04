@@ -42,6 +42,7 @@ begin
  assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_sandbox_cancel_begin(uuid,jsonb)','execute');
  begin perform pitacco_private.integration_hub_sandbox_cancel_request(s,o,d,false,true);raise exception 'TEST FAILURE fee not confirmed';exception when invalid_parameter_value then null;end;
  begin perform pitacco_private.integration_hub_sandbox_cancel_request(s,o,d,true,false);raise exception 'TEST FAILURE custody not confirmed';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_owner_delivery_sandbox_cancel_authorize(s,'lalamove','bb500000-0000-0000-0000-000000000001',true,true);raise exception 'nonowner cancel';exception when insufficient_privilege then null;end;
  j:=pitacco_private.integration_hub_sandbox_cancel_request(s,o,d,true,true);
  k:=pitacco_private.integration_hub_sandbox_cancel_request(s,o,d,true,true);
  assert j=k and j->>'state'='awaiting_review';

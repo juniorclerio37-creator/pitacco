@@ -1,4 +1,5 @@
 import {createSandboxSendHandler} from './handler.mjs';
+import {createSandboxCancelRunner} from '../_shared/integration-delivery-sandbox-cancel-runner.mjs';
 import {createSandboxDispatchRunner} from '../_shared/integration-delivery-sandbox-dispatch-runner.mjs';
 const env=(k:string)=>Deno.env.get(k)||'';
 const url=env('SUPABASE_URL'),publicKey=env('SUPABASE_ANON_KEY'),serviceKey=env('SUPABASE_SERVICE_ROLE_KEY'),keyId=env('PITACCO_INTEGRATION_MASTER_KEY_ID');
@@ -12,7 +13,13 @@ async function rpc(name:string,body:unknown,auth:string,key:string){
  if(!r.ok)throw Error('rpc_unavailable');return r.json();
 }
 const enabled=env('PITACCO_DELIVERY_SANDBOX_SEND_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey)&&Object.keys(fixtures).length>0;
-Deno.serve(createSandboxSendHandler({enabled,
+const cancelEnabled=env('PITACCO_DELIVERY_SANDBOX_CANCEL_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey);
+Deno.serve(createSandboxSendHandler({enabled,cancelEnabled,
+ authorizeCancel:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_delivery_sandbox_cancel_authorize',body,auth,publicKey)},
+ runCancel:async({intentId,recheck}:{intentId:string,recheck:()=>Promise<void>})=>{
+  if(!cancelEnabled||!masterKey)throw Error('disabled');
+  return createSandboxCancelRunner({keyId,masterKey,rpc:async(name:string,body:unknown)=>{if(name==='pitacco_delivery_hub_sandbox_cancel_begin')await recheck();return rpc(name,body,'Bearer '+serviceKey,serviceKey)}})(intentId);
+ },
  authorize:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_delivery_sandbox_send_authorize',body,auth,publicKey)},
  loadFixture:(id:string,provider:string,store:string)=>{const f=Object.hasOwn(fixtures,id)?fixtures[id]:null;return f?.provider===provider&&f.store_id===store?f.fixture:null},
  run:async({reservationId,fixture,recheck}:{reservationId:string,fixture:Record<string,unknown>,recheck:()=>Promise<void>})=>{

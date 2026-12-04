@@ -170,6 +170,22 @@ begin
 end $f$;
 revoke all on function public.pitacco_owner_delivery_sandbox_send_authorize(uuid,text,uuid,bigint,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_delivery_sandbox_send_authorize(uuid,text,uuid,bigint,boolean) to authenticated;
+-- Reuse the existing cancellation intent and one-use permit. No new ledger.
+create or replace function public.pitacco_owner_delivery_sandbox_cancel_authorize(p_store uuid,p_provider text,p_quote uuid,p_fee_ack boolean,p_store_has_package boolean)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare d pitacco_private.integration_hub_dispatch%rowtype;i pitacco_private.integration_hub_cancel_intent%rowtype;j jsonb;
+begin
+ if auth.uid() is null or auth.jwt()->>'aal' is distinct from 'aal2' or not coalesce(pitacco_private.integration_sandbox_enrollment_allowed(p_store,auth.uid(),auth.jwt()->>'session_id'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_fee_ack is distinct from true or p_store_has_package is distinct from true or p_provider is null or p_provider not in ('uber-direct','lalamove') then raise exception 'Confirme custódia e eventual taxa' using errcode='22023';end if;
+ select * into d from pitacco_private.integration_hub_dispatch where quote_id=p_quote and store_id=p_store and provider=p_provider and environment='sandbox' and state='submitted' and send_permit is not null and provider_reference is not null;
+ if not found then raise exception 'Entrega de teste indisponível' using errcode='42501';end if;
+ j:=pitacco_private.integration_hub_sandbox_cancel_request(p_store,d.order_id,d.id,true,true);
+ select * into i from pitacco_private.integration_hub_cancel_intent where id=(j->>'intentId')::uuid and dispatch_id=d.id and state='awaiting_review' and permit_id is null and actor_id=auth.uid() and cancel_actor_session::text=auth.jwt()->>'session_id' and store_custody_confirmed_at between clock_timestamp()-interval '2 minutes' and clock_timestamp() and fee_acknowledged;
+ if not found then raise exception 'Cancelamento já iniciado ou autorização expirada' using errcode='55000';end if;
+ return jsonb_build_object('authorized',true,'intent_id',i.id,'scenario_id',p_quote,'provider',p_provider,'store_id',p_store,'environment','sandbox');
+end $f$;
+revoke all on function public.pitacco_owner_delivery_sandbox_cancel_authorize(uuid,text,uuid,boolean,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_delivery_sandbox_cancel_authorize(uuid,text,uuid,boolean,boolean) to authenticated;
 -- Owner-only historical projection of the SAME sandbox ledger. No new table,
 -- no duplicated report, no write, no provider call, no commercial approval.
 create or replace function public.pitacco_owner_delivery_sandbox_evidence(p_provider text)
@@ -221,6 +237,8 @@ begin
    'expires_at',q.expires_at,'approval_expires_at',x.approved_until,
    'store_id',q.store_id,'fee_cents',q.fee_cents,
    'reservation_state',coalesce(d.state,'not_reserved'),
+   'cancel_available',coalesce(d.state='submitted' and d.send_permit is not null and d.provider_reference is not null and x.approved_until>now() and i.id is null and s.lease_id is null and s.verified_at>=now()-interval '30 seconds' and s.verified_at<=now() and s.snapshot->>'verified'='true' and s.snapshot->>'provider'=q.provider and s.snapshot->>'environment'='sandbox' and s.snapshot->>'state' in ('searching','courier_on_way'),false),
+   'cancel_state',i.state,
    'scenario_window_open',q.expires_at>now() and x.approved_until>now(),
    'current_credential',exists(select 1 from pitacco_private.integration_credential_vault v where v.provider=q.provider and v.store_id=q.store_id and v.environment='sandbox' and v.revision=q.credential_revision and v.revoked_at is null and not exists(select 1 from pitacco_private.integration_credential_vault newer where newer.provider=v.provider and newer.store_id=v.store_id and newer.environment=v.environment and newer.revision>v.revision)),
    'dispatch_recorded',coalesce(d.send_permit is not null and d.provider_reference is not null and d.state in ('submitted','released'),false),

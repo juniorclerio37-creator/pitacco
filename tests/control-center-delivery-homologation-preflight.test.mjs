@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
+import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation,canCancelSandboxScenario,cancelSandboxScenario} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
 const result=data=>({data,error:null});
 const vault={configured:true,revision:2};
 const registry=p=>[{provider:p,connector_ready:false,production_approved:false,platform_enabled:false}];
@@ -94,4 +94,14 @@ test('send uses only an explicitly confirmed reserved scenario; uncertain is nev
  let denied=false;try{await sendSandboxReservation(report,scenario,storeId,{invoke})}catch{denied=true}
  assert.equal(denied,true);assert.equal(calls,0);
  assert.equal((await sendSandboxReservation(report,scenario,storeId,{invoke,confirmed:true})).state,'uncertain');assert.equal(calls,1);
+});
+
+test('cancel only verified submitted test before pickup, regardless of quote expiration',async()=>{
+ const storeId='aa000000-0000-0000-0000-000000000001',s={scenario_id:'aa000000-0000-0000-0000-000000000002',store_id:storeId,credential_revision:2,current_credential:true,scenario_window_open:false,reservation_state:'submitted',cancel_available:true,cancel_state:null};
+ const report={provider:'lalamove',merchant:{storeId,configured:true,receiverPrepared:true,eventsVerified:true,revision:2},scenarios:[s]};
+ assert.equal(canCancelSandboxScenario(report,s,storeId),true);
+ for(const changed of [{...s,cancel_available:false},{...s,cancel_state:'uncertain'},{...s,reservation_state:'uncertain'}])assert.equal(canCancelSandboxScenario({...report,scenarios:[changed]},changed,storeId),false);
+ let calls=0;const invoke=async(name,args)=>{calls++;assert.equal(args.body.action,'cancel');assert.equal(args.body.store_has_package,true);return result({scenario_id:s.scenario_id,environment:'sandbox',state:'cancellation_requested',allowNewDispatch:false})};
+ let denied=false;try{await cancelSandboxScenario(report,s,storeId,{invoke,feeAck:true})}catch{denied=true}assert.equal(denied,true);assert.equal(calls,0);
+ assert.equal((await cancelSandboxScenario(report,s,storeId,{invoke,feeAck:true,storeHasPackage:true})).state,'cancellation_requested');assert.equal(calls,1);
 });

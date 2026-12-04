@@ -43,10 +43,11 @@ export async function runDeliveryPreflight(provider,{rpc,invoke,storeId=null}){
   const raw=await safe(()=>rpc('pitacco_owner_delivery_sandbox_evidence',{p_provider:provider}));
   const legacy=['99entrega','ifood-shipping'].includes(provider);
   if(Array.isArray(raw)&&raw.length<=10&&raw.every(x=>x?.provider===provider&&x.environment==='sandbox'&&typeof x.scenario_id==='string'&&(legacy?Number.isFinite(Date.parse(x.expires_at))&&x.credential_revision===null&&x.current_credential===null&&x.cancellation_recorded===false:Number.isFinite(Date.parse(x.quoted_at))&&revision(x.credential_revision)&&typeof x.current_credential==='boolean')&&['dispatch_recorded','tracking_recorded','cancellation_recorded','cancellation_observed'].every(k=>typeof x[k]==='boolean')&&(!x.tracking_recorded||x.dispatch_recorded)&&(!x.cancellation_observed||x.tracking_recorded)&&(!x.cancellation_recorded||x.cancellation_observed))){
-   scenarios=raw.map(({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded,reservation_state,scenario_window_open,approval_expires_at,store_id,fee_cents})=>({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded,
+   scenarios=raw.map(({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded,reservation_state,scenario_window_open,approval_expires_at,store_id,fee_cents,cancel_available,cancel_state})=>({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded,
     reservation_state:['not_reserved','reserved','sending','submitted','uncertain','released'].includes(reservation_state)?reservation_state:null,
     scenario_window_open:typeof scenario_window_open==='boolean'?scenario_window_open:null,
     approval_expires_at:Number.isFinite(Date.parse(approval_expires_at))?approval_expires_at:null,
+    cancel_available:cancel_available===true,cancel_state:typeof cancel_state==='string'?cancel_state:null,
     store_id:typeof store_id==='string'?store_id:null,fee_cents:Number.isSafeInteger(fee_cents)&&fee_cents>=0?fee_cents:null}));
   }
  }
@@ -84,4 +85,14 @@ export async function prepareSandboxReservation(report,scenario,storeId,{rpc,con
  const d=result?.data;
  if(result?.error||d?.scenario_id!==scenario.scenario_id||d.store_id!==storeId||d.provider!==report.provider||d.environment!=='sandbox'||d.state!=='reserved'||d.provider_called!==false||d.fee_cents!==scenario.fee_cents||!isUuid(d.reservation_id))throw Error('reservation_unconfirmed');
  return d;
+}
+
+export function canCancelSandboxScenario(report,s,storeId){
+ return !!(report&&['lalamove','uber-direct'].includes(report.provider)&&isUuid(storeId)&&report.merchant?.storeId===storeId&&report.merchant.configured===true&&report.merchant.eventsVerified===true&&report.merchant.receiverPrepared===true&&s&&report.scenarios?.includes(s)&&s.store_id===storeId&&isUuid(s.scenario_id)&&s.current_credential===true&&s.credential_revision===report.merchant.revision&&s.reservation_state==='submitted'&&s.cancel_available===true&&s.cancel_state===null);
+}
+export async function cancelSandboxScenario(report,s,storeId,{invoke,feeAck=false,storeHasPackage=false}={}){
+ if(feeAck!==true||storeHasPackage!==true||!canCancelSandboxScenario(report,s,storeId)||typeof invoke!=='function')throw Error('cancel_not_authorized');
+ const r=await invoke('integration-delivery-sandbox-send',{body:{action:'cancel',store_id:storeId,provider:report.provider,scenario_id:s.scenario_id,fee_ack:true,store_has_package:true}});
+ if(r?.error||r.data?.scenario_id!==s.scenario_id||r.data.environment!=='sandbox'||r.data.allowNewDispatch!==false||!['cancellation_requested','cancellation_rejected','uncertain'].includes(r.data.state))throw Error('cancel_unconfirmed');
+ return r.data;
 }

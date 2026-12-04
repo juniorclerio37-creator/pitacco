@@ -8,7 +8,7 @@ async function read(req){
  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>2048)throw Error('invalid_body');raw+=decoder.decode(value,{stream:true})}return JSON.parse(raw+decoder.decode())}
  finally{void reader.cancel().catch(()=>{});reader.releaseLock()}
 }
-export function createSandboxSendHandler({enabled,authorize,loadFixture,run}={}){
+export function createSandboxSendHandler({enabled,authorize,loadFixture,run,cancelEnabled=false,authorizeCancel,runCancel}={}){
  return async req=>{
   const origin=req.headers.get('origin'),headers={'cache-control':'no-store','vary':'Origin','x-content-type-options':'nosniff'};
   if(origin===originAllowed){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
@@ -16,10 +16,25 @@ export function createSandboxSendHandler({enabled,authorize,loadFixture,run}={})
   if(origin&&origin!==originAllowed)return reply(403,'forbidden');
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
   if(req.method!=='POST')return reply(405,'method_not_allowed');
-  if(enabled!==true||![authorize,loadFixture,run].every(f=>typeof f==='function'))return reply(503,'disabled');
+
   const auth=req.headers.get('authorization');
   if(!auth||!/^Bearer [^\s]+$/.test(auth)||auth.length>8192)return reply(401,'unauthorized');
   let input;try{input=await read(req)}catch{return reply(400,'invalid_request')}
+  if(input?.action==='cancel'){
+   if(cancelEnabled!==true||![authorizeCancel,runCancel].every(f=>typeof f==='function'))return reply(503,'disabled');
+   if(Object.keys(input).sort().join(',')!=='action,fee_ack,provider,scenario_id,store_has_package,store_id'||!uuid(input.store_id)||!uuid(input.scenario_id)||!['lalamove','uber-direct'].includes(input.provider)||input.fee_ack!==true||input.store_has_package!==true)return reply(400,'invalid_request');
+   const args={p_store:input.store_id,p_provider:input.provider,p_quote:input.scenario_id,p_fee_ack:true,p_store_has_package:true};
+   const matches=a=>a?.authorized===true&&a.store_id===input.store_id&&a.scenario_id===input.scenario_id&&a.provider===input.provider&&a.environment==='sandbox'&&uuid(a.intent_id);
+   let a;try{a=await authorizeCancel(args,auth)}catch{return reply(403,'forbidden')}
+   if(!matches(a))return reply(403,'forbidden');
+   try{
+    const recheck=async()=>{const current=await authorizeCancel(args,auth);if(!matches(current)||current.intent_id!==a.intent_id)throw Error('authorization_changed')};
+    const result=await runCancel({intentId:a.intent_id,recheck});
+    if(!['cancellation_requested','cancellation_rejected','uncertain'].includes(result?.state))return reply(503,'unconfirmed');
+    return reply(200,result.state,{scenario_id:a.scenario_id,environment:'sandbox',allowNewDispatch:false});
+   }catch{return reply(503,'unconfirmed')}
+  }
+  if(enabled!==true||![authorize,loadFixture,run].every(f=>typeof f==='function'))return reply(503,'disabled');
   if(!input||Object.keys(input).sort().join(',')!=='confirmed,fee_cents,provider,scenario_id,store_id'||!uuid(input.store_id)||!uuid(input.scenario_id)||!['lalamove','uber-direct'].includes(input.provider)||!Number.isSafeInteger(input.fee_cents)||input.fee_cents<0||input.confirmed!==true)return reply(400,'invalid_request');
   const args={p_store:input.store_id,p_provider:input.provider,p_quote:input.scenario_id,p_fee:input.fee_cents,p_confirmed:true};
   const matches=a=>a?.authorized===true&&a.store_id===input.store_id&&a.scenario_id===input.scenario_id&&a.provider===input.provider&&a.environment==='sandbox'&&a.fee_cents===input.fee_cents&&uuid(a.reservation_id);
