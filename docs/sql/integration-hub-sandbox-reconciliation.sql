@@ -114,7 +114,7 @@ revoke all on function pitacco_private.integration_hub_sandbox_cancel_request(uu
 
 create or replace function public.pitacco_delivery_hub_sandbox_cancel_begin(p_intent uuid,p_preflight jsonb)
 returns jsonb language plpgsql security definer set search_path='' as $f$
-declare i pitacco_private.integration_hub_cancel_intent%rowtype;d pitacco_private.integration_hub_dispatch%rowtype;q pitacco_private.integration_hub_quote%rowtype;s pitacco_private.integration_hub_sandbox_snapshot%rowtype;oid uuid;permit uuid;t timestamptz;status text;
+declare i pitacco_private.integration_hub_cancel_intent%rowtype;d pitacco_private.integration_hub_dispatch%rowtype;q pitacco_private.integration_hub_quote%rowtype;s pitacco_private.integration_hub_sandbox_snapshot%rowtype;oid uuid;permit uuid;t timestamptz;v_provider_status text;
 begin
  select x.order_id into oid from pitacco_private.integration_hub_cancel_intent c join pitacco_private.integration_hub_dispatch x on x.id=c.dispatch_id where c.id=p_intent;
  if not found then raise exception 'Cancelamento indisponível' using errcode='42501';end if;
@@ -138,13 +138,13 @@ begin
  t:=clock_timestamp();
  if i.store_custody_confirmed_at not between t-interval '2 minutes' and t or not pitacco_private.integration_lalamove_manager_allowed(d.store_id,i.actor_id,i.cancel_actor_session::text) or not exists(select 1 from pitacco_private.integration_hub_sandbox_fixture where quote_id=q.id and approved_until>t) then raise exception 'Autorização expirada' using errcode='42501';end if;
  if s.dispatch_id is null or s.verified_at is null or s.verified_at<t-interval '30 seconds' or s.verified_at>t or s.snapshot->>'verified' is distinct from 'true' or s.snapshot->>'provider' is distinct from d.provider or s.snapshot->>'environment' is distinct from 'sandbox' or s.lease_id is not null then raise exception 'Atualize a situação da entrega' using errcode='55000';end if;
- status:=case s.snapshot->>'state' when 'searching' then 'searching' when 'courier_on_way' then 'assigned' when 'courier_arrived' then 'arrived' when 'reassigning' then 'reassigning' end;
- if status is null or p_preflight is null or p_preflight->>'provider' is distinct from d.provider or p_preflight->>'providerOrderId' is distinct from d.provider_reference or p_preflight->>'accountReference' is distinct from q.account_reference or p_preflight->>'credentialRevision' is distinct from q.credential_revision::text or p_preflight->>'status' is distinct from status or p_preflight->>'environment' is distinct from 'sandbox' or p_preflight->>'custody' is distinct from 'store' or p_preflight->>'custodyVerified' is distinct from 'true' or p_preflight->>'bindingVerified' is distinct from 'true' then raise exception 'Coleta ou vínculo não confirmado' using errcode='55000';end if;
+ v_provider_status:=case s.snapshot->>'state' when 'searching' then 'searching' when 'courier_on_way' then 'assigned' when 'courier_arrived' then 'arrived' when 'reassigning' then 'reassigning' end;
+ if v_provider_status is null or p_preflight is null or p_preflight->>'provider' is distinct from d.provider or p_preflight->>'providerOrderId' is distinct from d.provider_reference or p_preflight->>'accountReference' is distinct from q.account_reference or p_preflight->>'credentialRevision' is distinct from q.credential_revision::text or p_preflight->>'status' is distinct from v_provider_status or p_preflight->>'environment' is distinct from 'sandbox' or p_preflight->>'custody' is distinct from 'store' or p_preflight->>'custodyVerified' is distinct from 'true' or p_preflight->>'bindingVerified' is distinct from 'true' then raise exception 'Coleta ou vínculo não confirmado' using errcode='55000';end if;
  if exists(select 1 from public.deliveries where order_id=d.order_id and store_id=d.store_id and collected_at is not null) then raise exception 'Pedido já coletado' using errcode='55000';end if;
- if not exists(select 1 from public.orders where id=d.order_id and store_id=d.store_id and status='accepted') then raise exception 'Pedido indisponível' using errcode='55000';end if;
+ if not exists(select 1 from public.orders o where o.id=d.order_id and o.store_id=d.store_id and o.status='accepted') then raise exception 'Pedido indisponível' using errcode='55000';end if;
  permit:=gen_random_uuid();
  update pitacco_private.integration_hub_cancel_intent set state='sending',permit_id=permit,sent_at=clock_timestamp() where id=i.id;
- return jsonb_build_object('state','sending','permitId',permit,'intentId',i.id,'dispatchId',d.id,'storeId',d.store_id,'orderId',d.order_id,'provider',d.provider,'providerOrderId',d.provider_reference,'accountReference',q.account_reference,'credentialRevision',q.credential_revision,'environment','sandbox','possibleFeeAcknowledged',true,'custody','store','custodyVerified',true,'status',status);
+ return jsonb_build_object('state','sending','permitId',permit,'intentId',i.id,'dispatchId',d.id,'storeId',d.store_id,'orderId',d.order_id,'provider',d.provider,'providerOrderId',d.provider_reference,'accountReference',q.account_reference,'credentialRevision',q.credential_revision,'environment','sandbox','possibleFeeAcknowledged',true,'custody','store','custodyVerified',true,'status',v_provider_status);
 end $f$;
 
 create or replace function public.pitacco_delivery_hub_sandbox_cancel_finish(p_intent uuid,p_permit uuid,p_state text)
