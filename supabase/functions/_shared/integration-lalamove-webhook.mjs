@@ -7,15 +7,28 @@ const orderId=v=>typeof v==='string'&&/^\d{1,30}$/.test(v);
 const states=new Set(['ASSIGNING_DRIVER','ON_GOING','PICKED_UP','COMPLETED','CANCELED','REJECTED','EXPIRED']);
 const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
 const enc=new TextEncoder();
-export async function verifyLalamoveTestWebhook(raw,{apiKey,apiSecret,environment,environmentVerified,now=Date.now()}={}){
- if(environment!=='sandbox'||environmentVerified!==true||typeof apiKey!=='string'||!apiKey.startsWith('pk_test')||apiKey.length>512||typeof apiSecret!=='string'||!apiSecret.startsWith('sk_test')||apiSecret.length>2048||!(raw instanceof Uint8Array)||raw.length===0||raw.length>65536||!Number.isFinite(now))throw Error('invalid_context');
+const receiverIdPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export function lalamoveMerchantWebhookPath(environment,receiverId){
+ if(!['sandbox','production'].includes(environment)||!receiverIdPattern.test(receiverId||''))throw Error('invalid_receiver');
+ return '/api/integrations/webhooks/lalamove/'+environment+'/'+receiverId;
+}
+export async function verifyLalamoveTestWebhook(raw,context={}){
+ if(context.environment!=='sandbox')throw Error('invalid_context');
+ return verifyLalamoveWebhook(raw,{...context,path:LALAMOVE_SANDBOX_PATH});
+}
+export async function verifyMerchantLalamoveWebhook(raw,context={}){
+ return verifyLalamoveWebhook(raw,{...context,path:lalamoveMerchantWebhookPath(context.environment,context.receiverId)});
+}
+async function verifyLalamoveWebhook(raw,{apiKey,apiSecret,environment,environmentVerified,path,now=Date.now()}={}){
+ const prefix=environment==='sandbox'?'test':environment==='production'?'prod':null;
+ if(!prefix||environmentVerified!==true||typeof apiKey!=='string'||!apiKey.startsWith('pk_'+prefix)||apiKey.length>512||typeof apiSecret!=='string'||!apiSecret.startsWith('sk_'+prefix)||apiSecret.length>2048||!(raw instanceof Uint8Array)||raw.length===0||raw.length>65536||!Number.isFinite(now))throw Error('invalid_context');
  let e;try{e=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw))}catch{throw Error('invalid_payload')}
  if(!e||e.apiKey!==apiKey||e.eventVersion!=='v3'||!Number.isSafeInteger(e.timestamp)||typeof e.signature!=='string'||!/^[0-9a-f]{64}$/i.test(e.signature)||!e.data||typeof e.data!=='object'||Array.isArray(e.data))throw Error('invalid_event');
  // Incoming webhook timestamp is seconds; outgoing authentication is milliseconds.
  const t=e.timestamp*1000;
  if(!Number.isSafeInteger(t)||t<now-86400000||t>now+60000)throw Error('invalid_event');
  const body=JSON.stringify(e.data);
- const signed=enc.encode(e.timestamp+'\r\nPOST\r\n'+LALAMOVE_SANDBOX_PATH+'\r\n\r\n'+body);
+ const signed=enc.encode(e.timestamp+'\r\nPOST\r\n'+path+'\r\n\r\n'+body);
  const key=await crypto.subtle.importKey('raw',enc.encode(apiSecret),{name:'HMAC',hash:'SHA-256'},false,['verify']);
  const sig=Uint8Array.from(e.signature.match(/../g),x=>parseInt(x,16));
  if(!await crypto.subtle.verify('HMAC',key,sig,signed))throw Error('invalid_signature');
@@ -26,7 +39,7 @@ export async function verifyLalamoveTestWebhook(raw,{apiKey,apiSecret,environmen
  // Only signed data determines normalized references. Replays with different
  // eventId/eventType or timestamp yield the same digest; account scopes it in storage.
  const dedupeKey=hex(await crypto.subtle.digest('SHA-256',enc.encode(body)));
- return {provider:'lalamove',environment:'sandbox',dedupeKey,providerOrderId:order.orderId,previousOrderId:d.prevOrderId??null,providerStatus:states.has(order.status)?order.status:null,occurredAt:new Date(updated).toISOString(),requiresReconciliation:true};
+ return {provider:'lalamove',environment,dedupeKey,providerOrderId:order.orderId,previousOrderId:d.prevOrderId??null,providerStatus:states.has(order.status)?order.status:null,occurredAt:new Date(updated).toISOString(),requiresReconciliation:true};
 }
 // Register only the fixed test receiver after the trusted server confirms the
 // account, credential revision and actual receiver readiness. Never called on save.
