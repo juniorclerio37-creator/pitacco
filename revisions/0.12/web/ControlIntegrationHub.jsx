@@ -11,6 +11,8 @@ import ControlIntegrationRelease from './ControlIntegrationRelease.jsx';
 import MerchantLalamoveSetup from './MerchantLalamoveSetup.jsx';
 import MerchantUberSetup from './MerchantUberSetup.jsx';
 import ControlDeliveryHomologation from './ControlDeliveryHomologation.jsx';
+import IfoodShippingTest from './IfoodShippingTest.jsx';
+import IfoodConnections from './IfoodConnections.jsx';
 import './integration-hub.css';
 
 export default function ControlIntegrationHub({client,children,stores=[]}){
@@ -51,7 +53,7 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
  const tools=React.Children.toArray(children);
  const tool=provider?.target?tools.find(tool=>React.isValidElement(tool)&&tool.props.id===provider.target):null;
  const selectedTool=provider?.target==='hub-general'&&tool?React.cloneElement(tool,{},React.Children.map(tool.props.children,child=>React.isValidElement(child)?React.cloneElement(child,{integrationId:provider.id}):child)):tool;
- const openTool=()=>{dialogBodyRef.current?.querySelector('#hub-ifood')?.scrollIntoView({block:'start'})};
+ const openTool=()=>{dialogBodyRef.current?.querySelector('#hub-ifood-shipping')?.scrollIntoView({block:'start'})};
  useEffect(()=>{
   if(!selected)return;
   const dialog=dialogRef.current;
@@ -95,7 +97,8 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
       {current.type==='merchant'&&<p>As credenciais comerciais pertencem a cada lojista e são cadastradas na conta dele. Abaixo, utilize somente as ferramentas de homologação da plataforma.</p>}
       {provider.id==='99entrega'&&<Control99EntregaVault client={client} onChanged={reloadSetup}/>}
       {['uber-direct','lalamove'].includes(provider.id)&&<ControlPartnerVault key={provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/>}
-      {provider.target==='hub-ifood'&&<p className="ih-info"><Info size={16}/> A conexão Order/Events existente é preservada. O formulário de credenciais centrais não está ligado ao cofre por este painel; não substitua as chaves em uso.</p>}
+      {provider.id==='ifood-shipping'&&<section className="ih-webhook"><h4>Conta de homologação Shipping</h4><p>Utiliza a conta de teste iFood autorizada no servidor. Não altere a conexão Order/Events de produção. Selecione a loja na aba Testes e consulte a conexão e o aplicativo de teste.</p><button type="button" onClick={()=>changeStep('validate')}>Abrir homologação Shipping</button></section>}
+      {provider.id==='ifood'&&<p className="ih-info"><Info size={16}/> A conexão Order/Events existente é preservada. O formulário de credenciais centrais não está ligado ao cofre por este painel; não substitua as chaves em uso.</p>}
       {provider.target==='hub-99food'&&<p className="ih-info"><Info size={16}/> As credenciais do portal dependem da autorização da 99Food. O cadastro protegido ainda não está disponível nesta interface.</p>}
       {!['99entrega','uber-direct','lalamove'].includes(provider.id)&&!['hub-ifood','hub-99food'].includes(provider.target)&&<p className="ih-info"><Info size={16}/> {current.type==='merchant'?'O cadastro de produção é individual, pelo lojista.':'O formulário de credenciais centrais ainda não está conectado a uma operação segura nesta interface. As configurações já existentes no servidor permanecem intactas.'}</p>}
       {['99entrega','uber-direct','lalamove'].includes(provider.id)&&<><label className="ih-test-store">Estabelecimento de teste (opcional)<select value={sandboxStore} onChange={e=>setSandboxStore(e.target.value)}><option value="">Selecione</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>{sandboxStore&&<section className="ih-webhook"><h4>Conta individual de homologação</h4><p>Somente credenciais de teste, sem ativar entregas comerciais.</p>{provider.id==='99entrega'?<Control99EntregaVault key={'99-'+sandboxStore} client={client} storeId={sandboxStore} onChanged={reloadSetup}/>:provider.id==='lalamove'?<MerchantLalamoveSetup key={'lala-'+sandboxStore} client={client} storeId={sandboxStore} sandboxOnly onChanged={reloadSetup}/>:<MerchantUberSetup key={'uber-'+sandboxStore} client={client} storeId={sandboxStore} sandboxOnly onChanged={reloadSetup}/>}</section>}</>}
@@ -109,9 +112,9 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
       <div className="ih-detail-actions"><button type="button" onClick={()=>changeStep('validate')}>Continuar para testes <ArrowRight size={16}/></button></div>
     </>}
     {step==='validate'&&<>
-      {['99entrega','uber-direct','lalamove'].includes(provider.id)&&<label className="ih-test-store">Loja de teste (opcional)<select value={sandboxStore} onChange={e=>setSandboxStore(e.target.value)}><option value="">Selecione</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
+      {['99entrega','uber-direct','lalamove','ifood-shipping'].includes(provider.id)&&<label className="ih-test-store">{provider.id==='ifood-shipping'?'Loja de homologação Shipping':'Loja de teste (opcional)'}<select value={sandboxStore} onChange={e=>setSandboxStore(e.target.value)}><option value="">Selecione</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
       <ControlDeliveryHomologation key={'preflight-'+provider.id} client={client} provider={provider.id} storeId={sandboxStore||null} onOpenIfood={openTool}/>
-      {selectedTool}
+      {provider.id==='ifood-shipping'?<section id="hub-ifood-shipping" className="ih-tool" aria-label="Testes específicos Shipping"><h3>Testes de entrega iFood</h3>{sandboxStore?<React.Fragment key={sandboxStore}><IfoodConnections client={client} storeId={sandboxStore} canRead test/><IfoodShippingTest client={client} store={sandboxStore}/></React.Fragment>:<p>Selecione a loja de homologação acima para consultar os pedidos elegíveis e testar as entregas de pedidos próprios.</p>}<p>Use somente pedidos e endereços do ambiente de teste. O aceite de uma solicitação não significa conclusão da entrega ou aprovação oficial.</p><a href="https://developer.ifood.com.br/pt-BR/" target="_blank" rel="noopener noreferrer">Abrir Portal do Desenvolvedor iFood</a></section>:selectedTool}
       {!selectedTool&&!['99entrega','uber-direct','lalamove','ifood-shipping'].includes(provider.id)&&<p>O roteiro de homologação depende dos requisitos oficiais deste serviço.</p>}
       <details className="ih-advanced"><summary>Orientações do fornecedor</summary><ControlIntegrationOnboarding key={provider.id} provider={provider.id}/></details>
       {hasRelease&&<div className="ih-detail-actions"><button type="button" onClick={()=>changeStep('release')}>Ver liberação comercial <ArrowRight size={16}/></button></div>}
