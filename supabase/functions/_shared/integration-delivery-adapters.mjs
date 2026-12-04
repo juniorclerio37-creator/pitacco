@@ -1,5 +1,5 @@
-// Adapter wrappers. Only Lalamove merchant quote and 99Entrega verified sandbox
-// are registered here. Uber/iFood must not invent guaranteed modal selection.
+// Adapter wrappers. Lalamove merchant quotes and isolated 99Entrega/iFood
+// sandbox fixtures. Provider-assigned vehicles must not be relabeled.
 import {createDeliveryAdapterFactory} from './integration-delivery-hub.mjs';
 import {quoteMerchantLalamoveModes} from './integration-lalamove-merchant-quotes.mjs';
 import {quoteIfoodShippingTest} from './integration-ifood-shipping-quote.mjs';
