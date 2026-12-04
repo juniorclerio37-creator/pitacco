@@ -247,6 +247,9 @@ a.btn{text-decoration:none}
   <p class="note-inline">O rastreamento contínuo funciona enquanto você estiver online e a notificação persistente “GPS ativo” estiver visível. Ao ficar offline ou sair da conta, o serviço é encerrado. O Android pode interromper o serviço por bateria, falta de GPS ou encerramento forçado.</p>
   <span class="eyebrow">AJUDA E SINCRONIZAÇÃO</span>
   <p id="nativePushStatus" role="status" aria-live="polite"></p>
+  <button type="button" class="settings-row" id="testReturnSound"><span>Testar alerta de cancelamento</span><span class="setting-arrow">♪</span></button>
+  <button type="button" class="settings-row" id="returnSoundSettings"><span>Configurar som de cancelamento</span><span class="setting-arrow">›</span></button>
+  <p id="returnSoundStatus" role="status" aria-live="polite"></p>
   <button type="button" class="settings-row" id="checkNativePush"><span>Verificar recebimento de novas entregas</span><span class="setting-arrow">↻</span></button>
   <p id="nativePushReadiness" role="status" aria-live="polite">Verificação automática do aparelho após o login.</p>
   <section class="courier-admin-inbox" aria-label="Comunicados do Pitacco">
@@ -1789,6 +1792,11 @@ function initializeNativePush(){
  };
  native.onmessage=async event=>{
   const value=String(event.data||"");
+  if(value.startsWith("return_test:")){
+   const state=value.slice("return_test:".length);
+   $("returnSoundStatus").textContent=state==="ready"?"Notificação de teste enviada pelo Android. Confirme se ouviu a voz de cancelamento. Nenhum pedido foi alterado.":state==="channel_silent"?"O canal de cancelamento está sem som. Abra as configurações.":state==="channel_disabled"?"Canal de cancelamento desativado.": "Permita notificações no Android.";
+   return;
+  }
   if(value.startsWith("shift_sound:"))return;
   if(value.startsWith("shift_test:")){
    nativeTestPending=false;
@@ -1911,6 +1919,8 @@ async function boot(){
   void verifyGpsUploadOnServer();
 });
   $("checkNativePush").addEventListener("click",requestPushQuickCheck);
+  $("testReturnSound").addEventListener("click",()=>{if(window.PitaccoPush?.postMessage){$("returnSoundStatus").textContent="Solicitando teste ao Android…";window.PitaccoPush.postMessage("test_return")}else $("returnSoundStatus").textContent="Teste exclusivo do aplicativo Android."});
+  $("returnSoundSettings").addEventListener("click",()=>{if(window.PitaccoPush?.postMessage)window.PitaccoPush.postMessage("return_settings");else $("returnSoundStatus").textContent="Configuração exclusiva do aplicativo Android."});
   $("pushQuickCheck").addEventListener("click",requestPushQuickCheck);
   observePushQuick();
   // Network diagnostics must never delay the dispatch / delivery screen.
