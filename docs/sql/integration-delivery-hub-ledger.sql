@@ -25,7 +25,8 @@ create table if not exists pitacco_private.integration_hub_quote(
  -- Do not put credentials, tokens, customer names, addresses or raw responses here.
  continuation jsonb not null default '{}' check(jsonb_typeof(continuation)='object' and octet_length(continuation::text)<=4096),
  check(expires_at>quoted_at and expires_at<=quoted_at+interval '24 hours'),
- check(vehicle<>'bike' or (route_meters<=3000 and coalesce(provider_distance_meters,route_meters)<=3000)),
+ check(provider not in ('99entrega','uber-direct') or vehicle='moto'),
+ check(provider<>'lalamove' or vehicle<>'bike' or (route_meters<=3000 and coalesce(provider_distance_meters,route_meters)<=3000)),
  unique(store_id,provider,environment,account_reference,credential_revision,provider_quote)
 );
 alter table pitacco_private.integration_hub_quote add column if not exists route_basis_fingerprint text check(route_basis_fingerprint ~ '^[0-9a-f]{64}$');
@@ -99,7 +100,7 @@ begin
  for q in select value from jsonb_array_elements(p_quotes) loop
   if q->>'storeId' is distinct from p_store::text or q->>'orderId' is distinct from p_order::text or (q->>'routeRevision')::bigint is distinct from p_route_revision or q->>'environment' is distinct from p_environment or q->>'releaseRevision' is null or q->>'currency' is distinct from 'BRL' or q->>'vehicleVerified' is distinct from 'true' then raise exception 'Cotação divergente' using errcode='22023';end if;
   -- In partner-distance mode every offer must carry a valid measured distance.
-  if p_route_meters is null and (jsonb_typeof(q->'distanceMeters') is distinct from 'number' or (q->>'distanceMeters')::numeric not between 1 and 7000 or (q->>'distanceMeters')::numeric<>trunc((q->>'distanceMeters')::numeric) or (q->>'vehicle'='bike' and (q->>'distanceMeters')::numeric>3000)) then raise exception 'Distância da cotação não confirmada' using errcode='22023';end if;
+  if p_route_meters is null and (jsonb_typeof(q->'distanceMeters') is distinct from 'number' or (q->>'distanceMeters')::numeric not between 1 and 7000 or (q->>'distanceMeters')::numeric<>trunc((q->>'distanceMeters')::numeric) or (q->>'provider'='lalamove' and q->>'vehicle'='bike' and (q->>'distanceMeters')::numeric>3000)) then raise exception 'Distância da cotação não confirmada' using errcode='22023';end if;
   r:=pitacco_private.integration_hub_quote_scope(p_store,p_order,q->>'provider',q->>'environment',(q->>'credentialRevision')::bigint,(q->>'connectionRevision')::bigint,(q->>'releaseRevision')::bigint,p_fingerprint,'delivery.quote');
   if (q ? 'serviceType' and (jsonb_typeof(q->'serviceType')<>'string' or q->>'serviceType' !~ '^[A-Za-z0-9_-]{1,160}$')) or (q ? 'stopIds' and jsonb_typeof(q->'stopIds')<>'array') then raise exception 'Dados de continuação inválidos' using errcode='22023';end if;
   if q ? 'stopIds' then
