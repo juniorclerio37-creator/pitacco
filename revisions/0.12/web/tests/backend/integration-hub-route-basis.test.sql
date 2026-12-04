@@ -89,6 +89,32 @@ do $test$ begin
  assert jsonb_array_length(public.pitacco_merchant_delivery_quote_preview('ab200000-0000-0000-0000-000000000001','ab300000-0000-0000-0000-000000000001')->'quotes')=1;
 end $test$;
 reset role;
+insert into auth.users(id,email,email_confirmed_at) values
+ ('ad100000-0000-0000-0000-000000000001','own-priority-fixture@example.invalid',now()),
+ ('ad100000-0000-0000-0000-000000000002','other-store-fixture@example.invalid',now());
+insert into public.couriers(id,user_id,name,fleet_type,store_id,active,available) values
+ ('ad200000-0000-0000-0000-000000000001','ad100000-0000-0000-0000-000000000001','Equipe própria','propria','ab200000-0000-0000-0000-000000000001',true,true),
+ ('ad200000-0000-0000-0000-000000000002','ad100000-0000-0000-0000-000000000002','Outra loja','propria','ab200000-0000-0000-0000-000000000002',true,true);
+set local role authenticated;
+do $test$ declare s uuid:='ab200000-0000-0000-0000-000000000001';o uuid:='ab300000-0000-0000-0000-000000000001';j jsonb;begin
+ j:=public.pitacco_merchant_delivery_quote_preview(s,o);
+ assert j->>'ownPriority'='true' and jsonb_array_length(j->'quotes')=0;
+ assert public.pitacco_merchant_delivery_quote_authorize(s,o)->>'reason'='own_priority';
+end $test$;
+reset role;
+set local role service_role;
+do $test$ declare s uuid:='ab200000-0000-0000-0000-000000000001';o uuid:='ab300000-0000-0000-0000-000000000001';a uuid:='ab100000-0000-0000-0000-000000000001';begin
+ assert public.pitacco_delivery_hub_route_basis(s,o,a,a) is null;
+ begin perform public.pitacco_delivery_hub_partner_quote_record(s,o,'production',a,a,current_setting('pitacco.order_fingerprint_fixture'),current_setting('pitacco.route_basis_fixture'),1,'[]'::jsonb);raise exception 'own fleet priority bypass';exception when serialization_failure then null;end;
+end $test$;
+reset role;
+update public.couriers set available=false where id='ad200000-0000-0000-0000-000000000001';
+set local role authenticated;
+do $test$ declare s uuid:='ab200000-0000-0000-0000-000000000001';o uuid:='ab300000-0000-0000-0000-000000000001';begin
+ assert public.pitacco_merchant_delivery_quote_authorize(s,o)->>'available'='true';
+ assert jsonb_array_length(public.pitacco_merchant_delivery_quote_preview(s,o)->'quotes')=1;
+end $test$;
+reset role;
 update public.stores set latitude=-22.72 where id='ab200000-0000-0000-0000-000000000001';
 set local role service_role;
 do $test$ begin
