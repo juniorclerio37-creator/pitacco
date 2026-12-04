@@ -177,6 +177,13 @@ console.log('PASS effective Flex cycle rates, invoice history and store override
 await db.exec('update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton');
 await db.exec(await fs.readFile(new URL('mandatory-plan.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS SQL regression mandatory-plan.test.sql');
+// Optional atomic rollback rehearsal on the same isolated PostgreSQL baseline.
+// This is never enabled for a remote or local production database.
+if(process.env.PITACCO_CI_UNIFIED_ROLLBACK==='1'){
+ const {loadUnifiedSql,rehearseUnifiedRollback}=await import('../../../scripts/build-unified-migration-bundle.mjs');
+ const {entries}=await loadUnifiedSql({revision:process.env.GITHUB_SHA});
+ console.log('PASS unified overlay transactional rollback rehearsal',await rehearseUnifiedRollback(db,entries));
+}
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-release.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-release.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS integration global release, MFA and merchant isolation');
