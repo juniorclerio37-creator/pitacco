@@ -1571,11 +1571,20 @@ try {
     await homologation.getByRole('button',{name:'Salvar resultado'}).click();
     await homologation.getByText('Resultado registrado no histórico.').waitFor();
     await homologation.getByText('Asaas conferido. Aguardando confirmação do webhook.').waitFor();
-    const payments=homologation.getByRole('region',{name:'Homologação de pagamentos',exact:true});
-    for(const [provider,label,reference] of [
-      ['pagbank','PagBank (PagSeguro)','ORDE_AAAAAAAA-BBBB'],
-      ['mercado_pago','Mercado Pago','123']
+    assert.equal(await generalModal.getByRole('region',{name:'Homologação de pagamentos',exact:true}).count(),0);
+    await generalModal.getByRole('button',{name:'Fechar',exact:true}).click();
+    await generalModal.waitFor({state:'detached'});
+    for(const [provider,label,reference,cardName] of [
+      ['pagbank','PagBank (PagSeguro)','ORDE_AAAAAAAA-BBBB','PagBank'],
+      ['mercado_pago','Mercado Pago','123','Mercado Pago']
     ]){
+      await integrationHub.locator('.ih-provider').filter({has:page.getByText(cardName,{exact:true})}).click();
+      const payModal=page.getByRole('dialog',{name:'Configurar '+cardName,exact:true});
+      await payModal.getByRole('button',{name:'1. Configuração',exact:true}).click();
+      const homologation=payModal.getByRole('region',{name:'Homologação do Pitacco'});
+      await homologation.getByLabel('Loja',{exact:true}).selectOption(store.id);
+      assert.equal(await homologation.getByLabel('ID da cobrança de teste').count(),0);
+      const payments=homologation.getByRole('region',{name:'Homologação de pagamentos',exact:true});
       await payments.getByRole('button',{name:label,exact:true}).click();
       const form=payments.locator('form');
       await form.locator('[name=token]').fill('sandbox-fixture-'+provider);
@@ -1589,9 +1598,9 @@ try {
       await homologation.getByRole('button',{name:'Salvar resultado',exact:true}).click();
       await homologation.getByText('Resultado registrado no histórico.',{exact:true}).waitFor();
       await homologation.getByText('Consulta de teste · '+reference,{exact:false}).waitFor();
+      await payModal.getByRole('button',{name:'Fechar',exact:true}).click();
+      await payModal.waitFor({state:'detached'});
     }
-    await generalModal.getByRole('button',{name:'Fechar',exact:true}).click();
-    await generalModal.waitFor({state:'detached'});
     await adminNavigate('Estabelecimentos');
     const storeTabs=page.getByRole('navigation',{name:'Seções do estabelecimento'});
     await storeTabs.getByRole('button',{name:'Catálogo',exact:true}).click();
