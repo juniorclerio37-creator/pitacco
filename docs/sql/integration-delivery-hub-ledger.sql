@@ -16,7 +16,8 @@ create table if not exists pitacco_private.integration_hub_quote(
  route_meters integer not null check(route_meters between 1 and 7000),
  provider_quote text not null check(provider_quote ~ '^[A-Za-z0-9_-]{1,160}$'),
  external_reference text not null check(external_reference ~ '^[A-Za-z0-9_-]{1,160}$'),
- vehicle text not null check(vehicle in ('bike','moto')),
+ vehicle text not null check(vehicle in ('bike','moto','provider_assigned')),
+ check(vehicle<>'provider_assigned' or (provider='ifood-shipping' and environment='sandbox' and provider_distance_meters is not null)),
  fee_cents bigint not null check(fee_cents between 0 and 9007199254740991),
  duration_minutes integer check(duration_minutes>=0),
  provider_distance_meters integer check(provider_distance_meters between 1 and 7000),
@@ -98,7 +99,10 @@ begin
  if jsonb_array_length(p_quotes) not between 1 and 64 or p_route_revision is null or p_route_revision<1 or (p_route_meters is not null and p_route_meters not between 1 and 7000) then raise exception 'Cotações inválidas' using errcode='22023';end if;
  if pitacco_private.integration_hub_order_fingerprint(p_store,p_order) is distinct from p_fingerprint then raise exception 'Pedido alterado' using errcode='40001';end if;
  for q in select value from jsonb_array_elements(p_quotes) loop
-  if q->>'storeId' is distinct from p_store::text or q->>'orderId' is distinct from p_order::text or (q->>'routeRevision')::bigint is distinct from p_route_revision or q->>'environment' is distinct from p_environment or q->>'releaseRevision' is null or q->>'currency' is distinct from 'BRL' or q->>'vehicleVerified' is distinct from 'true' then raise exception 'Cotação divergente' using errcode='22023';end if;
+  if q->>'storeId' is distinct from p_store::text or q->>'orderId' is distinct from p_order::text or (q->>'routeRevision')::bigint is distinct from p_route_revision or q->>'environment' is distinct from p_environment or q->>'releaseRevision' is null or q->>'currency' is distinct from 'BRL' then raise exception 'Cotação divergente' using errcode='22023';end if;
+  if q->>'vehicle'='provider_assigned' then
+   if q->>'provider' is distinct from 'ifood-shipping' or p_environment<>'sandbox' or p_route_meters is not null or q->>'vehicleVerified' is distinct from 'false' or q->>'serviceVerified' is distinct from 'true' then raise exception 'Serviço de teste não confirmado' using errcode='22023';end if;
+  elsif q->>'vehicleVerified' is distinct from 'true' then raise exception 'Veículo não confirmado' using errcode='22023';end if;
   -- In partner-distance mode every offer must carry a valid measured distance.
   if p_route_meters is null and (jsonb_typeof(q->'distanceMeters') is distinct from 'number' or (q->>'distanceMeters')::numeric not between 1 and 7000 or (q->>'distanceMeters')::numeric<>trunc((q->>'distanceMeters')::numeric) or (q->>'provider'='lalamove' and q->>'vehicle'='bike' and (q->>'distanceMeters')::numeric>3000)) then raise exception 'Distância da cotação não confirmada' using errcode='22023';end if;
   r:=pitacco_private.integration_hub_quote_scope(p_store,p_order,q->>'provider',q->>'environment',(q->>'credentialRevision')::bigint,(q->>'connectionRevision')::bigint,(q->>'releaseRevision')::bigint,p_fingerprint,'delivery.quote');
@@ -127,6 +131,7 @@ begin
  perform pg_advisory_xact_lock(hashtextextended('delivery-hub:'||p_order::text,0));
  select * into q from pitacco_private.integration_hub_quote where id=p_quote and store_id=p_store and order_id=p_order for update;
  if not found then raise exception 'Cotação indisponível' using errcode='42501';end if;
+ if q.vehicle='provider_assigned' then raise exception 'Cotação de teste não contratável' using errcode='55000';end if;
  if q.expires_at<=clock_timestamp() or q.fee_cents is distinct from p_confirmed_fee then raise exception 'Cotação vencida ou preço alterado' using errcode='22023';end if;
  perform pitacco_private.integration_hub_quote_scope(p_store,p_order,q.provider,q.environment,q.credential_revision,q.connection_revision,q.release_revision,q.order_fingerprint,'delivery.dispatch');
  -- For now fail closed if any legacy active delivery is present; real dispatch
