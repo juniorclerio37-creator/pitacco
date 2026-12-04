@@ -11,6 +11,10 @@ const phone=v=>typeof v==='string'&&/^\+55\d{10,11}$/.test(v);
 function assertContext(c,t){
  if(c?.environment!=='sandbox'||c.environmentVerified!==true||c.syntheticFixtureVerified!==true||c.bindingVerified!==true||!uuid(c.reservationId)||!uuid(c.storeId)||!uuid(c.orderId)||!id(c.estimateId)||!id(c.serviceType)||!Array.isArray(c.stopIds)||c.stopIds.length!==2||!c.stopIds.every(id)||c.stopIds[0]===c.stopIds[1]||!Number.isSafeInteger(c.credentialRevision)||c.credentialRevision<1||!Number.isSafeInteger(c.feeCents)||c.feeCents<0||!Number.isSafeInteger(c.createdAt)||c.createdAt>t||!Number.isSafeInteger(c.expiresAt)||c.expiresAt<=t+2000||c.expiresAt>c.createdAt+300000||!['bike','moto'].includes(c.vehicle)||!Number.isSafeInteger(c.routeMeters)||c.routeMeters<1||c.routeMeters>(c.vehicle==='bike'?3000:7000)||!name(c.sender?.name)||!phone(c.sender?.phone)||!name(c.recipient?.name)||!phone(c.recipient?.phone))throw Error('unverified_context');
 }
+export async function lalamoveSyntheticContactFingerprint(c){
+ const bytes=new TextEncoder().encode(JSON.stringify([c.sender.name,c.sender.phone,c.recipient.name,c.recipient.phone]));
+ return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
 export async function dispatchMerchantLalamoveSandbox(c,{begin,finish,fetcher=fetch,now=Date.now}={}){
  assertContext(c,now());
  if(typeof begin!=='function'||typeof finish!=='function'||await lalamoveAccountFingerprint(c.fields?.api_key,'sandbox')!==c.accountFingerprint)throw Error('unverified_context');
@@ -20,8 +24,9 @@ export async function dispatchMerchantLalamoveSandbox(c,{begin,finish,fetcher=fe
  const q=(await read.json())?.data;
  if(q?.quotationId!==c.estimateId||q.serviceType!==c.serviceType||q.priceBreakdown?.currency!=='BRL'||decimalBRLCents(q.priceBreakdown.total)!==c.feeCents||!Array.isArray(q.stops)||q.stops.length!==2||q.stops.some((s,i)=>s.stopId!==c.stopIds[i])||!Number.isFinite(Date.parse(q.expiresAt))||Date.parse(q.expiresAt)<=now()+2000)throw Error('quote_changed');
  assertContext(c,now());
- const permit=await begin(c.reservationId);
- if(permit?.state!=='sending'||permit.environment!=='sandbox'||permit.provider!=='lalamove'||permit.reservationId!==c.reservationId||permit.storeId!==c.storeId||permit.orderId!==c.orderId||permit.accountReference!==c.accountFingerprint||permit.credentialRevision!==c.credentialRevision||permit.estimateId!==c.estimateId||permit.feeCents!==c.feeCents||permit.expiresAt!==c.expiresAt||permit.serviceType!==c.serviceType||!Array.isArray(permit.stopIds)||permit.stopIds.length!==2||permit.stopIds.some((s,i)=>s!==c.stopIds[i]))throw Error('reservation_mismatch');
+ const contactFingerprint=await lalamoveSyntheticContactFingerprint(c);
+ const permit=await begin(c.reservationId,contactFingerprint);
+ if(!uuid(permit?.permitId)||permit.contactFingerprint!==contactFingerprint||permit.vehicle!==c.vehicle||permit.routeMeters!==c.routeMeters||permit?.state!=='sending'||permit.environment!=='sandbox'||permit.provider!=='lalamove'||permit.reservationId!==c.reservationId||permit.storeId!==c.storeId||permit.orderId!==c.orderId||permit.accountReference!==c.accountFingerprint||permit.credentialRevision!==c.credentialRevision||permit.estimateId!==c.estimateId||permit.feeCents!==c.feeCents||permit.expiresAt!==c.expiresAt||permit.serviceType!==c.serviceType||!Array.isArray(permit.stopIds)||permit.stopIds.length!==2||permit.stopIds.some((s,i)=>s!==c.stopIds[i]))throw Error('reservation_mismatch');
  let providerReference=null,priceMatches=false;
  try{
   assertContext(c,now());
@@ -35,7 +40,7 @@ export async function dispatchMerchantLalamoveSandbox(c,{begin,finish,fetcher=fe
   }
  }catch{/* lost or malformed reply stays locked; never retry */}
  const state=providerReference&&priceMatches?'submitted':'uncertain';
- const result=await finish({reservationId:c.reservationId,providerReference,state});
+ const result=await finish({reservationId:c.reservationId,permitId:permit.permitId,providerReference,state});
  if(result?.state!==state)throw Error('dispatch_persistence_unconfirmed');
  return {state};
 }
