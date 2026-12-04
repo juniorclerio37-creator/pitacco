@@ -23,8 +23,10 @@ const asaases={
 };
 const date=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'});
 
-export default function Homologation({client,stores,storefrontOrigin}){
- const [store,setStore]=useState(''),[scope,setScope]=useState('asaas'),[status,setStatus]=useState('pending');
+export default function Homologation({client,stores,storefrontOrigin,integrationId}){
+ const fixedScope=integrationId?({'mercado-pago':'mercado_pago',keeta:'marketplaces'}[integrationId]||integrationId):null;
+ const scoped=fixedScope&&Object.hasOwn(checks,fixedScope)?fixedScope:null;
+ const [store,setStore]=useState(''),[scope,setScope]=useState(scoped||'asaas'),[status,setStatus]=useState('pending');
  const [history,setHistory]=useState(null),[historyError,setHistoryError]=useState('');
  const [probe,setProbe]=useState(null),[asaas,setAsaas]=useState(null),[busy,setBusy]=useState('');
  const [error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -126,19 +128,19 @@ export default function Homologation({client,stores,storefrontOrigin}){
    </ul>}
   </div>
 
-  <section aria-label="Homologação de pagamentos">
+  {(!scoped||['pagbank','mercado_pago'].includes(scoped))&&<section aria-label="Homologação de pagamentos">
    <div className="panel">
-    <h3>PagBank e Mercado Pago</h3>
+    <h3>{scoped?paymentHomologationProviders[scoped]:'PagBank e Mercado Pago'}</h3>
     <div className="dispatch-actions">
-     {['pagbank','mercado_pago'].map(provider=><button key={provider} type="button" className="secondary"
+     {(!scoped?['pagbank','mercado_pago']:[scoped]).map(provider=><button key={provider} type="button" className="secondary"
       aria-pressed={scope===provider} disabled={!!busy} onClick={()=>setScope(provider)}>{paymentHomologationProviders[provider]}</button>)}
     </div>
    </div>
    {['pagbank','mercado_pago'].includes(scope)&&
     <PaymentHomologation key={store+scope} client={client} store={store} provider={scope} onEvidence={usePaymentEvidence}/>}
-  </section>
+  </section>}
 
-  <div className="panel">
+  {(!scoped||scoped==='asaas')&&<div className="panel">
    <h3>Verificar cobrança Asaas Sandbox</h3>
    <p>Use o identificador da cobrança de teste. A consulta verifica o Asaas e o registro no Pitacco.</p>
    <form onSubmit={verifyAsaas}>
@@ -154,7 +156,7 @@ export default function Homologation({client,stores,storefrontOrigin}){
      <li>{asaas.recorded?'Confirmação registrada pelo Pitacco.':'Registro da confirmação no Pitacco pendente.'}</li>
     </ul>:<p role="status">{asaases[asaas.outcome]||'Consulta indisponível.'}</p>}
    </div>}
-  </div>
+  </div>}
 
   {scope==='infinitepay'&&
    <PaymentHomologation key={store+scope} client={client} store={store} provider={scope}/>}
@@ -162,7 +164,7 @@ export default function Homologation({client,stores,storefrontOrigin}){
    <h3>Registrar resultado</h3>
    <form onSubmit={saveResult}>
     <label>Teste <select value={scope} onChange={event=>setScope(event.target.value)} disabled={!!busy}>
-     {Object.entries(checks).map(([key,[label]])=><option key={key} value={key}>{label}</option>)}
+     {Object.entries(checks).filter(([key])=>!scoped||key===scoped).map(([key,[label]])=><option key={key} value={key}>{label}</option>)}
     </select></label>
     <label>Resultado <select value={status} onChange={event=>setStatus(event.target.value)} disabled={!!busy}>
      {Object.entries(outcomes).map(([key,label])=><option key={key} value={key}>{label}</option>)}
@@ -178,8 +180,8 @@ export default function Homologation({client,stores,storefrontOrigin}){
   <div className="panel">
    <h3>Histórico de homologação</h3>
    <button type="button" className="secondary" onClick={loadHistory} disabled={busy==='save'}>Atualizar histórico</button>
-   {historyError?<p role="alert">{historyError}</p>:!history?<p role="status">Carregando histórico…</p>:!history.length?<p>Nenhum resultado registrado.</p>:
-    <ul>{history.map(item=><li key={item.id}>
+   {historyError?<p role="alert">{historyError}</p>:!history?<p role="status">Carregando histórico…</p>:!history.some(item=>!scoped||item.scope===scoped)?<p>Nenhum resultado registrado.</p>:
+    <ul>{history.filter(item=>!scoped||item.scope===scoped).map(item=><li key={item.id}>
      <strong>{checks[item.scope][0]} · {outcomes[item.outcome]}</strong>
      <div>{item.store_name||'Plataforma'} · {date.format(new Date(item.recorded_at))}</div>
      <p>{item.notes}</p>
