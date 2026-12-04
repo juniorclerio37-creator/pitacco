@@ -186,6 +186,28 @@ begin
 end $f$;
 revoke all on function public.pitacco_owner_delivery_sandbox_cancel_authorize(uuid,text,uuid,boolean,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_delivery_sandbox_cancel_authorize(uuid,text,uuid,boolean,boolean) to authenticated;
+-- Read-only synthetic quotation authorization; no order, fixture, reserve or release mutation.
+create or replace function public.pitacco_owner_partner_sandbox_quote_authorize(p_store uuid,p_provider text)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a jsonb;r uuid;v bigint;account text;m jsonb;
+begin
+ if auth.uid() is null or auth.jwt()->>'aal' is distinct from 'aal2' or not coalesce(pitacco_private.integration_sandbox_enrollment_allowed(p_store,auth.uid(),auth.jwt()->>'session_id'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_provider='lalamove' then
+  select receiver_id,credential_revision,account_fingerprint into r,v,account from pitacco_private.integration_lalamove_merchant_setup where store_id=p_store and environment='sandbox' and receiver_enabled and webhook_verified;
+  if not found then return jsonb_build_object('authorized',false);end if;
+  a:=public.pitacco_lalamove_merchant_receiver_context(r,'sandbox');
+  select coalesce(jsonb_agg(jsonb_build_object('cityCode',city_code,'serviceType',service_type,'vehicle',vehicle,'environment','sandbox','credentialRevision',credential_revision,'accountFingerprint',account_fingerprint,'serviceVerified',true) order by city_code,service_type),'[]'::jsonb) into m from pitacco_private.integration_lalamove_quote_service where store_id=p_store and environment='sandbox' and credential_revision=v and account_fingerprint=account and enabled;
+ elsif p_provider='uber-direct' then
+  select receiver_id,credential_revision,customer_id::text into r,v,account from pitacco_private.integration_uber_merchant_setup where store_id=p_store and environment='sandbox' and receiver_enabled and webhook_verified_at is not null;
+  if not found then return jsonb_build_object('authorized',false);end if;
+  a:=public.pitacco_uber_merchant_receiver_context(r,'sandbox');
+ else raise exception 'Parceiro inválido' using errcode='22023';
+ end if;
+ if a is null or a->>'store_id' is distinct from p_store::text or a->>'receiver_id' is distinct from r::text or a->>'environment' is distinct from 'sandbox' or a->>'revision' is distinct from v::text then return jsonb_build_object('authorized',false);end if;
+ return jsonb_build_object('authorized',true,'storeId',p_store,'provider',p_provider,'environment','sandbox','receiverId',r,'credentialRevision',v,'accountReference',account,'serviceMappings',coalesce(m,'[]'::jsonb));
+end $f$;
+revoke all on function public.pitacco_owner_partner_sandbox_quote_authorize(uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_partner_sandbox_quote_authorize(uuid,text) to authenticated;
 -- Owner-only historical projection of the SAME sandbox ledger. No new table,
 -- no duplicated report, no write, no provider call, no commercial approval.
 create or replace function public.pitacco_owner_delivery_sandbox_evidence(p_provider text)

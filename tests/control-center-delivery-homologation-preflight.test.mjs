@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation,canCancelSandboxScenario,cancelSandboxScenario,quote99Sandbox,canUse99Scenario,reserve99Scenario,send99Scenario,canCancel99Scenario,cancel99Scenario} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
+import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation,canCancelSandboxScenario,cancelSandboxScenario,quote99Sandbox,canUse99Scenario,reserve99Scenario,send99Scenario,canCancel99Scenario,cancel99Scenario,previewPartnerSandboxQuote} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
 const result=data=>({data,error:null});
 const vault={configured:true,revision:2};
 const registry=p=>[{provider:p,connector_ready:false,production_approved:false,platform_enabled:false}];
@@ -137,4 +137,17 @@ test('99 cancellation is independent of quote expiry and reconciliation is read-
  assert.equal(canCancel99Scenario(r,pending),false);assert.equal(canCancel99Scenario(r,pending,true),true);
  const d=await cancel99Scenario(r,pending,{reconcile:true,invoke:async(name,args)=>{assert.equal(JSON.stringify(args.body),JSON.stringify({action:'reconcile99',scenario_id:s.scenario_id}));return result({scenario_id:s.scenario_id,environment:'sandbox',state:'cancellation_observed',allowNewDispatch:false})}});
  assert.equal(d.allowNewDispatch,false);
+});
+
+test('partner preview never permits reservation or invents Uber distance',async()=>{
+ const store='aa000000-0000-0000-0000-000000000001';
+ const quote={fee_cents:900,vehicle:null,distance_meters:null,duration_minutes:20,expires_at:'2099-01-01T00:00:00Z',contractible:false};
+ const base={state:'preview',provider:'uber-direct',store_id:store,environment:'sandbox',credential_revision:1,persisted:false,quotes:[quote]};
+ const invoke=async(name,args)=>{assert.equal(args.body.action,'partnerQuote');assert.equal(args.body.store_id,store);return result(base)};
+ assert.equal((await previewPartnerSandboxQuote('uber-direct',store,{invoke,confirmed:true})).quotes[0].distance_meters,null);
+ for(const bad of [{...quote,distance_meters:1000},{...quote,contractible:true},{...quote,vehicle:'moto'}]){
+  let denied=false;try{await previewPartnerSandboxQuote('uber-direct',store,{confirmed:true,invoke:async()=>result({...base,quotes:[bad]})})}catch{denied=true}assert.equal(denied,true);
+ }
+ const bike={...quote,vehicle:'bike',distance_meters:3001};
+ let denied=false;try{await previewPartnerSandboxQuote('lalamove',store,{confirmed:true,invoke:async()=>result({...base,provider:'lalamove',quotes:[bike]})})}catch{denied=true}assert.equal(denied,true);
 });

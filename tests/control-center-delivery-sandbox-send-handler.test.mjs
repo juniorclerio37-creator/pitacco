@@ -35,3 +35,10 @@ test('99 cancellation and reconciliation independent of send flag; exact scope a
  assert.equal((await handle(request(input))).status,200);
  const r=await handle(request({action:'reconcile99',scenario_id:id(2)}));assert.equal(r.status,200);assert.equal((await r.json()).allowNewDispatch,false);assert.equal(calls,2);
 });
+
+test('partner comparison uses exact authorized store and strips booking path',async()=>{
+ const input={action:'partnerQuote',provider:'uber-direct',store_id:id(1),confirmed:true};let calls=0;
+ const handle=createSandboxSendHandler({partnerQuoteEnabled:true,authorizePartnerQuote:async()=>({authorized:true,provider:'uber-direct',storeId:id(1),receiverId:id(2),credentialRevision:1,accountReference:id(3),environment:'sandbox',serviceMappings:[]}),runPartnerQuote:async({recheck})=>{await recheck();calls++;return [{fee_cents:900,contractible:false}]}});
+ assert.equal((await handle(request({...input,address:'real customer'}))).status,400);
+ const r=await handle(request(input));assert.equal(r.status,200);assert.equal((await r.json()).persisted,false);assert.equal(calls,1);
+});

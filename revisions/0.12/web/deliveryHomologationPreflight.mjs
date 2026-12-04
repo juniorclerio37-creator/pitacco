@@ -130,3 +130,10 @@ export async function cancel99Scenario(report,s,{invoke,reconcile=false,feeAck=f
  if(r?.error||d?.scenario_id!==s.scenario_id||d.environment!=='sandbox'||d.allowNewDispatch!==false||!(reconcile?['checking','unavailable','cancellation_observed']:['cancellation_requested','cancellation_rejected','uncertain']).includes(d.state))throw Error('cancel_unconfirmed');
  return d;
 }
+
+export async function previewPartnerSandboxQuote(provider,storeId,{invoke,confirmed=false,now=Date.now()}={}){
+ if(!['lalamove','uber-direct'].includes(provider)||!isUuid(storeId)||confirmed!==true||typeof invoke!=='function')throw Error('quote_not_authorized');
+ const r=await invoke('integration-delivery-sandbox-send',{body:{action:'partnerQuote',provider,store_id:storeId,confirmed:true}}),d=r?.data;
+ if(r?.error||d?.state!=='preview'||d.provider!==provider||d.store_id!==storeId||d.environment!=='sandbox'||!revision(d.credential_revision)||d.persisted!==false||!Array.isArray(d.quotes)||d.quotes.length>8||d.quotes.some(q=>q?.contractible!==false||!Number.isSafeInteger(q.fee_cents)||q.fee_cents<0||!Number.isFinite(Date.parse(q.expires_at))||Date.parse(q.expires_at)<=now||(provider==='uber-direct'?(q.distance_meters!==null||q.vehicle!==null):(!['bike','moto'].includes(q.vehicle)||!Number.isSafeInteger(q.distance_meters)||q.distance_meters<1||q.distance_meters>(q.vehicle==='bike'?3000:7000)))))throw Error('quote_unconfirmed');
+ return d;
+}

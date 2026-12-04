@@ -1,4 +1,5 @@
 import {create99EntregaQuoteRunner,create99EntregaPortalDispatchRunner,create99EntregaPortalCancelRunner} from '../_shared/integration-99entrega-quote-runner.mjs';
+import {createPartnerSandboxQuotePreview} from '../_shared/integration-partner-sandbox-quote-preview.mjs';
 import {createSandboxSendHandler} from './handler.mjs';
 import {createSandboxCancelRunner} from '../_shared/integration-delivery-sandbox-cancel-runner.mjs';
 import {createSandboxDispatchRunner} from '../_shared/integration-delivery-sandbox-dispatch-runner.mjs';
@@ -22,7 +23,18 @@ const quote99Enabled=env('PITACCO_99ENTREGA_SANDBOX_QUOTE_ENABLED')==='true'&&!!
 const send99Enabled=env('PITACCO_99ENTREGA_SANDBOX_SEND_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey&&fixture99);
 const cancel99Enabled=env('PITACCO_99ENTREGA_SANDBOX_CANCEL_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey);
 const reconcile99Enabled=env('PITACCO_99ENTREGA_SANDBOX_RECONCILE_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey);
-Deno.serve(createSandboxSendHandler({enabled,cancelEnabled,quote99Enabled,send99Enabled,cancel99Enabled,reconcile99Enabled,
+// Explicitly approved synthetic test addresses only, never browser input.
+type PartnerQuoteFixture={provider:string,storeId:string,credentialRevision:number,accountReference:string,approvedUntil:string,cityCode?:string,pickup:Record<string,unknown>,dropoff:Record<string,unknown>};
+let quoteFixtures:PartnerQuoteFixture[]=[];
+try{const raw=env('PITACCO_PARTNER_SANDBOX_QUOTE_FIXTURES');if(raw&&raw.length<=32000){const v=JSON.parse(raw);if(Array.isArray(v)&&v.length<=32)quoteFixtures=v}}catch{/* unavailable */}
+const partnerQuoteEnabled=env('PITACCO_PARTNER_SANDBOX_QUOTE_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey&&quoteFixtures.length);
+Deno.serve(createSandboxSendHandler({partnerQuoteEnabled,
+ authorizePartnerQuote:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_partner_sandbox_quote_authorize',body,auth,publicKey)},
+ runPartnerQuote:async(input:{scope:{provider:string,storeId:string,credentialRevision:number,accountReference:string},recheck:()=>Promise<void>})=>{
+  if(!partnerQuoteEnabled||!masterKey)throw Error('disabled');
+  return createPartnerSandboxQuotePreview({keyId,masterKey,rpc:(name:string,body:unknown)=>rpc(name,body,'Bearer '+serviceKey,serviceKey),loadFixture:async(s:PartnerQuoteFixture)=>{const matches=quoteFixtures.filter(f=>f&&f.provider===s.provider&&f.storeId===s.storeId&&f.credentialRevision===s.credentialRevision&&f.accountReference===s.accountReference);return matches.length===1?matches[0]:null}})(input);
+ },
+ enabled,cancelEnabled,quote99Enabled,send99Enabled,cancel99Enabled,reconcile99Enabled,
  authorizeCancel99:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_99entrega_cancel_authorize',body,auth,publicKey)},
  runCancel99:async(input:{intentId:string,accountId:string,credentialRevision:number,reconcile:boolean,recheck:()=>Promise<void>})=>{
   if(!(input.reconcile?reconcile99Enabled:cancel99Enabled)||!masterKey)throw Error('disabled');
