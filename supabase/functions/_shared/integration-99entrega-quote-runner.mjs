@@ -63,16 +63,18 @@ export function create99EntregaPortalDispatchRunner({rpc,keyId,masterKey,loadFix
 }
 
 export function create99EntregaPortalCancelRunner({rpc,keyId,masterKey,fetcher=fetch,now=Date.now}={}){
- return async({intentId,accountId,credentialRevision,reconcile,recheck})=>{
+ return async({intentId,accountId,credentialRevision,reconcile,recheck,storeId=null})=>{
   if(!uuid(intentId)||!uuid(accountId)||!Number.isSafeInteger(credentialRevision)||credentialRevision<1||typeof reconcile!=='boolean'||typeof recheck!=='function')throw Error('invalid_scope');
+  if(storeId!==null&&!uuid(storeId))throw Error('invalid_store_scope');
   const getToken=async c=>{
-   if(c.accountId!==accountId||c.credentialRevision!==credentialRevision||c.intentId!==intentId)throw Error('credential_scope_mismatch');
+   if((c.storeId??null)!==storeId||c.accountId!==accountId||c.credentialRevision!==credentialRevision||c.intentId!==intentId)throw Error('credential_scope_mismatch');
    await recheck();
-   const token=await boundManager({rpc,keyId,masterKey,accountId,credentialRevision,fetcher,now}).get();
+   const token=await boundManager({rpc,keyId,masterKey,accountId,credentialRevision,fetcher,now,storeId}).get();
    return {...token,accountId,credentialRevision,environment:'sandbox',environmentVerified:true};
   };
   const guardedRpc=async(name,body)=>{
    if(['pitacco_99entrega_test_cancel_begin','pitacco_99entrega_test_cancel_reconcile_finish'].includes(name))await recheck();
+   if(storeId!==null&&['pitacco_99entrega_test_cancel_context','pitacco_99entrega_test_cancel_begin','pitacco_99entrega_test_cancel_reconcile_context','pitacco_99entrega_test_cancel_reconcile_finish'].includes(name))return rpc(name.replace('_test_cancel_','_store_cancel_'),{...body,p_store:storeId});
    return rpc(name,body);
   };
   const make=reconcile?create99EntregaCancelReconciler:create99EntregaCancelRunner;

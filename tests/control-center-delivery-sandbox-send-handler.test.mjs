@@ -74,3 +74,14 @@ test('99 store send requires the exact authorized store, fee and single reservat
  assert.equal(calls,0);
  const r=await make(false)(request(body));assert.equal(r.status,200);assert.equal((await r.json()).state,'uncertain');assert.equal(calls,1);
 });
+
+test('99 store cancellation and confirmation are store-bound, with no new dispatch',async()=>{
+ const body={action:'cancelStore99',store_id:id(1),scenario_id:id(2),fee_ack:true,store_has_package:true};
+ const a={authorized:true,environment:'sandbox',storeId:id(1),scenario_id:id(2),intent_id:id(3),accountId:id(4),credentialRevision:1};
+ let calls=0;
+ const handle=createSandboxSendHandler({storeCancel99Enabled:true,storeReconcile99Enabled:true,authorizeStoreCancel99:async args=>({...a,reconcile:args.p_reconcile}),runStoreCancel99:async({storeId,reconcile,recheck})=>{await recheck();assert.equal(storeId,id(1));calls++;return {state:reconcile?'cancellation_observed':'uncertain',allowNewDispatch:false}}});
+ assert.equal((await handle(request({...body,store_has_package:false}))).status,400);
+ assert.equal((await handle(request({...body,store_id:id(9)}))).status,403);
+ assert.equal((await handle(request(body))).status,200);
+ const r=await handle(request({action:'reconcileStore99',store_id:id(1),scenario_id:id(2)}));assert.equal(r.status,200);assert.equal((await r.json()).allowNewDispatch,false);assert.equal(calls,2);
+});

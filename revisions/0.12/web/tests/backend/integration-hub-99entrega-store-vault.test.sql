@@ -95,6 +95,48 @@ do $test$ declare s uuid:='ad200000-0000-0000-0000-000000000001';r uuid:=current
  begin perform public.pitacco_99entrega_store_dispatch_begin(s,r);raise exception 'replay accepted';exception when insufficient_privilege then null;end;
 end $test$;
 reset role;
+-- A second synthetic scenario exercises submitted, cancelled and observed;
+-- the first remains uncertain and cannot be reused.
+set local role service_role;
+do $test$ declare a uuid:='ad300000-0000-0000-0000-000000000001';s uuid:='ad200000-0000-0000-0000-000000000001';u uuid:='ad100000-0000-0000-0000-000000000001';o uuid:='ad400000-0000-0000-0000-000000000002';j jsonb;begin
+ j:=public.pitacco_99entrega_store_quote_record(s,u,u,a,1,o,'pitacco-test-'||o::text,'store-cancel-quote',900,now(),now()+interval '5 minutes',repeat('b',64));
+ perform set_config('test.store99_cancel_quote',j->>'quoteId',true);
+end $test$;
+reset role;
+set local role authenticated;
+do $test$ declare s uuid:='ad200000-0000-0000-0000-000000000001';q uuid:=current_setting('test.store99_cancel_quote')::uuid;j jsonb;begin
+ perform public.pitacco_owner_99entrega_store_reserve(s,q,900,true);
+ j:=public.pitacco_owner_99entrega_store_send_authorize(s,q,900,true);
+ perform set_config('test.store99_cancel_reservation',j->>'reservation_id',true);
+end $test$;
+reset role;
+set local role service_role;
+do $test$ declare s uuid:='ad200000-0000-0000-0000-000000000001';r uuid:=current_setting('test.store99_cancel_reservation')::uuid;begin
+ perform public.pitacco_99entrega_store_dispatch_begin(s,r);
+ assert public.pitacco_99entrega_dispatch_finish(r,'fixture-store-cancel')->>'state'='submitted';
+end $test$;
+reset role;
+update pitacco_private.integration_dispatch_test_quote set expires_at=now()-interval '1 second' where id=current_setting('test.store99_cancel_quote')::uuid;
+set local role authenticated;
+do $test$ declare s uuid:='ad200000-0000-0000-0000-000000000001';q uuid:=current_setting('test.store99_cancel_quote')::uuid;j jsonb;begin
+ begin perform public.pitacco_owner_99entrega_store_cancel_authorize(s,q,true,false,false);raise exception 'missing custody';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_owner_99entrega_cancel_authorize(q,true,true,false);raise exception 'global cancel accepted';exception when insufficient_privilege then null;end;
+ j:=public.pitacco_owner_99entrega_store_cancel_authorize(s,q,true,true,false);
+ perform set_config('test.store99_cancel_intent',j->>'intent_id',true);
+end $test$;
+reset role;
+set local role service_role;
+do $test$ declare s uuid:='ad200000-0000-0000-0000-000000000001';i uuid:=current_setting('test.store99_cancel_intent')::uuid;j jsonb;e jsonb;p uuid;begin
+ assert public.pitacco_99entrega_test_cancel_context(i) is null;
+ j:=public.pitacco_99entrega_store_cancel_context(s,i);
+ assert j->>'storeId'=s::text;
+ e:=jsonb_build_object('accountId',j->>'accountId','externalOrderId',j->>'externalOrderId','orderId',j->>'orderId','revision',j->'revision','status','waiting','replacementId',null);
+ p:=(public.pitacco_99entrega_store_cancel_begin(s,i,e)->>'permitId')::uuid;
+ assert public.pitacco_99entrega_test_cancel_finish(i,p,'uncertain')->>'allowNewDispatch'='false';
+ assert public.pitacco_99entrega_test_cancel_reconcile_context(i) is null;
+ assert public.pitacco_99entrega_store_cancel_reconcile_finish(s,i,e||'{"status":"canceled"}')->>'state'='cancellation_observed';
+end $test$;
+reset role;
 update pitacco_private.integration_credential_vault set revoked_at=now() where provider='99entrega' and store_id='ad200000-0000-0000-0000-000000000001';
 set local role service_role;
 do $test$ begin

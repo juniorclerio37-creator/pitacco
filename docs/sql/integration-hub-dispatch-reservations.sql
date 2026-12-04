@@ -332,6 +332,17 @@ begin
 end $f$;
 revoke all on function public.pitacco_owner_99entrega_store_send_authorize(uuid,uuid,bigint,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_99entrega_store_send_authorize(uuid,uuid,bigint,boolean) to authenticated;
+-- A single scoped resolver for the existing cancellation ledger.
+create or replace function pitacco_private.integration_99entrega_cancel_credential(p_store uuid,p_quote uuid)
+returns bigint language plpgsql set search_path='' as $f$
+declare q pitacco_private.integration_dispatch_test_quote%rowtype;
+begin
+ if p_store is null then return pitacco_private.integration_99entrega_quote_credential(p_quote);end if;
+ select * into q from pitacco_private.integration_dispatch_test_quote where id=p_quote and quoted_at is not null and external_reference='pitacco-test-'||test_order_id::text and not exists(select 1 from public.orders o where o.id=test_order_id);
+ if not found or public.pitacco_99entrega_store_bound_sandbox_credential(q.account_id,p_store,q.credential_revision) is null then return null;end if;
+ return q.credential_revision;
+end $f$;
+revoke all on function pitacco_private.integration_99entrega_cancel_credential(uuid,uuid) from public,anon,authenticated,service_role;
 -- Sandbox-only 99Entrega cancellation: this legacy test account is not a
 -- merchant account. Never map its synthetic order UUID to a real store order.
 create table if not exists pitacco_private.integration_99entrega_test_cancel(
@@ -352,37 +363,47 @@ alter table pitacco_private.integration_99entrega_test_cancel
  add column if not exists actor_session uuid,
  add column if not exists fee_acknowledged boolean not null default false;
 -- Explicit test-operator action; never called by a browser or automatically.
-create or replace function public.pitacco_99entrega_test_cancel_request(p_reservation uuid,p_package_at_store boolean)
+create or replace function pitacco_private.integration_99entrega_cancel_request_scoped(p_store uuid,p_reservation uuid,p_package_at_store boolean)
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare r pitacco_private.integration_dispatch_test_reservation%rowtype;c pitacco_private.integration_99entrega_test_cancel%rowtype;
 begin
  if p_package_at_store is distinct from true then raise exception 'Confirme que o pacote permanece na loja' using errcode='22023';end if;
  perform pg_catalog.pg_advisory_xact_lock(992026,2);
  select * into r from pitacco_private.integration_dispatch_test_reservation where id=p_reservation and state='submitted' for update;
- if not found or pitacco_private.integration_99entrega_quote_credential(r.quote_id) is null or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) or not exists(select 1 from pitacco_private.integration_99entrega_test_delivery d where d.account_id=r.account_id and d.external_reference=r.external_reference and d.provider_reference=r.provider_reference and d.environment_verified and d.status in ('finding','waiting')) then raise exception 'Entrega de teste indisponível' using errcode='42501';end if;
+ if not found or pitacco_private.integration_99entrega_cancel_credential(p_store,r.quote_id) is null or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) or not exists(select 1 from pitacco_private.integration_99entrega_test_delivery d where d.account_id=r.account_id and d.external_reference=r.external_reference and d.provider_reference=r.provider_reference and d.environment_verified and d.status in ('finding','waiting')) then raise exception 'Entrega de teste indisponível' using errcode='42501';end if;
  insert into pitacco_private.integration_99entrega_test_cancel(reservation_id) values(r.id) on conflict(reservation_id) do nothing;
  select * into c from pitacco_private.integration_99entrega_test_cancel where reservation_id=r.id;
  return jsonb_build_object('intentId',c.id,'state',c.state,'allowNewDispatch',false);
 end $f$;
-create or replace function public.pitacco_99entrega_test_cancel_context(p_intent uuid)
+revoke all on function pitacco_private.integration_99entrega_cancel_request_scoped(uuid,uuid,boolean) from public,anon,authenticated,service_role;
+create or replace function public.pitacco_99entrega_test_cancel_request(p_reservation uuid,p_package_at_store boolean)
+returns jsonb language sql security definer set search_path='' as $f$
+ select pitacco_private.integration_99entrega_cancel_request_scoped(null,p_reservation,p_package_at_store)
+$f$;
+create or replace function pitacco_private.integration_99entrega_cancel_context_scoped(p_store uuid,p_intent uuid)
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare c pitacco_private.integration_99entrega_test_cancel%rowtype;r pitacco_private.integration_dispatch_test_reservation%rowtype;d pitacco_private.integration_99entrega_test_delivery%rowtype;
 begin
  select * into c from pitacco_private.integration_99entrega_test_cancel where id=p_intent and state='awaiting_review' and permit_id is null and requested_at between clock_timestamp()-interval '2 minutes' and clock_timestamp();
- if not found or (c.actor_id is not null and (c.actor_session is null or not c.fee_acknowledged or not pitacco_private.integration_vault_owner_allowed(c.actor_id,c.actor_session::text))) then return null;end if;
+ if not found or (p_store is not null and (c.actor_id is null or c.actor_session is null or not c.fee_acknowledged or not coalesce(pitacco_private.integration_sandbox_enrollment_allowed(p_store,c.actor_id,c.actor_session::text),false))) or (p_store is null and c.actor_id is not null and (c.actor_session is null or not c.fee_acknowledged or not pitacco_private.integration_vault_owner_allowed(c.actor_id,c.actor_session::text))) then return null;end if;
  select * into r from pitacco_private.integration_dispatch_test_reservation where id=c.reservation_id and state='submitted';
- if not found or pitacco_private.integration_99entrega_quote_credential(r.quote_id) is null or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) then return null;end if;
+ if not found or pitacco_private.integration_99entrega_cancel_credential(p_store,r.quote_id) is null or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) then return null;end if;
  select * into d from pitacco_private.integration_99entrega_test_delivery where account_id=r.account_id and external_reference=r.external_reference and provider_reference=r.provider_reference and environment_verified and status in ('finding','waiting');
  if not found then return null;end if;
- return jsonb_build_object('intentId',c.id,'reservationId',r.id,'accountId',r.account_id,'externalOrderId',r.external_reference,'orderId',r.provider_reference,'revision',d.revision,'credentialRevision',pitacco_private.integration_99entrega_quote_credential(r.quote_id),'environment','sandbox','environmentVerified',true);
+ return jsonb_build_object('intentId',c.id,'reservationId',r.id,'accountId',r.account_id,'externalOrderId',r.external_reference,'orderId',r.provider_reference,'revision',d.revision,'credentialRevision',pitacco_private.integration_99entrega_cancel_credential(p_store,r.quote_id),'environment','sandbox','environmentVerified',true)||case when p_store is null then '{}'::jsonb else jsonb_build_object('storeId',p_store) end;
 end $f$;
-create or replace function public.pitacco_99entrega_test_cancel_begin(p_intent uuid,p_preflight jsonb)
+revoke all on function pitacco_private.integration_99entrega_cancel_context_scoped(uuid,uuid) from public,anon,authenticated,service_role;
+create or replace function public.pitacco_99entrega_test_cancel_context(p_intent uuid)
+returns jsonb language sql security definer set search_path='' as $f$
+ select pitacco_private.integration_99entrega_cancel_context_scoped(null,p_intent)
+$f$;
+create or replace function pitacco_private.integration_99entrega_cancel_begin_scoped(p_store uuid,p_intent uuid,p_preflight jsonb)
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare j jsonb;p uuid;c pitacco_private.integration_99entrega_test_cancel%rowtype;
 begin
  perform pg_catalog.pg_advisory_xact_lock(992026,2);
  select * into c from pitacco_private.integration_99entrega_test_cancel where id=p_intent for update;
- j:=public.pitacco_99entrega_test_cancel_context(p_intent);
+ j:=pitacco_private.integration_99entrega_cancel_context_scoped(p_store,p_intent);
  if j is null then raise exception 'Cancelamento indisponível' using errcode='42501';end if;
  -- A different current provider ID is allowed only after a direct lookup
  -- of the stable external ID; an unresolved replacement is not eligible.
@@ -391,6 +412,11 @@ begin
  update pitacco_private.integration_99entrega_test_cancel set state='sending',permit_id=p,observed_reference=p_preflight->>'orderId',sent_at=clock_timestamp() where id=c.id;
  return j||jsonb_build_object('permitId',p,'state','sending','observedOrderId',p_preflight->>'orderId');
 end $f$;
+revoke all on function pitacco_private.integration_99entrega_cancel_begin_scoped(uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+create or replace function public.pitacco_99entrega_test_cancel_begin(p_intent uuid,p_preflight jsonb)
+returns jsonb language sql security definer set search_path='' as $f$
+ select pitacco_private.integration_99entrega_cancel_begin_scoped(null,p_intent,p_preflight)
+$f$;
 create or replace function public.pitacco_99entrega_test_cancel_finish(p_intent uuid,p_permit uuid,p_state text)
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare c pitacco_private.integration_99entrega_test_cancel%rowtype;
@@ -413,24 +439,29 @@ grant execute on function public.pitacco_99entrega_test_cancel_request(uuid,bool
 alter table pitacco_private.integration_99entrega_test_cancel
  add column if not exists cancellation_observed_at timestamptz,
  add column if not exists cancellation_observed_reference text;
-create or replace function public.pitacco_99entrega_test_cancel_reconcile_context(p_intent uuid)
+create or replace function pitacco_private.integration_99entrega_cancel_reconcile_context_scoped(p_store uuid,p_intent uuid)
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare c pitacco_private.integration_99entrega_test_cancel%rowtype;r pitacco_private.integration_dispatch_test_reservation%rowtype;d pitacco_private.integration_99entrega_test_delivery%rowtype;
 begin
  select * into c from pitacco_private.integration_99entrega_test_cancel where id=p_intent and state in ('cancellation_requested','uncertain','sending') and permit_id is not null and sent_at is not null and observed_reference is not null;
  if not found then return null;end if;
  select * into r from pitacco_private.integration_dispatch_test_reservation where id=c.reservation_id and state='submitted';
- if not found or pitacco_private.integration_99entrega_quote_credential(r.quote_id) is null or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) then return null;end if;
+ if not found or pitacco_private.integration_99entrega_cancel_credential(p_store,r.quote_id) is null or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) then return null;end if;
  select * into d from pitacco_private.integration_99entrega_test_delivery where account_id=r.account_id and external_reference=r.external_reference and provider_reference=r.provider_reference and environment_verified;
  if not found or d.status in ('delivering','completed') then return null;end if;
- return jsonb_build_object('intentId',c.id,'reservationId',r.id,'accountId',r.account_id,'externalOrderId',r.external_reference,'observedOrderId',c.observed_reference,'revision',d.revision,'credentialRevision',pitacco_private.integration_99entrega_quote_credential(r.quote_id),'environment','sandbox','environmentVerified',true);
+ return jsonb_build_object('intentId',c.id,'reservationId',r.id,'accountId',r.account_id,'externalOrderId',r.external_reference,'observedOrderId',c.observed_reference,'revision',d.revision,'credentialRevision',pitacco_private.integration_99entrega_cancel_credential(p_store,r.quote_id),'environment','sandbox','environmentVerified',true)||case when p_store is null then '{}'::jsonb else jsonb_build_object('storeId',p_store) end;
 end $f$;
-create or replace function public.pitacco_99entrega_test_cancel_reconcile_finish(p_intent uuid,p_evidence jsonb)
+revoke all on function pitacco_private.integration_99entrega_cancel_reconcile_context_scoped(uuid,uuid) from public,anon,authenticated,service_role;
+create or replace function public.pitacco_99entrega_test_cancel_reconcile_context(p_intent uuid)
+returns jsonb language sql security definer set search_path='' as $f$
+ select pitacco_private.integration_99entrega_cancel_reconcile_context_scoped(null,p_intent)
+$f$;
+create or replace function pitacco_private.integration_99entrega_cancel_reconcile_finish_scoped(p_store uuid,p_intent uuid,p_evidence jsonb)
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare j jsonb;c pitacco_private.integration_99entrega_test_cancel%rowtype;
 begin
  perform pg_catalog.pg_advisory_xact_lock(992026,2);
- j:=public.pitacco_99entrega_test_cancel_reconcile_context(p_intent);
+ j:=pitacco_private.integration_99entrega_cancel_reconcile_context_scoped(p_store,p_intent);
  if j is null then return jsonb_build_object('committed',false,'allowNewDispatch',false);end if;
  if p_evidence is null or p_evidence->>'accountId' is distinct from j->>'accountId' or p_evidence->>'externalOrderId' is distinct from j->>'externalOrderId' or p_evidence->>'orderId' is distinct from j->>'observedOrderId' or p_evidence->>'revision' is distinct from j->>'revision' or p_evidence->>'status' is distinct from 'canceled' or not (p_evidence ? 'replacementId') or p_evidence->'replacementId' is distinct from 'null'::jsonb then return jsonb_build_object('committed',false,'allowNewDispatch',false);end if;
  select * into c from pitacco_private.integration_99entrega_test_cancel where id=p_intent for update;
@@ -439,6 +470,11 @@ begin
  -- closure. Observing cancellation is NOT authorization to dispatch again.
  return jsonb_build_object('committed',true,'state','cancellation_observed','allowNewDispatch',false);
 end $f$;
+revoke all on function pitacco_private.integration_99entrega_cancel_reconcile_finish_scoped(uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+create or replace function public.pitacco_99entrega_test_cancel_reconcile_finish(p_intent uuid,p_evidence jsonb)
+returns jsonb language sql security definer set search_path='' as $f$
+ select pitacco_private.integration_99entrega_cancel_reconcile_finish_scoped(null,p_intent,p_evidence)
+$f$;
 revoke all on function public.pitacco_99entrega_test_cancel_reconcile_context(uuid),public.pitacco_99entrega_test_cancel_reconcile_finish(uuid,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_99entrega_test_cancel_reconcile_context(uuid),public.pitacco_99entrega_test_cancel_reconcile_finish(uuid,jsonb) to service_role;
 -- Control Center shares the original cancellation and reconciliation ledger.
@@ -471,4 +507,64 @@ begin
 end $f$;
 revoke all on function public.pitacco_owner_99entrega_cancel_authorize(uuid,boolean,boolean,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_99entrega_cancel_authorize(uuid,boolean,boolean,boolean) to authenticated;
+create or replace function public.pitacco_99entrega_store_cancel_context(p_store uuid,p_intent uuid)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+begin
+ if p_store is null then raise exception 'Loja obrigatória' using errcode='22023';end if;
+ return pitacco_private.integration_99entrega_cancel_context_scoped(p_store,p_intent);
+end $f$;
+revoke all on function public.pitacco_99entrega_store_cancel_context(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_store_cancel_context(uuid,uuid) to service_role;
+create or replace function public.pitacco_99entrega_store_cancel_begin(p_store uuid,p_intent uuid,p_preflight jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+begin
+ if p_store is null then raise exception 'Loja obrigatória' using errcode='22023';end if;
+ return pitacco_private.integration_99entrega_cancel_begin_scoped(p_store,p_intent,p_preflight);
+end $f$;
+revoke all on function public.pitacco_99entrega_store_cancel_begin(uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_store_cancel_begin(uuid,uuid,jsonb) to service_role;
+create or replace function public.pitacco_99entrega_store_cancel_reconcile_context(p_store uuid,p_intent uuid)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+begin
+ if p_store is null then raise exception 'Loja obrigatória' using errcode='22023';end if;
+ return pitacco_private.integration_99entrega_cancel_reconcile_context_scoped(p_store,p_intent);
+end $f$;
+revoke all on function public.pitacco_99entrega_store_cancel_reconcile_context(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_store_cancel_reconcile_context(uuid,uuid) to service_role;
+create or replace function public.pitacco_99entrega_store_cancel_reconcile_finish(p_store uuid,p_intent uuid,p_evidence jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+begin
+ if p_store is null then raise exception 'Loja obrigatória' using errcode='22023';end if;
+ return pitacco_private.integration_99entrega_cancel_reconcile_finish_scoped(p_store,p_intent,p_evidence);
+end $f$;
+revoke all on function public.pitacco_99entrega_store_cancel_reconcile_finish(uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_store_cancel_reconcile_finish(uuid,uuid,jsonb) to service_role;
+create or replace function public.pitacco_owner_99entrega_store_cancel_authorize(p_store uuid,p_quote uuid,p_fee_ack boolean,p_package_at_store boolean,p_reconcile boolean)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a jsonb;q pitacco_private.integration_dispatch_test_quote%rowtype;r pitacco_private.integration_dispatch_test_reservation%rowtype;c pitacco_private.integration_99entrega_test_cancel%rowtype;j jsonb;
+begin
+ a:=public.pitacco_owner_99entrega_store_quote_authorize(p_store);
+ if a->>'authorized' is distinct from 'true' then raise exception 'Conta indisponível' using errcode='42501';end if;
+ if p_reconcile is null or (not p_reconcile and (p_fee_ack is distinct from true or p_package_at_store is distinct from true)) then raise exception 'Confirme custódia e eventual taxa' using errcode='22023';end if;
+ perform pg_advisory_xact_lock(992026,2);
+ select * into q from pitacco_private.integration_dispatch_test_quote where id=p_quote and account_id=(a->>'accountId')::uuid and credential_revision=(a->>'credentialRevision')::bigint and quoted_at is not null and external_reference='pitacco-test-'||test_order_id::text and not exists(select 1 from public.orders o where o.id=test_order_id);
+ if not found then raise exception 'Cenário indisponível' using errcode='42501';end if;
+ select * into r from pitacco_private.integration_dispatch_test_reservation where quote_id=q.id and account_id=q.account_id and test_order_id=q.test_order_id and external_reference=q.external_reference and state='submitted' and actor_id is not null and actor_session is not null for update;
+ if not found then raise exception 'Entrega indisponível' using errcode='42501';end if;
+ if p_reconcile then
+  select * into c from pitacco_private.integration_99entrega_test_cancel where reservation_id=r.id and permit_id is not null and state in ('sending','uncertain','cancellation_requested') and cancellation_observed_at is null;
+  if not found then raise exception 'Conciliação indisponível' using errcode='42501';end if;
+ else
+  j:=pitacco_private.integration_99entrega_cancel_request_scoped(p_store,r.id,true);
+  select * into c from pitacco_private.integration_99entrega_test_cancel where id=(j->>'intentId')::uuid and reservation_id=r.id and state='awaiting_review' and permit_id is null and requested_at between clock_timestamp()-interval '2 minutes' and clock_timestamp() for update;
+  if not found then raise exception 'Cancelamento já iniciado ou expirado' using errcode='55000';end if;
+  if c.actor_id is null then
+   update pitacco_private.integration_99entrega_test_cancel set actor_id=auth.uid(),actor_session=(auth.jwt()->>'session_id')::uuid,fee_acknowledged=true where id=c.id returning * into c;
+  end if;
+  if c.actor_id is distinct from auth.uid() or c.actor_session::text is distinct from auth.jwt()->>'session_id' or not c.fee_acknowledged then raise exception 'Sessão indisponível' using errcode='42501';end if;
+ end if;
+ return jsonb_build_object('authorized',true,'scenario_id',q.id,'storeId',p_store,'intent_id',c.id,'accountId',q.account_id,'credentialRevision',q.credential_revision,'environment','sandbox','reconcile',p_reconcile);
+end $f$;
+revoke all on function public.pitacco_owner_99entrega_store_cancel_authorize(uuid,uuid,boolean,boolean,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_99entrega_store_cancel_authorize(uuid,uuid,boolean,boolean,boolean) to authenticated;
 commit;

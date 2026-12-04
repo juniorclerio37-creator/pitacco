@@ -167,3 +167,14 @@ export async function sendStore99Scenario(report,s,storeId,{invoke,confirmed=fal
  if(r?.error||d?.scenario_id!==s.scenario_id||d.store_id!==storeId||d.environment!=='sandbox'||!['submitted','uncertain'].includes(d.state))throw Error('send_unconfirmed');
  return d;
 }
+
+export function canCancelStore99Scenario(report,s,storeId,reconcile=false){
+ return !!(report?.provider==='99entrega'&&isUuid(storeId)&&report.storeId===storeId&&report.scenarios?.includes(s)&&s.store_id===storeId&&isUuid(s.scenario_id)&&s.current_credential===true&&revision(s.credential_revision)&&Number.isFinite(Date.parse(s.quoted_at))&&s.reservation_state==='submitted'&&(reconcile?s.reconcile_available===true&&!s.cancellation_observed:s.cancel_available===true&&s.cancel_state===null));
+}
+export async function cancelStore99Scenario(report,s,storeId,{invoke,reconcile=false,feeAck=false,storeHasPackage=false}={}){
+ if(!canCancelStore99Scenario(report,s,storeId,reconcile)||typeof invoke!=='function'||(!reconcile&&(feeAck!==true||storeHasPackage!==true)))throw Error('cancel_not_authorized');
+ const body=reconcile?{action:'reconcileStore99',store_id:storeId,scenario_id:s.scenario_id}:{action:'cancelStore99',store_id:storeId,scenario_id:s.scenario_id,fee_ack:true,store_has_package:true};
+ const r=await invoke('integration-delivery-sandbox-send',{body}),d=r?.data;
+ if(r?.error||d?.scenario_id!==s.scenario_id||d.store_id!==storeId||d.environment!=='sandbox'||d.allowNewDispatch!==false||!(reconcile?['checking','unavailable','cancellation_observed']:['cancellation_requested','cancellation_rejected','uncertain']).includes(d.state))throw Error('cancel_unconfirmed');
+ return d;
+}
