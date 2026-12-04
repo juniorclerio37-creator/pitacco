@@ -61,6 +61,15 @@ do $test$ declare s uuid:='ab200000-0000-0000-0000-000000000001';o uuid:='ab3000
  assert public.pitacco_delivery_hub_lalamove_quote_context(s,'ab300000-0000-0000-0000-000000000002',a,a) is null;
 end $test$;
 reset role;
+set local role authenticated;
+do $test$ declare j jsonb;begin
+ j:=public.pitacco_merchant_delivery_quote_authorize('ab200000-0000-0000-0000-000000000001','ab300000-0000-0000-0000-000000000001');
+ assert j->>'available'='true' and j->>'actorId'='ab100000-0000-0000-0000-000000000001' and j->>'sessionId'='ab100000-0000-0000-0000-000000000001';
+ assert not (j?'envelope') and not (j?'basis');
+ assert public.pitacco_merchant_delivery_quote_authorize('ab200000-0000-0000-0000-000000000001','ab300000-0000-0000-0000-000000000002')->>'available'='false';
+ begin perform public.pitacco_merchant_delivery_quote_authorize('ab200000-0000-0000-0000-000000000002','ab300000-0000-0000-0000-000000000002');raise exception 'unauthorized';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
 set local role service_role;
 do $test$ declare s uuid:='ab200000-0000-0000-0000-000000000001';o uuid:='ab300000-0000-0000-0000-000000000001';a uuid:='ab100000-0000-0000-0000-000000000001';q jsonb;j jsonb;ts bigint:=floor(extract(epoch from clock_timestamp())*1000);begin
  q:=jsonb_build_object('storeId',s,'orderId',o,'provider','lalamove','environment','production','accountReference',repeat('a',64),'credentialRevision',1,'connectionRevision',1,'releaseRevision',1,'routeRevision',1,'estimateId','partner_fixture','externalOrderId','fixture_order','vehicle','bike','vehicleVerified',true,'currency','BRL','feeCents',900,'distanceMeters',3000,'createdAt',ts,'expiresAt',ts+240000);
