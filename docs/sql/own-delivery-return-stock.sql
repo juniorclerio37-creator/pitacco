@@ -36,6 +36,9 @@ begin
   return jsonb_build_object('restocked',true,'quantity',e.quantity);
  end if;
  if exists(select 1 from public.orders o where o.id=r.order_id and o.receipt->>'ifood_test'='true') or exists(select 1 from pitacco_private.ifood_merchants m where m.store_id=r.store_id and m.test_only and not exists(select 1 from pitacco_private.ifood_merchants live where live.store_id=r.store_id and not live.test_only)) then raise exception 'Pedido de teste não altera estoque real' using errcode='55000';end if;
+ -- The older sealed-beverage recovery uses its own verified original debit.
+ -- Never credit the same product through both recovery systems.
+ if exists(select 1 from public.pitacco_cancel_beverage_units u where u.order_id=r.order_id and u.store_id=r.store_id and u.product_id=pid) then raise exception 'Utilize a recuperação de bebidas lacradas vinculada à baixa original' using errcode='55000';end if;
  -- Exact catalog binding and enabled stock only. Do not invent a stock row,
  -- convert ingredients, match product names or re-credit variants/combinations.
  update public.pitacco_finished_product_stock s set balance=s.balance+qty,updated_at=clock_timestamp()
@@ -55,7 +58,7 @@ begin
  select * into r from pitacco_private.own_delivery_returns where delivery_id=p_delivery;
  if auth.uid() is null or not found or not coalesce(public.is_store_manager(r.store_id),false) then raise exception 'Sem permissão' using errcode='42501';end if;
  if r.state<>'received' then return '[]'::jsonb;end if;
- return coalesce((select jsonb_agg(jsonb_build_object('line', (i->>'line')::integer,'enabled',exists(select 1 from public.pitacco_finished_product_stock s join public.products p on p.id=s.product_id and p.store_id=s.store_id where s.store_id=r.store_id and s.product_id::text=i->>'finished_product_id' and s.enabled),'restocked',e.quantity is not null,'quantity',e.quantity) order by (i->>'line')::integer)
+ return coalesce((select jsonb_agg(jsonb_build_object('line', (i->>'line')::integer,'enabled',exists(select 1 from public.pitacco_finished_product_stock s join public.products p on p.id=s.product_id and p.store_id=s.store_id where s.store_id=r.store_id and s.product_id::text=i->>'finished_product_id' and s.enabled and not exists(select 1 from public.pitacco_cancel_beverage_units u where u.order_id=r.order_id and u.store_id=r.store_id and u.product_id=s.product_id)),'restocked',e.quantity is not null,'quantity',e.quantity) order by (i->>'line')::integer)
  from jsonb_array_elements(r.items) i left join pitacco_private.own_return_finished_stock_entries e on e.delivery_id=r.delivery_id and e.line_no=(i->>'line')::integer),'[]'::jsonb);
 end $f$;
 revoke all on function public.pitacco_own_return_restock_status(uuid) from public,anon,authenticated,service_role;
