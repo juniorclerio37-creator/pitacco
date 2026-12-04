@@ -206,4 +206,31 @@ begin
  return jsonb_build_object('state','cancellation_confirmed','allowNewDispatch',true,'environment','sandbox');
 end $f$;
 revoke all on function pitacco_private.integration_hub_sandbox_cancel_release(uuid,text,boolean,boolean,boolean) from public,anon,authenticated,service_role;
+-- Internal context for cancellation only. No merchant browser access, and no
+-- dependency on the global flag for NEW dispatches.
+create or replace function public.pitacco_delivery_hub_sandbox_cancel_context(p_intent uuid)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare i pitacco_private.integration_hub_cancel_intent%rowtype;d pitacco_private.integration_hub_dispatch%rowtype;q pitacco_private.integration_hub_quote%rowtype;a jsonb;r uuid;t timestamptz:=clock_timestamp();
+begin
+ select * into i from pitacco_private.integration_hub_cancel_intent where id=p_intent and state='awaiting_review' and permit_id is null and fee_acknowledged and store_custody_confirmed_at between t-interval '2 minutes' and t;
+ if not found then return null;end if;
+ select * into d from pitacco_private.integration_hub_dispatch where id=i.dispatch_id and environment='sandbox' and provider in ('lalamove','uber-direct') and state='submitted' and provider_reference is not null;
+ if not found or not exists(select 1 from public.store_members m where m.store_id=d.store_id and m.user_id=i.actor_id and m.role='gestor') then return null;end if;
+ select * into q from pitacco_private.integration_hub_quote where id=d.quote_id and store_id=d.store_id and order_id=d.order_id and provider=d.provider and environment='sandbox';
+ if not found or not exists(select 1 from pitacco_private.integration_hub_sandbox_fixture where quote_id=q.id and approved_until>t) then return null;end if;
+ if exists(select 1 from public.deliveries where store_id=d.store_id and order_id=d.order_id and collected_at is not null) or not exists(select 1 from public.orders where id=d.order_id and store_id=d.store_id and status='accepted') then return null;end if;
+ if d.provider='lalamove' then
+  select receiver_id into r from pitacco_private.integration_lalamove_merchant_setup where store_id=d.store_id and environment='sandbox' and credential_revision=q.credential_revision and account_fingerprint=q.account_reference and receiver_enabled and webhook_verified;
+  if not found then return null;end if;
+  a:=public.pitacco_lalamove_merchant_receiver_context(r,'sandbox');
+ else
+  select receiver_id into r from pitacco_private.integration_uber_merchant_setup where store_id=d.store_id and environment='sandbox' and credential_revision=q.credential_revision and customer_id::text=q.account_reference and receiver_enabled and webhook_verified_at is not null;
+  if not found then return null;end if;
+  a:=public.pitacco_uber_merchant_receiver_context(r,'sandbox');
+ end if;
+ if a is null or a->>'store_id' is distinct from d.store_id::text or a->>'environment' is distinct from 'sandbox' or a->>'revision' is distinct from q.credential_revision::text then return null;end if;
+ return jsonb_build_object('intentId',i.id,'dispatchId',d.id,'orderId',d.order_id,'storeId',d.store_id,'provider',d.provider,'providerOrderId',d.provider_reference,'environment','sandbox','credentialRevision',q.credential_revision,'accountReference',q.account_reference,'possibleFeeAcknowledged',true,'storeCustodyConfirmed',true,'account',a);
+end $f$;
+revoke all on function public.pitacco_delivery_hub_sandbox_cancel_context(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_delivery_hub_sandbox_cancel_context(uuid) to service_role;
 commit;
