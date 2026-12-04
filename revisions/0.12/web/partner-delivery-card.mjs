@@ -12,8 +12,32 @@ const states={
  attention:{label:'Entrega requer atenção',detail:'Confira a situação antes de solicitar outro entregador.',tone:'danger'},
  ready_for_requote:{label:'Busca encerrada',detail:'Disponível para nova cotação após confirmação.',tone:'warning'}
 };
+const providers={'99entrega':'99Entrega','uber-direct':'Uber Direct','ifood-shipping':'iFood Sob Demanda','lalamove':'Lalamove'};
+const vehicles={moto:'Moto',car:'Carro',bike:'Bicicleta',van:'Van',utility:'Utilitário',truck:'Caminhão',walking:'A pé'};
+const activeStates=new Set(['courier_on_way','courier_arrived','in_delivery']);
+function safeText(value,max=100){return typeof value==='string'&&value.trim()&&value.length<=max&&!/[\u0000-\u001f\u007f]/.test(value)?value.trim():null}
+function eta(value,now){return Number.isSafeInteger(value)&&value>now&&value-now<=86400000?Math.ceil((value-now)/60000):null}
+// Backend must attest field-level permissions and the current assignment identity.
+// Never forward arbitrary provider URLs, customer details, or dropoff codes.
+export function partnerDeliveryDetails(snapshot,now=Date.now()){
+ if(!snapshot||snapshot.verified!==true||!Object.hasOwn(providers,snapshot.provider)||!Object.hasOwn(states,snapshot.state))return null;
+ const result={provider:providers[snapshot.provider],vehicle:Object.hasOwn(vehicles,snapshot.vehicle)?vehicles[snapshot.vehicle]:null};
+ const d=snapshot.driver;
+ if(!activeStates.has(snapshot.state)||!d||d.assignmentVerified!==true||!safeText(snapshot.assignmentId,128)||d.assignmentId!==snapshot.assignmentId)return result;
+ result.name=safeText(d.name);
+ result.plate=safeText(d.plate,20);
+ result.vehicle=Object.hasOwn(vehicles,d.vehicle)?vehicles[d.vehicle]:result.vehicle;
+ result.phone=d.contactAllowed===true&&typeof d.phone==='string'&&/^\+?[0-9 ()-]{7,24}$/.test(d.phone)?d.phone:null;
+ result.pickupMinutes=snapshot.state==='courier_on_way'?eta(d.pickupEta,now):null;
+ result.deliveryMinutes=eta(d.deliveryEta,now);
+ result.pickupCode=['courier_on_way','courier_arrived'].includes(snapshot.state)&&d.pickupCodeAllowed===true&&typeof d.pickupCode==='string'&&/^[A-Za-z0-9-]{1,16}$/.test(d.pickupCode)?d.pickupCode:null;
+ // Only opaque, server-issued media/tracking handles, not third-party URL passthrough.
+ result.photoAvailable=d.photoAllowed===true&&d.photoAvailable===true;
+ result.trackingAvailable=d.trackingAllowed===true&&d.trackingAvailable===true;
+ return result;
+}
 export function partnerDeliveryCard(snapshot){
  if(!snapshot||snapshot.verified!==true||!Object.hasOwn(states,snapshot.state))return null;
  const current=states[snapshot.state],overdue=snapshot.overdue===true&&['searching','reassigning','checking','ready_for_requote'].includes(snapshot.state);
- return {...current,channel:'order_card',overdue,waitLabel:overdue?'Tempo máximo de espera excedido':null,tone:overdue?'danger':current.tone};
+ return {...current,details:partnerDeliveryDetails(snapshot),channel:'order_card',overdue,waitLabel:overdue?'Tempo máximo de espera excedido':null,tone:overdue?'danger':current.tone};
 }
