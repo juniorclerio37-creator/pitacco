@@ -1,0 +1,56 @@
+name: Pitacco - validar pacote consolidado
+on:
+  workflow_dispatch:
+  push:
+    branches: ['work/integration-hub']
+    paths: ['.github/workflows/unified-return-validation.yml']
+permissions:
+  contents: read
+concurrency:
+  group: unified-return-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-ci-password
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:isolated-ci-password@localhost:5432/postgres
+      PITACCO_WEB_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python3 revisions/0.12/restore.py
+      - run: npm ci --prefix web/tests/backend
+      - run: npm install --prefix web/tests/backend --no-save --package-lock=false pg@8.16.3
+      - run: node web/tests/backend/run.mjs
+      - run: node web/tests/backend/concurrency.mjs
+  app-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/own-return-board.test.mjs tests/mobile-stage-board.test.mjs entregador/own-return-flow.test.mjs tests/own-return-push.test.mjs tests/order-tracking.test.mjs
+      - run: node --test tests/courier-push.test.mjs tests/mobile-orders.test.mjs tests/courier-native-push-consent.test.mjs
+      - name: Build web without publishing
+        run: |
+          PITACCO_WEB_ONLY=1 bash scripts/build-cloudflare.sh
+          test -s web/dist/app/index.html
+          test -s web/dist/acompanhar/index.html
+      - name: Validate courier cancellation audio
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python3 entregador/android-app/generate-alert.py
+          python3 entregador/android-app/verify-voice-alert.py
