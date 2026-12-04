@@ -104,13 +104,7 @@ console.log('PASS deployed Flex baseline before staff overlays');
 // Dedicated CI rehearsal: stop at the pre-staff schema for a schema-only clone.
 // This is a test harness switch, not a migration or production entry point.
 if(process.env.PITACCO_CI_STAFF_BASELINE_ONLY==='1'){
- await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-uber-token-cache.sql',import.meta.url),'utf8'));
-await db.exec(await fs.readFile(new URL('integration-hub-uber-token-cache.test.sql',fixtureDirectory),'utf8'));
-console.log('PASS Uber BYOK token cache');
-await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-delivery-hub-ledger.sql',import.meta.url),'utf8'));
-await db.exec(await fs.readFile(new URL('integration-delivery-hub-ledger.test.sql',fixtureDirectory),'utf8'));
-console.log('PASS unified delivery quote ledger and reservation isolation');
-await db.close();
+ await db.close();
  console.log('PASS pre-staff baseline prepared for rollback rehearsal');
  process.exit(0);
 }
@@ -215,4 +209,10 @@ console.log('PASS integration delivery preferences and order card isolation');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-store-activation.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-store-activation.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS integration store activation and global pause');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-uber-token-cache.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-uber-token-cache.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS Uber BYOK token cache');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-delivery-hub-ledger.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-delivery-hub-ledger.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS unified delivery quote ledger and reservation isolation');
 await db.close();
