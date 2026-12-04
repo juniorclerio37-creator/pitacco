@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {lalamoveAccountFingerprint} from '../supabase/functions/_shared/integration-lalamove-merchant.mjs';
-import {dispatchMerchantLalamoveSandbox,lalamoveSyntheticContactFingerprint} from '../supabase/functions/_shared/integration-lalamove-merchant-dispatch.mjs';
+import {dispatchMerchantLalamoveSandbox,dispatchMerchantLalamoveSandboxWithLedger,lalamoveSyntheticContactFingerprint} from '../supabase/functions/_shared/integration-lalamove-merchant-dispatch.mjs';
 const time=1775000000000,id=n=>'bc100000-0000-0000-0000-'+String(n).padStart(12,'0');
 const fields={api_key:'pk_test_fixture',api_secret:'sk_test_fixture'};
 const c={environment:'sandbox',environmentVerified:true,syntheticFixtureVerified:true,bindingVerified:true,reservationId:id(1),storeId:id(2),orderId:id(3),estimateId:'12345',serviceType:'MOTORCYCLE',stopIds:['stop-a','stop-b'],credentialRevision:1,feeCents:900,createdAt:time-10000,expiresAt:time+100000,vehicle:'moto',routeMeters:2500,sender:{name:'Synthetic sender',phone:'+5500000000000'},recipient:{name:'Synthetic recipient',phone:'+5500000000000'},fields,accountFingerprint:await lalamoveAccountFingerprint(fields.api_key,'sandbox')};
@@ -25,4 +25,16 @@ test('price changes, expired offers, live credentials and invalid permits never 
 });
 test('lost reply or unexpected charged price locks result without a second request',async()=>{
  for(const cfg of [{lost:true},{changedResponse:true}]){const f=fixture(cfg);assert.deepEqual(await dispatchMerchantLalamoveSandbox(c,f.opts),{state:'uncertain'});assert.equal(f.calls.filter(s=>s==='send').length,1);assert.equal(f.saved[0].providerReference,cfg.lost?null:'98765')}
+});
+
+test('ledger bridge uses the exact permit RPC and acknowledges only the matching result',async()=>{
+ const f=fixture(),requests=[];
+ const rpc=async(name,p)=>{
+  requests.push({name,p});
+  if(name==='pitacco_delivery_hub_sandbox_begin')return f.opts.begin(p.p_reservation,p.p_contact_fingerprint);
+  if(name==='pitacco_delivery_hub_sandbox_finish')return f.opts.finish({reservationId:p.p_reservation,permitId:p.p_permit,providerReference:p.p_reference,state:p.p_state});
+  throw Error('unexpected RPC');
+ };
+ assert.deepEqual(await dispatchMerchantLalamoveSandboxWithLedger(c,{rpc,fetcher:f.opts.fetcher,now:f.opts.now}),{state:'submitted'});
+ assert.deepEqual(requests,[{name:'pitacco_delivery_hub_sandbox_begin',p:{p_reservation:c.reservationId,p_contact_fingerprint:await lalamoveSyntheticContactFingerprint(c)}},{name:'pitacco_delivery_hub_sandbox_finish',p:{p_reservation:c.reservationId,p_permit:id(9),p_reference:'98765',p_state:'submitted'}}]);
 });
