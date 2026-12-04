@@ -28,7 +28,7 @@ begin
 end $f$;
 create or replace function public.pitacco_delivery_hub_sandbox_begin(p_reservation uuid,p_contact_fingerprint text)
 returns jsonb language plpgsql security definer set search_path='' as $f$
-declare d pitacco_private.integration_hub_dispatch%rowtype;q pitacco_private.integration_hub_quote%rowtype;permit uuid;t timestamptz:=clock_timestamp(); oid uuid;
+declare d pitacco_private.integration_hub_dispatch%rowtype;q pitacco_private.integration_hub_quote%rowtype;permit uuid;fingerprint text;t timestamptz:=clock_timestamp(); oid uuid;
 begin
  select order_id into oid from pitacco_private.integration_hub_dispatch where id=p_reservation;
  if not found then raise exception 'Reserva indisponível' using errcode='42501';end if;
@@ -43,13 +43,13 @@ begin
  if d.provider='lalamove' then
   perform 1 from pitacco_private.integration_lalamove_merchant_setup where store_id=d.store_id and environment='sandbox' and credential_revision=q.credential_revision and account_fingerprint=q.account_reference and receiver_enabled and webhook_verified for share;
  else
-  perform 1 from pitacco_private.integration_uber_merchant_setup where store_id=d.store_id and environment='sandbox' and credential_revision=q.credential_revision and customer_id::text=q.account_reference and receiver_enabled and webhook_verified_at is not null for share;
+  select client_fingerprint into fingerprint from pitacco_private.integration_uber_merchant_setup where store_id=d.store_id and environment='sandbox' and credential_revision=q.credential_revision and customer_id::text=q.account_reference and receiver_enabled and webhook_verified_at is not null for share;
  end if;
  if not found then raise exception 'Conta de teste indisponível' using errcode='42501';end if;
  if exists(select 1 from pitacco_private.integration_hub_dispatch where order_id=d.order_id and id<>d.id and state<>'released') or exists(select 1 from public.deliveries where order_id=d.order_id and store_id=d.store_id and status<>'cancelada') then raise exception 'Entrega existente' using errcode='55000';end if;
  permit:=gen_random_uuid();
  update pitacco_private.integration_hub_dispatch set state='sending',send_permit=permit,updated_at=clock_timestamp() where id=d.id;
- return jsonb_build_object('state','sending','permitId',permit,'reservationId',d.id,'provider',d.provider,'environment','sandbox','storeId',d.store_id,'orderId',d.order_id,'accountReference',q.account_reference,'credentialRevision',q.credential_revision,'estimateId',q.provider_quote,'feeCents',q.fee_cents,'expiresAt',floor(extract(epoch from q.expires_at)*1000)::bigint,'serviceType',q.continuation->>'serviceType','stopIds',q.continuation->'stopIds','contactFingerprint',p_contact_fingerprint,'vehicle',q.vehicle,'routeMeters',q.route_meters,'externalOrderId',q.external_reference,'createdAt',floor(extract(epoch from q.quoted_at)*1000)::bigint);
+ return jsonb_build_object('state','sending','permitId',permit,'reservationId',d.id,'provider',d.provider,'environment','sandbox','storeId',d.store_id,'orderId',d.order_id,'accountReference',q.account_reference,'credentialRevision',q.credential_revision,'estimateId',q.provider_quote,'feeCents',q.fee_cents,'expiresAt',floor(extract(epoch from q.expires_at)*1000)::bigint,'serviceType',q.continuation->>'serviceType','stopIds',q.continuation->'stopIds','contactFingerprint',p_contact_fingerprint,'vehicle',q.vehicle,'routeMeters',q.route_meters,'clientFingerprint',fingerprint,'externalOrderId',q.external_reference,'createdAt',floor(extract(epoch from q.quoted_at)*1000)::bigint);
 end $f$;
 create or replace function public.pitacco_delivery_hub_sandbox_finish(p_reservation uuid,p_permit uuid,p_reference text,p_state text)
 returns jsonb language plpgsql security definer set search_path='' as $f$
