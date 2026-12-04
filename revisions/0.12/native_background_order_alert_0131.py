@@ -1,10 +1,10 @@
 """Move Windows new-order monitoring to native Tauri process, independent of WebView."""
 from pathlib import Path
-import os, base64, hashlib, subprocess, tempfile, wave, math, struct
+import os, base64, gzip, hashlib, subprocess, tempfile, wave, math, struct
 # Original supplied recording, losslessly checked after transport; compressed Opus for source control.
 if os.getenv("PITACCO_WEB_ONLY")!="1":
- source=base64.b64decode(Path("revisions/0.12/approved-incident-voice.opus.b64").read_text().strip(),validate=True)
- assert hashlib.sha256(source).hexdigest()=="4b75c73b7c917cf87b2c0d26ca4058722d9a3a26f336ccf615cb25a3487cb34a"
+ source=gzip.decompress(base64.b64decode(Path("revisions/0.12/incident-voice-owner.opus.gz.b64").read_text().strip(),validate=True))
+ assert hashlib.sha256(source).hexdigest()=="464b4d34bba74adebe2953e1beb224d06747c8b98f86280042f742a977deee90"
  with tempfile.TemporaryDirectory() as tmp:
   opus=Path(tmp)/"voice.opus";opus.write_bytes(source)
   pcm=Path(tmp)/"voice.wav"
