@@ -236,4 +236,6 @@ console.log('PASS sandbox delivery reconciliation isolation and lease');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-sandbox-send-permit.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-sandbox-send-permit.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS one-use Lalamove sandbox send permits');
+await db.exec(await fs.readFile(new URL('integration-hub-uber-send-permit.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS one-use Uber sandbox send permits');
 await db.close();
