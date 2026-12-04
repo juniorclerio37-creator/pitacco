@@ -77,11 +77,26 @@ jobs:
         run: node --test tests/control-center-*.test.mjs tests/merchant-integration-hub.test.mjs tests/ifood-shipping-requests.test.mjs tests/ifood-shipping-events.test.mjs
       - name: Validate coordinated publication safety
         run: node --test tests/control-center-unified-release-gate.test.mjs
-      - name: Build web without publishing
+      - name: Build web and Control Center without publishing
         run: |
           PITACCO_WEB_ONLY=1 bash scripts/build-cloudflare.sh
           test -s web/dist/app/index.html
           test -s web/dist/acompanhar/index.html
+          test -s web/dist/cardapio/index.html
+          PITACCO_WEB_ONLY=1 bash scripts/build-admin-cloudflare.sh
+          test -s web/dist-admin/index.html
+      - name: Full web and root regression before any deployment
+        run: |
+          node --test tests/*.test.mjs entregador/*.test.mjs
+          npm test --prefix web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pitacco-Web-Control-Center-validado
+          path: |
+            web/dist/
+            web/dist-admin/
+          if-no-files-found: error
+          retention-days: 7
       - name: Validate courier cancellation audio
         run: |
           sudo apt-get update -qq

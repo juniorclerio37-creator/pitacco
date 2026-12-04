@@ -154,9 +154,12 @@ insert into pitacco_private.integration_lalamove_quote_service(store_id,environm
 select set_config('test.synthetic_lala_hash',pitacco_private.integration_hub_order_fingerprint('ac200000-0000-0000-0000-000000000001','ac300000-0000-0000-0000-000000000001'),true);
 do $test$ begin
  assert not has_function_privilege('authenticated','public.pitacco_lalamove_sandbox_quote_record(uuid,uuid,uuid,uuid,text,text,jsonb,text,timestamptz)','execute');
+ assert not has_function_privilege('authenticated','public.pitacco_lalamove_sandbox_prepare(uuid,uuid,text)','execute');
 end $test$;
 set local role service_role;
 do $test$ declare s uuid:='ac200000-0000-0000-0000-000000000001';o uuid:='ac300000-0000-0000-0000-000000000001';a uuid:='ac100000-0000-0000-0000-000000000001';f text:=current_setting('test.synthetic_lala_hash');q jsonb;j jsonb;begin
+ assert public.pitacco_lalamove_sandbox_prepare(s,o,f);
+ begin perform public.pitacco_lalamove_sandbox_prepare(s,o,repeat('b',64));raise exception 'changed order accepted';exception when serialization_failure then null;end;
  q:=jsonb_build_object('provider','lalamove','environment','sandbox','storeId',s,'orderId',o,'externalOrderId','pitacco-test-'||o::text,'accountFingerprint',repeat('a',64),'credentialRevision',1,'routeRevision',1,'vehicleVerified',true,'currency','BRL','estimateId','fixture-quote-1','vehicle','moto','serviceType','MOTORCYCLE','distanceMeters',2400,'feeCents',900,'createdAt',floor(extract(epoch from clock_timestamp())*1000)::bigint,'expiresAt',floor(extract(epoch from clock_timestamp()+interval '4 minutes')*1000)::bigint,'stopIds',jsonb_build_array('fixture-a','fixture-b'));
  begin perform public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,repeat('b',64),'BR_RIO',q,repeat('c',64),now()+interval '1 hour');raise exception 'changed order accepted';exception when serialization_failure then null;end;
  begin perform public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,f,'BR_RIO',q||'{"distanceMeters":7001}',repeat('c',64),now()+interval '1 hour');raise exception 'distance accepted';exception when invalid_parameter_value then null;end;
