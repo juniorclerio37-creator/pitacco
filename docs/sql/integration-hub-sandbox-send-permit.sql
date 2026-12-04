@@ -55,28 +55,13 @@ create or replace function public.pitacco_delivery_hub_sandbox_finish(p_reservat
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare d pitacco_private.integration_hub_dispatch%rowtype;oid uuid;
 begin
- if p_state is null or p_state not in ('submitted','uncertain') or (p_state='submitted' and p_reference is null) or (p_reference is not null and p_reference !~ '^([0-9]{1,30}|del_[A-Za-z0-9_-]{1,156}) then raise exception 'Resultado inválido' using errcode='22023';end if;
+ if p_state is null or p_state not in ('submitted','uncertain') or (p_state='submitted' and p_reference is null) or (p_reference is not null and p_reference !~ '^([0-9]{1,30}|del_[A-Za-z0-9_-]{1,156})$') then raise exception 'Resultado inválido' using errcode='22023';end if;
  select order_id into oid from pitacco_private.integration_hub_dispatch where id=p_reservation;
  if not found then raise exception 'Reserva indisponível' using errcode='42501';end if;
  perform pg_advisory_xact_lock(hashtextextended('delivery-hub:'||oid::text,0));
  select * into d from pitacco_private.integration_hub_dispatch where id=p_reservation and environment='sandbox' and provider in ('lalamove','uber-direct') and send_permit=p_permit for update;
  if not found then raise exception 'Envio indisponível' using errcode='42501';end if;
  if p_reference is not null and ((d.provider='lalamove' and p_reference !~ '^[0-9]{1,30}$') or (d.provider='uber-direct' and p_reference !~ '^del_[A-Za-z0-9_-]{1,156}$')) then raise exception 'Referência divergente' using errcode='22023';end if;
- if d.state=p_state and d.provider_reference is not distinct from p_reference then return jsonb_build_object('state',d.state);end if;
- if d.state<>'sending' then raise exception 'Envio já finalizado' using errcode='55000';end if;
- update pitacco_private.integration_hub_dispatch set state=p_state,provider_reference=p_reference,updated_at=clock_timestamp() where id=d.id;
- return jsonb_build_object('state',p_state);
-end $f$;
-revoke all on function public.pitacco_delivery_hub_sandbox_reserve(uuid,uuid,uuid,bigint),public.pitacco_delivery_hub_sandbox_begin(uuid,text),public.pitacco_delivery_hub_sandbox_finish(uuid,uuid,text,text) from public,anon,authenticated,service_role;
--- Keep reservation unavailable to production browser clients until test deployment.
-grant execute on function public.pitacco_delivery_hub_sandbox_begin(uuid,text),public.pitacco_delivery_hub_sandbox_finish(uuid,uuid,text,text) to service_role;
-commit;
-) then raise exception 'Resultado inválido' using errcode='22023';end if;
- select order_id into oid from pitacco_private.integration_hub_dispatch where id=p_reservation;
- if not found then raise exception 'Reserva indisponível' using errcode='42501';end if;
- perform pg_advisory_xact_lock(hashtextextended('delivery-hub:'||oid::text,0));
- select * into d from pitacco_private.integration_hub_dispatch where id=p_reservation and environment='sandbox' and provider in ('lalamove','uber-direct') and send_permit=p_permit for update;
- if not found then raise exception 'Envio indisponível' using errcode='42501';end if;
  if d.state=p_state and d.provider_reference is not distinct from p_reference then return jsonb_build_object('state',d.state);end if;
  if d.state<>'sending' then raise exception 'Envio já finalizado' using errcode='55000';end if;
  update pitacco_private.integration_hub_dispatch set state=p_state,provider_reference=p_reference,updated_at=clock_timestamp() where id=d.id;
