@@ -107,6 +107,34 @@ begin
 end $f$;
 revoke all on function public.pitacco_owner_99entrega_store_webhook_status(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_owner_99entrega_store_webhook_status(uuid) to authenticated;
+-- Store credential resolution does not grant dispatch. Keep the original global
+-- credential resolver and reservation authorization isolated from this scope.
+create or replace function public.pitacco_99entrega_store_bound_sandbox_credential(p_account uuid,p_store uuid,p_revision bigint)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare v pitacco_private.integration_credential_vault%rowtype;
+begin
+ if p_store is null or p_revision is null or p_revision<1 or public.pitacco_99entrega_webhook_context(p_account,p_store,p_revision) is null then return null;end if;
+ select * into v from pitacco_private.integration_credential_vault a where a.provider='99entrega' and a.environment='sandbox' and a.store_id=p_store and a.revision=p_revision and a.revoked_at is null for share;
+ if not found then return null;end if;
+ return jsonb_build_object('accountId',p_account,'provider','99entrega','environment','sandbox','environmentVerified',true,'storeId',p_store,'revision',v.revision,'envelope',jsonb_build_object('version',1,'key_id',v.key_id,'iv',v.iv,'ciphertext',v.ciphertext));
+end $f$;
+revoke all on function public.pitacco_99entrega_store_bound_sandbox_credential(uuid,uuid,bigint) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_store_bound_sandbox_credential(uuid,uuid,bigint) to service_role;
+create or replace function public.pitacco_owner_99entrega_store_quote_authorize(p_store uuid)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a record;j jsonb;n integer:=0;
+begin
+ if p_store is null or auth.uid() is null or auth.jwt()->>'aal' is distinct from 'aal2' or not coalesce(pitacco_private.integration_sandbox_enrollment_allowed(p_store,auth.uid(),auth.jwt()->>'session_id'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ for a in select id,sandbox_credential_revision from pitacco_private.integration_webhook_account where provider='99entrega' and environment='sandbox' and store_id=p_store loop
+  if public.pitacco_99entrega_store_bound_sandbox_credential(a.id,p_store,a.sandbox_credential_revision) is not null then
+   n:=n+1;j:=jsonb_build_object('authorized',true,'accountId',a.id,'credentialRevision',a.sandbox_credential_revision,'environment','sandbox','storeId',p_store,'actorId',auth.uid(),'sessionId',auth.jwt()->>'session_id');
+  end if;
+ end loop;
+ if n<>1 then return jsonb_build_object('authorized',false);end if;
+ return j;
+end $f$;
+revoke all on function public.pitacco_owner_99entrega_store_quote_authorize(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_99entrega_store_quote_authorize(uuid) to authenticated;
 -- Resolve the one independently attested global pilot account. Do not choose
 -- arbitrarily when multiple accounts are configured; no browser account input.
 create or replace function public.pitacco_owner_99entrega_quote_authorize()
@@ -126,11 +154,11 @@ revoke all on function public.pitacco_owner_99entrega_quote_authorize() from pub
 grant execute on function public.pitacco_owner_99entrega_quote_authorize() to authenticated;
 -- Persist a real response from the trusted quotation worker, not a browser.
 -- Synthetic UUIDs must not reference any actual sale.
-create or replace function public.pitacco_99entrega_test_quote_record(p_account uuid,p_revision bigint,p_test_order uuid,p_external text,p_estimate text,p_fee bigint,p_quoted timestamptz,p_expires timestamptz,p_fingerprint text)
+create or replace function pitacco_private.integration_99entrega_record_quote(p_store uuid,p_account uuid,p_revision bigint,p_test_order uuid,p_external text,p_estimate text,p_fee bigint,p_quoted timestamptz,p_expires timestamptz,p_fingerprint text)
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare q pitacco_private.integration_dispatch_test_quote%rowtype;
 begin
- if public.pitacco_99entrega_bound_sandbox_credential(p_account,p_revision) is null then raise exception 'Conta de teste sem vínculo confirmado' using errcode='42501';end if;
+ if (p_store is null and public.pitacco_99entrega_bound_sandbox_credential(p_account,p_revision) is null) or (p_store is not null and public.pitacco_99entrega_store_bound_sandbox_credential(p_account,p_store,p_revision) is null) then raise exception 'Conta de teste sem vínculo confirmado' using errcode='42501';end if;
  if p_test_order is null or exists(select 1 from public.orders where id=p_test_order) or p_external is distinct from ('pitacco-test-'||p_test_order::text) or p_fee is null or p_fee<0 or p_quoted is null or p_expires is null or p_quoted>clock_timestamp()+interval '1 minute' or p_expires<=clock_timestamp() or p_expires<=p_quoted or p_expires>p_quoted+interval '24 hours' then raise exception 'Cenário sintético inválido' using errcode='22023';end if;
  perform pg_advisory_xact_lock(992026,2);
  if exists(select 1 from pitacco_private.integration_dispatch_test_reservation where test_order_id=p_test_order) then raise exception 'Cenário já reservado' using errcode='23505';end if;
@@ -138,10 +166,23 @@ begin
  values(p_account,p_test_order,'99entrega',p_external,p_estimate,p_fee,p_expires,p_fingerprint,p_revision,p_quoted)
  on conflict(account_id,estimate_reference) do nothing returning * into q;
  if not found then raise exception 'Cotação já registrada' using errcode='23505';end if;
- return jsonb_build_object('quoteId',q.id,'feeCents',q.fee_cents,'credentialRevision',q.credential_revision,'environment','sandbox');
+ return jsonb_build_object('quoteId',q.id,'feeCents',q.fee_cents,'credentialRevision',q.credential_revision,'environment','sandbox')||case when p_store is null then '{}'::jsonb else jsonb_build_object('storeId',p_store) end;
 end $f$;
+revoke all on function pitacco_private.integration_99entrega_record_quote(uuid,uuid,bigint,uuid,text,text,bigint,timestamptz,timestamptz,text) from public,anon,authenticated,service_role;
+create or replace function public.pitacco_99entrega_test_quote_record(p_account uuid,p_revision bigint,p_test_order uuid,p_external text,p_estimate text,p_fee bigint,p_quoted timestamptz,p_expires timestamptz,p_fingerprint text)
+returns jsonb language sql security definer set search_path='' as $f$
+ select pitacco_private.integration_99entrega_record_quote(null,p_account,p_revision,p_test_order,p_external,p_estimate,p_fee,p_quoted,p_expires,p_fingerprint)
+$f$;
 revoke all on function public.pitacco_99entrega_test_quote_record(uuid,bigint,uuid,text,text,bigint,timestamptz,timestamptz,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_99entrega_test_quote_record(uuid,bigint,uuid,text,text,bigint,timestamptz,timestamptz,text) to service_role;
+create or replace function public.pitacco_99entrega_store_quote_record(p_store uuid,p_actor uuid,p_session uuid,p_account uuid,p_revision bigint,p_test_order uuid,p_external text,p_estimate text,p_fee bigint,p_quoted timestamptz,p_expires timestamptz,p_fingerprint text)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+begin
+ if p_store is null or not coalesce(pitacco_private.integration_sandbox_enrollment_allowed(p_store,p_actor,p_session::text),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ return pitacco_private.integration_99entrega_record_quote(p_store,p_account,p_revision,p_test_order,p_external,p_estimate,p_fee,p_quoted,p_expires,p_fingerprint);
+end $f$;
+revoke all on function public.pitacco_99entrega_store_quote_record(uuid,uuid,uuid,uuid,bigint,uuid,text,text,bigint,timestamptz,timestamptz,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_store_quote_record(uuid,uuid,uuid,uuid,bigint,uuid,text,text,bigint,timestamptz,timestamptz,text) to service_role;
 -- Only trusted server code may insert verified quotes or reserve dispatch after operator confirmation.
 create or replace function public.pitacco_99entrega_dispatch_reserve(p_quote uuid,p_fee_cents bigint,p_fingerprint text)
 returns jsonb language plpgsql security definer set search_path='' as $f$

@@ -32,3 +32,11 @@ test('provider failure is not treated as authenticated and does not cache a toke
  await assert.rejects(manager.get(),/provider_unavailable/);
  assert.equal((await manager.get()).accessToken,'fixture-2');
 });
+
+test('store-scoped token cache cannot use a global or a different store credential',async()=>{
+ const store='f7300000-0000-0000-0000-000000000001';let current={...context,storeId:store},calls=0;
+ const manager=create99EntregaTokenManager({storeId:store,loadCurrent:async()=>current,fetcher:async()=>token(++calls)});
+ assert.equal((await manager.get()).accessToken,'fixture-1');
+ for(const wrong of [null,'f7300000-0000-0000-0000-000000000002']){current={...context,storeId:wrong};await assert.rejects(manager.get(),/credential_context_unavailable/);}
+ assert.equal(calls,1);
+});

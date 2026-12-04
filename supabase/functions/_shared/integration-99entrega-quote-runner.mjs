@@ -5,24 +5,25 @@ import {create99EntregaTokenManager} from './integration-99entrega-token-manager
 import {quote99Entrega} from './integration-99entrega-quote.mjs';
 import {build99EntregaTestDispatch,dispatchFingerprint,dispatch99EntregaTest} from './integration-99entrega-dispatch.mjs';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
-function boundManager({rpc,keyId,masterKey,accountId,credentialRevision,fetcher,now}){
-  const scope={provider:'99entrega',environment:'sandbox',storeId:null,revision:credentialRevision};
+function boundManager({rpc,keyId,masterKey,accountId,credentialRevision,fetcher,now,storeId=null}){
+  const scope={provider:'99entrega',environment:'sandbox',storeId,revision:credentialRevision};
   const loadCurrent=async()=>{
-   const c=await rpc('pitacco_99entrega_bound_sandbox_credential',{p_account:accountId,p_revision:credentialRevision});
-   if(c?.accountId!==accountId||c.provider!==scope.provider||c.environment!==scope.environment||c.storeId!==null||c.revision!==credentialRevision||c.environmentVerified!==true)throw Error('credential_scope_mismatch');
+   const c=await rpc(storeId===null?'pitacco_99entrega_bound_sandbox_credential':'pitacco_99entrega_store_bound_sandbox_credential',{p_account:accountId,p_revision:credentialRevision,...(storeId===null?{}:{p_store:storeId})});
+   if(c?.accountId!==accountId||c.provider!==scope.provider||c.environment!==scope.environment||c.storeId!==storeId||c.revision!==credentialRevision||c.environmentVerified!==true)throw Error('credential_scope_mismatch');
    return {...scope,fields:await openCredentials(c.envelope,scope,async k=>{if(k!==keyId)throw Error('unknown_key');return masterKey})};
   };
- return create99EntregaTokenManager({loadCurrent,fetcher,now});
+ return create99EntregaTokenManager({loadCurrent,fetcher,now,storeId});
 }
 export function create99EntregaQuoteRunner({rpc,keyId,masterKey,loadFixture,fetcher=fetch,now=Date.now,newId=()=>crypto.randomUUID()}={}){
  if(typeof rpc!=='function'||typeof loadFixture!=='function'||!keyId||!(masterKey instanceof Uint8Array)||masterKey.length!==32)throw Error('invalid_runner');
- return async({accountId,credentialRevision,recheck})=>{
+ return async({accountId,credentialRevision,recheck,storeId=null,actorId=null,sessionId=null})=>{
   if(!uuid(accountId)||!Number.isSafeInteger(credentialRevision)||credentialRevision<1||typeof recheck!=='function')throw Error('invalid_scope');
-  const f=await loadFixture(accountId,credentialRevision);
+  if(storeId!==null&&(!uuid(storeId)||!uuid(actorId)||!uuid(sessionId)))throw Error('invalid_store_scope');
+  const f=await loadFixture(accountId,credentialRevision,storeId);
   if(!f||Object.keys(f).sort().join(',')!=='dropoff,pickup,postalKey,weight')throw Error('fixture_unavailable');
   const testOrderId=newId(),externalOrderId='pitacco-test-'+testOrderId;
   if(!uuid(testOrderId))throw Error('invalid_fixture');
-  const manager=boundManager({rpc,keyId,masterKey,accountId,credentialRevision,fetcher,now});
+  const manager=boundManager({rpc,keyId,masterKey,accountId,credentialRevision,fetcher,now,storeId});
   const dispatch={environment:'sandbox',environmentVerified:true,testFixture:true,externalOrderId,vehicle:'moto',pickup:f.pickup,dropoff:f.dropoff,postalKey:f.postalKey,weight:f.weight};
   // Validate the full synthetic payload before any provider call.
   build99EntregaTestDispatch({...dispatch,estimateId:'validation-only'});
@@ -33,8 +34,8 @@ export function create99EntregaQuoteRunner({rpc,keyId,masterKey,loadFixture,fetc
   if(q.vehicle!=='moto'||q.externalOrderId!==externalOrderId||!Number.isSafeInteger(q.distanceMeters)||q.distanceMeters<1||q.distanceMeters>7000)throw Error('unsupported_distance');
   const fingerprint=await dispatchFingerprint(build99EntregaTestDispatch({...dispatch,estimateId:q.estimateId}));
   await recheck();
-  const saved=await rpc('pitacco_99entrega_test_quote_record',{p_account:accountId,p_revision:credentialRevision,p_test_order:testOrderId,p_external:externalOrderId,p_estimate:q.estimateId,p_fee:q.feeCents,p_quoted:new Date(q.createdAt).toISOString(),p_expires:new Date(q.expiresAt).toISOString(),p_fingerprint:fingerprint});
-  if(!uuid(saved?.quoteId)||saved.feeCents!==q.feeCents||saved.credentialRevision!==credentialRevision||saved.environment!=='sandbox')throw Error('quote_persistence_unconfirmed');
+  const saved=await rpc(storeId===null?'pitacco_99entrega_test_quote_record':'pitacco_99entrega_store_quote_record',{...(storeId===null?{}:{p_store:storeId,p_actor:actorId,p_session:sessionId}),p_account:accountId,p_revision:credentialRevision,p_test_order:testOrderId,p_external:externalOrderId,p_estimate:q.estimateId,p_fee:q.feeCents,p_quoted:new Date(q.createdAt).toISOString(),p_expires:new Date(q.expiresAt).toISOString(),p_fingerprint:fingerprint});
+  if(!uuid(saved?.quoteId)||saved.feeCents!==q.feeCents||saved.credentialRevision!==credentialRevision||saved.environment!=='sandbox'||(storeId!==null&&saved.storeId!==storeId))throw Error('quote_persistence_unconfirmed');
   return saved;
  };
 }

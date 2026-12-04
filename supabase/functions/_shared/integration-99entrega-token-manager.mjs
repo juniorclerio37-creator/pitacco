@@ -1,11 +1,11 @@
 import {get99EntregaToken} from './integration-99entrega-auth.mjs';
 // Private per-runtime token manager; no browser storage, no automatic delivery requests.
 // The caller must resolve the *current authorized* credential reference on each operation.
-export function create99EntregaTokenManager({loadCurrent,fetcher=fetch,now=Date.now,maxEntries=128}){
- if(typeof loadCurrent!=='function'||!Number.isSafeInteger(maxEntries)||maxEntries<1||maxEntries>1024)throw Error('invalid_token_manager');
+export function create99EntregaTokenManager({loadCurrent,fetcher=fetch,now=Date.now,maxEntries=128,storeId=null}){
+ if((storeId!==null&&(typeof storeId!=='string'||! /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(storeId)))||typeof loadCurrent!=='function'||!Number.isSafeInteger(maxEntries)||maxEntries<1||maxEntries>1024)throw Error('invalid_token_manager');
  const cache=new Map(),pending=new Map();
  const keyOf=c=>{
-  if(c?.provider!=='99entrega'||c.environment!=='sandbox'||c.storeId!==null||!Number.isSafeInteger(c.revision)||c.revision<1)throw Error('credential_context_unavailable');
+  if(c?.provider!=='99entrega'||c.environment!=='sandbox'||c.storeId!==storeId||!Number.isSafeInteger(c.revision)||c.revision<1)throw Error('credential_context_unavailable');
   return JSON.stringify([c.provider,c.environment,c.storeId,c.revision]);
  };
  function remember(key,entry){cache.delete(key);cache.set(key,entry);while(cache.size>maxEntries)cache.delete(cache.keys().next().value);}

@@ -48,6 +48,9 @@ insert into pitacco_private.integration_webhook_account(id,provider,environment,
 set local role service_role;
 do $test$ declare a uuid:='ad300000-0000-0000-0000-000000000001';s uuid:='ad200000-0000-0000-0000-000000000001';t bigint:=floor(extract(epoch from now()));begin
  assert public.pitacco_99entrega_webhook_context(a,s,1)->>'store_id'=s::text;
+ assert public.pitacco_99entrega_store_bound_sandbox_credential(a,s,1)->>'storeId'=s::text;
+ assert public.pitacco_99entrega_store_bound_sandbox_credential(a,'ad200000-0000-0000-0000-000000000002',1) is null;
+ assert public.pitacco_99entrega_bound_sandbox_credential(a,1) is null;
  assert public.pitacco_99entrega_webhook_context(a,null,null) is null;
  assert public.pitacco_99entrega_webhook_context(a,s,2) is null;
  begin perform public.pitacco_99entrega_scoped_inbox_record(a,s,1,'hex','wrong-encoding','DriverAccepted',t,'fixture-order',null,null);raise exception 'wrong encoding accepted';exception when insufficient_privilege then null;end;
@@ -58,6 +61,16 @@ set local role authenticated;
 do $test$ begin
  assert public.pitacco_owner_99entrega_store_webhook_status('ad200000-0000-0000-0000-000000000001')->>'account_bound'='true';
  assert public.pitacco_owner_99entrega_store_webhook_status('ad200000-0000-0000-0000-000000000001')->>'received_24h'='1';
+ assert public.pitacco_owner_99entrega_store_quote_authorize('ad200000-0000-0000-0000-000000000001')->>'authorized'='true';
+ assert public.pitacco_owner_99entrega_quote_authorize()->>'authorized'='false';
+ begin perform public.pitacco_owner_99entrega_store_quote_authorize('ad200000-0000-0000-0000-000000000002');raise exception 'cross store';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+set local role service_role;
+do $test$ declare a uuid:='ad300000-0000-0000-0000-000000000001';s uuid:='ad200000-0000-0000-0000-000000000001';u uuid:='ad100000-0000-0000-0000-000000000001';o uuid:='ad400000-0000-0000-0000-000000000001';j jsonb;begin
+ j:=public.pitacco_99entrega_store_quote_record(s,u,u,a,1,o,'pitacco-test-'||o::text,'store-quote',900,now(),now()+interval '5 minutes',repeat('a',64));
+ assert j->>'storeId'=s::text;
+ begin perform public.pitacco_99entrega_dispatch_reserve((j->>'quoteId')::uuid,900,repeat('a',64));raise exception 'store quote allowed through global reserve';exception when insufficient_privilege then null;end;
 end $test$;
 reset role;
 update pitacco_private.integration_credential_vault set revoked_at=now() where provider='99entrega' and store_id='ad200000-0000-0000-0000-000000000001';

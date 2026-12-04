@@ -105,7 +105,7 @@ export async function quote99Sandbox({invoke,confirmed=false}={}){
 }
 
 export function canUse99Scenario(report,s,state,now=Date.now()){
- return !!(report?.provider==='99entrega'&&report.scenarios?.includes(s)&&isUuid(s?.scenario_id)&&s.current_credential===true&&revision(s.credential_revision)&&Number.isFinite(Date.parse(s.quoted_at))&&Date.parse(s.expires_at)>now&&s.reservation_state===state&&Number.isSafeInteger(s.fee_cents)&&s.fee_cents>=0);
+ return !!(report?.provider==='99entrega'&&report.scenarios?.includes(s)&&s.store_id==null&&isUuid(s?.scenario_id)&&s.current_credential===true&&revision(s.credential_revision)&&Number.isFinite(Date.parse(s.quoted_at))&&Date.parse(s.expires_at)>now&&s.reservation_state===state&&Number.isSafeInteger(s.fee_cents)&&s.fee_cents>=0);
 }
 export async function reserve99Scenario(report,s,{rpc,confirmed=false}={}){
  if(confirmed!==true||!canUse99Scenario(report,s,'not_reserved')||typeof rpc!=='function')throw Error('reservation_not_authorized');
@@ -121,7 +121,7 @@ export async function send99Scenario(report,s,{invoke,confirmed=false}={}){
 }
 
 export function canCancel99Scenario(report,s,reconcile=false){
- return !!(report?.provider==='99entrega'&&report.scenarios?.includes(s)&&isUuid(s?.scenario_id)&&s.current_credential===true&&revision(s.credential_revision)&&Number.isFinite(Date.parse(s.quoted_at))&&s.reservation_state==='submitted'&&(reconcile?s.reconcile_available===true&&!s.cancellation_observed:s.cancel_available===true&&s.cancel_state===null));
+ return !!(report?.provider==='99entrega'&&report.scenarios?.includes(s)&&s.store_id==null&&isUuid(s?.scenario_id)&&s.current_credential===true&&revision(s.credential_revision)&&Number.isFinite(Date.parse(s.quoted_at))&&s.reservation_state==='submitted'&&(reconcile?s.reconcile_available===true&&!s.cancellation_observed:s.cancel_available===true&&s.cancel_state===null));
 }
 export async function cancel99Scenario(report,s,{invoke,reconcile=false,feeAck=false,storeHasPackage=false}={}){
  if(!canCancel99Scenario(report,s,reconcile)||typeof invoke!=='function'||(!reconcile&&(feeAck!==true||storeHasPackage!==true)))throw Error('cancel_not_authorized');
@@ -142,5 +142,12 @@ export async function enrollLalamoveSandboxQuote(storeId,vehicle,{invoke,confirm
  if(!isUuid(storeId)||!['bike','moto'].includes(vehicle)||confirmed!==true||typeof invoke!=='function')throw Error('enrollment_not_authorized');
  const r=await invoke('integration-delivery-sandbox-send',{body:{action:'lalamoveEnroll',store_id:storeId,vehicle,confirmed:true}}),d=r?.data;
  if(r?.error||d?.state!=='enrolled'||!isUuid(d.scenario_id)||d.provider!=='lalamove'||d.store_id!==storeId||d.environment!=='sandbox'||d.vehicle!==vehicle||d.dispatch_sent!==false||!Number.isSafeInteger(d.fee_cents)||d.fee_cents<0||!Number.isFinite(Date.parse(d.expires_at))||Date.parse(d.expires_at)<=now)throw Error('enrollment_unconfirmed');
+ return d;
+}
+
+export async function quoteStore99Sandbox(storeId,{invoke,confirmed=false}={}){
+ if(!isUuid(storeId)||confirmed!==true||typeof invoke!=='function')throw Error('quote_not_authorized');
+ const r=await invoke('integration-delivery-sandbox-send',{body:{action:'quoteStore99',store_id:storeId,confirmed:true}}),d=r?.data;
+ if(r?.error||d?.state!=='quoted'||d.store_id!==storeId||d.environment!=='sandbox'||!isUuid(d.scenario_id)||!Number.isSafeInteger(d.fee_cents)||d.fee_cents<0||!revision(d.credential_revision)||d.dispatch_sent!==false||d.reservation_available!==false)throw Error('quote_unconfirmed');
  return d;
 }

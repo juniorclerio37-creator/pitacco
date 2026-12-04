@@ -261,8 +261,8 @@ begin
   -- Legacy quotes without a creation timestamp remain historical evidence.
   -- Newly recorded quotes carry their actual credential revision and timestamp.
   return coalesce((select jsonb_agg(z.j order by z.stamp desc) from (
-   select q.expires_at stamp,jsonb_build_object('scenario_id',q.id,'provider','99entrega','environment','sandbox','expires_at',q.expires_at,
-    'credential_revision',case when q.quoted_at is not null then q.credential_revision end,'current_credential',case when q.quoted_at is not null and q.credential_revision is not null then pitacco_private.integration_99entrega_quote_credential(q.id) is not null end,
+   select q.expires_at stamp,jsonb_build_object('scenario_id',q.id,'provider','99entrega','environment','sandbox','store_id',a.store_id,'expires_at',q.expires_at,
+    'credential_revision',case when q.quoted_at is not null then q.credential_revision end,'current_credential',case when q.quoted_at is not null and q.credential_revision is not null then case when a.store_id is null then pitacco_private.integration_99entrega_quote_credential(q.id) is not null else public.pitacco_99entrega_store_bound_sandbox_credential(a.id,a.store_id,q.credential_revision) is not null end end,
     'fee_cents',q.fee_cents,'reservation_state',coalesce(r.state,'not_reserved'),
     'cancel_available',coalesce(q.quoted_at is not null and q.external_reference='pitacco-test-'||q.test_order_id::text and r.actor_id is not null and r.state='submitted' and d.environment_verified and d.status in ('finding','waiting') and c.id is null,false),
     'cancel_state',c.state,'reconcile_available',coalesce(q.quoted_at is not null and r.actor_id is not null and r.state='submitted' and c.permit_id is not null and c.state in ('sending','uncertain','cancellation_requested') and c.cancellation_observed_at is null,false),

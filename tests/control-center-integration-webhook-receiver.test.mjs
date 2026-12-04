@@ -7,7 +7,7 @@ const event={event:'DriverAccepted',event_id:'event-1',timestamp:1730114201,mess
 async function request(payload=event,{signature,query='',method='POST',type='application/json'}={}){
  const raw=encoder.encode(JSON.stringify(payload)),key=await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
  const signed=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign('HMAC',key,raw))));
- return new Request('https://example.invalid/webhook'+query,{method,headers:{'content-type':type,'x-webhook-signature':signature??signed},...(method==='POST'?{body:raw}:{})});
+ return new Request('https://example.invalid/functions/v1/integration-99entrega-webhook'+query,{method,headers:{'content-type':type,'x-webhook-signature':signature??signed},...(method==='POST'?{body:raw}:{})});
 }
 test('receiver acknowledges only durable authenticated receipt and delegates deduplication',async()=>{
  let records=0;

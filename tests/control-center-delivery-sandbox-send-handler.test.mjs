@@ -53,3 +53,13 @@ test('Lalamove enrollment requires same owner session and does not dispatch',asy
  assert.equal(calls,0);
  const r=await make(false)(request(input));assert.equal(r.status,200);assert.equal((await r.json()).dispatch_sent,false);assert.equal(calls,1);
 });
+
+test('99 store quote cannot cross account or fall back to global',async()=>{
+ const input={action:'quoteStore99',store_id:id(1),confirmed:true};
+ const scope={authorized:true,environment:'sandbox',storeId:id(1),accountId:id(2),actorId:id(3),sessionId:id(4),credentialRevision:1};
+ let calls=0;
+ const make=changed=>{let reads=0;return createSandboxSendHandler({storeQuote99Enabled:true,authorizeStoreQuote99:async()=>changed&&++reads>1?{...scope,storeId:id(9)}:scope,runStoreQuote99:async({storeId,recheck})=>{await recheck();calls++;return {quoteId:id(5),storeId,environment:'sandbox',credentialRevision:1,feeCents:900}}})};
+ assert.equal((await make(false)(request({...input,account_id:id(9)}))).status,400);
+ assert.equal((await make(true)(request(input))).status,503);
+ const r=await make(false)(request(input));assert.equal(r.status,200);assert.equal((await r.json()).reservation_available,false);assert.equal(calls,1);
+});
