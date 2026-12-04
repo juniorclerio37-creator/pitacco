@@ -5,11 +5,12 @@ export function compareDeliveryQuotes(quotes,{externalOrderId,environment,now=Da
  if(!Array.isArray(quotes)||!['sandbox','production'].includes(environment)||typeof externalOrderId!=='string'||!externalOrderId||!Number.isFinite(now)||!['price','duration'].includes(priority)||!(maxFeeCents===null||Number.isSafeInteger(maxFeeCents)&&maxFeeCents>=0))throw Error('invalid_comparison_context');
  const grouped=new Map();
  for(const q of quotes){
-  if(!q||!providers.has(q.provider)||q.environment!==environment||q.externalOrderId!==externalOrderId||q.currency!=='BRL'||!Number.isSafeInteger(q.feeCents)||q.feeCents<0||!Number.isSafeInteger(q.durationMinutes)||q.durationMinutes<0||!Number.isFinite(q.expiresAt)||q.expiresAt<=now||!Number.isFinite(q.createdAt)||q.createdAt>now+60000||q.expiresAt<=q.createdAt||typeof q.estimateId!=='string'||!q.estimateId)continue;
+  if(!q||!providers.has(q.provider)||q.environment!==environment||q.externalOrderId!==externalOrderId||q.currency!=='BRL'||!Number.isSafeInteger(q.feeCents)||q.feeCents<0||!(q.durationMinutes===null||Number.isSafeInteger(q.durationMinutes)&&q.durationMinutes>=0)||!Number.isFinite(q.expiresAt)||q.expiresAt<=now||!Number.isFinite(q.createdAt)||q.createdAt>now+60000||q.expiresAt<=q.createdAt||typeof q.estimateId!=='string'||!q.estimateId)continue;
   if(maxFeeCents!==null&&q.feeCents>maxFeeCents)continue;
   const previous=grouped.get(q.provider);
   if(!previous||q.createdAt>previous.createdAt)grouped.set(q.provider,q);
  }
- const result=[...grouped.values()].sort((a,b)=>priority==='price'?a.feeCents-b.feeCents||a.durationMinutes-b.durationMinutes||a.provider.localeCompare(b.provider):a.durationMinutes-b.durationMinutes||a.feeCents-b.feeCents||a.provider.localeCompare(b.provider));
+ const duration=q=>q.durationMinutes===null?Number.MAX_SAFE_INTEGER:q.durationMinutes;
+ const result=[...grouped.values()].sort((a,b)=>priority==='price'?a.feeCents-b.feeCents||duration(a)-duration(b)||a.provider.localeCompare(b.provider):duration(a)-duration(b)||a.feeCents-b.feeCents||a.provider.localeCompare(b.provider));
  return result.map(({provider,estimateId,externalOrderId,environment,currency,feeCents,createdAt,expiresAt,durationMinutes,distanceMeters,vehicle})=>({provider,estimateId,externalOrderId,environment,currency,feeCents,createdAt,expiresAt,durationMinutes,distanceMeters,vehicle}));
 }
