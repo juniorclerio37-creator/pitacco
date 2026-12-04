@@ -50,3 +50,7 @@ verify_jwt = false
 # Internal sandbox worker verifies a dedicated scheduler secret.
 [functions.integration-delivery-sandbox-reconcile]
 verify_jwt = false
+
+# Data API verifies the user's JWT and live merchant session before provider I/O.
+[functions.integration-delivery-merchant-quote]
+verify_jwt = false
