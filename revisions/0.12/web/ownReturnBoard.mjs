@@ -14,3 +14,18 @@ export function returnInspectionValid(items,inspection){
  });
 }
 export function returnCents(value){const s=String(value??'').trim().replace(',','.');if(!/^\d{1,7}(?:\.\d{1,2})?$/.test(s))return null;const n=Math.round(Number(s)*100);return n<=100000000?n:null;}
+
+export function returnFinancialStatus(row){
+ if(row?.state!=='received')return 'not_received';
+ if(row.reversed===true&&row.posted===true)return 'reversed';
+ if(row.posted===true)return 'posted';
+ if(row.withdrawn===true)return 'withdrawn';
+ if(row.decision==='waived')return 'waived';
+ if(row.decision==='approved_pending_posting')return 'authorized';
+ if(row.damage_review_pending===true)return 'undecided';
+ return 'not_applicable';
+}
+export function returnFinancialActions(row){
+ const status=returnFinancialStatus(row);
+ return {decide:status==='undecided',post:status==='authorized',withdraw:status==='authorized',reverse:status==='posted'};
+}

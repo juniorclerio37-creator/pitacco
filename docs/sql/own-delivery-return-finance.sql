@@ -15,6 +15,14 @@ create table if not exists pitacco_private.own_return_balance_entries(
 );
 alter table pitacco_private.own_return_balance_entries enable row level security;
 revoke all on pitacco_private.own_return_balance_entries from public,anon,authenticated,service_role;
+-- Preserve the original authorization and record an explicit withdrawal.
+create table if not exists pitacco_private.own_return_damage_withdrawals(
+ delivery_id uuid primary key references pitacco_private.own_return_damage_decisions(delivery_id) on delete restrict,
+ actor uuid not null, reason text not null check(length(reason) between 5 and 500),
+ created_at timestamptz not null default clock_timestamp()
+);
+alter table pitacco_private.own_return_damage_withdrawals enable row level security;
+revoke all on pitacco_private.own_return_damage_withdrawals from public,anon,authenticated,service_role;
 create index if not exists own_return_balance_period on pitacco_private.own_return_balance_entries(store_id,courier_id,effective_date);
 create or replace function pitacco_private.own_return_net_debit(p_store uuid,p_courier uuid,p_start date,p_end date)
 returns numeric language sql stable set search_path='' as $f$
@@ -31,6 +39,7 @@ begin
  select * into v from pitacco_private.own_return_damage_decisions where delivery_id=p_delivery;
  if not found or v.decision<>'approved_pending_posting' or r.state<>'received' or not r.damage_review_pending then raise exception 'Desconto não autorizado' using errcode='55000';end if;
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(r.store_id::text||r.courier_id::text,0));
+ if exists(select 1 from pitacco_private.own_return_damage_withdrawals where delivery_id=p_delivery) then return jsonb_build_object('posted',false,'reason','authorization_withdrawn');end if;
  select * into e from pitacco_private.own_return_balance_entries where delivery_id=p_delivery and kind='debit';
  if found then return jsonb_build_object('posted',true,'reversed',exists(select 1 from pitacco_private.own_return_balance_entries where delivery_id=p_delivery and kind='reversal'),'debit_cents',e.cents);end if;
  if not exists(select 1 from public.couriers c where c.id=r.courier_id and c.store_id=r.store_id and c.fleet_type='propria') or exists(select 1 from public.orders o where o.id=r.order_id and o.receipt->>'ifood_test'='true') or exists(select 1 from pitacco_private.ifood_merchants m where m.store_id=r.store_id and m.test_only and not exists(select 1 from pitacco_private.ifood_merchants live where live.store_id=r.store_id and not live.test_only)) then return jsonb_build_object('posted',false,'reason','ineligible_scope');end if;
@@ -59,12 +68,47 @@ begin
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(r.store_id::text||r.courier_id::text,0));
  select * into e from pitacco_private.own_return_balance_entries where delivery_id=p_delivery and kind='debit';
  if not found then raise exception 'Desconto não lançado' using errcode='55000';end if;
+ if exists(select 1 from pitacco_private.own_return_balance_entries where delivery_id=p_delivery and kind='reversal') then return jsonb_build_object('reversed',true);end if;
+ -- A settled period must not be reopened by rewriting its historical balance.
+ if exists(select 1 from public.pitacco_courier_payouts p where p.store_id=r.store_id and p.courier_id=r.courier_id and e.effective_date between p.period_start and p.period_end) then
+  return jsonb_build_object('reversed',false,'reason','period_already_paid');
+ end if;
  insert into pitacco_private.own_return_balance_entries(delivery_id,store_id,courier_id,kind,effective_date,cents,actor,reason) values(p_delivery,r.store_id,r.courier_id,'reversal',e.effective_date,e.cents,a,j) on conflict(delivery_id,kind) do nothing;
  if found then insert into public.operation_audit(store_id,order_id,actor,action,details) values(r.store_id,r.order_id,a,'own_return_debit_reversed',jsonb_build_object('delivery',p_delivery,'cents',e.cents,'reason',j));end if;
  return jsonb_build_object('reversed',true);
 end $f$;
 revoke all on function public.pitacco_own_return_reverse_damage(uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_own_return_reverse_damage(uuid,text) to authenticated;
+create or replace function public.pitacco_own_return_withdraw_damage(p_delivery uuid,p_reason text)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare r pitacco_private.own_delivery_returns%rowtype;a uuid:=auth.uid();j text:=btrim(coalesce(p_reason,''));
+begin
+ select * into r from pitacco_private.own_delivery_returns where delivery_id=p_delivery for update;
+ if a is null or not found or not coalesce(public.is_store_manager(r.store_id),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if length(j) not between 5 and 500 then raise exception 'Justificativa obrigatória' using errcode='22023';end if;
+ if r.state<>'received' or not exists(select 1 from pitacco_private.own_return_damage_decisions v where v.delivery_id=p_delivery and v.decision='approved_pending_posting') then raise exception 'Autorização indisponível' using errcode='55000';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(r.store_id::text||r.courier_id::text,0));
+ if exists(select 1 from pitacco_private.own_return_balance_entries where delivery_id=p_delivery and kind='debit') then raise exception 'Desconto já lançado; utilize reversão' using errcode='55000';end if;
+ insert into pitacco_private.own_return_damage_withdrawals(delivery_id,actor,reason) values(p_delivery,a,j) on conflict(delivery_id) do nothing;
+ if found then insert into public.operation_audit(store_id,order_id,actor,action,details) values(r.store_id,r.order_id,a,'own_return_damage_withdrawn',jsonb_build_object('delivery',p_delivery,'reason',j));end if;
+ return jsonb_build_object('withdrawn',true,'posted',false);
+end $f$;
+revoke all on function public.pitacco_own_return_withdraw_damage(uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_own_return_withdraw_damage(uuid,text) to authenticated;
+-- The return list already enforces store/courier scope. Extend its projection
+-- without granting direct access to the private financial ledger.
+do $patch$
+declare f text;anchor text:='''posted'',false) j,r.requested_at stamp';
+begin
+ select pg_get_functiondef('public.pitacco_own_return_list(uuid)'::regprocedure) into f;
+ if strpos(f,'own_return_damage_withdrawals')>0 then return;end if;
+ if strpos(f,anchor)=0 then raise exception 'Unexpected return list definition';end if;
+ execute replace(f,anchor,$projection$
+ 'posted',exists(select 1 from pitacco_private.own_return_balance_entries e where e.delivery_id=r.delivery_id and e.kind='debit'),
+ 'reversed',exists(select 1 from pitacco_private.own_return_balance_entries e where e.delivery_id=r.delivery_id and e.kind='reversal'),
+ 'withdrawn',exists(select 1 from pitacco_private.own_return_damage_withdrawals w where w.delivery_id=r.delivery_id)) j,r.requested_at stamp
+ $projection$);
+end $patch$;
 -- All payout inserts (including legacy paths) use the same lock and adjusted
 -- balance. Existing payout rows are not rewritten; block new excess payments.
 create or replace function pitacco_private.own_return_guard_payout()

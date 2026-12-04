@@ -1,6 +1,17 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {partitionOwnReturns,returnInspectionValid,returnCents} from '../revisions/0.12/web/ownReturnBoard.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {partitionOwnReturns,returnInspectionValid,returnCents,returnFinancialStatus,returnFinancialActions} from '../revisions/0.12/web/ownReturnBoard.mjs';
 const rows=[{delivery_id:'a',order_id:'1',state:'returning',customer_name:'Ana'},{delivery_id:'b',order_id:'2',state:'at_store'},{delivery_id:'c',order_id:'3',state:'received'}];
 test('active returns stay visible and historical returns remain separate',()=>{const p=partitionOwnReturns(rows);assert.equal(p.active.length,2);assert.equal(p.active[0].delivery_id,'b');assert.equal(p.received.length,1);assert.equal(p.orderIds.size,3)});
 test('search never reopens underlying normal order',()=>{const p=partitionOwnReturns(rows,'Ana');assert.equal(p.active.length,1);assert.equal(p.orderIds.size,3)});
 test('individual item quantities and food safety must reconcile',()=>{const items=[{line:1,quantity:2}],x={line:1,eligible:1,quarantine:0,damaged:1,missing:0,safety_checked:true};assert.equal(returnInspectionValid(items,[x]),true);assert.equal(returnInspectionValid(items,[{...x,safety_checked:false}]),false);assert.equal(returnInspectionValid(items,[{...x,damaged:2}]),false)});
 test('money is integer cents and invalid amounts rejected',()=>{assert.equal(returnCents('25,10'),2510);assert.equal(returnCents('-5'),null);assert.equal(returnCents(''),null)});
+
+test('financial state and available actions distinguish decision, authorization and real posting',()=>{
+ const row={state:'received',damage_review_pending:true};
+ assert.equal(returnFinancialStatus(row),'undecided');assert.equal(returnFinancialActions(row).decide,true);
+ const approved={...row,decision:'approved_pending_posting',posted:false};assert.equal(returnFinancialStatus(approved),'authorized');assert.equal(returnFinancialActions(approved).post,true);assert.equal(returnFinancialActions(approved).withdraw,true);
+ const posted={...approved,posted:true};assert.equal(returnFinancialStatus(posted),'posted');assert.equal(returnFinancialActions(posted).reverse,true);assert.equal(returnFinancialActions(posted).post,false);
+ assert.equal(returnFinancialStatus({...posted,reversed:true}),'reversed');assert.equal(returnFinancialActions({...posted,reversed:true}).reverse,false);
+ assert.equal(returnFinancialStatus({...approved,withdrawn:true}),'withdrawn');assert.equal(returnFinancialActions({...approved,withdrawn:true}).post,false);
+ assert.equal(returnFinancialStatus({...row,decision:'waived'}),'waived');assert.equal(returnFinancialActions({...row,decision:'waived'}).decide,false);
+ assert.equal(returnFinancialStatus({state:'returning',posted:true}),'not_received');
+});
