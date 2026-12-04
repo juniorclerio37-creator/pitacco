@@ -3,7 +3,7 @@ const money=n=>Number(n||0).toLocaleString('pt-BR',{style:'currency',currency:'B
 const day=d=>new Date(d).toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
 export default function CourierFinance({client,storeId,view}){
  const [couriers,setCouriers]=useState([]),[deliveries,setDeliveries]=useState([]),
-  [allowances,setAllowances]=useState([]),[payments,setPayments]=useState([]),[adjustments,setAdjustments]=useState([]),[adjustReady,setAdjustReady]=useState(false);
+  [allowances,setAllowances]=useState([]),[payments,setPayments]=useState([]),[adjustments,setAdjustments]=useState([]),[adjustReady,setAdjustReady]=useState(false),[accountBalances,setAccountBalances]=useState(null);
  const [selected,setSelected]=useState(''),[period,setPeriod]=useState('dia'),
   [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState('');
  const refresh=async()=>{
@@ -41,9 +41,10 @@ export default function CourierFinance({client,storeId,view}){
  const earned=deliveryEarned+dailyEarned;
  const paid=payments.filter(p=>p.courier_id===selected&&p.period_start>=from&&p.period_end<=to)
   .reduce((sum,p)=>sum+Number(p.amount||0),0);
- useEffect(()=>{let live=true;setAdjustReady(false);setAdjustments([]);async function read(){try{const r=await client.rpc('pitacco_own_return_financial_entries',{p_store:storeId,p_start:from,p_end:to});if(live&&!r.error&&Array.isArray(r.data)){setAdjustments(r.data);setAdjustReady(true)}else if(live)setAdjustReady(false)}catch{if(live)setAdjustReady(false)}}void read();const timer=setInterval(read,10000);return()=>{live=false;clearInterval(timer)}},[client,storeId,from,to]);
+ useEffect(()=>{let live=true;setAdjustReady(false);setAdjustments([]);setAccountBalances(null);async function read(){try{const [r,b]=await Promise.all([client.rpc('pitacco_own_return_financial_entries',{p_store:storeId,p_start:from,p_end:to}),client.rpc('pitacco_own_return_account_balances',{p_store:storeId})]);if(live&&!r.error&&Array.isArray(r.data)&&!b.error&&Array.isArray(b.data)){setAdjustments(r.data);setAccountBalances(b.data);setAdjustReady(true)}else if(live){setAccountBalances(null);setAdjustReady(false)}}catch{if(live){setAccountBalances(null);setAdjustReady(false)}}}void read();const timer=setInterval(read,10000);return()=>{live=false;clearInterval(timer)}},[client,storeId,from,to]);
  const deduction=id=>adjustments.filter(x=>x.courier_id===id).reduce((sum,x)=>sum+(x.kind==='debit'?1:-1)*Number(x.cents||0)/100,0);
- const due=Math.max(0,Math.round((earned-paid-deduction(selected))*100)/100);
+ const account=id=>{const b=accountBalances?.find(x=>x.courier_id===id);return b&&b.balance!=null&&Number.isFinite(Number(b.balance))?Number(b.balance):null};
+ const balance=account(selected),due=balance===null?0:Math.max(0,Math.min(balance,Math.round((earned-paid)*100)/100));
  async function pay(){
   if(!selected||due<=0||busy||!adjustReady)return;
   if(!window.confirm('Registrar pagamento de '+money(due)+' ao entregador?'))return;
@@ -66,10 +67,10 @@ export default function CourierFinance({client,storeId,view}){
    </select>
   </label>
   {view==='Relatório de motoboys'?<div style={{overflowX:'auto'}}><table>
-   <thead><tr><th>Entregador</th><th>Entregas concluídas</th><th>Por entregas</th><th>Diárias</th><th>Descontos líquidos</th><th>Total</th></tr></thead>
+   <thead><tr><th>Entregador</th><th>Entregas concluídas</th><th>Por entregas</th><th>Diárias</th><th>Descontos líquidos</th><th>Total do período</th><th>Saldo acumulado</th></tr></thead>
    <tbody>{couriers.map(c=>{
     const rows=forCourier(c.id),d=rows.reduce((sum,x)=>sum+Number(x.courier_payment||0),0),a=dailyFor(c.id);
-    return <tr key={c.id}><td>{c.name}</td><td>{rows.length}</td><td>{money(d)}</td><td>{money(a)}</td><td>{adjustReady?money(deduction(c.id)):'A conferir'}</td><td>{adjustReady?money(d+a-deduction(c.id)):'A conferir'}</td></tr>;
+    return <tr key={c.id}><td>{c.name}</td><td>{rows.length}</td><td>{money(d)}</td><td>{money(a)}</td><td>{adjustReady?money(deduction(c.id)):'A conferir'}</td><td>{adjustReady?money(d+a-deduction(c.id)):'A conferir'}</td><td>{adjustReady&&account(c.id)!==null?money(account(c.id)):'A conferir'}</td></tr>;
    })}</tbody>
   </table></div>:<>
    <label className="field">Entregador
@@ -84,7 +85,7 @@ export default function CourierFinance({client,storeId,view}){
     <p>Diárias: <b>{money(dailyEarned)}</b></p>
     <p>Total gerado: <b>{money(earned)}</b></p>
     <p>Já pago: <b>{money(paid)}</b></p>
-    <p>Descontos autorizados (líquidos): <b>{adjustReady?money(deduction(selected)):'A conferir'}</b></p><h3>Saldo a pagar: {adjustReady?money(due):'A conferir'}</h3>{!adjustReady&&<p role="status">Conferência de descontos indisponível. Pagamento bloqueado até sincronizar.</p>}
+    <p>Descontos autorizados (líquidos): <b>{adjustReady?money(deduction(selected)):'A conferir'}</b></p><h3>Saldo acumulado: {adjustReady&&balance!==null?money(balance):'A conferir'}</h3>{balance!==null&&balance<0&&<p>Saldo negativo será compensado pelos próximos ganhos.</p>}<p>Disponível para pagar neste período: {adjustReady&&balance!==null?money(due):'A conferir'}</p>{!adjustReady&&<p role="status">Conferência de descontos indisponível. Pagamento bloqueado até sincronizar.</p>}
     <label className="field">Observação<input value={note} onChange={e=>setNote(e.target.value)}/></label>
     <button type="button" disabled={busy||due<=0||!adjustReady} onClick={pay}>
      Registrar pagamento de {money(due)}

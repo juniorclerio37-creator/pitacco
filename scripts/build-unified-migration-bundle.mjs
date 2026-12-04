@@ -32,6 +32,7 @@ export const unifiedSqlFiles=Object.freeze([
   "integration-hub-customer-tracking-notice.sql",
   "own-delivery-return-workflow.sql",
   "own-delivery-return-finance.sql",
+  "own-return-negative-balance.sql",
   "own-delivery-return-stock.sql",
   "own-delivery-return-beverages.sql",
   "own-delivery-return-close.sql",

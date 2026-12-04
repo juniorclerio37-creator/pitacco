@@ -276,6 +276,10 @@ for(const [sql,regression] of [
   "own-return-finance.test.sql"
  ],
  [
+  "own-return-negative-balance.sql",
+  "own-return-negative-balance.test.sql"
+ ],
+ [
   "own-delivery-return-stock.sql",
   null
  ],
