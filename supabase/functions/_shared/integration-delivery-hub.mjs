@@ -45,26 +45,34 @@ export function createDeliveryQuoteHub({factory,resolveContext,persistQuotes,now
    if(!adapter)return {provider:x.provider,reason:'adapter_unavailable',quotes:[]};
    const result=await boundedCall(adapter,c,x,timeoutMs);
    if(!Array.isArray(result?.quotes)||result.quotes.length>16)throw Error('invalid_adapter_result');
-   return {provider:x.provider,reason:result.quotes.length?null:'no_eligible_quote',quotes:result.quotes};
+   return {provider:x.provider,reason:result.quotes.length?null:'no_eligible_quote',quotes:result.quotes,informational:x.provider==='uber-direct'&&Array.isArray(result.informational)&&result.informational.length===1?result.informational:[]};
   });
   const results=await Promise.allSettled(jobs);
   // Re-read authorization and exact scope after network I/O. Discard old offers
   // after address edits, credential rotation or global/store pause.
   const latest=await resolveContext({storeId,orderId,environment:env});
   if(!validContext(latest,storeId,orderId,env)||!sameRoute(c,latest)||!Array.isArray(latest.connections))throw Error('quote_context_changed');
-  const accepted=[],t=now();
+  const accepted=[],informational=[],t=now();
   results.forEach((result,i)=>{
    const x=active[i];
    const current=latest.connections.filter(y=>allowed(latest,y)&&y.provider===x.provider);
    if(current.length!==1||!sameConnection(current[0],x)){unavailable.push({provider:x.provider,reason:'connection_changed'});return}
    if(result.status==='rejected'){unavailable.push({provider:x.provider,reason:'provider_unavailable'});return}
+   // Uber's documented quote does not contain road distance. Never manufacture
+   // a ledger row or reservation handle for an unverified delivery radius.
+   const info=result.value.informational?.[0];
+   if(env==='sandbox'&&x.provider==='uber-direct'&&info?.provider===x.provider&&info.environment===env&&info.storeId===c.storeId&&info.orderId===c.orderId&&info.accountReference===x.accountReference&&info.credentialRevision===x.credentialRevision&&info.connectionRevision===x.connectionRevision&&info.routeRevision===c.routeRevision&&info.externalOrderId===c.externalOrderId&&info.currency==='BRL'&&info.contractible===false&&info.distanceMeters===null&&info.vehicle===null&&info.reason==='distance_unconfirmed'&&Number.isSafeInteger(info.feeCents)&&info.feeCents>=0&&Number.isSafeInteger(info.durationMinutes)&&info.durationMinutes>=0&&Number.isSafeInteger(info.createdAt)&&info.createdAt<=t+60000&&Number.isSafeInteger(info.expiresAt)&&info.expiresAt>t&&info.expiresAt>info.createdAt&&info.expiresAt-info.createdAt<=900000){
+    informational.push({provider:x.provider,currency:'BRL',feeCents:info.feeCents,durationMinutes:info.durationMinutes,expiresAt:info.expiresAt,distanceMeters:null,vehicle:null,contractible:false,reason:'distance_unconfirmed'});
+    unavailable.push({provider:x.provider,reason:'distance_unconfirmed'});
+    return;
+   }
    const valid=result.value.quotes.filter(q=>validQuote(q,c,x,t));
    if(!valid.length){unavailable.push({provider:x.provider,reason:result.value.reason||'no_eligible_quote'});return}
    const unique=new Map();
    for(const q of valid){const previous=unique.get(q.estimateId);if(previous)unique.set(q.estimateId,null);else if(!unique.has(q.estimateId))unique.set(q.estimateId,q)}
    accepted.push(...[...unique.values()].filter(Boolean));
   });
-  if(!accepted.length)return {quotes:[],unavailable,reason:'no_eligible_quote'};
+  if(!accepted.length)return {quotes:[],unavailable,reason:'no_eligible_quote',...(informational.length?{informational}:{})};
   // An opaque ID is the only client-side selection handle. Never expose
   // provider quote IDs, credential identifiers, addresses or raw payloads.
   const stored=await persistQuotes({context:latest,quotes:accepted});
@@ -72,6 +80,6 @@ export function createDeliveryQuoteHub({factory,resolveContext,persistQuotes,now
   const quotes=accepted.map((q,i)=>({quoteId:stored[i].quoteId,provider:q.provider,vehicle:q.vehicle,feeCents:q.feeCents,currency:'BRL',durationMinutes:q.durationMinutes,expiresAt:q.expiresAt,distanceMeters:q.distanceMeters,...(q.vehicle==='provider_assigned'?{contractible:false,durationMinMinutes:q.durationMinMinutes,durationMaxMinutes:q.durationMaxMinutes}:{})}));
   const duration=q=>q.durationMinutes??Number.MAX_SAFE_INTEGER;
   quotes.sort((a,b)=>priority==='duration'?duration(a)-duration(b)||a.feeCents-b.feeCents:a.feeCents-b.feeCents||duration(a)-duration(b));
-  return {quotes,unavailable,reason:null};
+  return {quotes,unavailable,reason:null,...(informational.length?{informational}:{})};
  };
 }
