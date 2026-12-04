@@ -32,7 +32,7 @@ export async function dispatchMerchantUberSandbox(c,{rpc,tokenManager,fetcher=fe
  if(s?.provider!=='uber-direct'||s.environment!=='sandbox'||s.storeId!==c.storeId||s.revision!==c.credentialRevision||typeof token.accessToken!=='string'||!token.accessToken||/\s/.test(token.accessToken)||!Number.isSafeInteger(token.expiresAt)||token.expiresAt<=now()+10000)throw Error('unverified_token');
  context(c,now());
  const p=await rpc('pitacco_delivery_hub_sandbox_begin',{p_reservation:c.reservationId,p_contact_fingerprint:fingerprint});
- if(p?.state!=='sending'||!uuid(p.permitId)||p.provider!=='uber-direct'||p.environment!=='sandbox'||p.reservationId!==c.reservationId||p.storeId!==c.storeId||p.orderId!==c.orderId||p.accountReference!==c.customerId||p.credentialRevision!==c.credentialRevision||p.estimateId!==c.estimateId||p.feeCents!==c.feeCents||p.createdAt!==c.createdAt||p.expiresAt!==c.expiresAt||p.externalOrderId!==c.externalOrderId||p.contactFingerprint!==fingerprint||p.vehicle!==c.vehicle||p.routeMeters!==c.routeMeters)throw Error('reservation_mismatch');
+ if(p?.state!=='sending'||!uuid(p.permitId)||p.provider!=='uber-direct'||p.environment!=='sandbox'||p.reservationId!==c.reservationId||p.storeId!==c.storeId||p.orderId!==c.orderId||p.accountReference!==c.customerId||!/^[0-9a-f]{64}$/.test(s.clientFingerprint||'')||p.clientFingerprint!==s.clientFingerprint||p.credentialRevision!==c.credentialRevision||p.estimateId!==c.estimateId||p.feeCents!==c.feeCents||p.createdAt!==c.createdAt||p.expiresAt!==c.expiresAt||p.externalOrderId!==c.externalOrderId||p.contactFingerprint!==fingerprint||p.vehicle!==c.vehicle||p.routeMeters!==c.routeMeters)throw Error('reservation_mismatch');
  let reference=null,confirmed=false;
  try{
   context(c,now());
