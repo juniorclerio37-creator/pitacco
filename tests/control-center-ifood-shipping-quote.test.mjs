@@ -9,7 +9,7 @@ test('outside marketplace availability returns price, distance and time without 
   const u=new URL(url);assert.equal(u.origin,'https://merchant-api.ifood.com.br');assert.equal(u.pathname,'/shipping/v1.0/merchants/'+base.merchantId+'/deliveryAvailabilities');assert.equal(u.searchParams.get('latitude'),'-22.7');assert.equal(u.searchParams.get('longitude'),'-43.4');assert.equal(o.method,'GET');return Response.json(body);
  }});
  assert.deepEqual(r.quotes,[]);assert.equal(r.informational.length,1);const q=r.informational[0];
- assert.equal(q.feeCents,799);assert.equal(q.distanceMeters,3000);assert.equal(q.durationMinMinutes,20);assert.equal(q.durationMaxMinutes,30);assert.equal(q.vehicle,null);assert.equal(q.contractible,false);
+ assert.equal(q.feeCents,799);assert.equal(q.distanceMeters,3000);assert.equal(q.durationMinMinutes,20);assert.equal(q.durationMaxMinutes,30);assert.equal(q.vehicle,'provider_assigned');assert.equal(q.vehicleVerified,false);assert.equal(q.serviceVerified,true);assert.equal(q.contractible,false);
 });
 test('iFood quotation uses general 7 km limit regardless of vehicle',async()=>{
  for(const distance of [3001,7000,7001]){
