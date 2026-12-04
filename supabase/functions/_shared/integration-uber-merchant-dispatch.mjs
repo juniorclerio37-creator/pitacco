@@ -22,7 +22,11 @@ export function buildUberSyntheticDispatch(c,now=Date.now){
  return {quote_id:c.estimateId,pickup_address:address(c.pickupAddress),dropoff_address:address(c.dropoffAddress),pickup_name:c.sender.name,pickup_phone_number:c.sender.phone,dropoff_name:c.recipient.name,dropoff_phone_number:c.recipient.phone,manifest_items:[{name:'Pitacco synthetic test package',quantity:1,size:'small'}],external_id:c.externalOrderId,idempotency_key:c.reservationId,test_specifications:{robo_courier_specification:{mode:'auto'}}};
 }
 export async function uberSyntheticRequestFingerprint(body){
- const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(body)));
+ // The fixture is approved before reservation generates its UUID.
+ // The idempotency key is independently bound to that exact reservation.
+ const {idempotency_key,...approvedPayload}=body;
+ if(!uuid(idempotency_key))throw Error('invalid_fixture');
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(approvedPayload)));
  return [...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');
 }
 export async function dispatchMerchantUberSandbox(c,{rpc,tokenManager,fetcher=fetch,now=Date.now}={}){
