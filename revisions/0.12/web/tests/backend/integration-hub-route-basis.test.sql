@@ -161,6 +161,7 @@ do $test$ declare s uuid:='ac200000-0000-0000-0000-000000000001';o uuid:='ac3000
  begin perform public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,repeat('b',64),'BR_RIO',q,repeat('c',64),now()+interval '1 hour');raise exception 'changed order accepted';exception when serialization_failure then null;end;
  begin perform public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,f,'BR_RIO',q||'{"distanceMeters":7001}',repeat('c',64),now()+interval '1 hour');raise exception 'distance accepted';exception when invalid_parameter_value then null;end;
  begin perform public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,f,'BR_RIO',q||'{"vehicle":"bike","serviceType":"BICYCLE","distanceMeters":3001}',repeat('c',64),now()+interval '1 hour');raise exception 'bike distance accepted';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,f,'BR_RIO',q||'{"vehicle":"bike","distanceMeters":2400}',repeat('c',64),now()+interval '1 hour');raise exception 'incorrect vehicle mapping accepted';exception when insufficient_privilege then null;end;
  j:=public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,f,'BR_RIO',q,repeat('c',64),now()+interval '1 hour');
  assert j->>'feeCents'='900' and j->>'providerCalled'='false';
  begin perform public.pitacco_lalamove_sandbox_quote_record(s,o,a,a,f,'BR_RIO',q||'{"environment":"production"}',repeat('c',64),now()+interval '1 hour');raise exception 'production quote accepted';exception when invalid_parameter_value then null;end;
