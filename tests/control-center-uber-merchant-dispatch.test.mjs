@@ -37,3 +37,11 @@ test('ambiguous Uber response, fee mismatch, live response or 401 never retries'
   if(cfg.unauthorized)assert.ok(f.calls.includes('invalidate'));
  }
 });
+
+test('synthetic request can be approved before generating the reservation UUID, but address and fee context remain bound',async()=>{
+ const original=buildUberSyntheticDispatch(c,()=>t);
+ const other=buildUberSyntheticDispatch({...c,reservationId:id(10)},()=>t);
+ assert.notEqual(original.idempotency_key,other.idempotency_key);
+ assert.equal(await uberSyntheticRequestFingerprint(original),await uberSyntheticRequestFingerprint(other));
+ assert.notEqual(await uberSyntheticRequestFingerprint(original),await uberSyntheticRequestFingerprint({...original,dropoff_address:c.pickupAddress}));
+});
