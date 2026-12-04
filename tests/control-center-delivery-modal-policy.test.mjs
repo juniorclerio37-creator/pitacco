@@ -34,3 +34,12 @@ test('Wrong environment, expired offers, and foreign orders never compete',()=>{
  const candidates=[bike,moto,other,{...moto,provider:'ifood-shipping',environment:'sandbox'},{...bike,provider:'uber-direct',expiresAt:now},{...bike,externalOrderId:'other'}];
  assert.deepEqual(compareDeliveryQuotes(candidates,{...options,routeMeters:3000}).map(x=>x.estimateId),['bike_quote','99_moto','moto_quote']);
 });
+
+test('Lalamove without a confirmed bicycle service offers only motorcycle, even below 3 km',()=>{
+ const motoService={provider:'lalamove',authorized:true,serviceVerified:true,vehicle:'moto',serviceType:'fixture_moto'};
+ const unverifiedBike={...motoService,vehicle:'bike',serviceType:'fixture_bike',serviceVerified:false};
+ assert.deepEqual(planPartnerModalQuotes(1800,[motoService,unverifiedBike]).map(x=>x.vehicle),['moto']);
+ assert.deepEqual(planPartnerModalQuotes(1800,[motoService]).map(x=>x.vehicle),['moto']);
+ assert.deepEqual(planPartnerModalQuotes(3000,[{...unverifiedBike,serviceVerified:true},motoService]).map(x=>x.vehicle),['bike','moto']);
+ assert.deepEqual(planPartnerModalQuotes(3001,[{...unverifiedBike,serviceVerified:true},motoService]).map(x=>x.vehicle),['moto']);
+});
