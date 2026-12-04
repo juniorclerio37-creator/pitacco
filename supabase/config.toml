@@ -42,3 +42,7 @@ verify_jwt = false
 # Dedicated callback verifies the relay key and provider signature, not a user JWT.
 [functions.integration-lalamove-merchant-webhook]
 verify_jwt = false
+
+# Callback checks the relay key and the original provider signature.
+[functions.integration-uber-merchant-webhook]
+verify_jwt = false
