@@ -10,7 +10,7 @@ export function compareDeliveryQuotes(quotes,{externalOrderId,environment,now=Da
   // Legacy sandbox comparisons may have no route; production must never bypass this rule.
   if((environment==='production'||routeMeters!==null)&&!partnerQuoteVehicleAllowed(q,routeMeters))continue;
   if(maxFeeCents!==null&&q.feeCents>maxFeeCents)continue;
-  const key=JSON.stringify([q.provider,q.vehicle??null]);
+  const key=JSON.stringify([q.provider,q.provider==='lalamove'?q.vehicle??null:null]);
   const previous=grouped.get(key);
   if(!previous||q.createdAt>previous.createdAt)grouped.set(key,q);
  }
