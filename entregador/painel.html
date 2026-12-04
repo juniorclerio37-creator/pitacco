@@ -886,7 +886,8 @@ function element(tag,cls,txt){
  const el=document.createElement(tag);if(cls)el.className=cls;if(txt!==undefined)el.textContent=txt;return el;
 }
 const incidentRows=new Map(),incidentContacts=new Map();
-let ownReturnRows=[],ownReturnsReady=false,ownReturnCourierId=null;
+let ownReturnRows=[],ownReturnsReady=false,ownReturnCourierId=null,returnWatch=null;
+const cancelledReturnSeen=new Set();
 const returnReasonLabels={customer_missing:'Cliente não localizado',customer_cancelled:'Pedido cancelado',damaged:'Pedido danificado'};
 const returnStateLabels={requested:'Aguardando autorização da loja',returning:'Retornando à loja',at_store:'Aguardando conferência da loja',received:'Devolução conferida'};
 async function ownReturnAction(delivery,action,reason=null){
@@ -905,7 +906,7 @@ async function ownReturnAction(delivery,action,reason=null){
 }
 function ownReturnCard(r){
  const box=element('article','card card-modern courier-return-card');
- box.append(element('strong','','Pedido #'+String(r.public_number||'—')+' · Em devolução'),element('p','',returnReasonLabels[r.reason]||'Ocorrência na entrega'),element('p','',returnStateLabels[r.state]||'Em verificação'));
+ box.append(element('strong','','Pedido #'+String(r.public_number||'—')+(r.reason==='customer_cancelled'?' · Pedido cancelado':' · Em devolução')),element('p','',returnReasonLabels[r.reason]||'Ocorrência na entrega'),element('p','',returnStateLabels[r.state]||'Em verificação'));
  if(r.state==='returning'){
   box.append(element('small','','Destino: '+(r.store_name||'Loja de origem')));
   const url=returnNavigation(r,navProvider);
@@ -1529,7 +1530,7 @@ async function refreshSnapshot(){
  const records=await driver.myCourierRecords();
  if(records.length!==1){await driver.signOut().catch(()=>{});location.replace("./acesso.html");return;}
  courier=records[0];
- if(ownReturnCourierId!==courier.id){ownReturnRows=[];ownReturnsReady=false;ownReturnCourierId=courier.id;}
+ if(ownReturnCourierId!==courier.id){ownReturnRows=[];ownReturnsReady=false;cancelledReturnSeen.clear();ownReturnCourierId=courier.id;if(returnWatch)void sb.removeChannel(returnWatch);try{returnWatch=sb.channel('courier-return:'+courier.id).on('postgres_changes',{event:'UPDATE',schema:'public',table:'deliveries',filter:'courier_id=eq.'+courier.id},()=>{void refresh(true).catch(()=>{})}).subscribe()}catch{}}
  void refreshControlNotices();
  void reportControlNativeVersion();
  // Independent, RLS-protected reads run concurrently to shorten launch time.
@@ -1546,7 +1547,13 @@ async function refreshSnapshot(){
   Promise.resolve(sb.rpc("pitacco_own_return_list",{p_store:null})).catch(()=>({error:true}))
  ]);
  ownReturnsReady=!returnResult?.error&&Array.isArray(returnResult?.data);
- if(ownReturnsReady)ownReturnRows=returnResult.data;
+ if(ownReturnsReady){
+  ownReturnRows=returnResult.data;
+  for(const r of ownReturnRows)if(r.reason==='customer_cancelled'&&r.state==='returning'&&!cancelledReturnSeen.has(r.delivery_id)){
+   cancelledReturnSeen.add(r.delivery_id);orderBucket='andamento';
+   message('Pedido #'+String(r.public_number||'—')+' cancelado. Não siga até o cliente. Retorne à loja com o pedido.','warning');
+  }
+ }
  incidentContacts.clear();if(!incidentContactResult?.error)for(const c of incidentContactResult?.data||[])incidentContacts.set(c.incident_id,c);
  if(!incidentResult?.error){incidentRows.clear();for(const row of incidentResult?.data||[]){const group=incidentRows.get(row.delivery_id)||[];group.push(row);incidentRows.set(row.delivery_id,group);}}
  permittedStores=new Map(authorized.map(row=>[row.store_id,row.store_name]));

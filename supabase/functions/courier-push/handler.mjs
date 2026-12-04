@@ -23,6 +23,11 @@ export function firebaseMessage(event) {
  return {message};
 }
 
+export function returnFirebaseMessage(event){
+ const id=String(event.event_id);
+ return {message:{token:event.token,data:{kind:'own_return_cancelled',event_id:id},notification:{title:'Pedido cancelado',body:'Não siga até o cliente. Abra o Pitacco e retorne à loja com o pedido.'},android:{priority:'HIGH',ttl:'300s',collapse_key:id,notification:{tag:id,channel_id:'pitacco_return_urgent_v1',default_sound:true,default_vibrate_timings:true,notification_priority:'PRIORITY_HIGH',visibility:'PRIVATE'}}}};
+}
+
 export function adminFirebaseMessage(event){
  // Only native Android data messages: NO notification payload or default
  // system sound. The Android app renders them in a separate silent channel.
@@ -113,7 +118,20 @@ export function createCourierPush({url,serviceKey,cronSecret,verifyCron,account,
     if(result!=='retry')await rpc('pitacco_finish_courier_push',{p_event:event.event_id,p_token:event.token,p_result:result});
     return result;
    }
-   const results=await Promise.allSettled(jobs.map(deliver));
+   // Return alerts use a separate queue; never masquerade as new assignments.
+   // Process concurrently and isolate failure of a staged/missing return RPC.
+   const [results,returnResults]=await Promise.all([Promise.allSettled(jobs.map(deliver)),(async()=>{
+    try{
+     const jobs=await rpc('pitacco_claim_own_return_push');
+     return await Promise.allSettled((jobs||[]).map(async event=>{
+      const response=await fetcher('https://fcm.googleapis.com/v1/projects/'+account.project_id+'/messages:send',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5500),headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(returnFirebaseMessage(event))});
+      const payload=response.ok?null:await response.json().catch(()=>null);
+      const result=completionStatus(response.status,payload?.error?.details);
+      if(result!=='retry')await rpc('pitacco_finish_own_return_push',{p_event:event.event_id,p_token:event.token,p_result:result});
+      return result;
+     }));
+    }catch{return []}
+   })()]);
 
    // Admin communications never invoke showAssignment/ShiftSoundPlayer.
    // Process an independent, owner-only audience queue with native silent
@@ -140,6 +158,7 @@ export function createCourierPush({url,serviceKey,cronSecret,verifyCron,account,
    return Response.json({
     processed:results.length,
     sent:results.filter(row=>row.status==='fulfilled'&&row.value==='sent').length,
+    return_processed:returnResults.length,return_sent:returnResults.filter(row=>row.status==='fulfilled'&&row.value==='sent').length,
     admin_processed:adminProcessed,admin_sent:adminSent,admin_error:adminError
    });
   }catch{
