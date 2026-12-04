@@ -28,6 +28,7 @@ update public.stores set latitude=-22.7,longitude=-43.4 where id='ab200000-0000-
 insert into public.pitacco_delivery_route_quotes(id,store_id,request_id,destination_address,distance_m,fee,pricing_updated_at,created_at,expires_at,destination_latitude,destination_longitude)
 values('ab800000-0000-0000-0000-000000000001','ab200000-0000-0000-0000-000000000001','ab900000-0000-0000-0000-000000000001','Rua Sintética, 22, Bairro Teste, Nova Iguaçu, RJ, CEP 26000000',1500,5,now(),now()-interval '1 minute',now()+interval '5 minutes',-22.71,-43.41);
 update public.orders set request_id='ab900000-0000-0000-0000-000000000001',receipt='{"address":"Rua Sintética, 22, Bairro Teste, Nova Iguaçu, RJ, CEP 26000000","logistics":"loja","delivery_location":{"latitude":-22.71,"longitude":-43.41}}' where id='ab300000-0000-0000-0000-000000000001';
+insert into pitacco_private.integration_lalamove_merchant_setup(store_id,environment,account_fingerprint,credential_revision,city_count) values('ab200000-0000-0000-0000-000000000001','production',repeat('a',64),1,1);
 do $test$ begin
  assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_route_basis(uuid,uuid,uuid,uuid)','execute');
 end $test$;
@@ -38,14 +39,40 @@ do $test$ declare s uuid:='ab200000-0000-0000-0000-000000000001';o uuid:='ab3000
  assert (j#>>'{origin,lat}')::numeric=-22.7 and (j#>>'{destination,lat}')::numeric=-22.71;
  assert not (j?'routeMeters') and not (j?'distance_m');
  perform set_config('pitacco.route_basis_fixture',j->>'basisFingerprint',true);
+ perform set_config('pitacco.order_fingerprint_fixture',j->>'orderFingerprint',true);
+
  assert public.pitacco_delivery_hub_route_basis(s,'ab300000-0000-0000-0000-000000000002',a,a) is null;
  begin perform public.pitacco_delivery_hub_route_basis(s,o,a,gen_random_uuid());raise exception 'invalid session accepted';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+set local role service_role;
+do $test$ declare s uuid:='ab200000-0000-0000-0000-000000000001';o uuid:='ab300000-0000-0000-0000-000000000001';a uuid:='ab100000-0000-0000-0000-000000000001';q jsonb;j jsonb;ts bigint:=floor(extract(epoch from clock_timestamp())*1000);begin
+ q:=jsonb_build_object('storeId',s,'orderId',o,'provider','lalamove','environment','production','accountReference',repeat('a',64),'credentialRevision',1,'connectionRevision',1,'releaseRevision',1,'routeRevision',1,'estimateId','partner_fixture','externalOrderId','fixture_order','vehicle','bike','vehicleVerified',true,'currency','BRL','feeCents',900,'distanceMeters',3000,'createdAt',ts,'expiresAt',ts+240000);
+ begin perform public.pitacco_delivery_hub_partner_quote_record(s,o,'production',a,a,current_setting('pitacco.order_fingerprint_fixture'),repeat('c',64),1,jsonb_build_array(q));raise exception 'wrong basis accepted';exception when serialization_failure then null;end;
+ begin perform public.pitacco_delivery_hub_partner_quote_record(s,o,'production',a,a,current_setting('pitacco.order_fingerprint_fixture'),current_setting('pitacco.route_basis_fixture'),1,jsonb_build_array(q||'{"distanceMeters":3001}'::jsonb));raise exception 'out of policy';exception when invalid_parameter_value then null;end;
+ j:=public.pitacco_delivery_hub_partner_quote_record(s,o,'production',a,a,current_setting('pitacco.order_fingerprint_fixture'),current_setting('pitacco.route_basis_fixture'),1,jsonb_build_array(q));
+ assert jsonb_array_length(j)=1;
+ perform set_config('pitacco.partner_quote_fixture',j->0->>'quoteId',true);
+end $test$;
+reset role;
+do $test$ begin
+ assert (select route_meters=3000 and provider_distance_meters=3000 and route_basis_fingerprint=current_setting('pitacco.route_basis_fixture') from pitacco_private.integration_hub_quote where id=current_setting('pitacco.partner_quote_fixture')::uuid);
+ assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_partner_quote_record(uuid,uuid,text,uuid,uuid,text,text,bigint,jsonb)','execute');
+end $test$;
+set local role authenticated;
+do $test$ begin
+ assert jsonb_array_length(public.pitacco_merchant_delivery_quote_preview('ab200000-0000-0000-0000-000000000001','ab300000-0000-0000-0000-000000000001')->'quotes')=1;
 end $test$;
 reset role;
 update public.stores set latitude=-22.72 where id='ab200000-0000-0000-0000-000000000001';
 set local role service_role;
 do $test$ begin
  assert public.pitacco_delivery_hub_route_basis('ab200000-0000-0000-0000-000000000001','ab300000-0000-0000-0000-000000000001','ab100000-0000-0000-0000-000000000001','ab100000-0000-0000-0000-000000000001')->>'basisFingerprint' is distinct from current_setting('pitacco.route_basis_fixture');
+end $test$;
+reset role;
+set local role authenticated;
+do $test$ begin
+ assert jsonb_array_length(public.pitacco_merchant_delivery_quote_preview('ab200000-0000-0000-0000-000000000001','ab300000-0000-0000-0000-000000000001')->'quotes')=0;
 end $test$;
 reset role;
 update public.orders set receipt=jsonb_set(receipt,'{delivery_location,latitude}','-22.73') where id='ab300000-0000-0000-0000-000000000001';
