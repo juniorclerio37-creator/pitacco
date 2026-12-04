@@ -14,7 +14,7 @@ export function createPitaccoDeliveryAdapters({loadLalamove,load99Entrega,fetche
  if(typeof load99Entrega==='function')adapters['99entrega']={async getQuotes(c,x){
   if(c.environment!=='sandbox')return {quotes:[]};
   const ctx=await load99Entrega(c,x);
-  if(!ctx||ctx.storeId!==c.storeId||ctx.orderId!==c.orderId||ctx.environment!==c.environment||ctx.credentialRevision!==x.credentialRevision||ctx.accountReference!==x.accountReference||ctx.routeRevision!==c.routeRevision||ctx.externalOrderId!==c.externalOrderId||ctx.motoServiceVerified!==true)throw Error('credential_context_changed');
+  if(!ctx||ctx.storeId!==c.storeId||ctx.orderId!==c.orderId||ctx.environment!==c.environment||ctx.credentialRevision!==x.credentialRevision||ctx.accountReference!==x.accountReference||ctx.routeRevision!==c.routeRevision||ctx.routeMeters!==c.routeMeters||ctx.distanceSource!==c.distanceSource||ctx.basisFingerprint!==c.basisFingerprint||ctx.externalOrderId!==c.externalOrderId||ctx.motoServiceVerified!==true)throw Error('credential_context_changed');
   const q=await quote99Entrega({...ctx,vehicle:'moto'},{fetcher,now});
   return {quotes:[{...q,storeId:c.storeId,orderId:c.orderId,routeRevision:c.routeRevision,accountReference:x.accountReference,credentialRevision:x.credentialRevision,connectionRevision:x.connectionRevision,vehicleVerified:true}]};
  }};
