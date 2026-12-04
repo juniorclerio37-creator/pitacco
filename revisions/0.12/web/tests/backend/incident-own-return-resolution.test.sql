@@ -9,6 +9,11 @@ insert into public.stores(id,name,dispatch_mode,max_orders_per_trip) values
  ('20000000-0000-4000-8000-000000009001','Incident Resolution Fixture','manual',4);
 insert into public.store_members(store_id,user_id,role) values
  ('20000000-0000-4000-8000-000000009001','10000000-0000-4000-8000-000000009001','gestor');
+-- Give this isolated test store a real Flex contract; keep the commercial gate enabled.
+insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by)
+ select '20000000-0000-4000-8000-000000009001',v.revision,'free',(now() at time zone 'America/Sao_Paulo')::date-1,x,'10000000-0000-4000-8000-000000009001'
+ from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x
+ where v.revision='2026-11-24-v4' and x->>'code'='free';
 insert into public.couriers(id,user_id,name,fleet_type,store_id,active,available) values
  ('30000000-0000-4000-8000-000000009001','10000000-0000-4000-8000-000000009002','Fixture','propria','20000000-0000-4000-8000-000000009001',true,true);
 insert into public.orders(id,store_id,channel,gross,status,preparation_status,source,receipt) values
