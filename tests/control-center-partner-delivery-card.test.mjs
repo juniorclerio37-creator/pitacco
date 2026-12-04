@@ -69,3 +69,10 @@ test('return occurrence is distinct from customer delivery or cancellation',()=>
  }
  assert.equal(partnerDeliveryCard({...snapshot,state:'courier_on_way',occurrence:'return_reported'}).label,'Entregador aceitou');
 });
+
+test('unresolved delivery directs the merchant to arrange return with the provider',()=>{
+ const view=partnerDeliveryCard({...snapshot,state:'attention',occurrence:'delivery_issue'});
+ assert.match(view.recoveryNote,/contrate diretamente com o parceiro/);
+ assert.match(view.recoveryNote,/não solicita nem cobra/);
+ assert.equal(view.progress,null);
+});

@@ -38,3 +38,23 @@ test('return requires physical receipt and explicit redelivery decision in addit
  assert.equal(partnerDeliveryRecovery({...returned,physicalReceiptVerified:true,redeliveryApproved:true,chargesResolved:false}).allowNewDispatch,false);
  assert.equal(partnerDeliveryRecovery({...returned,status:'returning'}).reason,'return_in_progress');
 });
+
+test('post-pickup cancellation cannot bypass direct-provider return handling',()=>{
+ const closed={...cancelled,status:'cancelled',replacement:'closed',allAttemptsClosed:true,chargesResolved:true,pickupConfirmed:true};
+ assert.equal(partnerDeliveryRecovery(closed).reason,'post_pickup_contact_provider');
+ assert.equal(partnerDeliveryRecovery(closed).allowNewDispatch,false);
+ assert.equal(partnerDeliveryRecovery({...closed,custody:'returned'}).reason,'return_receipt_pending');
+ assert.equal(partnerDeliveryRecovery({...closed,custody:'returned',physicalReceiptVerified:true}).reason,'redelivery_decision_pending');
+});
+test('merchant sees return progress and receipt as separate visual notices',()=>{
+ const options={deliveryId:'delivery-1',revision:8};
+ const closed={...cancelled,status:'returned',custody:'returned',replacement:'closed',allAttemptsClosed:true,chargesResolved:true};
+ const previous=partnerDeliveryRecovery({...closed,status:'returning'});
+ const current=partnerDeliveryRecovery(closed);
+ const notice=partnerDeliveryNotice(previous,current,options);
+ assert.match(notice.text,/recebimento físico/);
+ assert.equal(notice.channel,'order_card');
+ assert.equal(partnerDeliveryNotice(current,current,options),null);
+ const issue=partnerDeliveryRecovery({...closed,status:'cancelled',custody:'courier',pickupConfirmed:true});
+ assert.match(partnerDeliveryNotice(null,issue,options).text,/diretamente com o parceiro/);
+});
