@@ -76,3 +76,5 @@ test('unresolved delivery directs the merchant to arrange return with the provid
  assert.match(view.recoveryNote,/não solicita nem cobra/);
  assert.equal(view.progress,null);
 });
+
+test('return reported advises merchant to check external costs without implying payment',()=>{const view=partnerDeliveryCard({...snapshot,state:'attention',occurrence:'return_reported'});assert.match(view.recoveryNote,/cobranças diretamente com o parceiro/);assert.match(view.recoveryNote,/Não autoriza reenvio automático nem estorno/);});

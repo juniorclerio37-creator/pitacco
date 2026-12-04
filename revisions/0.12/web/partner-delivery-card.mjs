@@ -55,7 +55,7 @@ const occurrenceViews={
  delivery_issue:{label:'Entrega não concluída ou encerrada',detail:'Consulte o parceiro para verificar o motivo e a situação do pacote.',note:'Se precisar de devolução, contrate diretamente com o parceiro, conforme o serviço disponível. O Pitacco não solicita nem cobra esse serviço.'},
  return_checking:{label:'Verificando devolução',detail:'Ainda não foi possível confirmar a rota de retorno.',note:'Confirme diretamente com o parceiro se há devolução contratada. Não solicite outro entregador.'},
  return_in_progress:{label:'Retornando à loja',detail:'O parceiro confirmou uma rota de devolução em andamento.',note:'Acompanhe o retorno já informado pelo parceiro. Não solicite outro entregador.'},
- return_reported:{label:'Devolução informada pelo parceiro',detail:'Confira se o pacote foi recebido fisicamente na loja.',note:'Não autoriza reenvio automático nem estorno.'}
+ return_reported:{label:'Devolução informada pelo parceiro',detail:'Confira se o pacote foi recebido fisicamente na loja.',note:'Confira o recebimento e eventuais cobranças diretamente com o parceiro. Não autoriza reenvio automático nem estorno.'}
 };
 export function partnerDeliveryCard(snapshot){
  if(!snapshot||snapshot.verified!==true||!Object.hasOwn(states,snapshot.state))return null;

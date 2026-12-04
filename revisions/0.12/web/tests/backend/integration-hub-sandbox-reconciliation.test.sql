@@ -85,6 +85,15 @@ begin
  assert (select state='submitted' from pitacco_private.integration_hub_dispatch where id='bb600000-0000-0000-0000-000000000001');
  begin perform pitacco_private.integration_hub_sandbox_cancel_release(i,'fixture_review',true,true,false);raise exception 'TEST FAILURE unresolved charges';exception when invalid_parameter_value then null;end;
  begin perform pitacco_private.integration_hub_sandbox_cancel_release(i,'fixture_review',true,false,true);raise exception 'TEST FAILURE open replacement';exception when invalid_parameter_value then null;end;
+ begin perform pitacco_private.integration_hub_sandbox_cancel_release(i,'fixture_review',true,true,true);raise exception 'TEST FAILURE no financial record';exception when object_not_in_prerequisite_state then null;end;
+ begin perform pitacco_private.integration_hub_sandbox_cancel_finance_record(i,null,repeat('a',64),true);raise exception 'TEST FAILURE unknown amount';exception when invalid_parameter_value then null;end;
+ begin perform pitacco_private.integration_hub_sandbox_cancel_finance_record(i,0,repeat('a',64),false);raise exception 'TEST FAILURE unconfirmed zero';exception when invalid_parameter_value then null;end;
+ j:=pitacco_private.integration_hub_sandbox_cancel_finance_record(i,0,repeat('a',64),true);
+ assert j->>'final_cost_cents'='0' and j->>'allowNewDispatch'='false';
+ assert j=pitacco_private.integration_hub_sandbox_cancel_finance_record(i,0,repeat('a',64),true);
+ begin perform pitacco_private.integration_hub_sandbox_cancel_finance_record(i,500,repeat('b',64),true);raise exception 'TEST FAILURE overwrite';exception when object_not_in_prerequisite_state then null;end;
+ assert not has_function_privilege('authenticated','pitacco_private.integration_hub_sandbox_cancel_finance_record(uuid,bigint,text,boolean)','execute');
+ assert (select state='submitted' from pitacco_private.integration_hub_dispatch where id='bb600000-0000-0000-0000-000000000001');
  j:=pitacco_private.integration_hub_sandbox_cancel_release(i,'fixture_review',true,true,true);
  assert j->>'allowNewDispatch'='true' and j->>'environment'='sandbox';
  assert j=pitacco_private.integration_hub_sandbox_cancel_release(i,'fixture_review',true,true,true);

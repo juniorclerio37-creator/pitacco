@@ -183,6 +183,52 @@ create table if not exists pitacco_private.integration_hub_cancel_review(
 );
 alter table pitacco_private.integration_hub_cancel_review enable row level security;
 revoke all on pitacco_private.integration_hub_cancel_review from public,anon,authenticated,service_role;
+-- A quoted fee is not the final charge. Record separately the provider's
+-- confirmed final logistics cost (BRL cents) for this pre-pickup attempt.
+-- This is manual evidence in a sandbox, not a payable, payment, refund,
+-- commission adjustment, return purchase or permission to debit a customer.
+create table if not exists pitacco_private.integration_hub_sandbox_cancel_finance(
+ intent_id uuid primary key references pitacco_private.integration_hub_cancel_intent(id) on delete restrict,
+ dispatch_id uuid not null unique references pitacco_private.integration_hub_dispatch(id) on delete restrict,
+ reviewed_by uuid not null,
+ reviewed_at timestamptz not null default clock_timestamp(),
+ observed_at timestamptz not null,
+ evidence_hash text not null check(evidence_hash ~ '^[0-9a-f]{64}$'),
+ original_quote_cents bigint not null check(original_quote_cents>=0),
+ final_cost_cents bigint not null check(final_cost_cents between 0 and 100000000),
+ currency text not null default 'BRL' check(currency='BRL')
+);
+alter table pitacco_private.integration_hub_sandbox_cancel_finance enable row level security;
+revoke all on pitacco_private.integration_hub_sandbox_cancel_finance from public,anon,authenticated,service_role;
+-- A database reviewer with the store manager identity must verify the final
+-- statement directly with the partner before recording this immutable receipt.
+-- A SHA-256 evidence digest is an audit pointer, not proof of payment.
+create or replace function pitacco_private.integration_hub_sandbox_cancel_finance_record(p_intent uuid,p_final_cents bigint,p_evidence_hash text,p_final_confirmed boolean)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare i pitacco_private.integration_hub_cancel_intent%rowtype;d pitacco_private.integration_hub_dispatch%rowtype;s pitacco_private.integration_hub_sandbox_snapshot%rowtype;v pitacco_private.integration_hub_sandbox_cancel_finance%rowtype;oid uuid;t timestamptz;
+begin
+ if auth.uid() is null then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_final_confirmed is distinct from true or p_final_cents is null or p_final_cents not between 0 and 100000000 or p_evidence_hash is null or p_evidence_hash !~ '^[0-9a-f]{64}$' then raise exception 'Conferência financeira final obrigatória' using errcode='22023';end if;
+ select x.order_id into oid from pitacco_private.integration_hub_cancel_intent c join pitacco_private.integration_hub_dispatch x on x.id=c.dispatch_id where c.id=p_intent;
+ if not found then raise exception 'Cancelamento indisponível' using errcode='42501';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('delivery-hub:'||oid::text,0));
+ t:=clock_timestamp();
+ select * into i from pitacco_private.integration_hub_cancel_intent where id=p_intent for update;
+ select * into d from pitacco_private.integration_hub_dispatch where id=i.dispatch_id and environment='sandbox' and provider in ('lalamove','uber-direct') for update;
+ if not found or not coalesce(public.is_store_manager(d.store_id),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ select * into v from pitacco_private.integration_hub_sandbox_cancel_finance where intent_id=i.id;
+ if found then
+  if v.final_cost_cents is distinct from p_final_cents or v.evidence_hash is distinct from p_evidence_hash then raise exception 'Conferência financeira já registrada' using errcode='55000';end if;
+  return jsonb_build_object('recorded',true,'final_cost_cents',v.final_cost_cents,'currency','BRL','allowNewDispatch',false);
+ end if;
+ if d.state<>'submitted' or i.state not in ('cancellation_requested','uncertain') or i.sent_at is null or i.permit_id is null then raise exception 'Cancelamento não reconciliável' using errcode='55000';end if;
+ select * into s from pitacco_private.integration_hub_sandbox_snapshot where dispatch_id=d.id for update;
+ if not found or s.lease_id is not null or s.verified_at is null or s.verified_at<i.sent_at or s.verified_at<t-interval '2 minutes' or s.verified_at>t or s.snapshot->>'verified' is distinct from 'true' or s.snapshot->>'environment' is distinct from 'sandbox' or s.snapshot->>'provider' is distinct from d.provider or s.snapshot->>'state' is distinct from 'attention' or s.snapshot->>'cancellationObserved' is distinct from 'true' or coalesce(s.snapshot->>'occurrence','delivery_issue')<>'delivery_issue' then raise exception 'Confirme o cancelamento antes da conferência financeira' using errcode='55000';end if;
+ insert into pitacco_private.integration_hub_sandbox_cancel_finance(intent_id,dispatch_id,reviewed_by,observed_at,evidence_hash,original_quote_cents,final_cost_cents)
+ values(i.id,d.id,auth.uid(),s.verified_at,p_evidence_hash,d.fee_cents,p_final_cents);
+ return jsonb_build_object('recorded',true,'final_cost_cents',p_final_cents,'currency','BRL','allowNewDispatch',false);
+end $f$;
+revoke all on function pitacco_private.integration_hub_sandbox_cancel_finance_record(uuid,bigint,text,boolean) from public,anon,authenticated,service_role;
 create or replace function pitacco_private.integration_hub_sandbox_cancel_release(p_intent uuid,p_evidence_reference text,p_package_at_store boolean,p_all_attempts_closed boolean,p_charges_resolved boolean)
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare i pitacco_private.integration_hub_cancel_intent%rowtype;d pitacco_private.integration_hub_dispatch%rowtype;s pitacco_private.integration_hub_sandbox_snapshot%rowtype;oid uuid;t timestamptz;
@@ -199,6 +245,8 @@ begin
  if d.state<>'submitted' or i.state not in ('cancellation_requested','uncertain') or i.sent_at is null or i.permit_id is null then raise exception 'Cancelamento não reconciliável' using errcode='55000';end if;
  select * into s from pitacco_private.integration_hub_sandbox_snapshot where dispatch_id=d.id for update;
  if not found or s.lease_id is not null or s.verified_at is null or s.verified_at<i.sent_at or s.verified_at<t-interval '2 minutes' or s.verified_at>t or s.snapshot->>'verified' is distinct from 'true' or s.snapshot->>'environment' is distinct from 'sandbox' or s.snapshot->>'provider' is distinct from d.provider or s.snapshot->>'state' is distinct from 'attention' or s.snapshot->>'cancellationObserved' is distinct from 'true' then raise exception 'Cancelamento não confirmado pelo parceiro' using errcode='55000';end if;
+ if coalesce(s.snapshot->>'occurrence','delivery_issue')<>'delivery_issue' then raise exception 'Ocorrência após coleta requer revisão própria' using errcode='55000';end if;
+ if not exists(select 1 from pitacco_private.integration_hub_sandbox_cancel_finance f where f.intent_id=i.id and f.dispatch_id=d.id and f.observed_at>=i.sent_at and f.observed_at<=s.verified_at and f.reviewed_at<=t and f.original_quote_cents=d.fee_cents) then raise exception 'Conferência financeira registrada obrigatória' using errcode='55000';end if;
  if not exists(select 1 from public.orders where id=d.order_id and store_id=d.store_id and status='accepted') or exists(select 1 from public.deliveries where order_id=d.order_id and store_id=d.store_id and collected_at is not null) then raise exception 'Custódia ou pedido incompatível' using errcode='55000';end if;
  if exists(select 1 from pitacco_private.integration_hub_dispatch where order_id=d.order_id and id<>d.id and state<>'released') then raise exception 'Outra contratação permanece aberta' using errcode='55000';end if;
  insert into pitacco_private.integration_hub_cancel_review(intent_id,reviewed_by,observed_at,evidence_reference) values(i.id,auth.uid(),s.verified_at,p_evidence_reference);
