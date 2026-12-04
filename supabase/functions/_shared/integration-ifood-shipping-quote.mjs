@@ -1,8 +1,8 @@
 // iFood Shipping OFF PLATFORM availability only. This module is staged for
 // isolated synthetic tests; it does not reuse marketplace order endpoints.
 // https://developer.ifood.com.br/en-US/docs/food/guides/modules/shipping/outside
-// The documented response does not attest a guaranteed vehicle. An estimate
-// from this module is informational, never a selectable dispatch quote.
+// The provider assigns its own vehicle. This sandbox estimate can be compared
+// but cannot be used for dispatch; no production request is enabled.
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
 const hash=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
 const rev=v=>Number.isSafeInteger(v)&&v>0;
@@ -30,6 +30,6 @@ export async function quoteIfoodShippingTest(c,{fetcher,now=Date.now}={}){
  if(!uuid(d?.id)||!Number.isFinite(createdAt)||!Number.isFinite(expiresAt)||createdAt>t+60000||expiresAt<=t||expiresAt<=createdAt||expiresAt-createdAt>86400000||!Number.isSafeInteger(d.distance)||d.distance<1||!Number.isSafeInteger(min)||!Number.isSafeInteger(max)||min<0||max<min||max>86400)throw Error('invalid_response');
  const feeCents=cents(d.quote?.netValue);
  if(d.distance>7000)return {quotes:[],informational:[],reason:'distance_outside_policy'};
- // Do not persist as a contractible quote or infer vehicle from distance.
- return {quotes:[],informational:[{provider:'ifood-shipping',storeId:c.storeId,orderId:c.orderId,environment:'sandbox',estimateId:d.id,currency:'BRL',feeCents,createdAt,expiresAt,distanceMeters:d.distance,durationMinMinutes:Math.ceil(min/60),durationMaxMinutes:Math.ceil(max/60),vehicle:null,vehicleVerified:false,contractible:false}],reason:'vehicle_unconfirmed'};
+ // Explicitly mark provider-assigned vehicle; never claim bike/moto confirmation.
+ return {quotes:[],informational:[{provider:'ifood-shipping',storeId:c.storeId,orderId:c.orderId,environment:'sandbox',estimateId:d.id,currency:'BRL',feeCents,createdAt,expiresAt,distanceMeters:d.distance,durationMinMinutes:Math.ceil(min/60),durationMaxMinutes:Math.ceil(max/60),vehicle:'provider_assigned',vehicleVerified:false,serviceVerified:true,contractible:false}],reason:'provider_assigned'};
 }
