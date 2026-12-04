@@ -18,14 +18,14 @@ export function createMerchantLalamoveSetup({supabaseUrl,publicKey,serviceKey,ke
   const auth=request.headers.get('authorization');
   if(!auth||!/^Bearer [^\s]+$/.test(auth)||auth==='Bearer '+serviceKey)return reply(401,{error:'Sessão de gestor necessária.'});
   let input;try{input=await bounded(request)}catch{return reply(400,{error:'Solicitação inválida.'})}
-  if(!input||Object.keys(input).some(k=>!['store_id','environment','preferred_vehicle','expected_revision','fields','confirmed'].includes(k))||!uuid.test(input.store_id||'')||input.expected_revision!==0||input.confirmed!==true||!['sandbox','production'].includes(input.environment)||!['moto','car','van'].includes(input.preferred_vehicle)||!validLalamoveCredentials(input.fields,input.environment))return reply(400,{error:'Confira o ambiente, as credenciais e a autorização.'});
+  if(!input||Object.keys(input).some(k=>!['store_id','environment','expected_revision','fields','confirmed'].includes(k))||!uuid.test(input.store_id||'')||input.expected_revision!==0||input.confirmed!==true||!['sandbox','production'].includes(input.environment)||!validLalamoveCredentials(input.fields,input.environment))return reply(400,{error:'Confira o ambiente, as credenciais e a autorização.'});
   try{
    const r=await rpc('pitacco_lalamove_merchant_setup_claim',{p_store:input.store_id,p_environment:input.environment,p_revision:0},auth,publicKey);
    if(!r.ok)return reply(403,{error:'Configuração não autorizada ou indisponível.'});
    const c=await r.json();if(!uuid.test(c?.claim||'')||c.store_id!==input.store_id||c.environment!==input.environment||c.revision!==1)return reply(503,{error:'Autorização não confirmada.'});
    let probe;try{probe=await probeMerchantLalamove(input.fields,input.environment,{fetcher})}catch{return reply(422,{error:'A Lalamove não confirmou a autenticação. Confira suas credenciais.'})}
    const envelope=await sealCredentials(input.fields,{provider:'lalamove',environment:input.environment,storeId:input.store_id,revision:1},keyId,masterKey);
-   const commit=await rpc('pitacco_lalamove_merchant_setup_commit',{p_claim:c.claim,p_store:input.store_id,p_environment:input.environment,p_fingerprint:probe.accountFingerprint,p_city_count:probe.cities.length,p_vehicle:input.preferred_vehicle,p_key_id:envelope.key_id,p_iv:envelope.iv,p_ciphertext:envelope.ciphertext},'Bearer '+serviceKey,serviceKey);
+   const commit=await rpc('pitacco_lalamove_merchant_setup_commit',{p_claim:c.claim,p_store:input.store_id,p_environment:input.environment,p_fingerprint:probe.accountFingerprint,p_city_count:probe.cities.length,p_key_id:envelope.key_id,p_iv:envelope.iv,p_ciphertext:envelope.ciphertext},'Bearer '+serviceKey,serviceKey);
    if(!commit.ok)return reply(409,{error:'Gravação não confirmada. A conta pode já estar vinculada a outra loja; confira a situação.'});
    const result=await commit.json();if(result?.configured!==true||result.revision!==1||result.dispatch_enabled!==false)return reply(503,{error:'Gravação não confirmada.'});
    return reply(200,{configured:true,environment:input.environment,revision:1,authenticated:true,city_count:probe.cities.length,webhook_verified:false,dispatch_enabled:false});
