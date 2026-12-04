@@ -16,13 +16,14 @@ export default function ControlIntegrationOnboarding({provider}){
   const timeout=setTimeout(()=>ctl.abort(),8000);
   try{
    const response=await fetch(url,{method:'GET',cache:'no-store',credentials:'omit',redirect:'error',signal:ctl.signal});
-   const valid=response.ok&&response.headers.get('content-type')?.includes('application/json')&&validBootstrapReceipt(await response.json(),provider,environment);
-   if(pending.current===ctl)setResult(valid?'reachable':'unavailable');
+   const receipt=response.ok&&response.headers.get('content-type')?.includes('application/json')?await response.json():null;
+   const valid=validBootstrapReceipt(receipt,provider,environment);
+   if(pending.current===ctl)setResult(valid?(receipt.accepts_events?'ready':'reachable'):'unavailable');
   }catch{if(pending.current===ctl)setResult('unavailable')}
   finally{clearTimeout(timeout);if(pending.current===ctl)pending.current=null}
  }
  async function copy(){
-  if(!url||result!=='reachable')return;
+  if(!url||!['reachable','ready'].includes(result))return;
   try{await navigator.clipboard.writeText(url);setCopied(true)}catch{setCopied(false)}
  }
  return <section className="ih-onboarding" aria-label="Assistente de configuração">
@@ -33,7 +34,7 @@ export default function ControlIntegrationOnboarding({provider}){
   {config.webhook&&<article className="ih-webhook"><h4><Globe size={17}/> Endereço de webhook</h4><p>{config.webhookFirst?'Disponível para preparar antes das credenciais.':'Prepare o endereço conforme o roteiro do fornecedor.'} O teste verifica apenas o receptor HTTPS, não a homologação.</p>
    <label>Endereço previsto<input readOnly value={url}/></label>
    <div className="ih-detail-actions"><button type="button" className="secondary" disabled={result==='checking'} onClick={verify}>{result==='checking'?'Verificando…':'Verificar endereço'}</button><button type="button" className="secondary" disabled={result!=='reachable'} onClick={copy}><Copy size={15}/>{copied?'Copiado':'Copiar endereço'}</button></div>
-   {result==='reachable'?<p role="status"><CheckCircle size={15}/> Receptor HTTPS confirmado. Eventos ainda bloqueados até a configuração do verificador oficial. Não conclui a validação do portal.</p>:result==='unavailable'?<p role="status">Receptor não confirmado. Não use este endereço no cadastro até a publicação e a validação.</p>:<p role="status">Aguardando verificação de disponibilidade.</p>}
+   {result==='ready'?<p role="status"><CheckCircle size={15}/> Receptor de teste apto a receber eventos assinados. A validação do fornecedor ainda está pendente.</p>:result==='reachable'?<p role="status"><CheckCircle size={15}/> Receptor HTTPS confirmado. Eventos ainda bloqueados até a configuração do verificador oficial. Não conclui a validação do portal.</p>:result==='unavailable'?<p role="status">Receptor não confirmado. Não use este endereço no cadastro até a publicação e a validação.</p>:<p role="status">Aguardando verificação de disponibilidade.</p>}
   </article>}
   {config.docs&&<a className="ih-doclink" href={config.docs} target="_blank" rel="noopener noreferrer">Abrir documentação oficial <ExternalLink size={14}/></a>}
   <p className="ih-info"><ShieldCheck size={16}/> Use somente o formulário protegido do fornecedor, quando disponível nesta página. As credenciais de teste e produção são independentes.</p>
