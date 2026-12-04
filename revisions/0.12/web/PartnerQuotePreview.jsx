@@ -15,7 +15,7 @@ export default function PartnerQuotePreview({client,storeId,orderId}){
     const result=await client.functions.invoke('integration-delivery-merchant-quote',{body:{store_id:storeId,order_id:orderId}});
     if(!active.current||ticket!==revision.current)return;
     const state=result.data?.state;
-    setNotice(result.error?'Não foi possível consultar novas ofertas. Confira as ofertas vigentes antes de tentar novamente.':state==='updated'?'Cotações atualizadas.':state==='no_offers'?'Nenhuma nova oferta elegível retornada.':state==='unavailable'?'Nenhum parceiro habilitado para este pedido.':'Consulta não confirmada.');
+    setNotice(result.error?'Não foi possível consultar novas ofertas. Confira as ofertas vigentes antes de tentar novamente.':state==='own_priority'?'Há entregador próprio disponível. Priorize a equipe da loja.':state==='updated'?'Cotações atualizadas.':state==='no_offers'?'Nenhuma nova oferta elegível retornada.':state==='unavailable'?'Nenhum parceiro habilitado para este pedido.':'Consulta não confirmada.');
    }
    const r=await client.rpc('pitacco_merchant_delivery_quote_preview',{p_store:storeId,p_order:orderId});
    if(active.current&&ticket===revision.current){
@@ -27,9 +27,13 @@ export default function PartnerQuotePreview({client,storeId,orderId}){
  useEffect(()=>{active.current=true;busy.current=false;setData(null);void refresh();return()=>{active.current=false;busy.current=false;revision.current++}},[client,scope]);
  useEffect(()=>{if(data?.scope!==scope)return;const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer)},[data,scope]);
  if(data?.scope!==scope)return null;
+ if(data.result.ownPriority===true)return <section className="pqp" aria-label="Prioridade da equipe própria">
+  <header><Truck size={18} aria-hidden="true"/><div><h4>Entregadores próprios têm prioridade</h4><p>Há entregador próprio marcado como disponível. Use a seleção de entregador da loja.</p></div></header>
+  <button type="button" className="secondary" disabled={loading} onClick={()=>void refresh()}>Verificar disponibilidade novamente</button>
+ </section>;
  const all=previewQuotes(data.result,now),quotes=previewQuotes(data.result,now,filter,sort),choice=quotes.find(q=>q.quoteId===selected);
  return <section className="pqp" aria-label="Cotações de entrega parceira">
-  <header><Truck size={18} aria-hidden="true"/><div><h4>Comparar entregas parceiras</h4><p>Solicite e compare ofertas para este pedido.</p></div></header>
+  <header><Truck size={18} aria-hidden="true"/><div><h4>Comparar entregas parceiras</h4><p>Alternativa quando nenhum entregador próprio está disponível.</p></div></header>
   <p className="pqp-notice" role="status">Consulta apenas. Contratação ainda não liberada. Nenhuma cobrança será realizada.</p>
   <div className="pqp-filters">
    <label>Veículo<select value={filter} onChange={e=>{setFilter(e.target.value);setSelected(null)}}><option value="all">Todos</option><option value="bike">Bicicleta</option><option value="moto">Moto</option></select></label>
