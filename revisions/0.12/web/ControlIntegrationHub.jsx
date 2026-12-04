@@ -44,14 +44,14 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
  const visible=filterIntegrations(query,group).filter(p=>statusFilter==='all'||(statusFilter==='released'?card(p).released:statusFilter==='pending'?card(p).tone==='warning':card(p).tone==='neutral'));
  const provider=integrationCatalog.find(p=>p.id===selected),current=provider?card(provider):null;
  const hasRelease=provider&&['99food','keeta','ifood-shipping','99entrega','uber-direct','lalamove','pagbank','mercado-pago','infinitepay','whatsapp'].includes(provider.id);
- const steps=[['connect',current?.type==='merchant'?'1. Configuração':'1. Conectar'],['validate','2. Validar'],...(hasRelease?[['release','3. Liberar']]:[])];
- function openProvider(p){setSandboxStore('');setStep(card(p).tab);setSelected(p.id)}
+ const steps=[['connect','Credenciais'],['webhook','Webhook'],['validate','Testes'],...(hasRelease?[['release','Liberação']]:[])];
+ function openProvider(p){setSandboxStore('');setStep('connect');setSelected(p.id)}
  function changeStep(next){setStep(next);dialogBodyRef.current?.scrollTo({top:0})}
  const reloadSetup=()=>setRefresh(n=>n+1);
  const tools=React.Children.toArray(children);
  const tool=provider?.target?tools.find(tool=>React.isValidElement(tool)&&tool.props.id===provider.target):null;
  const selectedTool=provider?.target==='hub-general'&&tool?React.cloneElement(tool,{},React.Children.map(tool.props.children,child=>React.isValidElement(child)?React.cloneElement(child,{integrationId:provider.id}):child)):tool;
- const openTool=()=>changeStep('connect');
+ const openTool=()=>{dialogBodyRef.current?.querySelector('#hub-ifood')?.scrollIntoView({block:'start'})};
  useEffect(()=>{
   if(!selected)return;
   const dialog=dialogRef.current;
@@ -91,22 +91,29 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
    <div className="ih-dialog-body" ref={dialogBodyRef}>
     <div className="ih-model-note"><strong>{current.label}</strong><p>{current.detail}</p><span className={'ih-status ih-status-pill ih-'+current.tone}><i/>{current.status}</span></div>
     {step==='connect'&&<>
+      <h3>Credenciais e conexão</h3>
+      {current.type==='merchant'&&<p>As credenciais comerciais pertencem a cada lojista e são cadastradas na conta dele. Abaixo, utilize somente as ferramentas de homologação da plataforma.</p>}
       {provider.id==='99entrega'&&<Control99EntregaVault client={client} onChanged={reloadSetup}/>}
-      {current.type==='merchant'&&<p>As credenciais comerciais de cada estabelecimento são cadastradas no painel do lojista após a liberação. Use a etapa Validar para os testes do Pitacco.</p>}
-      {selectedTool}
-      {!selectedTool&&provider.id!=='99entrega'&&current.type!=='merchant'&&<p className="ih-info"><Info size={16}/> Ainda não há formulário específico de configuração neste cartão. Nenhuma credencial é solicitada aqui.</p>}
-      {provider.docs&&<a className="ih-doclink" href={provider.docs} target="_blank" rel="noopener noreferrer">Onde encontrar as informações <ArrowUpRight size={15}/></a>}
-      <div className="ih-detail-actions"><button type="button" onClick={()=>changeStep('validate')}>Continuar para validação <ArrowRight size={16}/></button></div>
+      {['uber-direct','lalamove'].includes(provider.id)&&<ControlPartnerVault key={provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/>}
+      {provider.target==='hub-ifood'&&<p className="ih-info"><Info size={16}/> A conexão Order/Events existente é preservada. O formulário de credenciais centrais não está ligado ao cofre por este painel; não substitua as chaves em uso.</p>}
+      {provider.target==='hub-99food'&&<p className="ih-info"><Info size={16}/> As credenciais do portal dependem da autorização da 99Food. O cadastro protegido ainda não está disponível nesta interface.</p>}
+      {!['99entrega','uber-direct','lalamove'].includes(provider.id)&&!['hub-ifood','hub-99food'].includes(provider.target)&&<p className="ih-info"><Info size={16}/> {current.type==='merchant'?'O cadastro de produção é individual, pelo lojista.':'O formulário de credenciais centrais ainda não está conectado a uma operação segura nesta interface. As configurações já existentes no servidor permanecem intactas.'}</p>}
+      {['99entrega','uber-direct','lalamove'].includes(provider.id)&&<><label className="ih-test-store">Estabelecimento de teste (opcional)<select value={sandboxStore} onChange={e=>setSandboxStore(e.target.value)}><option value="">Selecione</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>{sandboxStore&&<section className="ih-webhook"><h4>Conta individual de homologação</h4><p>Somente credenciais de teste, sem ativar entregas comerciais.</p>{provider.id==='99entrega'?<Control99EntregaVault key={'99-'+sandboxStore} client={client} storeId={sandboxStore} onChanged={reloadSetup}/>:provider.id==='lalamove'?<MerchantLalamoveSetup key={'lala-'+sandboxStore} client={client} storeId={sandboxStore} sandboxOnly onChanged={reloadSetup}/>:<MerchantUberSetup key={'uber-'+sandboxStore} client={client} storeId={sandboxStore} sandboxOnly onChanged={reloadSetup}/>}</section>}</>}
+      {provider.docs&&<a className="ih-doclink" href={provider.docs} target="_blank" rel="noopener noreferrer">Onde encontrar as credenciais <ArrowUpRight size={15}/></a>}
+      <div className="ih-detail-actions"><button type="button" onClick={()=>changeStep('webhook')}>Ver webhook <ArrowRight size={16}/></button></div>
+    </>}
+    {step==='webhook'&&<>
+      <ControlIntegrationOnboarding key={provider.id} provider={provider.id} webhookOnly/>
+      {provider.id==='99entrega'&&<><Control99EntregaInbox client={client}/>{sandboxStore&&<Control99EntregaInbox key={'99-webhook-'+sandboxStore} client={client} storeId={sandboxStore}/>}</>}
+      {['uber-direct','lalamove'].includes(provider.id)&&<><p>O endereço geral é um receptor de homologação. O webhook individual é preparado na conexão da conta de teste e, em produção, depende da autorização do lojista.</p><ControlPartnerInbox key={'inbox-'+provider.id} client={client} provider={provider.id}/><button type="button" className="secondary" onClick={()=>changeStep('connect')}>Abrir configuração da conta de teste</button></>}
+      <div className="ih-detail-actions"><button type="button" onClick={()=>changeStep('validate')}>Continuar para testes <ArrowRight size={16}/></button></div>
     </>}
     {step==='validate'&&<>
       {['99entrega','uber-direct','lalamove'].includes(provider.id)&&<label className="ih-test-store">Loja de teste (opcional)<select value={sandboxStore} onChange={e=>setSandboxStore(e.target.value)}><option value="">Selecione</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
-      <ControlDeliveryHomologation key={'preflight-'+provider.id} client={client} provider={provider.id} storeId={sandboxStore||null} onOpenIfood={()=>openTool(provider)}/>
-      {!['99entrega','uber-direct','lalamove','ifood-shipping'].includes(provider.id)&&<p>Consulte os requisitos oficiais e registre as evidências na ferramenta de configuração disponível. A homologação não é aprovada automaticamente pelo catálogo.</p>}
-      <details className="ih-advanced"><summary>Configurações avançadas · credenciais de teste e webhooks</summary>
-       {provider.id==='99entrega'&&<><Control99EntregaVault client={client} onChanged={reloadSetup}/><Control99EntregaInbox client={client}/><p>O modelo de vínculo por estabelecimento está sujeito à confirmação da 99. As contas individuais existentes abaixo são apenas ferramentas de homologação.</p><section className="ih-webhook"><h4>Conta individual da 99Entrega</h4><p>Selecione a loja de teste no campo acima.</p>{sandboxStore&&<Control99EntregaVault key={'99-'+sandboxStore} client={client} storeId={sandboxStore} onChanged={reloadSetup}/>} {sandboxStore&&<Control99EntregaInbox key={'99-webhook-'+sandboxStore} client={client} storeId={sandboxStore}/>}</section></>}
-       {['uber-direct','lalamove'].includes(provider.id)&&<><ControlPartnerVault key={provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/><ControlPartnerInbox key={'inbox-'+provider.id} client={client} provider={provider.id}/><section className="ih-webhook" aria-label="Conta de estabelecimento para homologação"><h4>Conta de teste do estabelecimento</h4><p>Use uma conta sandbox própria. Antes da liberação comercial, somente o proprietário do Pitacco com segundo fator e vínculo de gestor da loja pode conectar a conta. Nenhum pedido será criado.</p><p>Selecione a loja de teste no campo acima.</p>{sandboxStore&&(provider.id==='lalamove'?<MerchantLalamoveSetup key={'lala-'+sandboxStore} client={client} storeId={sandboxStore} sandboxOnly onChanged={reloadSetup}/>:<MerchantUberSetup key={'uber-'+sandboxStore} client={client} storeId={sandboxStore} sandboxOnly onChanged={reloadSetup}/>)}</section></>}
-       <ControlIntegrationOnboarding key={provider.id} provider={provider.id}/>
-      </details>
+      <ControlDeliveryHomologation key={'preflight-'+provider.id} client={client} provider={provider.id} storeId={sandboxStore||null} onOpenIfood={openTool}/>
+      {selectedTool}
+      {!selectedTool&&!['99entrega','uber-direct','lalamove','ifood-shipping'].includes(provider.id)&&<p>O roteiro de homologação depende dos requisitos oficiais deste serviço.</p>}
+      <details className="ih-advanced"><summary>Orientações do fornecedor</summary><ControlIntegrationOnboarding key={provider.id} provider={provider.id}/></details>
       {hasRelease&&<div className="ih-detail-actions"><button type="button" onClick={()=>changeStep('release')}>Ver liberação comercial <ArrowRight size={16}/></button></div>}
     </>}
     {step==='release'&&hasRelease&&<><ControlIntegrationRelease key={'release-'+provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/>{current.pending&&<p className="ih-info"><Info size={16}/> Confirme com a 99Entrega o vínculo individual e a responsabilidade financeira antes da liberação comercial.</p>}</>}
