@@ -215,4 +215,7 @@ console.log('PASS Uber BYOK token cache');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-delivery-hub-ledger.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-delivery-hub-ledger.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS unified delivery quote ledger and reservation isolation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-lalamove-merchant-setup.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-lalamove-merchant-setup.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS Lalamove merchant credential enrollment and environment isolation');
 await db.close();
