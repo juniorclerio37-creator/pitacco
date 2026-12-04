@@ -26,7 +26,7 @@ begin
  if not coalesce(public.is_store_manager(p_store),false) or not pitacco_private.integration_lalamove_manager_allowed(p_store,auth.uid(),auth.jwt()->>'session_id') then raise exception 'Sem permissão' using errcode='42501';end if;
  select * into s from pitacco_private.integration_uber_merchant_setup where store_id=p_store and environment=p_environment;
  configured:=found and exists(select 1 from pitacco_private.integration_credential_vault v where v.store_id=p_store and v.provider='uber-direct' and v.environment=p_environment and v.revision=s.credential_revision and v.revoked_at is null and not exists(select 1 from pitacco_private.integration_credential_vault n where n.store_id=v.store_id and n.provider=v.provider and n.environment=v.environment and n.revision>v.revision));
- return jsonb_build_object('configured',configured,'revision',coalesce(s.credential_revision,0),'account_verified',configured,'environment_verified',false,'webhook_verified',false,'dispatch_enabled',false,'setup_available',not exists(select 1 from pitacco_private.integration_credential_vault where store_id=p_store and provider='uber-direct' and environment=p_environment) and exists(select 1 from pitacco_private.integration_provider_release where provider='uber-direct' and connector_ready and production_approved and platform_enabled));
+ return jsonb_build_object('configured',configured,'revision',coalesce(s.credential_revision,0),'account_verified',configured,'environment_verified',false,'webhook_verified',false,'dispatch_enabled',false,'setup_available',not exists(select 1 from pitacco_private.integration_credential_vault where store_id=p_store and provider='uber-direct' and environment=p_environment) and (exists(select 1 from pitacco_private.integration_provider_release where provider='uber-direct' and connector_ready and production_approved and platform_enabled) or (auth.jwt()->>'aal'='aal2' and (p_environment='sandbox' and pitacco_private.integration_sandbox_enrollment_allowed(p_store,auth.uid(),auth.jwt()->>'session_id')))));
 end $f$;
 create or replace function public.pitacco_uber_merchant_claim(p_store uuid,p_environment text)
 returns jsonb language plpgsql security definer set search_path='' as $f$
@@ -35,7 +35,7 @@ begin
  if p_environment is null or p_environment not in ('sandbox','production') then raise exception 'Ambiente inválido' using errcode='22023';end if;
  if not coalesce(public.is_store_manager(p_store),false) or not pitacco_private.integration_lalamove_manager_allowed(p_store,auth.uid(),sid) then raise exception 'Sem permissão' using errcode='42501';end if;
  perform 1 from pitacco_private.integration_provider_release where provider='uber-direct' and connector_ready and production_approved and platform_enabled for share;
- if not found then raise exception 'Configuração indisponível' using errcode='55000';end if;
+ if not found and not coalesce((auth.jwt()->>'aal'='aal2' and (p_environment='sandbox' and pitacco_private.integration_sandbox_enrollment_allowed(p_store,auth.uid(),auth.jwt()->>'session_id'))),false) then raise exception 'Configuração indisponível' using errcode='55000';end if;
  perform pg_advisory_xact_lock(hashtextextended('uber-merchant:'||p_store::text||':'||p_environment,0));
  if exists(select 1 from pitacco_private.integration_credential_vault where store_id=p_store and provider='uber-direct' and environment=p_environment) or exists(select 1 from pitacco_private.integration_uber_merchant_setup where store_id=p_store and environment=p_environment) then raise exception 'Troca de credenciais exige procedimento próprio' using errcode='55000';end if;
  if exists(select 1 from pitacco_private.integration_uber_merchant_claim where store_id=p_store and environment=p_environment and created_at>clock_timestamp()-interval '65 seconds') then raise exception 'Aguarde para tentar novamente' using errcode='55000';end if;
@@ -49,11 +49,12 @@ returns jsonb language plpgsql security definer set search_path='' as $f$
 declare c pitacco_private.integration_uber_merchant_claim%rowtype;t timestamptz:=clock_timestamp();b timestamptz;
 begin
  if p_customer is null or p_fingerprint is null or p_fingerprint !~ '^[0-9a-f]{64}$' then raise exception 'Credencial inválida' using errcode='22023';end if;
- perform 1 from pitacco_private.integration_provider_release where provider='uber-direct' and connector_ready and production_approved and platform_enabled for share;
- if not found then raise exception 'Configuração indisponível' using errcode='55000';end if;
+ -- Recheck authorization after locking the stored claim.
  perform pg_advisory_xact_lock(hashtextextended('uber-merchant:'||p_store::text||':'||p_environment,0));
  select * into c from pitacco_private.integration_uber_merchant_claim where id=p_claim and store_id=p_store and environment=p_environment for update;
  if not found or c.started_at is not null or c.consumed_at is not null or c.created_at<t-interval '60 seconds' or not pitacco_private.integration_lalamove_manager_allowed(p_store,c.actor,c.session_id::text) then raise exception 'Autorização inválida' using errcode='42501';end if;
+ perform 1 from pitacco_private.integration_provider_release where provider='uber-direct' and connector_ready and production_approved and platform_enabled for share;
+ if not found and not (p_environment='sandbox' and pitacco_private.integration_sandbox_enrollment_allowed(p_store,c.actor,c.session_id::text)) then raise exception 'Configuração indisponível' using errcode='55000';end if;
  if exists(select 1 from pitacco_private.integration_uber_merchant_setup where environment=p_environment and customer_id=p_customer) then raise exception 'Conta indisponível' using errcode='55000';end if;
  insert into pitacco_private.integration_uber_token_budget(client_fingerprint,next_allowed_at) values(p_fingerprint,t) on conflict do nothing;
  select next_allowed_at into b from pitacco_private.integration_uber_token_budget where client_fingerprint=p_fingerprint for update;
@@ -67,11 +68,12 @@ create or replace function public.pitacco_uber_merchant_commit(p_claim uuid,p_st
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare c pitacco_private.integration_uber_merchant_claim%rowtype;t timestamptz:=clock_timestamp();e timestamptz;
 begin
- perform 1 from pitacco_private.integration_provider_release where provider='uber-direct' and connector_ready and production_approved and platform_enabled for share;
- if not found then raise exception 'Configuração indisponível' using errcode='55000';end if;
+ -- Recheck authorization after locking the stored claim.
  perform pg_advisory_xact_lock(hashtextextended('uber-merchant:'||p_store::text||':'||p_environment,0));
  select * into c from pitacco_private.integration_uber_merchant_claim where id=p_claim and store_id=p_store and environment=p_environment for update;
  if not found or c.started_at is null or c.started_at<t-interval '60 seconds' or c.consumed_at is not null or c.customer_id is distinct from p_customer or c.client_fingerprint is distinct from p_fingerprint or not pitacco_private.integration_lalamove_manager_allowed(p_store,c.actor,c.session_id::text) then raise exception 'Autorização inválida' using errcode='42501';end if;
+ perform 1 from pitacco_private.integration_provider_release where provider='uber-direct' and connector_ready and production_approved and platform_enabled for share;
+ if not found and not (p_environment='sandbox' and pitacco_private.integration_sandbox_enrollment_allowed(p_store,c.actor,c.session_id::text)) then raise exception 'Configuração indisponível' using errcode='55000';end if;
  if p_expires_ms is null or p_expires_ms<=floor(extract(epoch from t)*1000) or p_expires_ms>floor(extract(epoch from t+interval '31 days')*1000) then raise exception 'Token inválido' using errcode='22023';end if;
  if exists(select 1 from pitacco_private.integration_credential_vault where store_id=p_store and provider='uber-direct' and environment=p_environment) then raise exception 'Atualize a situação' using errcode='40001';end if;
  e:=to_timestamp(p_expires_ms::double precision/1000);

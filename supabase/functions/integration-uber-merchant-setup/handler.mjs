@@ -10,9 +10,9 @@ async function boundedJson(request,limit){
 export function createUberMerchantSetup({enabled,claim,begin,commit,keyId,masterKey,fetcher=fetch,now=Date.now}){
  return async req=>{
   const origin=req.headers.get('origin'),headers={'cache-control':'no-store','vary':'Origin','x-content-type-options':'nosniff'};
-  if(origin==='https://app.pitacco.com.br'){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
+  if(['https://app.pitacco.com.br','https://admin.pitacco.com.br'].includes(origin)){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
   const reply=(status,body)=>Response.json(body,{status,headers});
-  if(origin&&origin!=='https://app.pitacco.com.br')return reply(403,{error:'Origem não autorizada.'});
+  if(origin&&!['https://app.pitacco.com.br','https://admin.pitacco.com.br'].includes(origin))return reply(403,{error:'Origem não autorizada.'});
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
   if(req.method!=='POST')return reply(405,{error:'Método indisponível.'});
   if(!enabled||!(masterKey instanceof Uint8Array)||masterKey.length!==32)return reply(503,{error:'Configuração indisponível.'});
@@ -20,6 +20,7 @@ export function createUberMerchantSetup({enabled,claim,begin,commit,keyId,master
   let input;try{input=await boundedJson(req,8192)}catch{return reply(400,{error:'Solicitação inválida.'})}
   const fields=input?.fields;
   if(!input||Object.keys(input).some(k=>!['store_id','environment','confirmed','fields'].includes(k))||!uuid.test(input.store_id||'')||!['sandbox','production'].includes(input.environment)||input.confirmed!==true||!fields||Object.keys(fields).length!==4||!uuid.test(fields.customer_id||'')||!safe(fields.client_id,512)||!safe(fields.client_secret,2048)||!safe(fields.webhook_signing_key,2048))return reply(400,{error:'Confira as credenciais, o ambiente e a autorização.'});
+  if(origin==='https://admin.pitacco.com.br'&&input.environment!=='sandbox')return reply(403,{error:'Control Center restrito ao ambiente de teste nesta ferramenta.'});
   const s={provider:'uber-direct',storeId:input.store_id,environment:input.environment,revision:1};
   try{
    const c=await claim({p_store:s.storeId,p_environment:s.environment},auth);

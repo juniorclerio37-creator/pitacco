@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 export default function MerchantUberSetup(props){
- const [environment,setEnvironment]=useState('production'),[busy,setBusy]=useState(false);
- return <section aria-label="Ambiente Uber Direct"><label>Ambiente<select value={environment} disabled={busy} onChange={e=>setEnvironment(e.target.value)}><option value="production">Produção</option><option value="sandbox">Teste</option></select></label><UberEnvironment key={props.storeId+':'+environment} {...props} environment={environment} onBusy={setBusy}/></section>;
+ const [environment,setEnvironment]=useState(props.sandboxOnly?'sandbox':'production'),[busy,setBusy]=useState(false);
+ return <section aria-label="Ambiente Uber Direct"><label>Ambiente<select value={environment} disabled={busy||props.sandboxOnly} onChange={e=>setEnvironment(e.target.value)}>{!props.sandboxOnly&&<option value="production">Produção</option>}<option value="sandbox">Teste</option></select></label><UberEnvironment key={props.storeId+':'+environment} {...props} environment={environment} onBusy={setBusy}/></section>;
 }
 function UberEnvironment({client,storeId,environment,onChanged,onBusy}){
  const [status,setStatus]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[refreshing,setRefreshing]=useState(false),[confirmed,setConfirmed]=useState(false);

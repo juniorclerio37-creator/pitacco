@@ -1,8 +1,8 @@
 import React,{useEffect,useRef,useState} from 'react';
 export default function MerchantLalamoveSetup(props){
- const [environment,setEnvironment]=useState('production');
+ const [environment,setEnvironment]=useState(props.sandboxOnly?'sandbox':'production');
  const [busy,setBusy]=useState(false);
- return <section aria-label="Ambiente Lalamove"><label>Ambiente<select value={environment} disabled={busy} onChange={e=>setEnvironment(e.target.value)}><option value="production">Produção</option><option value="sandbox">Teste</option></select></label><LalamoveEnvironmentSetup key={props.storeId+':'+environment} {...props} environment={environment} onBusy={setBusy}/></section>;
+ return <section aria-label="Ambiente Lalamove"><label>Ambiente<select value={environment} disabled={busy||props.sandboxOnly} onChange={e=>setEnvironment(e.target.value)}>{!props.sandboxOnly&&<option value="production">Produção</option>}<option value="sandbox">Teste</option></select></label><LalamoveEnvironmentSetup key={props.storeId+':'+environment} {...props} environment={environment} onBusy={setBusy}/></section>;
 }
 function LalamoveEnvironmentSetup({client,storeId,onChanged,environment,onBusy}){
  const [status,setStatus]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[confirmed,setConfirmed]=useState(false);

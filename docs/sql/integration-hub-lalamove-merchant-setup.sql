@@ -28,6 +28,14 @@ returns boolean language sql stable set search_path='' as $f$
  and not exists(select 1 from pitacco_private.staff_restricted_identities where user_id=p_actor)
 $f$;
 revoke all on function pitacco_private.integration_lalamove_manager_allowed(uuid,uuid,text) from public,anon,authenticated,service_role;
+-- Before commercial release, only the platform owner who is also a current
+-- manager of the selected store can enroll a sandbox account. Never grants
+-- production capabilities or makes a store a synthetic dispatch fixture.
+create or replace function pitacco_private.integration_sandbox_enrollment_allowed(p_store uuid,p_actor uuid,p_session text)
+returns boolean language sql stable set search_path='' as $f$
+ select pitacco_private.integration_vault_owner_allowed(p_actor,p_session) and pitacco_private.integration_lalamove_manager_allowed(p_store,p_actor,p_session)
+$f$;
+revoke all on function pitacco_private.integration_sandbox_enrollment_allowed(uuid,uuid,text) from public,anon,authenticated,service_role;
 create or replace function public.pitacco_lalamove_merchant_setup_status(p_store uuid,p_environment text)
 returns jsonb language plpgsql stable security definer set search_path='' as $f$
 declare s pitacco_private.integration_lalamove_merchant_setup%rowtype;
@@ -35,7 +43,7 @@ begin
  if p_environment is null or p_environment not in ('sandbox','production') then raise exception 'Ambiente inválido' using errcode='22023';end if;
  if auth.uid() is null or not coalesce(public.is_store_manager(p_store),false) or not pitacco_private.integration_lalamove_manager_allowed(p_store,auth.uid(),auth.jwt()->>'session_id') then raise exception 'Sem permissão' using errcode='42501';end if;
  select * into s from pitacco_private.integration_lalamove_merchant_setup where store_id=p_store and environment=p_environment;
- return jsonb_build_object('configured',found,'revision',coalesce(s.credential_revision,0),'verified_at',s.verified_at,'city_count',s.city_count,'webhook_verified',coalesce(s.webhook_verified,false),'dispatch_enabled',false,'setup_available',exists(select 1 from pitacco_private.integration_provider_release where provider='lalamove' and connector_ready and production_approved and platform_enabled));
+ return jsonb_build_object('configured',found,'revision',coalesce(s.credential_revision,0),'verified_at',s.verified_at,'city_count',s.city_count,'webhook_verified',coalesce(s.webhook_verified,false),'dispatch_enabled',false,'setup_available',(exists(select 1 from pitacco_private.integration_provider_release where provider='lalamove' and connector_ready and production_approved and platform_enabled) or (auth.jwt()->>'aal'='aal2' and (p_environment='sandbox' and pitacco_private.integration_sandbox_enrollment_allowed(p_store,auth.uid(),auth.jwt()->>'session_id')))));
 end $f$;
 create or replace function public.pitacco_lalamove_merchant_setup_claim(p_store uuid,p_environment text,p_revision bigint)
 returns jsonb language plpgsql security definer set search_path='' as $f$
@@ -43,7 +51,7 @@ declare a uuid:=auth.uid(); sid text:=auth.jwt()->>'session_id';r bigint;c uuid;
 begin
  if p_environment is null or p_environment not in ('sandbox','production') then raise exception 'Ambiente inválido' using errcode='22023';end if;
  if a is null or not coalesce(public.is_store_manager(p_store),false) or not pitacco_private.integration_lalamove_manager_allowed(p_store,a,sid) then raise exception 'Sem permissão' using errcode='42501';end if;
- if not exists(select 1 from pitacco_private.integration_provider_release where provider='lalamove' and connector_ready and production_approved and platform_enabled) then raise exception 'Configuração indisponível' using errcode='55000';end if;
+ if not coalesce((exists(select 1 from pitacco_private.integration_provider_release where provider='lalamove' and connector_ready and production_approved and platform_enabled) or (auth.jwt()->>'aal'='aal2' and (p_environment='sandbox' and pitacco_private.integration_sandbox_enrollment_allowed(p_store,auth.uid(),auth.jwt()->>'session_id')))),false) then raise exception 'Configuração indisponível' using errcode='55000';end if;
  perform pg_advisory_xact_lock(hashtextextended('lalamove-merchant:'||p_store::text||':'||p_environment,0));
  select coalesce(max(revision),0) into r from pitacco_private.integration_credential_vault where provider='lalamove' and environment=p_environment and store_id=p_store;
  if p_revision is distinct from r then raise exception 'Atualize a situação' using errcode='40001';end if;
@@ -63,7 +71,7 @@ begin
  select * into c from pitacco_private.integration_lalamove_merchant_claim where id=p_claim and store_id=p_store and environment=p_environment for update;
  if not found or c.consumed_at is not null or c.created_at<now()-interval '90 seconds' or not pitacco_private.integration_lalamove_manager_allowed(c.store_id,c.actor,c.session_id::text) then raise exception 'Autorização inválida' using errcode='42501';end if;
  perform 1 from pitacco_private.integration_provider_release where provider='lalamove' and connector_ready and production_approved and platform_enabled for share;
- if not found then raise exception 'Configuração indisponível' using errcode='55000';end if;
+ if not found and not (p_environment='sandbox' and pitacco_private.integration_sandbox_enrollment_allowed(p_store,c.actor,c.session_id::text)) then raise exception 'Configuração indisponível' using errcode='55000';end if;
  if exists(select 1 from pitacco_private.integration_credential_vault where provider='lalamove' and environment=p_environment and store_id=p_store) then raise exception 'Atualize a situação' using errcode='40001';end if;
  insert into pitacco_private.integration_lalamove_merchant_setup(store_id,environment,account_fingerprint,credential_revision,city_count) values(p_store,p_environment,p_fingerprint,c.revision,p_city_count);
  insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext) values('lalamove',p_environment,p_store,c.revision,p_key_id,p_iv,p_ciphertext);

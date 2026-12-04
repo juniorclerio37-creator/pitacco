@@ -66,4 +66,37 @@ do $test$ begin
  assert not has_function_privilege('authenticated','public.pitacco_lalamove_merchant_setup_commit(uuid,uuid,text,text,integer,text,text,text)','execute');
  assert (select count(*)=2 from pitacco_private.integration_credential_vault where provider='lalamove' and store_id='ac200000-0000-0000-0000-000000000001');
 end $test$;
+-- Separate pre-release enrollment, using a fresh fixture account.
+insert into auth.users(id,email,email_confirmed_at) values('ac100000-0000-0000-0000-000000000003','sandbox-owner@example.invalid',now());
+insert into auth.sessions(id,user_id) values('ac100000-0000-0000-0000-000000000003','ac100000-0000-0000-0000-000000000003') on conflict do nothing;
+insert into public.stores(id,name) values('ac200000-0000-0000-0000-000000000003','Sandbox owner fixture');
+insert into public.store_members(store_id,user_id,role) values('ac200000-0000-0000-0000-000000000003','ac100000-0000-0000-0000-000000000003','gestor');
+insert into pitacco_private.platform_owner(user_id,login_name_hash) values('ac100000-0000-0000-0000-000000000003',sha256(convert_to('sandbox-owner','UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
+update pitacco_private.integration_provider_release set connector_ready=false,production_approved=false,platform_enabled=false where provider='lalamove';
+select set_config('request.jwt.claim.sub','ac100000-0000-0000-0000-000000000003',true);
+select set_config('request.jwt.claims','{"aal":"aal1","session_id":"ac100000-0000-0000-0000-000000000003"}',true);
+set local role authenticated;
+do $test$ declare s uuid:='ac200000-0000-0000-0000-000000000003';begin
+ assert public.pitacco_lalamove_merchant_setup_status(s,'sandbox')->>'setup_available'='false';
+ begin perform public.pitacco_lalamove_merchant_setup_claim(s,'sandbox',0);raise exception 'MFA bypass';exception when object_not_in_prerequisite_state then null;end;
+end $test$;
+select set_config('request.jwt.claims','{"aal":"aal2","session_id":"ac100000-0000-0000-0000-000000000003"}',true);
+do $test$ declare s uuid:='ac200000-0000-0000-0000-000000000003';j jsonb;begin
+ assert public.pitacco_lalamove_merchant_setup_status(s,'sandbox')->>'setup_available'='true';
+ assert public.pitacco_lalamove_merchant_setup_status(s,'production')->>'setup_available'='false';
+ begin perform public.pitacco_lalamove_merchant_setup_claim(s,'production',0);raise exception 'production bypass';exception when object_not_in_prerequisite_state then null;end;
+ j:=public.pitacco_lalamove_merchant_setup_claim(s,'sandbox',0);
+ perform set_config('test.pre_release_lala_claim',j->>'claim',true);
+end $test$;
+reset role;
+set local role service_role;
+do $test$ declare j jsonb;begin
+ j:=public.pitacco_lalamove_merchant_setup_commit(current_setting('test.pre_release_lala_claim')::uuid,'ac200000-0000-0000-0000-000000000003','sandbox',repeat('c',64),1,'test-v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
+ assert j->>'configured'='true' and j->>'dispatch_enabled'='false';
+end $test$;
+reset role;
+do $test$ begin
+ assert not (select platform_enabled from pitacco_private.integration_provider_release where provider='lalamove');
+ assert not exists(select 1 from pitacco_private.integration_store_connection where store_id='ac200000-0000-0000-0000-000000000003');
+end $test$;
 rollback;

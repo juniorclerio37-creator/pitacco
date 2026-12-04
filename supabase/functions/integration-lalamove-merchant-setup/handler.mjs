@@ -9,9 +9,9 @@ export function createMerchantLalamoveSetup({supabaseUrl,publicKey,serviceKey,ke
  async function rpc(name,body,auth,key){return fetcher(new URL('/rest/v1/rpc/'+name,supabaseUrl),{method:'POST',headers:{authorization:auth,apikey:key,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(6000)})}
  return async request=>{
   const origin=request.headers.get('origin'),headers={'cache-control':'no-store','vary':'Origin','x-content-type-options':'nosniff'};
-  if(origin==='https://app.pitacco.com.br'){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
+  if(['https://app.pitacco.com.br','https://admin.pitacco.com.br'].includes(origin)){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
   const reply=(status,body)=>Response.json(body,{status,headers});
-  if(origin&&origin!=='https://app.pitacco.com.br')return reply(403,{error:'Origem não autorizada.'});
+  if(origin&&!['https://app.pitacco.com.br','https://admin.pitacco.com.br'].includes(origin))return reply(403,{error:'Origem não autorizada.'});
   if(request.method==='OPTIONS')return new Response(null,{status:204,headers});
   if(request.method!=='POST')return reply(405,{error:'Método indisponível.'});
   if(!supabaseUrl||!publicKey||!serviceKey||!keyId||!(masterKey instanceof Uint8Array)||masterKey.length!==32)return reply(503,{error:'Configuração indisponível.'});
@@ -19,6 +19,7 @@ export function createMerchantLalamoveSetup({supabaseUrl,publicKey,serviceKey,ke
   if(!auth||!/^Bearer [^\s]+$/.test(auth)||auth==='Bearer '+serviceKey)return reply(401,{error:'Sessão de gestor necessária.'});
   let input;try{input=await bounded(request)}catch{return reply(400,{error:'Solicitação inválida.'})}
   if(!input||Object.keys(input).some(k=>!['store_id','environment','expected_revision','fields','confirmed'].includes(k))||!uuid.test(input.store_id||'')||input.expected_revision!==0||input.confirmed!==true||!['sandbox','production'].includes(input.environment)||!validLalamoveCredentials(input.fields,input.environment))return reply(400,{error:'Confira o ambiente, as credenciais e a autorização.'});
+  if(origin==='https://admin.pitacco.com.br'&&input.environment!=='sandbox')return reply(403,{error:'Control Center restrito ao ambiente de teste nesta ferramenta.'});
   try{
    const r=await rpc('pitacco_lalamove_merchant_setup_claim',{p_store:input.store_id,p_environment:input.environment,p_revision:0},auth,publicKey);
    if(!r.ok)return reply(403,{error:'Configuração não autorizada ou indisponível.'});

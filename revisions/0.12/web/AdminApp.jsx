@@ -241,7 +241,7 @@ function AdminApp(){
    {page==='Suporte e incidentes'&&<SupportCenter client={client} stores={stores} owner/>}
    {page==='Central de Diagnósticos'&&<ControlAlerts client={client} stores={stores} access={verified}/>}
    {page==='Pitacco Intelligence'&&<div className="cc-intelligence"><div className="cc-intelligence-intro"><span className="cc-kicker">Pitacco Intelligence</span><h1>Inteligência para enxergar além do alerta.</h1><p>Diagnósticos apoiados em evidências, contexto operacional e ações autorizadas.</p></div><PitaccoIntelligence client={client} stores={stores}/><ControlAlerts client={client} stores={stores} access={verified}/></div>}
-   {page==='Homologação'&&<ControlIntegrationHub client={client}>
+   {page==='Homologação'&&<ControlIntegrationHub client={client} stores={stores}>
     <div id="hub-ifood" className="ih-tool" tabIndex={-1}><OwnerIfood client={client} stores={stores}/></div>
     <div id="hub-99food" className="ih-tool" tabIndex={-1}><Owner99Food client={client} stores={stores}/></div>
     <div id="hub-general" className="ih-tool" tabIndex={-1}><Homologation client={client} stores={stores} storefrontOrigin={storefrontOrigin}/></div>

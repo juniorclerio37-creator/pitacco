@@ -8,10 +8,13 @@ import ControlPartnerInbox from './ControlPartnerInbox.jsx';
 import Control99EntregaVault from './Control99EntregaVault.jsx';
 import Control99EntregaInbox from './Control99EntregaInbox.jsx';
 import ControlIntegrationRelease from './ControlIntegrationRelease.jsx';
+import MerchantLalamoveSetup from './MerchantLalamoveSetup.jsx';
+import MerchantUberSetup from './MerchantUberSetup.jsx';
 import ControlDeliveryHomologation from './ControlDeliveryHomologation.jsx';
 import './integration-hub.css';
 
-export default function ControlIntegrationHub({client,children}){
+export default function ControlIntegrationHub({client,children,stores=[]}){
+ const [sandboxStore,setSandboxStore]=useState('');
  const [query,setQuery]=useState(''),[group,setGroup]=useState('Todos'),[selected,setSelected]=useState(null);
  const [releaseRows,setReleaseRows]=useState([]),[vaultRows,setVaultRows]=useState({});
  const [linking,setLinking]=useState(null),[loading,setLoading]=useState(false),[error,setError]=useState(false),[refresh,setRefresh]=useState(0);
@@ -70,6 +73,7 @@ export default function ControlIntegrationHub({client,children}){
    {provider.id==='99entrega'&&<><Control99EntregaVault client={client} onChanged={reloadSetup}/><Control99EntregaInbox client={client}/></>}
    {['uber-direct','lalamove'].includes(provider.id)&&<><ControlPartnerVault key={provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/><ControlPartnerInbox key={'inbox-'+provider.id} client={client} provider={provider.id}/></>}
    {!provider.target&&!['99entrega','uber-direct','lalamove'].includes(provider.id)&&<p className="ih-info"><Info size={16}/> Ainda não há ferramenta específica conectada a este cartão. Nenhuma credencial é solicitada nesta etapa.</p>}
+   {['uber-direct','lalamove'].includes(provider.id)&&<section className="ih-webhook" aria-label="Conta de estabelecimento para homologação"><h4>Conta de teste do estabelecimento</h4><p>Use uma conta sandbox própria. Antes da liberação comercial, somente o proprietário do Pitacco com segundo fator e vínculo de gestor da loja pode conectar a conta. Nenhum pedido será criado.</p><label>Estabelecimento de homologação<select value={sandboxStore} onChange={e=>setSandboxStore(e.target.value)}><option value="">Selecione</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>{sandboxStore&&(provider.id==='lalamove'?<MerchantLalamoveSetup key={'lala-'+sandboxStore} client={client} storeId={sandboxStore} sandboxOnly onChanged={reloadSetup}/>:<MerchantUberSetup key={'uber-'+sandboxStore} client={client} storeId={sandboxStore} sandboxOnly onChanged={reloadSetup}/>)}</section>}
    <ControlDeliveryHomologation key={'preflight-'+provider.id} client={client} provider={provider.id} onOpenIfood={()=>openTool(provider)}/>
    <ControlIntegrationRelease key={'release-'+provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/>
   </section>}
