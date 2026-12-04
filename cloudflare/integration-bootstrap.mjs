@@ -1,0 +1,68 @@
+// Bootstrap routes only; no provider payload is accepted before a verifier exists.
+const receiverIdPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const providers=new Set(['99food','99entrega','uber-direct','lalamove','mercado-pago','pagbank','asaas']);
+export const bootstrapOrigin='https://pitacco.com.br';
+export function bootstrapUrl(provider,environment){
+ if(!providers.has(provider)||!['sandbox','production'].includes(environment))return null;
+ return bootstrapOrigin+'/api/integrations/webhooks/'+provider+'/'+environment;
+}
+// Only this dedicated server-side configuration can route signed test events.
+// Never use the storefront's legacy database URL or the incoming Host header.
+function relayTarget(env,provider,merchant=null){
+ if(!['uber-direct','lalamove'].includes(provider)||env?.PITACCO_PARTNER_WEBHOOK_RELAY_ENABLED!=='true'||typeof env.PITACCO_PARTNER_WEBHOOK_RELAY_KEY!=='string'||!/^[A-Za-z0-9_-]{43,128}$/.test(env.PITACCO_PARTNER_WEBHOOK_RELAY_KEY))return null;
+ try{const origin=new URL(env.PITACCO_PARTNER_WEBHOOK_ORIGIN);if(origin.protocol!=='https:'||origin.username||origin.password||origin.port||origin.pathname!=='/'||origin.search||origin.hash||!origin.hostname.endsWith('.pitacco.com.br')||['app.pitacco.com.br','admin.pitacco.com.br','www.pitacco.com.br'].includes(origin.hostname))return null;
+ if(merchant){
+  const routes={'lalamove':['PITACCO_LALAMOVE_MERCHANT_WEBHOOK_RELAY_ENABLED','integration-lalamove-merchant-webhook'],'uber-direct':['PITACCO_UBER_MERCHANT_WEBHOOK_RELAY_ENABLED','integration-uber-merchant-webhook']};
+  const route=routes[provider];
+  if(!route||env[route[0]]!=='true'||merchant.environment!=='sandbox'||!receiverIdPattern.test(merchant.receiverId))return null;
+  return new URL('/functions/v1/'+route[1]+'/'+merchant.environment+'/'+merchant.receiverId,origin).href;
+ }
+ return new URL('/functions/v1/integration-partner-webhook/'+provider+'/sandbox',origin).href;
+ }catch{return null}
+}
+async function forward(request,env,provider,respond,fetcher,merchant=null){
+ const target=relayTarget(env,provider,merchant);
+ if(!target)return respond(503,{error:'provider_verifier_not_configured'},{'Retry-After':'3600'});
+ const headers={'x-pitacco-relay-key':env.PITACCO_PARTNER_WEBHOOK_RELAY_KEY};
+ let body;
+ if(request.method==='POST'){
+  const reader=request.body?.getReader(),chunks=[];let size=0;
+  if(reader){try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>65536)return respond(413,{error:'payload_too_large'});chunks.push(value)}body=new Uint8Array(size);let off=0;for(const chunk of chunks){body.set(chunk,off);off+=chunk.length}}catch{return respond(400,{error:'invalid_body'})}finally{void reader.cancel().catch(()=>{});reader.releaseLock()}}
+  for(const h of ['content-type','x-uber-signature','x-postmates-signature']){const v=request.headers.get(h);if(v)headers[h]=v}
+ }
+ try{
+  const r=await fetcher(target,{method:request.method,headers,body,redirect:'error',signal:AbortSignal.timeout(12000)});
+  if(request.method!=='POST'){
+   const d=await r.json();
+   const ready=r.ok&&d?.protocol==='pitacco-partner-receiver-v1'&&d.provider===provider&&d.environment==='sandbox'&&d.ready===true;
+   return respond(200,{protocol:'pitacco-webhook-bootstrap-v1',provider,environment:'sandbox',reachable:true,accepts_events:ready,provider_verified:false});
+  }
+  // No upstream body or sensitive metadata is forwarded to the caller.
+  if(r.status===200)return new Response(null,{status:200,headers:{'Cache-Control':'no-store'}});
+  return respond([400,401,413,415].includes(r.status)?r.status:503,{error:'event_not_acknowledged'});
+ }catch{return respond(503,{error:'receiver_unavailable'})}
+}
+export function handleIntegrationBootstrap(request,env={},fetcher=fetch){
+ const url=new URL(request.url);
+ if(url.hostname!=='pitacco.com.br'||!url.pathname.startsWith('/api/integrations/webhooks/'))return null;
+ const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Vary':'Origin'};
+ if(request.headers.get('Origin')==='https://admin.pitacco.com.br')headers['Access-Control-Allow-Origin']='https://admin.pitacco.com.br';
+ const respond=(status,data,extra={})=>new Response(request.method==='HEAD'?null:JSON.stringify(data),{status,headers:{...headers,...extra}});
+ // Merchant callbacks have no public account readiness or credential metadata.
+ const merchantMatch=/^\/api\/integrations\/webhooks\/(lalamove|uber-direct)\/(sandbox|production)\/([0-9a-f-]{36})$/.exec(url.pathname);
+ if(merchantMatch){
+  const [,provider,environment,receiverId]=merchantMatch;
+  if(url.protocol!=='https:'||url.search||!receiverIdPattern.test(receiverId))return respond(404,{error:'not_found'});
+  if(request.method!=='POST')return respond(405,{error:'method_not_allowed'},{Allow:'POST'});
+  // Production disabled until real account and registration validation.
+  return forward(request,env,provider,respond,fetcher,{environment,receiverId});
+ }
+ const match=/^\/api\/integrations\/webhooks\/([a-z0-9-]+)\/(sandbox|production)$/.exec(url.pathname);
+ if(url.protocol!=='https:'||!match||!providers.has(match[1])||url.search)return respond(404,{error:'not_found'});
+ const [,provider,environment]=match;
+ if(environment==='sandbox'&&relayTarget(env,provider)&&['GET','POST'].includes(request.method))return forward(request,env,provider,respond,fetcher);
+ if(request.method==='GET'||request.method==='HEAD')return respond(200,{protocol:'pitacco-webhook-bootstrap-v1',provider,environment,reachable:true,accepts_events:false,provider_verified:false});
+ // No body read, no logging, no upstream call, no acknowledgement of business events.
+ if(request.method==='POST')return respond(503,{error:'provider_verifier_not_configured'},{'Retry-After':'3600'});
+ return respond(405,{error:'method_not_allowed'},{Allow:'GET, HEAD, POST'});
+}

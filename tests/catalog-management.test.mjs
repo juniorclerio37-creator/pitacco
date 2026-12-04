@@ -44,7 +44,10 @@ test('banners usam o estúdio e publicam a mesma versão do cardápio',()=>{
 });
 test('estoque e insumos usam tabelas reais com controles separados',()=>{
  assert.match(stock,/pitacco_finished_product_stock/);
- assert.match(stock,/onConflict:'store_id,product_id'/);
+ assert.match(stock,/query\.update\(updated\)\.eq\('store_id',storeId\)\.eq\('product_id',product\.id\)\.eq\('updated_at',existing\.updated_at\)/);
+ assert.match(stock,/query\.insert\(updated\)\.select\('product_id'\)/);
+ assert.match(stock,/if\(!result\.data\?\.length\)\{await refresh\(\);throw Error/);
+ assert.doesNotMatch(stock,/\.upsert\(/);
  assert.match(stock,/não desconta automaticamente pedidos já feitos/);
  assert.match(inventory,/pitacco_ingredients/);
  assert.match(inventory,/pitacco_recipe_lines/);

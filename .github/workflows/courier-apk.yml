@@ -11,8 +11,8 @@ on:
   pull_request:
     paths: ['entregador/android-app/**', '.github/workflows/courier-apk.yml']
   push:
-    branches: [main]
-    paths: ['entregador/android-app/**', '.github/workflows/courier-apk.yml']
+    branches: [main, 'work/integration-hub']
+    paths: ['entregador/android-app/**', '.github/workflows/courier-apk.yml', '.github/workflows/unified-return-validation.yml']
 permissions:
   contents: read
 jobs:
@@ -31,6 +31,8 @@ jobs:
           gradle-version: '8.9'
       - name: Prepare test sound without production Firebase credentials
         run: |
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+          command -v ffmpeg >/dev/null
           python3 entregador/android-app/generate-alert.py
           python3 entregador/android-app/verify-voice-alert.py
           # The test APK has a separate application ID, so do not copy the
@@ -43,11 +45,11 @@ jobs:
       - name: Verify APK signature and hash
         working-directory: entregador/android-app/app/build/outputs/apk/debug
         run: |
-          mv app-debug.apk Pitacco-Entregador-2.0.16-TESTE-PARALELO.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Pitacco-Entregador-2.0.16-TESTE-PARALELO.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Pitacco-Entregador-2.0.16-TESTE-PARALELO.apk | head -15
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Pitacco-Entregador-2.0.16-TESTE-PARALELO.apk | grep -q "package: name='br.com.pitacco.entregador.teste'"
-          sha256sum Pitacco-Entregador-2.0.16-TESTE-PARALELO.apk > SHA256-ANDROID.txt
+          mv app-debug.apk Pitacco-Entregador-2.0.18-TESTE-PARALELO.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Pitacco-Entregador-2.0.18-TESTE-PARALELO.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Pitacco-Entregador-2.0.18-TESTE-PARALELO.apk | head -15
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Pitacco-Entregador-2.0.18-TESTE-PARALELO.apk | grep -q "package: name='br.com.pitacco.entregador.teste'"
+          sha256sum Pitacco-Entregador-2.0.18-TESTE-PARALELO.apk > SHA256-ANDROID.txt
       - name: Exercise release signing with an isolated test certificate
         if: github.event_name == 'pull_request'
         working-directory: entregador/android-app
@@ -79,13 +81,13 @@ jobs:
         with:
           name: Pitacco-Entregador-Android-teste
           path: |
-            entregador/android-app/app/build/outputs/apk/debug/Pitacco-Entregador-2.0.16-TESTE-PARALELO.apk
+            entregador/android-app/app/build/outputs/apk/debug/Pitacco-Entregador-2.0.18-TESTE-PARALELO.apk
             entregador/android-app/app/build/outputs/apk/debug/SHA256-ANDROID.txt
           if-no-files-found: error
 
   release-preflight:
     name: Verificar credenciais oficiais do Android
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.channel == 'estavel'))
+    if: (github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.channel == 'estavel'))) || (github.ref == 'refs/heads/work/integration-hub' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     outputs:
       ready: ${{ steps.check.outputs.ready }}
@@ -150,6 +152,8 @@ jobs:
           trap 'rm -f app/google-services.json' EXIT
           umask 077
           printf '%s' "$PITACCO_FIREBASE_ANDROID_JSON" > app/google-services.json
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+          command -v ffmpeg >/dev/null
           python3 generate-alert.py
           python3 verify-voice-alert.py
           gradle --no-daemon assembleRelease
@@ -176,10 +180,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apk=distribution/Pitacco-Entregador-2.0.16.apk
+          apk=distribution/Pitacco-Entregador-2.0.18.apk
           aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
           test -s "$apk"
-          "$aapt" dump badging "$apk" | grep -F "package: name='br.com.pitacco.entregador'" | grep -F "versionCode='36'"
+          "$aapt" dump badging "$apk" | grep -F "package: name='br.com.pitacco.entregador'" | grep -F "versionCode='38'"
           "$aapt" dump permissions "$apk" | grep -F "android.permission.ACCESS_FINE_LOCATION"
           "$aapt" dump permissions "$apk" | grep -F "android.permission.ACCESS_COARSE_LOCATION"
           "$aapt" dump permissions "$apk" | grep -F "android.permission.ACCESS_BACKGROUND_LOCATION"

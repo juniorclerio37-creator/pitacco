@@ -1,3 +1,4 @@
+import {handleIntegrationBootstrap} from './integration-bootstrap.mjs';
 import {handleSalesCoach} from './sales-coach.mjs';
 import {isShareCrawler,serveSharePreview,shareSlug} from './storefront-share.mjs';
 const storefrontHosts = new Set(['pitacco.com.br', 'www.pitacco.com.br']);
@@ -12,6 +13,8 @@ export default {
     const {ASSETS}=env;
     if(new URL(request.url).pathname==='/api/intelligence/sales')return handleSalesCoach(request,env);
     const url = new URL(request.url);
+    const integration=handleIntegrationBootstrap(request,env);
+    if(integration)return integration;
     if(storefrontHosts.has(url.hostname)&&/^\/baixar-windows\/?$/.test(url.pathname)&&['GET','HEAD'].includes(request.method)){
       return Response.redirect('https://pitacco.com.br/baixar-pedidos/',302);
     }

@@ -9,7 +9,7 @@ if (file('google-services.json').exists()) {
 android {
  namespace 'br.com.pitacco.pedidos'
  compileSdk 35
- defaultConfig { applicationId 'br.com.pitacco.pedidos'; minSdk 26; targetSdk 35; versionCode 1; versionName '1.0.0' }
+ defaultConfig { applicationId 'br.com.pitacco.pedidos'; minSdk 26; targetSdk 35; versionCode 2; versionName '1.0.1' }
  // Homologation must never default to the live merchant dashboard.
  // Only the dedicated HTTPS host is accepted; no runtime input or fallback.
  def homologOrigin = providers.gradleProperty('pitaccoHomologOrigin').orElse('').get()

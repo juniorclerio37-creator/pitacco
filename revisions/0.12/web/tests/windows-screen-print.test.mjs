@@ -219,8 +219,8 @@ test('Windows empty board has exactly its stage columns and never wraps into a s
  const orders=readFileSync(new URL('../Pedidos.jsx',import.meta.url),'utf8');
  const css=readFileSync(new URL('../pedidos.css',import.meta.url),'utf8');
  assert.match(orders,/const showWindowsBoard=filter==='all'/);
- assert.match(orders,/!showWindowsBoard&&filtered\.length===0&&<p className="pedidos-list-empty"/);
- assert.match(orders,/showWindowsBoard&&group\.items\.length===0/);
+ assert.match(orders,/!mobileLayout&&!showWindowsBoard&&filtered\.length===0&&!activeReturnCards\.length&&filter!==\x27returned\x27&&<p className="pedidos-list-empty"/);
+ assert.match(orders,/showWindowsBoard&&group\.items\.length===0&&!mobileLayout&&!\(group\.id===\x27delivery\x27&&activeReturnCards\.length\)/);
  assert.match(orders,/\['analysis','Em análise'\],\['preparing','Em preparo'\],\['ready','Pronto'\],\['delivery','Em entrega'\]/);
  assert.match(css,/grid-template-columns:repeat\(4,minmax\(190px,1fr\)\);grid-auto-flow:column/);
  assert.match(css,/grid-template-rows:minmax\(300px,auto\)/);

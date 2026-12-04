@@ -3,14 +3,20 @@ export function createShippingTestPoller({rpc,token,fetcher,enqueue,process,requ
  const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
  const root='https://merchant-api.ifood.com.br/events/v1.0';
  const codes=new Set(['REQUEST_DRIVER','REQUEST_DRIVER_SUCCESS','REQUEST_DRIVER_FAILED','ASSIGN_DRIVER','DELIVERY_CANCELLATION_REQUESTED','DELIVERY_CANCELLATION_REQUEST_ACCEPTED','DELIVERY_CANCELLATION_REQUEST_REJECTED','DELIVERY_CANCELLED','DELIVERY_CONCLUDED','DELIVERY_IN_TRANSIT','DELIVERY_ADDRESS_CHANGE_REQUESTED','DELIVERY_ADDRESS_CHANGE_ACCEPTED','DELIVERY_ADDRESS_CHANGE_DENIED','DELIVERY_ADDRESS_CHANGE_USER_CONFIRMED','DELIVERY_DROP_CODE_REQUESTED','CANCELLATION_REQUESTED','CANCELLATION_REQUEST_FAILED','CANCELLED']);
- const aliases={ADR:'ASSIGN_DRIVER',DAR:'DELIVERY_ADDRESS_CHANGE_REQUESTED',CAN:'CANCELLED',CARF:'CANCELLATION_REQUEST_FAILED'};
+ const returnCodes=new Set(['DELIVERY_RETURNING_TO_ORIGIN','DELIVERY_RETURNED_TO_ORIGIN','DELIVERY_RETURN_CODE_REQUESTED']);
+ const aliases={DRGO:'DELIVERY_RETURNING_TO_ORIGIN',DRDO:'DELIVERY_RETURNED_TO_ORIGIN',DRCR:'DELIVERY_RETURN_CODE_REQUESTED',ADR:'ASSIGN_DRIVER',DAR:'DELIVERY_ADDRESS_CHANGE_REQUESTED',CAN:'CANCELLED',CARF:'CANCELLATION_REQUEST_FAILED'};
  async function receive(event,knownTest=false){
   const code=event?.fullCode??aliases[event?.code]??event?.code;
   if(!uuid.test(event?.id??'')||!uuid.test(event?.merchantId??'')||!uuid.test(event?.orderId??'')||!Number.isFinite(Date.parse(event?.createdAt))||typeof code!=='string')return false;
-  if(!knownTest&&!codes.has(code)&&event.salesChannel!=='POS')return false;
+  if(!knownTest&&!codes.has(code)&&!returnCodes.has(code)&&event.salesChannel!=='POS')return false;
   const eventArgs={p_id:event.id,p_merchant:event.merchantId,p_order:event.orderId,p_at:new Date(event.createdAt).toISOString()};
   let r;
-  if(code==='DELIVERY_ADDRESS_CHANGE_REQUESTED'&&event.salesChannel==='POS'){
+  if(returnCodes.has(code)){
+   // Keep return evidence independent of sale cancellation; never store the
+   // actual return code in this event ledger.
+   r=await rpc('pitacco_ifood_shipping_test_return_event',{...eventArgs,p_code:code});
+   if(knownTest&&r?.handled!==true)throw Error('return event not durably recorded');
+  }else if(code==='DELIVERY_ADDRESS_CHANGE_REQUESTED'&&event.salesChannel==='POS'){
    const address=event.metadata?.address,fields=['streetName','streetNumber','complement','neighborhood','city','state','country','postalCode','reference'];
    const safe=Object.fromEntries(fields.filter(k=>typeof address?.[k]==='string').map(k=>[k,address[k].trim().slice(0,160)]));
    const lat=address?.coordinates?.latitude,lng=address?.coordinates?.longitude;

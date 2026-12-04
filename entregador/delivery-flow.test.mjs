@@ -44,7 +44,8 @@ test("single order departs by authorized standalone RPC; batches use existing RP
  assert.match(html,/pitacco_driver_depart/);
  assert.match(html,/d\.batch_id/);
  assert.doesNotMatch(html,/sem rota vinculada/);
- assert.match(html,/arrivalProximity\(current,mapLastGps,arrivalSignals\)/);
+ assert.match(html,/const normalCurrent=splitCourierReturns\(current,ownReturnRows\)\.ordinary/);
+ assert.match(html,/arrivalProximity\(normalCurrent,mapLastGps,arrivalSignals\)/);
  assert.doesNotMatch(html,/card-delivery-steps/);
  const sql=readFileSync(new URL("../supabase/migrations/20261122143000_pitacco_driver_depart_single.sql",import.meta.url),"utf8");
  assert.match(sql,/public\.pitacco_courier_session_ready\(\)/);

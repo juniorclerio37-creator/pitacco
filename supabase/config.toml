@@ -38,3 +38,23 @@ verify_jwt = false
 
 [functions.merchant-order-push]
 verify_jwt = false
+
+# Dedicated callback verifies the relay key and provider signature, not a user JWT.
+[functions.integration-lalamove-merchant-webhook]
+verify_jwt = false
+
+# Callback checks the relay key and the original provider signature.
+[functions.integration-uber-merchant-webhook]
+verify_jwt = false
+
+# Internal sandbox worker verifies a dedicated scheduler secret.
+[functions.integration-delivery-sandbox-reconcile]
+verify_jwt = false
+
+# Data API verifies the user's JWT and live merchant session before provider I/O.
+[functions.integration-delivery-merchant-quote]
+verify_jwt = false
+
+# User JWT and live owner/manager session verified through Data API; sandbox only.
+[functions.integration-delivery-sandbox-send]
+verify_jwt = false

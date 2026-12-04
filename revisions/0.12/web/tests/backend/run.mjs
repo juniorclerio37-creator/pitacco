@@ -177,4 +177,129 @@ console.log('PASS effective Flex cycle rates, invoice history and store override
 await db.exec('update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton');
 await db.exec(await fs.readFile(new URL('mandatory-plan.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS SQL regression mandatory-plan.test.sql');
+// Optional atomic rollback rehearsal on the same isolated PostgreSQL baseline.
+// This is never enabled for a remote or local production database.
+if(process.env.PITACCO_CI_UNIFIED_ROLLBACK==='1'){
+ const {loadUnifiedSql,rehearseUnifiedRollback}=await import('../../../scripts/build-unified-migration-bundle.mjs');
+ const {entries}=await loadUnifiedSql({revision:process.env.GITHUB_SHA});
+ console.log('PASS unified overlay transactional rollback rehearsal',await rehearseUnifiedRollback(db,entries));
+}
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-release.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-release.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration global release, MFA and merchant isolation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-capabilities.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-capabilities.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration effective capabilities and store isolation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-vault.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-vault-pilot.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-vault-pilot.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration vault pilot authorization and replay protection');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-partner-vault.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-partner-vault.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS partner vault authorization, isolation and replay protection');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-partner-webhook-inbox.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-partner-webhook-inbox.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS partner webhook inbox isolation, replay and credential rotation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-webhook-inbox.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-webhook-inbox.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration webhook inbox isolation and idempotency');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-reconciliation-queue.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-reconciliation-queue.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration reconciliation queue leases and retries');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-dispatch-reservations.sql',import.meta.url),'utf8'));
+// The dispatch regression also checks the owner evidence projection below.
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-delivery-recovery-policy.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-partner-order-cards.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-delivery-settings.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration delivery preferences and order card isolation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-store-activation.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-store-activation.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration store activation and global pause');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-uber-token-cache.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-uber-token-cache.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS Uber BYOK token cache');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-delivery-hub-ledger.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-delivery-hub-ledger.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS unified delivery quote ledger and reservation isolation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-lalamove-merchant-setup.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-lalamove-merchant-setup.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-99entrega-store-vault.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS 99Entrega store credential scope and global isolation');
+console.log('PASS Lalamove merchant credential enrollment and environment isolation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-lalamove-merchant-inbox.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-lalamove-merchant-inbox.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS Lalamove merchant webhook inbox');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-lalamove-merchant-registration.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-lalamove-merchant-registration.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS Lalamove merchant webhook registration');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-uber-merchant-setup.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-uber-merchant-setup.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS Uber Direct merchant enrollment and cached OAuth token');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-uber-merchant-inbox.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-uber-merchant-inbox.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS Uber merchant webhook inbox and customer isolation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-sandbox-reconciliation.sql',import.meta.url),'utf8'));
+// Reconciliation cancellation tests require the synthetic scenario table.
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-sandbox-send-permit.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-dispatch-reservations.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration confirmed dispatch and duplicate prevention');
+await db.exec(await fs.readFile(new URL('integration-hub-sandbox-reconciliation.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS sandbox delivery reconciliation isolation and lease');
+await db.exec(await fs.readFile(new URL('integration-hub-sandbox-send-permit.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS one-use Lalamove sandbox send permits');
+await db.exec(await fs.readFile(new URL('integration-hub-uber-send-permit.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS one-use Uber sandbox send permits');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-route-basis.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-merchant-quote-preview.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-merchant-quote-preview.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS merchant quote preview with current tenant and production account scope');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-partner-quote-context.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-route-basis.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS trusted partner route basis and location isolation');
+// Unified return package: explicit ordering, isolated fixtures only.
+// These staged SQL files are deliberately not auto-applied to production.
+for(const [sql,regression] of [
+ [
+  "integration-hub-ifood-external-pre-pickup.sql",
+  "integration-hub-ifood-return-receipt.test.sql"
+ ],
+ [
+  "integration-hub-customer-tracking-notice.sql",
+  "integration-hub-customer-tracking-notice.test.sql"
+ ],
+ [
+  "own-delivery-return-workflow.sql",
+  "own-delivery-return-workflow.test.sql"
+ ],
+ [
+  "own-delivery-return-finance.sql",
+  "own-return-finance.test.sql"
+ ],
+ [
+  "own-delivery-return-stock.sql",
+  null
+ ],
+ [
+  "own-delivery-return-beverages.sql",
+  "own-return-beverages.test.sql"
+ ],
+ [
+  "own-delivery-return-close.sql",
+  "own-return-close.test.sql"
+ ],
+ [
+  "own-delivery-return-push.sql",
+  null
+ ],
+ [
+  "own-delivery-return-tracking.sql",
+  "own-return-tracking.test.sql"
+ ]
+]){
+ try{
+  await db.exec(await fs.readFile(new URL('../../../docs/sql/'+sql,import.meta.url),'utf8'));
+  console.log('PASS staged return dependency',sql);
+  if(regression){await db.exec(await fs.readFile(new URL(regression,fixtureDirectory),'utf8'));console.log('PASS staged return SQL regression',regression);}
+ }catch(e){console.error('FAIL staged return validation',sql,regression,e.message,e.detail,e.where);throw e}
+}
 await db.close();

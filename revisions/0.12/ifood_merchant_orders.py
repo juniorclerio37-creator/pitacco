@@ -74,7 +74,7 @@ p.write_text(s, encoding='utf-8')
 
 p = Path('web/src.jsx')
 s = p.read_text(encoding='utf-8')
-s = "import IfoodConnections from './IfoodConnections.jsx';\n" + s
-s = replace(s, "{['iFood','99Food','Keeta'].map(name=>",
-            "<IfoodConnections key={selected} client={supabase} storeId={selected} canRead={manager}/>{['99Food','Keeta'].map(name=>")
+s = "import MerchantIntegrationHub from './MerchantIntegrationHub.jsx';\n" + s
+old = """<div className="page-intro"><div><span className="eyebrow">CANAIS DE VENDA</span><h3>Sua loja é independente das plataformas.</h3><p>Cadastre seu estabelecimento uma única vez. Conexões com marketplaces são configuradas depois.</p></div><Plug size={42}/></div><div className="store-grid">{['iFood','99Food','Keeta'].map(name=><article className="store-card" key={name}><span className="badge neutral">Ainda não conectado</span><h3>{name}</h3><p>A conexão oficial depende de autorização e homologação. Ainda indisponível nesta versão.</p></article>)}</div>"""
+s = replace(s, old, '<MerchantIntegrationHub key={selected} client={supabase} storeId={selected} storeName={active.name} manager={manager}/>')
 p.write_text(s, encoding='utf-8')

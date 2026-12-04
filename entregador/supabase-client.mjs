@@ -58,7 +58,7 @@ export function createDriverAuth(supabase) {
       const { data: userData, error: userError } = await supabase.auth.getUser();
       if (userError || !userData?.user) throw new Error('Acesso não autenticado');
       const { data, error } = await supabase.from('couriers')
-        .select('id,store_id,name,phone,active,available')
+        .select('id,store_id,name,phone,active,available,fleet_type')
         .eq('user_id', userData.user.id).eq('active', true);
       if (error) throw error;
       return data ?? [];

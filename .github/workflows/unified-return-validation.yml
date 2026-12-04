@@ -1,0 +1,122 @@
+name: Pitacco - validar pacote consolidado
+on:
+  workflow_dispatch:
+  push:
+    branches: ['work/integration-hub']
+    paths:
+      - '.github/workflows/unified-return-validation.yml'
+      - 'tests/dashboard.browser.mjs'
+      - 'revisions/0.12/web/tests/backend/integration-hub-sandbox-reconciliation.test.sql'
+      - 'docs/sql/integration-hub-sandbox-reconciliation.sql'
+      - 'revisions/0.12/web/ControlDeliveryHomologation.jsx'
+      - 'revisions/0.12/web/deliveryHomologationPreflight.mjs'
+      - 'revisions/0.12/web/tests/backend/integration-hub-customer-tracking-notice.test.sql'
+      - 'docs/sql/integration-hub-sandbox-send-permit.sql'
+      - 'docs/sql/integration-hub-dispatch-reservations.sql'
+      - 'docs/sql/integration-hub-vault-pilot.sql'
+      - 'supabase/functions/integration-vault-pilot/**'
+      - 'supabase/functions/integration-99entrega-webhook/**'
+      - 'tests/control-center-integration-99entrega-webhook.test.mjs'
+      - 'tests/control-center-integration-webhook-receiver.test.mjs'
+      - 'supabase/functions/_shared/integration-99entrega-*.mjs'
+      - 'supabase/functions/integration-delivery-sandbox-send/**'
+      - 'revisions/0.12/web/Control99EntregaInbox.jsx'
+      - 'revisions/0.12/web/Control99EntregaVault.jsx'
+      - 'revisions/0.12/web/ControlIntegrationHub.jsx'
+      - 'revisions/0.12/web/tests/backend/integration-hub-99entrega-store-vault.test.sql'
+      - 'tests/control-center-integration-vault-pilot.test.mjs'
+      - 'docs/sql/integration-hub-lalamove-merchant-setup.sql'
+      - 'docs/sql/integration-hub-uber-merchant-setup.sql'
+      - 'docs/sql/integration-lalamove-merchant-registration.sql'
+      - 'docs/sql/integration-uber-merchant-inbox.sql'
+      - 'supabase/functions/_shared/integration-*.mjs'
+      - 'supabase/functions/ifood-shipping/**'
+      - 'tests/control-center-*.test.mjs'
+      - 'tests/ifood-shipping-*.test.mjs'
+      - 'tests/catalog-management.test.mjs'
+      - 'tests/courier-startup-performance.test.mjs'
+      - 'scripts/verify-unified-release.mjs'
+      - 'scripts/build-unified-migration-bundle.mjs'
+      - 'scripts/configure-windows-vps.py'
+      - 'entregador/android-app/app/build.gradle'
+      - 'pedidos/android-app/app/build.gradle'
+      - 'revisions/0.12/web/IfoodShippingTest.jsx'
+permissions:
+  contents: read
+concurrency:
+  group: unified-return-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-ci-password
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:isolated-ci-password@localhost:5432/postgres
+      PITACCO_WEB_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python3 revisions/0.12/restore.py
+      - run: npm ci --prefix web/tests/backend
+      - run: npm install --prefix web/tests/backend --no-save --package-lock=false pg@8.16.3
+      - run: node web/tests/backend/run.mjs
+        env:
+          PITACCO_CI_UNIFIED_ROLLBACK: '1'
+      - name: Package ordered rollback-only SQL evidence
+        run: node scripts/build-unified-migration-bundle.mjs "$GITHUB_SHA" migration-review
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pitacco-Migracoes-Revisao-Sem-Publicacao
+          path: migration-review/
+          if-no-files-found: error
+          retention-days: 7
+      - run: node web/tests/backend/concurrency.mjs
+  app-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/own-return-board.test.mjs tests/mobile-stage-board.test.mjs entregador/own-return-flow.test.mjs tests/own-return-push.test.mjs tests/order-tracking.test.mjs
+      - run: node --test tests/courier-push.test.mjs tests/mobile-orders.test.mjs tests/courier-native-push-consent.test.mjs
+      - name: Validate all four delivery partner connectors and shared controls
+        run: node --test tests/control-center-*.test.mjs tests/merchant-integration-hub.test.mjs tests/ifood-shipping-requests.test.mjs tests/ifood-shipping-events.test.mjs
+      - name: Validate coordinated publication safety
+        run: node --test tests/control-center-unified-release-gate.test.mjs
+      - name: Build web and Control Center without publishing
+        run: |
+          PITACCO_WEB_ONLY=1 bash scripts/build-cloudflare.sh
+          test -s web/dist/app/index.html
+          test -s web/dist/acompanhar/index.html
+          test -s web/dist/cardapio/index.html
+          PITACCO_WEB_ONLY=1 bash scripts/build-admin-cloudflare.sh
+          test -s web/dist-admin/index.html
+      - name: Full web and root regression before any deployment
+        run: |
+          node --test tests/*.test.mjs entregador/*.test.mjs
+          npm test --prefix web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pitacco-Web-Control-Center-validado
+          path: |
+            web/dist/
+            web/dist-admin/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Validate courier cancellation audio
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python3 entregador/android-app/generate-alert.py
+          python3 entregador/android-app/verify-voice-alert.py

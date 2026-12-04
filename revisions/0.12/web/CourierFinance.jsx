@@ -3,7 +3,7 @@ const money=n=>Number(n||0).toLocaleString('pt-BR',{style:'currency',currency:'B
 const day=d=>new Date(d).toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
 export default function CourierFinance({client,storeId,view}){
  const [couriers,setCouriers]=useState([]),[deliveries,setDeliveries]=useState([]),
-  [allowances,setAllowances]=useState([]),[payments,setPayments]=useState([]);
+  [allowances,setAllowances]=useState([]),[payments,setPayments]=useState([]),[adjustments,setAdjustments]=useState([]),[adjustReady,setAdjustReady]=useState(false);
  const [selected,setSelected]=useState(''),[period,setPeriod]=useState('dia'),
   [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState('');
  const refresh=async()=>{
@@ -41,9 +41,11 @@ export default function CourierFinance({client,storeId,view}){
  const earned=deliveryEarned+dailyEarned;
  const paid=payments.filter(p=>p.courier_id===selected&&p.period_start>=from&&p.period_end<=to)
   .reduce((sum,p)=>sum+Number(p.amount||0),0);
- const due=Math.max(0,Math.round((earned-paid)*100)/100);
+ useEffect(()=>{let live=true;setAdjustReady(false);setAdjustments([]);async function read(){try{const r=await client.rpc('pitacco_own_return_financial_entries',{p_store:storeId,p_start:from,p_end:to});if(live&&!r.error&&Array.isArray(r.data)){setAdjustments(r.data);setAdjustReady(true)}else if(live)setAdjustReady(false)}catch{if(live)setAdjustReady(false)}}void read();const timer=setInterval(read,10000);return()=>{live=false;clearInterval(timer)}},[client,storeId,from,to]);
+ const deduction=id=>adjustments.filter(x=>x.courier_id===id).reduce((sum,x)=>sum+(x.kind==='debit'?1:-1)*Number(x.cents||0)/100,0);
+ const due=Math.max(0,Math.round((earned-paid-deduction(selected))*100)/100);
  async function pay(){
-  if(!selected||due<=0||busy)return;
+  if(!selected||due<=0||busy||!adjustReady)return;
   if(!window.confirm('Registrar pagamento de '+money(due)+' ao entregador?'))return;
   setBusy(true);setError('');
   try{
@@ -64,10 +66,10 @@ export default function CourierFinance({client,storeId,view}){
    </select>
   </label>
   {view==='Relatório de motoboys'?<div style={{overflowX:'auto'}}><table>
-   <thead><tr><th>Entregador</th><th>Entregas concluídas</th><th>Por entregas</th><th>Diárias</th><th>Total</th></tr></thead>
+   <thead><tr><th>Entregador</th><th>Entregas concluídas</th><th>Por entregas</th><th>Diárias</th><th>Descontos líquidos</th><th>Total</th></tr></thead>
    <tbody>{couriers.map(c=>{
     const rows=forCourier(c.id),d=rows.reduce((sum,x)=>sum+Number(x.courier_payment||0),0),a=dailyFor(c.id);
-    return <tr key={c.id}><td>{c.name}</td><td>{rows.length}</td><td>{money(d)}</td><td>{money(a)}</td><td>{money(d+a)}</td></tr>;
+    return <tr key={c.id}><td>{c.name}</td><td>{rows.length}</td><td>{money(d)}</td><td>{money(a)}</td><td>{adjustReady?money(deduction(c.id)):'A conferir'}</td><td>{adjustReady?money(d+a-deduction(c.id)):'A conferir'}</td></tr>;
    })}</tbody>
   </table></div>:<>
    <label className="field">Entregador
@@ -82,11 +84,12 @@ export default function CourierFinance({client,storeId,view}){
     <p>Diárias: <b>{money(dailyEarned)}</b></p>
     <p>Total gerado: <b>{money(earned)}</b></p>
     <p>Já pago: <b>{money(paid)}</b></p>
-    <h3>Saldo a pagar: {money(due)}</h3>
+    <p>Descontos autorizados (líquidos): <b>{adjustReady?money(deduction(selected)):'A conferir'}</b></p><h3>Saldo a pagar: {adjustReady?money(due):'A conferir'}</h3>{!adjustReady&&<p role="status">Conferência de descontos indisponível. Pagamento bloqueado até sincronizar.</p>}
     <label className="field">Observação<input value={note} onChange={e=>setNote(e.target.value)}/></label>
-    <button type="button" disabled={busy||due<=0} onClick={pay}>
+    <button type="button" disabled={busy||due<=0||!adjustReady} onClick={pay}>
      Registrar pagamento de {money(due)}
     </button>
+    <h3>Descontos e reversões</h3>{adjustments.filter(x=>x.courier_id===selected).map(x=><p key={x.delivery_id+':'+x.kind}>Pedido #{x.public_number} · {x.kind==='debit'?'Desconto':'Reversão'} · {money(x.cents/100)} · {x.reason}</p>)}
     <h3>Histórico de pagamentos</h3>
     <table><thead><tr><th>Data</th><th>Período</th><th>Valor</th></tr></thead>
      <tbody>{payments.filter(p=>p.courier_id===selected).map(p=><tr key={p.id}>

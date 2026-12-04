@@ -35,7 +35,9 @@ test('login and dispatch panel require both server checks, in parallel, without 
 
 test('the first dispatch refresh reads authorized records concurrently and preserves financial data',()=>{
  const panel=read('entregador/painel.html');
- assert.match(panel,/\[authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult\]=await Promise\.all/);
+ assert.match(panel,/\[authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,returnResult\]=await Promise\.all/);
+ assert.match(panel,/Promise\.resolve\(sb\.rpc\("pitacco_own_return_list",\{p_store:null\}\)\)\.catch/);
+ assert.match(panel,/ownReturnsReady=!returnResult\?\.error&&Array\.isArray\(returnResult\?\.data\)/);
  assert.match(panel,/sb\.rpc\("pitacco_driver_payment_cards"\)/);
  assert.match(panel,/driver\.myAllowedStores\(\)/);
  assert.match(panel,/driver\.myDeliveries\(\[courier\.id\]\)/);

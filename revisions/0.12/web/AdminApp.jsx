@@ -7,6 +7,7 @@ import {connectionConfig} from './config.mjs';
 import OwnerSubscriptions from './OwnerSubscriptions.jsx';
 import OwnerDashboard from './OwnerDashboard.jsx';
 import Homologation from './Homologation.jsx';
+import ControlIntegrationHub from './ControlIntegrationHub.jsx';
 import Owner99Food from './Owner99Food.jsx';
 import OwnerIfood from './OwnerIfood.jsx';
 import OwnerFeatures from './OwnerFeatures.jsx';
@@ -240,12 +241,11 @@ function AdminApp(){
    {page==='Suporte e incidentes'&&<SupportCenter client={client} stores={stores} owner/>}
    {page==='Central de Diagnósticos'&&<ControlAlerts client={client} stores={stores} access={verified}/>}
    {page==='Pitacco Intelligence'&&<div className="cc-intelligence"><div className="cc-intelligence-intro"><span className="cc-kicker">Pitacco Intelligence</span><h1>Inteligência para enxergar além do alerta.</h1><p>Diagnósticos apoiados em evidências, contexto operacional e ações autorizadas.</p></div><PitaccoIntelligence client={client} stores={stores}/><ControlAlerts client={client} stores={stores} access={verified}/></div>}
-   {page==='Homologação'&&<>
-    {/* Roteiro de homologação iFood com evidências por loja. */}
-    <OwnerIfood client={client} stores={stores}/>
-    <Owner99Food client={client} stores={stores}/>
-    <Homologation client={client} stores={stores} storefrontOrigin={storefrontOrigin}/>
-   </>}
+   {page==='Homologação'&&<ControlIntegrationHub client={client} stores={stores}>
+    <div id="hub-ifood" className="ih-tool" tabIndex={-1}><OwnerIfood client={client} stores={stores}/></div>
+    <div id="hub-99food" className="ih-tool" tabIndex={-1}><Owner99Food client={client} stores={stores}/></div>
+    <div id="hub-general" className="ih-tool" tabIndex={-1}><Homologation client={client} stores={stores} storefrontOrigin={storefrontOrigin}/></div>
+   </ControlIntegrationHub>}
    {page==='Minha segurança'&&<ControlSecurity client={client} access={verified} onVerified={()=>recheckAccess(n=>n+1)}/>}
    {({'Usuários':'users','Cobranças e inadimplência':'charges','Custos e despesas':'costs','Mapa de operações':'map','Saúde da plataforma':'health','Configurações gerais':'settings','Administradores e permissões':'admins'})[page]&&<><ControlData key={page} client={client} view={({ 'Usuários':'users','Cobranças e inadimplência':'charges','Custos e despesas':'costs','Mapa de operações':'map','Saúde da plataforma':'health','Configurações gerais':'settings','Administradores e permissões':'admins'})[page]} stores={stores} access={verified} onNavigate={changePage}/>{page==='Administradores e permissões'&&<ControlSecurity client={client} access={verified} onVerified={()=>recheckAccess(n=>n+1)}/>}</>}
    {page==='Estabelecimentos'&&!store&&<ControlDirectory key={(context.status||'all')+(context.plan||'all')} client={client} stores={stores} initialStatus={context.status} initialPlan={context.plan} onOpen={openStore} onCopy={verified.owner?openCopy:undefined} onBlocking={verified.owner?openBlocking:undefined}/>}

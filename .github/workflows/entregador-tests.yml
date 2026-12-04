@@ -33,6 +33,7 @@ on:
       - main
       - feature/pitacco-entregador-android
       - feature/entregador-auth-operacional
+      - work/integration-hub
     paths:
       - 'entregador/**'
       - 'supabase/functions/pitacco-courier-access/**'
@@ -60,6 +61,7 @@ on:
       - 'revisions/0.12/mount_orders_045.py'
       - 'docs/sql/driver-order-details-contact.sql'
       - '.github/workflows/entregador-tests.yml'
+      - '.github/workflows/unified-return-validation.yml'
 permissions:
   contents: read
 jobs:

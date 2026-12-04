@@ -23,6 +23,8 @@ public final class AssignmentMessagingService extends FirebaseMessagingService {
     public static final String CHANNEL_ID = "pitacco_new_assignment_loud_v2";
     public static final String SHIFT_CHANNEL_ID = "pitacco_new_assignment_shift_v1";
     public static final String ADMIN_CHANNEL_ID = "pitacco_admin_messages_silent_v1";
+    public static final String RETURN_CHANNEL_ID = "pitacco_return_urgent_audio_v2";
+    private static final String RETURN_TYPE = "own_return_cancelled";
     private static final String ADMIN_TYPE = "admin_message";
     private static final String TYPE = "new_assignment";
     private static final HashMap<String,Long> recentlyNotified = new HashMap<>();
@@ -70,6 +72,19 @@ public final class AssignmentMessagingService extends FirebaseMessagingService {
             shift.enableVibration(true);
             shift.setVibrationPattern(new long[]{0, 420, 150, 420, 150, 600});
             manager.createNotificationChannel(shift);
+        }
+        if (manager.getNotificationChannel(RETURN_CHANNEL_ID) == null) {
+            NotificationChannel channel = new NotificationChannel(RETURN_CHANNEL_ID,
+                "Cancelamentos e devoluções",NotificationManager.IMPORTANCE_HIGH);
+            channel.setDescription("Sino e voz de cancelamento exclusivos do entregador");
+            Uri returnSound = Uri.parse(ContentResolver.SCHEME_ANDROID_RESOURCE + "://"
+                + context.getPackageName() + "/raw/pitacco_return_cancelled");
+            channel.setSound(returnSound,new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+            channel.enableVibration(true);
+            channel.setVibrationPattern(new long[]{0,500,180,500});
+            manager.createNotificationChannel(channel);
         }
         // Do not reuse the loud order channel. Owner communications must
         // never play the courier bell, voice recording or shift sound.
@@ -190,6 +205,24 @@ public final class AssignmentMessagingService extends FirebaseMessagingService {
             // the delivery alert path. No customer or order data included.
             showAdminMessage(this,eventId,
                 message.getData().get("title"),message.getData().get("body"));
+            return;
+        }
+        if (RETURN_TYPE.equals(kind)) {
+            if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return;
+            NotificationManager manager=getSystemService(NotificationManager.class);
+            if(manager==null||!manager.areNotificationsEnabled())return;
+            ensureChannel(this);
+            if(!firstAlertForEvent(eventId))return;
+            Intent open=new Intent(this,MainActivity.class);
+            open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent click=PendingIntent.getActivity(this,eventId.hashCode(),open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+            Notification notice=new Notification.Builder(this,RETURN_CHANNEL_ID)
+              .setSmallIcon(R.drawable.ic_pitacco).setContentTitle("Pedido cancelado")
+              .setContentText("Não entregue este pedido. Conclua os demais e retorne à loja.")
+              .setStyle(new Notification.BigTextStyle().bigText("Não entregue o pedido cancelado. Conclua as demais entregas já coletadas e depois retorne à loja."))
+              .setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_EVENT)
+              .setAutoCancel(true).setContentIntent(click).build();
+            manager.notify(eventId.hashCode(),notice);
             return;
         }
         if (!TYPE.equals(kind))return;
