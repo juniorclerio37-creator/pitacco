@@ -40,4 +40,17 @@ begin
 end $f$;
 revoke all on function public.pitacco_delivery_hub_lalamove_quote_context(uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_delivery_hub_lalamove_quote_context(uuid,uuid,uuid,uuid) to service_role;
+-- The user's verified Data API JWT, not browser fields, provides actor/session.
+-- Return no account, location or credential information to the caller.
+create or replace function public.pitacco_merchant_delivery_quote_authorize(p_store uuid,p_order uuid)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a uuid:=auth.uid();sid text:=auth.jwt()->>'session_id';c jsonb;
+begin
+ if a is null or sid is null or not coalesce(public.is_store_manager(p_store),false) or not pitacco_private.integration_lalamove_manager_allowed(p_store,a,sid) then raise exception 'Sem permissão' using errcode='42501';end if;
+ c:=public.pitacco_delivery_hub_lalamove_quote_context(p_store,p_order,a,sid::uuid);
+ if c is null then return jsonb_build_object('available',false);end if;
+ return jsonb_build_object('available',true,'actorId',a,'sessionId',sid,'storeId',p_store,'orderId',p_order);
+end $f$;
+revoke all on function public.pitacco_merchant_delivery_quote_authorize(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_merchant_delivery_quote_authorize(uuid,uuid) to authenticated;
 commit;
