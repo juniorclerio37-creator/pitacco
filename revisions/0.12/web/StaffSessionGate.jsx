@@ -1,3 +1,4 @@
+import './merchant-team.css';
 import MerchantNewOrder from './MerchantNewOrder.jsx';
 import './merchant-navigation.css';
 import React,{useEffect,useRef,useState} from 'react';
@@ -76,8 +77,8 @@ export default function StaffSessionGate({client,legacy,nativeLogin,ordersDevice
    {!store&&<p role="alert">Nenhuma permissão ativa. Solicite acesso ao responsável pela loja.</p>}</div>
    {store&&store.permissions.length===1&&store.permissions.includes('orders.waiter')?<main className="staff-kitchen"><MerchantNewOrder key={identity.uid+':'+identity.epoch+':'+store.store_id+':waiter'} client={client} storeId={store.store_id} waiter={true}/></main>:store&&<StaffKitchenWorkspace key={identity.uid+':'+identity.epoch+':'+store.store_id+':'+[...store.permissions].sort().join(',')} client={client} storeId={store.store_id} storeName={store.store_name} permissions={store.permissions} onExit={()=>void exit()}/>}</>;
  }
- return <main className="staff-kitchen staff-login"><img width="180" src="/pitacco-brand-013.svg" alt="Pitacco"/>
- {error&&<p role="alert">{error}</p>}
- {identity===undefined?<p role="status">Verificando sessão…</p>:!identity.uid?<form onSubmit={login}><h2>Entrar no Pitacco</h2><label>E-mail<input required type="email" name="email" autoComplete="username" defaultValue={nativeLogin?.email||''}/></label><label>Senha<input required type="password" name="password" autoComplete="current-password"/></label>{nativeLogin&&<label><input type="checkbox" name="rememberLogin" defaultChecked={nativeLogin.remember}/> Salvar login neste computador</label>}<button disabled={busy}>Entrar</button>{!ordersDevice&&!nativeLogin&&<p>É lojista e ainda não tem conta? <a href="https://pitacco.com.br/cadastro/">Criar uma conta</a></p>}</form>:<><p role="status">{signOutBlocked?'Sessão bloqueada neste dispositivo. Conclua a saída.':'Confirmando permissões…'}</p>{error&&!signOutBlocked&&<button onClick={()=>setRetry(n=>n+1)}>Tentar novamente</button>}<button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></>}
- </main>;
+ return <main className="pitacco-auth-screen"><section className="pitacco-auth-card" aria-label="Acesso ao Pitacco"><img className="pitacco-auth-brand" src="/pitacco-brand-013.svg" alt="Pitacco"/>
+ {error&&<p className="pitacco-auth-error" role="alert">{error}</p>}
+ {identity===undefined?<p role="status">Verificando sessão…</p>:!identity.uid?<form className="pitacco-auth-form" onSubmit={login}><div className="pitacco-auth-heading"><h2>Entrar no Pitacco</h2><p>Bem-vindo! Acesse sua conta para continuar.</p></div><label>E-mail<input required type="email" name="email" autoComplete="username" placeholder="Seu e-mail" defaultValue={nativeLogin?.email||''}/></label><label>Senha<input required type="password" name="password" autoComplete="current-password" placeholder="Sua senha"/></label>{nativeLogin&&<label><input type="checkbox" name="rememberLogin" defaultChecked={nativeLogin.remember}/> Salvar login neste computador</label>}<button type="submit" disabled={busy}>{busy?'Entrando…':'Entrar'}</button>{!ordersDevice&&!nativeLogin&&<p>É lojista e ainda não tem conta? <a href="https://pitacco.com.br/cadastro/">Criar uma conta</a></p>}</form>:<><p role="status">{signOutBlocked?'Sessão bloqueada neste dispositivo. Conclua a saída.':'Confirmando permissões…'}</p>{error&&!signOutBlocked&&<button onClick={()=>setRetry(n=>n+1)}>Tentar novamente</button>}<button className="secondary" disabled={busy} onClick={()=>void exit()}>Sair</button></>}
+ </section></main>;
 }
