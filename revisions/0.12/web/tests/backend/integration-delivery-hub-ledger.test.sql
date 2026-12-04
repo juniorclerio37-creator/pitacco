@@ -72,6 +72,28 @@ do $test$ begin
  begin perform public.pitacco_delivery_hub_release_unsent('ab200000-0000-0000-0000-000000000001','ab300000-0000-0000-0000-000000000001',current_setting('pitacco.hub_test_reservation')::uuid);raise exception 'uncertain reservation released';exception when object_not_in_prerequisite_state then null;end;
 end $test$;
 reset role;
+-- A production-shaped synthetic uncertain reservation excludes legacy delivery
+-- creation, without releasing it or touching the sale.
+do $test$ declare s uuid:='ab200000-0000-0000-0000-000000000001';o uuid:='ab300000-0000-0000-0000-000000000001';d uuid:=current_setting('pitacco.hub_test_reservation')::uuid;
+begin
+ assert not has_function_privilege('authenticated','pitacco_private.integration_hub_request_cancel(uuid,uuid,uuid)','execute');
+ assert not has_table_privilege('authenticated','pitacco_private.integration_hub_cancel_intent','select');
+ begin
+  insert into public.deliveries(store_id,order_id,customer_name,address,source,logistics_provider,deliver_by) values(s,o,'Fixture','Test','proprio','loja',now()+interval '1 hour');
+  raise exception 'TEST FAILURE legacy dispatch allowed';
+ exception when object_not_in_prerequisite_state then null;end;
+ begin perform pitacco_private.integration_hub_request_cancel(s,o,d);raise exception 'TEST FAILURE uncertain cancellation allowed';exception when object_not_in_prerequisite_state then null;end;
+end $test$;
+update pitacco_private.integration_hub_dispatch set state='submitted',provider_reference='synthetic_fixture' where id=current_setting('pitacco.hub_test_reservation')::uuid;
+do $test$ declare s uuid:='ab200000-0000-0000-0000-000000000001';o uuid:='ab300000-0000-0000-0000-000000000001';d uuid:=current_setting('pitacco.hub_test_reservation')::uuid;j jsonb;k jsonb;
+begin
+ j:=pitacco_private.integration_hub_request_cancel(s,o,d);
+ k:=pitacco_private.integration_hub_request_cancel(s,o,d);
+ assert j=k and j->>'state'='awaiting_review' and j->>'operational'='false' and j->>'allowNewDispatch'='false';
+ assert (select count(*)=1 from pitacco_private.integration_hub_cancel_intent where dispatch_id=d);
+ assert (select state='submitted' from pitacco_private.integration_hub_dispatch where id=d);
+ begin perform pitacco_private.integration_hub_request_cancel('ab200000-0000-0000-0000-000000000002',o,d);raise exception 'TEST FAILURE cross-store cancel';exception when insufficient_privilege then null;end;
+end $test$;
 update public.orders set receipt='{"address":"changed fixture"}' where id='ab300000-0000-0000-0000-000000000001';
 set local role authenticated;
 do $test$ begin

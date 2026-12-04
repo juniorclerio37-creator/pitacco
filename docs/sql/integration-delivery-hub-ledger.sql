@@ -1,5 +1,5 @@
 -- Delivery Hub ledger: real order/store binding, private offers and one open partner reservation.
--- Staged: no provider call, no mutation of the sale, no integration with legacy dispatch yet.
+-- Staged: no provider call or mutation of the sale. Shared exclusion is rehearsed only.
 begin;
 create table if not exists pitacco_private.integration_hub_quote(
  id uuid primary key default gen_random_uuid(),
@@ -157,4 +157,56 @@ begin
  return jsonb_build_object('released',true);
 end $f$;
 revoke all on function public.pitacco_delivery_hub_release_unsent(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+-- Shared exclusion at the legacy write boundary. Sandbox reservations never
+-- block normal store deliveries. Existing routes may still finish or be removed.
+-- A try-lock avoids waiting while legacy code holds a row/store lock in the
+-- opposite order; the caller must retry a serialization failure.
+create or replace function pitacco_private.integration_hub_guard_legacy_delivery()
+returns trigger language plpgsql security definer set search_path='' as $f$
+begin
+ if new.order_id is null or new.status='cancelada' then return new;end if;
+ if tg_op='UPDATE' then
+  if new.order_id is not distinct from old.order_id and new.store_id is not distinct from old.store_id
+   and old.status is distinct from 'cancelada'
+   and new.logistics_provider is not distinct from old.logistics_provider
+   and (new.courier_id is null or new.courier_id is not distinct from old.courier_id)
+  then return new;end if;
+ end if;
+ if not pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('delivery-hub:'||new.order_id::text,0)) then
+  raise exception 'Outra operação logística em andamento; atualize e tente novamente' using errcode='40001';
+ end if;
+ if exists(select 1 from pitacco_private.integration_hub_dispatch d where d.order_id=new.order_id and d.environment='production' and d.state<>'released') then
+  raise exception 'Entrega parceira pendente de confirmação; não é possível alocar outra entrega' using errcode='55000';
+ end if;
+ return new;
+end $f$;
+revoke all on function pitacco_private.integration_hub_guard_legacy_delivery() from public,anon,authenticated,service_role;
+drop trigger if exists integration_hub_guard_legacy_delivery on public.deliveries;
+create trigger integration_hub_guard_legacy_delivery before insert or update of order_id,store_id,status,courier_id,logistics_provider on public.deliveries
+for each row execute function pitacco_private.integration_hub_guard_legacy_delivery();
+
+-- Durable cancellation INTENT, not an API cancellation. No worker/merchant
+-- grants yet. One intent per exact dispatch; no automatic retry or release.
+create table if not exists pitacco_private.integration_hub_cancel_intent(
+ id uuid primary key default gen_random_uuid(),
+ dispatch_id uuid not null unique references pitacco_private.integration_hub_dispatch(id) on delete restrict,
+ actor_id uuid not null,
+ requested_at timestamptz not null default clock_timestamp()
+);
+alter table pitacco_private.integration_hub_cancel_intent enable row level security;
+revoke all on pitacco_private.integration_hub_cancel_intent from public,anon,authenticated,service_role;
+create or replace function pitacco_private.integration_hub_request_cancel(p_store uuid,p_order uuid,p_dispatch uuid)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare d pitacco_private.integration_hub_dispatch%rowtype;i pitacco_private.integration_hub_cancel_intent%rowtype;
+begin
+ if p_store is null or p_order is null or p_dispatch is null or auth.uid() is null or not coalesce(public.is_store_manager(p_store),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('delivery-hub:'||p_order::text,0));
+ select * into d from pitacco_private.integration_hub_dispatch where id=p_dispatch and store_id=p_store and order_id=p_order for update;
+ if not found then raise exception 'Entrega indisponível' using errcode='42501';end if;
+ if d.state<>'submitted' or d.provider_reference is null then raise exception 'Confirme a contratação antes de solicitar cancelamento' using errcode='55000';end if;
+ insert into pitacco_private.integration_hub_cancel_intent(dispatch_id,actor_id) values(d.id,auth.uid()) on conflict(dispatch_id) do nothing;
+ select * into i from pitacco_private.integration_hub_cancel_intent where dispatch_id=d.id;
+ return jsonb_build_object('intentId',i.id,'state','awaiting_review','operational',false,'allowNewDispatch',false);
+end $f$;
+revoke all on function pitacco_private.integration_hub_request_cancel(uuid,uuid,uuid) from public,anon,authenticated,service_role;
 commit;
