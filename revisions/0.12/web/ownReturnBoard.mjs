@@ -35,3 +35,10 @@ export function returnRestockQuantity(item,inspection,status){
  const n=inspection.eligible;
  return Number.isInteger(n)&&n>0&&n<=item.quantity?n:0;
 }
+
+export function beverageRecoveryQuantity(row){
+ if(!row?.product_id)return 0;
+ const {confirmed,recovered,available}=row;
+ if(![confirmed,recovered,available].every(Number.isInteger)||confirmed<0||recovered<0||available<1||available>20||available!==Math.max(0,confirmed-recovered))return 0;
+ return available;
+}
