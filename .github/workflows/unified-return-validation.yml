@@ -11,6 +11,7 @@ on:
       - 'revisions/0.12/web/deliveryHomologationPreflight.mjs'
       - 'revisions/0.12/web/tests/backend/integration-hub-customer-tracking-notice.test.sql'
       - 'docs/sql/integration-hub-sandbox-send-permit.sql'
+      - 'docs/sql/integration-hub-dispatch-reservations.sql'
       - 'docs/sql/integration-hub-lalamove-merchant-setup.sql'
       - 'docs/sql/integration-hub-uber-merchant-setup.sql'
       - 'docs/sql/integration-lalamove-merchant-registration.sql'

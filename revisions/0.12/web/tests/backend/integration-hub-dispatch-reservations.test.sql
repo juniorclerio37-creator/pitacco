@@ -1,10 +1,19 @@
 begin;
+insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext) values('99entrega','sandbox',null,1,'test-v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
 insert into pitacco_private.integration_webhook_account(id,provider,environment,account_reference,signature_encoding,verified_at,enabled) values
  ('f9200000-0000-0000-0000-000000000001','99entrega','sandbox','dispatch-fixture','base64',now(),true);
+update pitacco_private.integration_webhook_account set sandbox_credential_revision=1,sandbox_credential_verified_at=now() where id='f9200000-0000-0000-0000-000000000001';
 insert into pitacco_private.integration_dispatch_test_quote(id,account_id,test_order_id,provider,external_reference,estimate_reference,fee_cents,expires_at,request_fingerprint) values
  ('f9300000-0000-0000-0000-000000000001','f9200000-0000-0000-0000-000000000001','f9400000-0000-0000-0000-000000000001','99entrega','fixture-ext-1','estimate-1',800,now()+interval '10 minutes',repeat('a',64)),
  ('f9300000-0000-0000-0000-000000000002','f9200000-0000-0000-0000-000000000001','f9400000-0000-0000-0000-000000000001','99entrega','fixture-ext-1','estimate-2',900,now()+interval '10 minutes',repeat('b',64)),
  ('f9300000-0000-0000-0000-000000000003','f9200000-0000-0000-0000-000000000001','f9400000-0000-0000-0000-000000000002','99entrega','fixture-ext-2','estimate-3',800,now()-interval '1 minute',repeat('c',64));
+set local role service_role;
+do $test$ begin
+ assert public.pitacco_99entrega_bound_sandbox_credential('f9200000-0000-0000-0000-000000000001',2) is null;
+ begin perform public.pitacco_99entrega_dispatch_reserve('f9300000-0000-0000-0000-000000000001',800,repeat('a',64));raise exception 'unbound historic quote accepted';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+update pitacco_private.integration_dispatch_test_quote set credential_revision=1 where account_id='f9200000-0000-0000-0000-000000000001';
 set local role service_role;
 do $test$ declare r uuid; j jsonb;begin
  begin perform public.pitacco_99entrega_dispatch_reserve('f9300000-0000-0000-0000-000000000001',900,repeat('a',64));raise exception 'price mismatch accepted';exception when invalid_parameter_value then null;end;
@@ -23,6 +32,7 @@ end $test$;
 -- Separate synthetic reservation, never touches real merchant orders.
 insert into pitacco_private.integration_dispatch_test_quote(id,account_id,test_order_id,provider,external_reference,estimate_reference,fee_cents,expires_at,request_fingerprint) values
  ('f9300000-0000-0000-0000-000000000004','f9200000-0000-0000-0000-000000000001','f9400000-0000-0000-0000-000000000003','99entrega','fixture-ext-3','estimate-4',800,now()+interval '10 minutes',repeat('d',64));
+update pitacco_private.integration_dispatch_test_quote set credential_revision=1 where id='f9300000-0000-0000-0000-000000000004';
 set local role service_role;
 do $test$ declare r uuid;i uuid;p uuid;j jsonb;x jsonb;
 begin
@@ -58,6 +68,23 @@ do $test$ declare j jsonb;v jsonb;begin
  assert v->'credential_revision'='null'::jsonb and not v?'quoted_at';
  select value into v from jsonb_array_elements(j) where value->>'scenario_id'='f9300000-0000-0000-0000-000000000001';
  assert v->>'dispatch_recorded'='false' and v->>'cancellation_observed'='false';
+end $test$;
+reset role;
+do $test$ begin
+ assert not has_function_privilege('authenticated','public.pitacco_99entrega_bound_sandbox_credential(uuid,bigint)','execute');
+ assert not has_function_privilege('authenticated','public.pitacco_99entrega_test_quote_record(uuid,bigint,uuid,text,text,bigint,timestamptz,timestamptz,text)','execute');
+end $test$;
+set local role service_role;
+do $test$ declare j jsonb;begin
+ j:=public.pitacco_99entrega_test_quote_record('f9200000-0000-0000-0000-000000000001',1,'f9400000-0000-0000-0000-000000000009','pitacco-test-f9400000-0000-0000-0000-000000000009','estimate-9',900,now(),now()+interval '5 minutes',repeat('f',64));
+ assert j->>'credentialRevision'='1' and j->>'environment'='sandbox';
+ begin perform public.pitacco_99entrega_test_quote_record('f9200000-0000-0000-0000-000000000001',2,'f9400000-0000-0000-0000-000000000009','pitacco-test-f9400000-0000-0000-0000-000000000009','estimate-10',900,now(),now()+interval '5 minutes',repeat('f',64));raise exception 'wrong credential accepted';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+update pitacco_private.integration_credential_vault set revoked_at=now() where provider='99entrega' and store_id is null and revision=1;
+set local role service_role;
+do $test$ begin
+ assert public.pitacco_99entrega_bound_sandbox_credential('f9200000-0000-0000-0000-000000000001',1) is null;
 end $test$;
 reset role;
 rollback;

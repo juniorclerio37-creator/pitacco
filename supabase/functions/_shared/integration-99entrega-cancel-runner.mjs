@@ -10,13 +10,13 @@ export function create99EntregaCancelRunner({rpc,getToken,fetcher}={}){
   const c=await rpc('pitacco_99entrega_test_cancel_context',{p_intent:intentId});
   if(c?.intentId!==intentId||!uuid(c.reservationId)||!uuid(c.accountId)||!id(c.externalOrderId)||!id(c.orderId)||c.environment!=='sandbox'||c.environmentVerified!==true||!Number.isSafeInteger(c.revision)||c.revision<1)throw Error('intent_unavailable');
   const token=await getToken(c);
-  if(token?.accountId!==c.accountId||token.environment!=='sandbox'||token.environmentVerified!==true)throw Error('credential_scope_mismatch');
+  if(token?.accountId!==c.accountId||!Number.isSafeInteger(c.credentialRevision)||c.credentialRevision<1||token.credentialRevision!==c.credentialRevision||token.environment!=='sandbox'||token.environmentVerified!==true)throw Error('credential_scope_mismatch');
   const detail=await query99EntregaDelivery({...c,accessToken:token.accessToken},{fetcher});
   // The replacement ID can change. Never use an old courier status as proof
   // that the newest courier has not collected. The stable external ID is used.
   if(detail.replacementId!==null||!['finding','waiting'].includes(detail.status))throw Error('prepickup_not_confirmed');
   const p=await rpc('pitacco_99entrega_test_cancel_begin',{p_intent:intentId,p_preflight:{...detail,accountId:c.accountId,revision:c.revision}});
-  if(p?.state!=='sending'||!uuid(p.permitId)||['intentId','reservationId','accountId','externalOrderId','orderId','revision','environment','environmentVerified'].some(k=>p[k]!==c[k])||p.observedOrderId!==detail.orderId)throw Error('permit_mismatch');
+  if(p?.state!=='sending'||!uuid(p.permitId)||['intentId','reservationId','accountId','externalOrderId','orderId','revision','credentialRevision','environment','environmentVerified'].some(k=>p[k]!==c[k])||p.observedOrderId!==detail.orderId)throw Error('permit_mismatch');
   let state='uncertain';
   try{
    const r=await fetcher('https://entrega-api.99app.com/entrega/v1/order/cancel',{method:'POST',headers:{authorization:'Bearer '+token.accessToken,'content-type':'application/json',accept:'application/json'},body:JSON.stringify({external_order_id:c.externalOrderId}),redirect:'error',signal:AbortSignal.timeout(8000)});
@@ -37,7 +37,7 @@ export function create99EntregaCancelReconciler({rpc,getToken,fetcher}={}){
   if(c===null)return {state:'unavailable',allowNewDispatch:false};
   if(c?.intentId!==intentId||!uuid(c.reservationId)||!uuid(c.accountId)||!id(c.externalOrderId)||!id(c.observedOrderId)||c.environment!=='sandbox'||c.environmentVerified!==true||!Number.isSafeInteger(c.revision)||c.revision<1)throw Error('intent_unavailable');
   const token=await getToken(c);
-  if(token?.accountId!==c.accountId||token.environment!=='sandbox'||token.environmentVerified!==true)throw Error('credential_scope_mismatch');
+  if(token?.accountId!==c.accountId||!Number.isSafeInteger(c.credentialRevision)||c.credentialRevision<1||token.credentialRevision!==c.credentialRevision||token.environment!=='sandbox'||token.environmentVerified!==true)throw Error('credential_scope_mismatch');
   const detail=await query99EntregaDelivery({...c,accessToken:token.accessToken},{fetcher});
   if(detail.orderId!==c.observedOrderId||detail.replacementId!==null||detail.status!=='canceled')return {state:'checking',allowNewDispatch:false};
   const saved=await rpc('pitacco_99entrega_test_cancel_reconcile_finish',{p_intent:intentId,p_evidence:{...detail,accountId:c.accountId,revision:c.revision}});

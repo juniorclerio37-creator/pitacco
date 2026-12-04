@@ -29,6 +29,55 @@ create table if not exists pitacco_private.integration_dispatch_test_reservation
 );
 alter table pitacco_private.integration_dispatch_test_reservation enable row level security;
 revoke all on pitacco_private.integration_dispatch_test_reservation from public,anon,authenticated,service_role;
+-- Bind the original global 99Entrega sandbox pilot account to a specific
+-- credential revision only after independent provider sandbox confirmation.
+-- An OAuth token or a signed webhook alone never sets this attestation.
+alter table pitacco_private.integration_webhook_account
+ add column if not exists sandbox_credential_revision bigint check(sandbox_credential_revision>0),
+ add column if not exists sandbox_credential_verified_at timestamptz;
+alter table pitacco_private.integration_dispatch_test_quote
+ add column if not exists credential_revision bigint check(credential_revision>0),
+ add column if not exists quoted_at timestamptz;
+create or replace function public.pitacco_99entrega_bound_sandbox_credential(p_account uuid,p_revision bigint)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare v pitacco_private.integration_credential_vault%rowtype;
+begin
+ if p_revision is null or p_revision<1 then return null;end if;
+ perform 1 from pitacco_private.integration_webhook_account a where a.id=p_account and a.provider='99entrega' and a.environment='sandbox' and a.store_id is null and a.enabled and a.verified_at is not null and a.sandbox_credential_revision=p_revision and a.sandbox_credential_verified_at is not null and a.sandbox_credential_verified_at<=clock_timestamp() for share;
+ if not found then return null;end if;
+ select * into v from pitacco_private.integration_credential_vault a where a.provider='99entrega' and a.environment='sandbox' and a.store_id is null and a.revision=p_revision and a.revoked_at is null and not exists(select 1 from pitacco_private.integration_credential_vault n where n.provider=a.provider and n.environment=a.environment and n.store_id is null and n.revision>a.revision) for share;
+ if not found then return null;end if;
+ return jsonb_build_object('accountId',p_account,'provider','99entrega','environment','sandbox','environmentVerified',true,'storeId',null,'revision',v.revision,'envelope',jsonb_build_object('version',1,'key_id',v.key_id,'iv',v.iv,'ciphertext',v.ciphertext));
+end $f$;
+revoke all on function public.pitacco_99entrega_bound_sandbox_credential(uuid,bigint) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_bound_sandbox_credential(uuid,bigint) to service_role;
+create or replace function pitacco_private.integration_99entrega_quote_credential(p_quote uuid)
+returns bigint language plpgsql set search_path='' as $f$
+declare q pitacco_private.integration_dispatch_test_quote%rowtype;
+begin
+ select * into q from pitacco_private.integration_dispatch_test_quote where id=p_quote;
+ if not found or q.credential_revision is null or public.pitacco_99entrega_bound_sandbox_credential(q.account_id,q.credential_revision) is null then return null;end if;
+ return q.credential_revision;
+end $f$;
+revoke all on function pitacco_private.integration_99entrega_quote_credential(uuid) from public,anon,authenticated,service_role;
+-- Persist a real response from the trusted quotation worker, not a browser.
+-- Synthetic UUIDs must not reference any actual sale.
+create or replace function public.pitacco_99entrega_test_quote_record(p_account uuid,p_revision bigint,p_test_order uuid,p_external text,p_estimate text,p_fee bigint,p_quoted timestamptz,p_expires timestamptz,p_fingerprint text)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare q pitacco_private.integration_dispatch_test_quote%rowtype;
+begin
+ if public.pitacco_99entrega_bound_sandbox_credential(p_account,p_revision) is null then raise exception 'Conta de teste sem vínculo confirmado' using errcode='42501';end if;
+ if p_test_order is null or exists(select 1 from public.orders where id=p_test_order) or p_external is distinct from ('pitacco-test-'||p_test_order::text) or p_fee is null or p_fee<0 or p_quoted is null or p_expires is null or p_quoted>clock_timestamp()+interval '1 minute' or p_expires<=clock_timestamp() or p_expires<=p_quoted or p_expires>p_quoted+interval '24 hours' then raise exception 'Cenário sintético inválido' using errcode='22023';end if;
+ perform pg_advisory_xact_lock(992026,2);
+ if exists(select 1 from pitacco_private.integration_dispatch_test_reservation where test_order_id=p_test_order) then raise exception 'Cenário já reservado' using errcode='23505';end if;
+ insert into pitacco_private.integration_dispatch_test_quote(account_id,test_order_id,provider,external_reference,estimate_reference,fee_cents,expires_at,request_fingerprint,credential_revision,quoted_at)
+ values(p_account,p_test_order,'99entrega',p_external,p_estimate,p_fee,p_expires,p_fingerprint,p_revision,p_quoted)
+ on conflict(account_id,estimate_reference) do nothing returning * into q;
+ if not found then raise exception 'Cotação já registrada' using errcode='23505';end if;
+ return jsonb_build_object('quoteId',q.id,'feeCents',q.fee_cents,'credentialRevision',q.credential_revision,'environment','sandbox');
+end $f$;
+revoke all on function public.pitacco_99entrega_test_quote_record(uuid,bigint,uuid,text,text,bigint,timestamptz,timestamptz,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99entrega_test_quote_record(uuid,bigint,uuid,text,text,bigint,timestamptz,timestamptz,text) to service_role;
 -- Only trusted server code may insert verified quotes or reserve dispatch after operator confirmation.
 create or replace function public.pitacco_99entrega_dispatch_reserve(p_quote uuid,p_fee_cents bigint,p_fingerprint text)
 returns jsonb language plpgsql security definer set search_path='' as $f$
@@ -36,6 +85,7 @@ declare q pitacco_private.integration_dispatch_test_quote%rowtype; r pitacco_pri
 begin
  select * into q from pitacco_private.integration_dispatch_test_quote where id=p_quote for update;
  if not found or not exists(select 1 from pitacco_private.integration_webhook_account where id=q.account_id and environment='sandbox' and enabled and verified_at is not null) then raise exception 'Cotação indisponível' using errcode='42501';end if;
+ if pitacco_private.integration_99entrega_quote_credential(q.id) is null then raise exception 'Credencial de teste não vinculada' using errcode='42501';end if;
  if q.expires_at<=now() or p_fee_cents is distinct from q.fee_cents or p_fingerprint is distinct from q.request_fingerprint then raise exception 'Cotação alterada ou vencida' using errcode='22023';end if;
  insert into pitacco_private.integration_dispatch_test_reservation(quote_id,test_order_id,account_id,external_reference,confirmed_fee_cents)
  values(q.id,q.test_order_id,q.account_id,q.external_reference,q.fee_cents)
@@ -50,9 +100,10 @@ begin
  select * into r from pitacco_private.integration_dispatch_test_reservation where id=p_reservation for update;
  if not found or r.state<>'reserved' then raise exception 'Envio já iniciado ou indisponível' using errcode='42501';end if;
  select * into q from pitacco_private.integration_dispatch_test_quote where id=r.quote_id;
+ if pitacco_private.integration_99entrega_quote_credential(q.id) is null then raise exception 'Credencial de teste alterada' using errcode='42501';end if;
  if q.expires_at<=now() or not exists(select 1 from pitacco_private.integration_webhook_account where id=r.account_id and environment='sandbox' and enabled and verified_at is not null) then raise exception 'Cotação ou conta indisponível' using errcode='42501';end if;
  update pitacco_private.integration_dispatch_test_reservation set state='sending',updated_at=now() where id=r.id;
- return jsonb_build_object('reservation',r.id,'state','sending','accountId',r.account_id,'externalOrderId',r.external_reference,'estimateId',q.estimate_reference,'feeCents',r.confirmed_fee_cents,'fingerprint',q.request_fingerprint);
+ return jsonb_build_object('reservation',r.id,'state','sending','accountId',r.account_id,'externalOrderId',r.external_reference,'estimateId',q.estimate_reference,'feeCents',r.confirmed_fee_cents,'fingerprint',q.request_fingerprint,'credentialRevision',q.credential_revision);
 end $f$;
 create or replace function public.pitacco_99entrega_dispatch_finish(p_reservation uuid,p_provider_reference text default null)
 returns jsonb language plpgsql security definer set search_path='' as $f$
@@ -94,7 +145,7 @@ begin
  if p_package_at_store is distinct from true then raise exception 'Confirme que o pacote permanece na loja' using errcode='22023';end if;
  perform pg_catalog.pg_advisory_xact_lock(992026,2);
  select * into r from pitacco_private.integration_dispatch_test_reservation where id=p_reservation and state='submitted' for update;
- if not found or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) or not exists(select 1 from pitacco_private.integration_99entrega_test_delivery d where d.account_id=r.account_id and d.external_reference=r.external_reference and d.provider_reference=r.provider_reference and d.environment_verified and d.status in ('finding','waiting')) then raise exception 'Entrega de teste indisponível' using errcode='42501';end if;
+ if not found or pitacco_private.integration_99entrega_quote_credential(r.quote_id) is null or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) or not exists(select 1 from pitacco_private.integration_99entrega_test_delivery d where d.account_id=r.account_id and d.external_reference=r.external_reference and d.provider_reference=r.provider_reference and d.environment_verified and d.status in ('finding','waiting')) then raise exception 'Entrega de teste indisponível' using errcode='42501';end if;
  insert into pitacco_private.integration_99entrega_test_cancel(reservation_id) values(r.id) on conflict(reservation_id) do nothing;
  select * into c from pitacco_private.integration_99entrega_test_cancel where reservation_id=r.id;
  return jsonb_build_object('intentId',c.id,'state',c.state,'allowNewDispatch',false);
@@ -106,10 +157,10 @@ begin
  select * into c from pitacco_private.integration_99entrega_test_cancel where id=p_intent and state='awaiting_review' and permit_id is null and requested_at between clock_timestamp()-interval '2 minutes' and clock_timestamp();
  if not found then return null;end if;
  select * into r from pitacco_private.integration_dispatch_test_reservation where id=c.reservation_id and state='submitted';
- if not found or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) then return null;end if;
+ if not found or pitacco_private.integration_99entrega_quote_credential(r.quote_id) is null or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) then return null;end if;
  select * into d from pitacco_private.integration_99entrega_test_delivery where account_id=r.account_id and external_reference=r.external_reference and provider_reference=r.provider_reference and environment_verified and status in ('finding','waiting');
  if not found then return null;end if;
- return jsonb_build_object('intentId',c.id,'reservationId',r.id,'accountId',r.account_id,'externalOrderId',r.external_reference,'orderId',r.provider_reference,'revision',d.revision,'environment','sandbox','environmentVerified',true);
+ return jsonb_build_object('intentId',c.id,'reservationId',r.id,'accountId',r.account_id,'externalOrderId',r.external_reference,'orderId',r.provider_reference,'revision',d.revision,'credentialRevision',pitacco_private.integration_99entrega_quote_credential(r.quote_id),'environment','sandbox','environmentVerified',true);
 end $f$;
 create or replace function public.pitacco_99entrega_test_cancel_begin(p_intent uuid,p_preflight jsonb)
 returns jsonb language plpgsql security definer set search_path='' as $f$
@@ -155,10 +206,10 @@ begin
  select * into c from pitacco_private.integration_99entrega_test_cancel where id=p_intent and state in ('cancellation_requested','uncertain','sending') and permit_id is not null and sent_at is not null and observed_reference is not null;
  if not found then return null;end if;
  select * into r from pitacco_private.integration_dispatch_test_reservation where id=c.reservation_id and state='submitted';
- if not found or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) then return null;end if;
+ if not found or pitacco_private.integration_99entrega_quote_credential(r.quote_id) is null or not exists(select 1 from pitacco_private.integration_webhook_account a where a.id=r.account_id and a.provider='99entrega' and a.environment='sandbox' and a.enabled and a.verified_at is not null) then return null;end if;
  select * into d from pitacco_private.integration_99entrega_test_delivery where account_id=r.account_id and external_reference=r.external_reference and provider_reference=r.provider_reference and environment_verified;
  if not found or d.status in ('delivering','completed') then return null;end if;
- return jsonb_build_object('intentId',c.id,'reservationId',r.id,'accountId',r.account_id,'externalOrderId',r.external_reference,'observedOrderId',c.observed_reference,'revision',d.revision,'environment','sandbox','environmentVerified',true);
+ return jsonb_build_object('intentId',c.id,'reservationId',r.id,'accountId',r.account_id,'externalOrderId',r.external_reference,'observedOrderId',c.observed_reference,'revision',d.revision,'credentialRevision',pitacco_private.integration_99entrega_quote_credential(r.quote_id),'environment','sandbox','environmentVerified',true);
 end $f$;
 create or replace function public.pitacco_99entrega_test_cancel_reconcile_finish(p_intent uuid,p_evidence jsonb)
 returns jsonb language plpgsql security definer set search_path='' as $f$

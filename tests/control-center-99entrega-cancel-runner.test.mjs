@@ -2,10 +2,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {create99EntregaCancelRunner,create99EntregaCancelReconciler} from '../supabase/functions/_shared/integration-99entrega-cancel-runner.mjs';
 const id=n=>'f9200000-0000-0000-0000-'+String(n).padStart(12,'0');
-const c={intentId:id(1),reservationId:id(2),accountId:id(3),externalOrderId:'fixture-ext',orderId:'old-id',revision:1,environment:'sandbox',environmentVerified:true};
+const c={intentId:id(1),reservationId:id(2),accountId:id(3),externalOrderId:'fixture-ext',orderId:'old-id',revision:1,credentialRevision:7,environment:'sandbox',environmentVerified:true};
 function fixture({status='waiting',replacement='',current='new-id',errno=0,timeout=false,wrongAccount=false}={}){
  const calls=[];let used=false;
- const run=create99EntregaCancelRunner({getToken:async()=>({accountId:wrongAccount?id(99):c.accountId,environment:'sandbox',environmentVerified:true,accessToken:'fixture-token'}),rpc:async(name,p)=>{
+ const run=create99EntregaCancelRunner({getToken:async()=>({accountId:wrongAccount?id(99):c.accountId,environment:'sandbox',environmentVerified:true,credentialRevision:7,accessToken:'fixture-token'}),rpc:async(name,p)=>{
   if(name.endsWith('_context'))return c;
   if(name.endsWith('_begin')){if(used)throw Error('already_consumed');used=true;assert.equal(p.p_preflight.orderId,current);return {...c,state:'sending',permitId:id(4),observedOrderId:current};}
   if(name.endsWith('_finish'))return {committed:true,state:p.p_state,allowNewDispatch:false};
@@ -38,7 +38,7 @@ test('read-only cancellation confirmation requires exact current reference and n
   const reconcile=create99EntregaCancelReconciler({rpc:async(name,p)=>{
    if(name.endsWith('_context'))return {...c,observedOrderId:'new-id'};
    assert.equal(name,'pitacco_99entrega_test_cancel_reconcile_finish');assert.equal(p.p_evidence.orderId,'new-id');commits++;return {committed:true,state:'cancellation_observed',allowNewDispatch:false};
-  },getToken:async()=>({accountId:c.accountId,environment:'sandbox',environmentVerified:true,accessToken:'fixture-token'}),fetcher:async(url,o)=>{
+  },getToken:async()=>({accountId:c.accountId,environment:'sandbox',environmentVerified:true,credentialRevision:7,accessToken:'fixture-token'}),fetcher:async(url,o)=>{
    assert.equal(o.method,'GET');return Response.json({errno:0,data:{external_order_id:c.externalOrderId,order_id:order,new_order_id:replacement,status}});
   }});
   assert.deepEqual(await reconcile(c.intentId),{state:expected,allowNewDispatch:false});assert.equal(commits,expected==='cancellation_observed'?1:0);
