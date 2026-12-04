@@ -30,7 +30,7 @@ from (values
  ('ab500000-0000-0000-0000-000000000001','lalamove','production',repeat('a',64),'quote_current','moto',900,interval '0 minutes',interval '4 minutes'),
  ('ab500000-0000-0000-0000-000000000002','lalamove','production',repeat('a',64),'quote_expired','bike',100,interval '-6 minutes',interval '-1 minute'),
  ('ab500000-0000-0000-0000-000000000003','lalamove','sandbox',repeat('a',64),'quote_sandbox','bike',100,interval '0 minutes',interval '4 minutes'),
- ('ab500000-0000-0000-0000-000000000004','uber-direct','production','ab700000-0000-0000-0000-000000000001','dqt_current','bike',1200,interval '0 minutes',interval '10 minutes'),
+ ('ab500000-0000-0000-0000-000000000004','uber-direct','production','ab700000-0000-0000-0000-000000000001','dqt_current','moto',1200,interval '0 minutes',interval '10 minutes'),
  ('ab500000-0000-0000-0000-000000000005','lalamove','production',repeat('c',64),'quote_wrong_account','bike',200,interval '0 minutes',interval '4 minutes')
 ) q(id,provider,environment,account_reference,estimate,vehicle,fee,start_delta,end_delta);
 set local role authenticated;
