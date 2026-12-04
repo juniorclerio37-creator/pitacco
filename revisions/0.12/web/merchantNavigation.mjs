@@ -8,14 +8,14 @@ export const groups=[
  {name:'Clientes',icon:'customers',items:[item('Clientes','Cadastro de clientes','Clientes','',true),item('Fiado / Caderneta','Fiado / Caderneta','Fiado / Caderneta','clientes',true),item('Venda fiado no balcão','Venda fiado no balcão','Fiado / Caderneta','balcao',true),item('Clientes bloqueados','Clientes bloqueados','Clientes','bloqueados',true)]},
  {name:'Fideliza+',icon:'loyalty',items:[item('Programa de pontos','Programa de pontos','Fideliza+','Clientes e pontos',true),item('Cashback','Cashback','Fideliza+','Cashback',true),item('Cupons de desconto','Cupons de desconto','Fideliza+','Cupons',true),item('Indique e ganhe','Indique e ganhe','Fideliza+','Indique e ganhe',true),item('Fideliza+','Benefícios','Fideliza+','Visão geral',true),item('Campanhas','Campanhas','Fideliza+','Campanhas',true),item('Clientes e carteiras','Clientes e carteiras','Fideliza+','Clientes e carteiras',true)]},
  {name:'Financeiro',icon:'finance',items:[item('Visão financeira','Visão financeira','Relatórios','report',true,'financeiro'),item('Contas a receber','Contas a receber (fiado)','Fiado / Caderneta','pedidos',true),item('Lançamentos','Lançamentos'),item('Despesas','Despesas'),item('Relatórios','Relatórios','Relatórios','report',true),item('Resultado por pedido','Resultado por pedido','Relatórios','orders',true,'financeiro'),item('Conciliação de repasses','Conciliação de repasses','Relatórios','settlement',true,'financeiro')]},
- {name:'Integrações',icon:'integrations',items:[item('Integrações','Marketplaces'),item('Entrega externa','Entregas parceiras'),item('WhatsApp','WhatsApp')]},
+ {name:'Integrações',icon:'integrations',items:[item('Integrações','Central de integrações','Integrações','',true),item('WhatsApp','WhatsApp')]},
  {name:'Configurações',icon:'settings',items:[item('Minha Loja','Dados da loja'),item('Pagamentos da loja','Formas de pagamento','Pagamentos da loja','',true),item('Horário de funcionamento','Horários de funcionamento','Horário de funcionamento','',true),item('Configurações','Impressão','Configurações','Impressoras',true),item('Alertas e sons','Alertas e sons','Configurações','Alertas e aplicativo',true),item('Aceite de pedidos','Aceite de pedidos','Configurações','Aceite de pedidos',true),item('Equipe','Usuários e permissões','Equipe','',true),item('Assinaturas','Assinatura'),item('Aplicativos e Downloads','Aplicativos e downloads'),item('Primeiros passos','Primeiros passos'),item('Atualizações','Atualizações')]}
 ];
 export const support=item('Ajuda e suporte','Ajuda e suporte');
 export const routes=[overview,item('Itens pausados','Itens pausados','Produtos','Itens pausados',true),item('Novo Pedido','Novo Pedido','Cozinha e expedição','new-order',true),...groups.flatMap(g=>g.items),support];
 const lookup=new Map(routes.map(r=>[r.id,r]));
-export const menuRouteIds=routes.map(r=>r.id);
-export function resolveMenuRoute(id){if(id==='Agendamento')return lookup.get('Horário de funcionamento');return lookup.get(id)||{id,tab:id,label:id,section:'',manager:false,feature:''}}
+export const menuRouteIds=[...routes.map(r=>r.id),'Entrega externa','Entregas parceiras','Marketplaces'];
+export function resolveMenuRoute(id){if(['Entrega externa','Entregas parceiras','Marketplaces'].includes(id))return lookup.get('Integrações');if(id==='Agendamento')return lookup.get('Horário de funcionamento');return lookup.get(id)||{id,tab:id,label:id,section:'',manager:false,feature:''}}
 export function menuAllowed(route,{allowed,manager,active,admin=false,driver=false,featureSettings=null}){
  if(driver)return route.id==='Entregas';
  if(route.manager&&(!manager||!active))return false;
@@ -25,7 +25,7 @@ export function menuAllowed(route,{allowed,manager,active,admin=false,driver=fal
 }
 export const searchMenu=(route,query)=>[route.label,route.id,route.tab].join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes(String(query||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim());
 export function fallbackMenuItems(nav,secondaryTabs,landing){
- const covered=new Set(['Agendamento',...routes.flatMap(r=>[r.id,r.tab])]);
+ const covered=new Set(['Agendamento','Entrega externa','Entregas parceiras','Marketplaces',...routes.flatMap(r=>[r.id,r.tab])]);
  return [...new Set([...nav.map(([n])=>landing[n]||n),...Object.values(secondaryTabs).flat().map(([id])=>id)])].filter(id=>!covered.has(id)).map(id=>item(id,id,id,'',id==='Lojas'||id==='Equipe'));
 }
 
