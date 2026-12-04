@@ -28,6 +28,11 @@ on:
       - 'docs/sql/integration-hub-uber-merchant-setup.sql'
       - 'docs/sql/integration-lalamove-merchant-registration.sql'
       - 'docs/sql/integration-uber-merchant-inbox.sql'
+      - 'supabase/functions/_shared/integration-*.mjs'
+      - 'supabase/functions/ifood-shipping/**'
+      - 'tests/control-center-*.test.mjs'
+      - 'tests/ifood-shipping-*.test.mjs'
+      - 'scripts/verify-unified-release.mjs'
 permissions:
   contents: read
 concurrency:
@@ -69,6 +74,8 @@ jobs:
       - run: node --test tests/courier-push.test.mjs tests/mobile-orders.test.mjs tests/courier-native-push-consent.test.mjs
       - name: Validate all four delivery partner connectors and shared controls
         run: node --test tests/control-center-*.test.mjs tests/merchant-integration-hub.test.mjs tests/ifood-shipping-requests.test.mjs tests/ifood-shipping-events.test.mjs
+      - name: Validate coordinated publication safety
+        run: node --test tests/control-center-unified-release-gate.test.mjs
       - name: Build web without publishing
         run: |
           PITACCO_WEB_ONLY=1 bash scripts/build-cloudflare.sh

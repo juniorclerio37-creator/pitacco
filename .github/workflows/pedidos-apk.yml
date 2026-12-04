@@ -4,8 +4,8 @@ on:
     paths: ['pedidos/android-app/**', '.github/workflows/pedidos-apk.yml', 'scripts/build-pedidos-alert-audio.py', 'revisions/0.12/mobile_orders_0142.py', 'revisions/0.12/web/mobile*.mjs', 'revisions/0.12/web/Mobile*.jsx', 'supabase/migrations/**', 'tests/mobile-orders.test.mjs']
   workflow_dispatch:
   push:
-    branches: [main]
-    paths: ['pedidos/android-app/release-approval.json']
+    branches: [main, 'work/integration-hub']
+    paths: ['pedidos/android-app/release-approval.json', '.github/workflows/pedidos-apk.yml']
 permissions:
   contents: read
 jobs:
@@ -37,7 +37,7 @@ jobs:
           if-no-files-found: error
   signed:
     name: Compilar APK oficial para homologação
-    if: ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'work/pitacco-pedidos' || github.head_ref == 'work/pedidos-brand-icon' || github.head_ref == 'work/pedidos-safe-area' || github.head_ref == 'work/pedidos-bluetooth' || github.head_ref == 'work/merchant-staff-permissions') && github.base_ref == 'main')
+    if: ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/work/integration-hub')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'work/pitacco-pedidos' || github.head_ref == 'work/pedidos-brand-icon' || github.head_ref == 'work/pedidos-safe-area' || github.head_ref == 'work/pedidos-bluetooth' || github.head_ref == 'work/merchant-staff-permissions') && github.base_ref == 'main')
     needs: test
     permissions:
       contents: read

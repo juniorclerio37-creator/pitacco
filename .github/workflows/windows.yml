@@ -9,7 +9,7 @@ on:
       - 'scripts/build-windows-brand-icon.py'
       - 'config/vps-public.json'
   push:
-    branches: [main]
+    branches: [main, 'work/integration-hub']
     tags: ['v*']
     paths:
       - 'revisions/0.12/**'

@@ -33,6 +33,7 @@ on:
       - main
       - feature/pitacco-entregador-android
       - feature/entregador-auth-operacional
+      - work/integration-hub
     paths:
       - 'entregador/**'
       - 'supabase/functions/pitacco-courier-access/**'
