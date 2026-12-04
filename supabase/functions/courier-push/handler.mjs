@@ -25,7 +25,9 @@ export function firebaseMessage(event) {
 
 export function returnFirebaseMessage(event){
  const id=String(event.event_id);
- return {message:{token:event.token,data:{kind:'own_return_cancelled',event_id:id},notification:{title:'Pedido cancelado',body:'Não siga até o cliente. Abra o Pitacco e retorne à loja com o pedido.'},android:{priority:'HIGH',ttl:'300s',collapse_key:id,notification:{tag:id,channel_id:'pitacco_return_urgent_v1',default_sound:true,default_vibrate_timings:true,notification_priority:'PRIORITY_HIGH',visibility:'PRIVATE'}}}};
+ // Native DATA only: respect opt-in and never fall back to the old assignment sound.
+ // Updated APK handles cancellation in its own high-priority audio channel.
+ return {message:{token:event.token,data:{kind:'own_return_cancelled',event_id:id},android:{priority:'HIGH',ttl:'300s',collapse_key:id}}};
 }
 
 export function adminFirebaseMessage(event){

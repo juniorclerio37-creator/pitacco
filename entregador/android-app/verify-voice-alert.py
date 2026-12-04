@@ -30,3 +30,13 @@ assert prefix[:2400] != bytes(2400), 'Strong bell segment missing'
 assert prefix[-(24000//5)*2:] == bytes((24000//5)*2), 'Pause before voice missing'
 
 print(f'APPROVED: bell + pause + original courier voice ({len(alert_samples)/48000:.2f}s, PCM 24kHz mono)')
+
+# Check exact bell prefix and independently decoded approved cancellation voice.
+import subprocess
+cancel_voice = root / 'assets/voz-cancelamento-entregador.ogg'
+assert hashlib.sha256(cancel_voice.read_bytes()).hexdigest() == 'c93a4726c78df1146cbb58491cc5fa8fb4d5bf39297f60711b77f791ab53fbdd'
+expected = subprocess.check_output(['ffmpeg','-v','error','-i',str(cancel_voice),'-f','s16le','-ac','1','-ar','24000','pipe:1'])
+with wave.open(str(alert_file.with_name('pitacco_return_cancelled.wav')),'rb') as cancel:
+    assert (cancel.getnchannels(),cancel.getsampwidth(),cancel.getframerate()) == (1,2,24000)
+    assert cancel.readframes(cancel.getnframes()) == prefix + expected, 'Cancellation alert must contain the same bell and pause, then its own recording'
+print('APPROVED: separate courier cancellation sound; existing assignment sound unchanged')

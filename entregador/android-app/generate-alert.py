@@ -37,6 +37,7 @@ for index in range(round(duration * rate)):
     # Smooth limiting, not hard clipping. Peak stays below 0 dBFS.
     sample = 0.985 * math.tanh(4.2 * signal) * fade
     frames.extend(struct.pack('<h', max(-32767, min(32767, round(32767 * sample)))))
+bell_frames = bytes(frames)
 # Optionally append a *separate* recorded courier voice. Do NOT reuse the
 # merchant's "novo pedido" recording for couriers. The approved spoken line is
 # "Pitacco! Você tem uma nova entrega!", with a short pause after the bell.
@@ -57,3 +58,17 @@ with wave.open(str(output), 'wb') as wav:
     wav.setparams((1, 2, rate, 0, 'NONE', 'not compressed'))
     wav.writeframes(frames)
 print(f'Generated assignment alert: {len(frames)/(rate*2):.2f} seconds')
+
+# Separate approved cancellation recording; never replace the assignment voice.
+# FFmpeg decodes the compact speech asset for offline Android notification audio.
+import hashlib
+import subprocess
+return_voice = Path(__file__).parent / 'assets/voz-cancelamento-entregador.ogg'
+assert hashlib.sha256(return_voice.read_bytes()).hexdigest() == 'c93a4726c78df1146cbb58491cc5fa8fb4d5bf39297f60711b77f791ab53fbdd', 'Cancellation recording mismatch'
+return_pcm = subprocess.check_output(['ffmpeg','-v','error','-i',str(return_voice),'-f','s16le','-ac','1','-ar',str(rate),'pipe:1'])
+assert 0 < len(return_pcm) <= rate * 2 * 12 and len(return_pcm)%2==0
+return_frames = bell_frames + bytes(round(rate * .22) * 2) + return_pcm
+with wave.open(str(output.with_name('pitacco_return_cancelled.wav')), 'wb') as wav:
+    wav.setparams((1,2,rate,0,'NONE','not compressed'))
+    wav.writeframes(return_frames)
+print(f'Generated cancellation alert: {len(return_frames)/(rate*2):.2f} seconds; separate courier-only recording')

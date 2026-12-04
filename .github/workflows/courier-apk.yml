@@ -31,6 +31,7 @@ jobs:
           gradle-version: '8.9'
       - name: Prepare test sound without production Firebase credentials
         run: |
+          command -v ffmpeg >/dev/null
           python3 entregador/android-app/generate-alert.py
           python3 entregador/android-app/verify-voice-alert.py
           # The test APK has a separate application ID, so do not copy the
@@ -150,6 +151,7 @@ jobs:
           trap 'rm -f app/google-services.json' EXIT
           umask 077
           printf '%s' "$PITACCO_FIREBASE_ANDROID_JSON" > app/google-services.json
+          command -v ffmpeg >/dev/null
           python3 generate-alert.py
           python3 verify-voice-alert.py
           gradle --no-daemon assembleRelease

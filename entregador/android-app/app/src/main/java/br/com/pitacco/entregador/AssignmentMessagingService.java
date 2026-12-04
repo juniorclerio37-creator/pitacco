@@ -23,7 +23,7 @@ public final class AssignmentMessagingService extends FirebaseMessagingService {
     public static final String CHANNEL_ID = "pitacco_new_assignment_loud_v2";
     public static final String SHIFT_CHANNEL_ID = "pitacco_new_assignment_shift_v1";
     public static final String ADMIN_CHANNEL_ID = "pitacco_admin_messages_silent_v1";
-    public static final String RETURN_CHANNEL_ID = "pitacco_return_urgent_v1";
+    public static final String RETURN_CHANNEL_ID = "pitacco_return_urgent_audio_v2";
     private static final String RETURN_TYPE = "own_return_cancelled";
     private static final String ADMIN_TYPE = "admin_message";
     private static final String TYPE = "new_assignment";
@@ -76,7 +76,12 @@ public final class AssignmentMessagingService extends FirebaseMessagingService {
         if (manager.getNotificationChannel(RETURN_CHANNEL_ID) == null) {
             NotificationChannel channel = new NotificationChannel(RETURN_CHANNEL_ID,
                 "Cancelamentos e devoluções",NotificationManager.IMPORTANCE_HIGH);
-            channel.setDescription("Aviso urgente de retorno à loja após cancelamento");
+            channel.setDescription("Sino e voz de cancelamento exclusivos do entregador");
+            Uri returnSound = Uri.parse(ContentResolver.SCHEME_ANDROID_RESOURCE + "://"
+                + context.getPackageName() + "/raw/pitacco_return_cancelled");
+            channel.setSound(returnSound,new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
             channel.enableVibration(true);
             channel.setVibrationPattern(new long[]{0,500,180,500});
             manager.createNotificationChannel(channel);
