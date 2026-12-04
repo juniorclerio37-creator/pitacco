@@ -196,4 +196,8 @@ console.log('PASS integration reconciliation queue leases and retries');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-dispatch-reservations.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-dispatch-reservations.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS integration confirmed dispatch and duplicate prevention');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-delivery-recovery-policy.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-partner-order-cards.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-delivery-settings.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS integration delivery preferences and order card isolation');
 await db.close();
