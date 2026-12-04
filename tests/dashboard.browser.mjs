@@ -1549,16 +1549,20 @@ try {
       const modal=page.getByRole('dialog',{name:'Configurar '+provider,exact:true});
       await modal.waitFor();
       assert.equal(await modal.evaluate(el=>el.matches(':modal')),true);
-      await modal.getByRole('button',{name:'2. Validar',exact:true}).click();
-      await modal.getByText('Configurações avançadas · credenciais de teste e webhooks',{exact:true}).waitFor();
-      await modal.getByRole('button',{name:'3. Liberar',exact:true}).click();
+      await modal.getByRole('heading',{name:'Credenciais e conexão',exact:true}).waitFor();
+      await modal.getByRole('button',{name:'Webhook',exact:true}).click();
+      await modal.getByLabel('Endereço previsto',{exact:true}).waitFor();
+      assert.match(await modal.getByLabel('Endereço previsto',{exact:true}).inputValue(),/^https:\/\/pitacco\.com\.br\/api\/integrations\/webhooks\//);
+      await modal.getByRole('button',{name:'Testes',exact:true}).click();
+      await modal.getByText('Orientações do fornecedor',{exact:true}).waitFor();
+      await modal.getByRole('button',{name:'Liberação',exact:true}).click();
       await modal.getByRole('region',{name:'Liberação comercial'}).waitFor();
       await modal.getByRole('button',{name:'Fechar',exact:true}).click();
       await modal.waitFor({state:'detached'});
     }
     await integrationHub.locator('.ih-provider').filter({has:page.getByText('99Food',{exact:true})}).click();
     const food99Modal=page.getByRole('dialog',{name:'Configurar 99Food',exact:true});
-    await food99Modal.getByRole('button',{name:'1. Conectar',exact:true}).click();
+    await food99Modal.getByRole('button',{name:'Testes',exact:true}).click();
     const food99=food99Modal.getByRole('region',{name:'Homologação 99Food',exact:true});
     await food99.getByRole('link',{name:'Abrir Portal de Desenvolvedores da 99Food'}).waitFor();
     await food99.getByLabel('Loja Pitacco para o teste',{exact:true}).selectOption(store.id);
@@ -1573,6 +1577,7 @@ try {
     await food99Modal.waitFor({state:'detached'});
     await integrationHub.locator('.ih-provider').filter({has:page.getByText('Asaas',{exact:true})}).click();
     const generalModal=page.getByRole('dialog',{name:'Configurar Asaas',exact:true});
+    await generalModal.getByRole('button',{name:'Testes',exact:true}).click();
     const homologation=generalModal.getByRole('region',{name:'Homologação do Pitacco'});
     await homologation.getByLabel('Loja',{exact:true}).selectOption(store.id);
     await homologation.getByRole('button',{name:'Verificar configuração da loja'}).click();
@@ -1594,7 +1599,7 @@ try {
     ]){
       await integrationHub.locator('.ih-provider').filter({has:page.getByText(cardName,{exact:true})}).click();
       const payModal=page.getByRole('dialog',{name:'Configurar '+cardName,exact:true});
-      await payModal.getByRole('button',{name:'1. Configuração',exact:true}).click();
+      await payModal.getByRole('button',{name:'Testes',exact:true}).click();
       const homologation=payModal.getByRole('region',{name:'Homologação do Pitacco'});
       await homologation.getByLabel('Loja',{exact:true}).selectOption(store.id);
       assert.equal(await homologation.getByLabel('ID da cobrança de teste').count(),0);
