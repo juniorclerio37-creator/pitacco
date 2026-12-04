@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 const fieldsByProvider={'uber-direct':[['customer_id','Customer ID',false],['client_id','Client ID',false],['client_secret','Client Secret',true]],lalamove:[['api_key','API Key de teste',false],['api_secret','API Secret de teste',true]]};
-export default function ControlPartnerVault({client,provider}){
+export default function ControlPartnerVault({client,provider,onChanged}){
  const fields=fieldsByProvider[provider], [status,setStatus]=useState(null),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[confirmed,setConfirmed]=useState(false),[test,setTest]=useState(null);
  const alive=useRef(false),running=useRef(false),form=useRef(null);
  async function refresh(){
@@ -21,7 +21,7 @@ export default function ControlPartnerVault({client,provider}){
    const r=await client.functions.invoke('integration-vault-pilot',{body});
    if(!alive.current)return;
    if(r.error||r.data?.authenticated!==true||r.data.provider!==provider||r.data.revision!==status.revision+(save?1:0))throw Error('unconfirmed');
-   setTest(r.data);setNotice(save?'Autenticação confirmada e credenciais gravadas. Homologação pendente.':'Autenticação confirmada no último teste. Homologação pendente.');await refresh();
+   setTest(r.data);setNotice(save?'Autenticação confirmada e credenciais gravadas. Homologação pendente.':'Autenticação confirmada no último teste. Homologação pendente.');await refresh();onChanged?.();
   }catch{if(alive.current){setNotice('Não foi possível confirmar o resultado. Atualize a situação.');await refresh()}}
   finally{if(credentials)for(const key of Object.keys(credentials))credentials[key]='';running.current=false;if(alive.current)setBusy(false)}
  }
