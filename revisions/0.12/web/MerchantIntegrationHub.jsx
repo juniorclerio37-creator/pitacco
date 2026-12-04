@@ -16,6 +16,17 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
  const [activation,setActivation]=useState(''),[activationBusy,setActivationBusy]=useState(false);
  const [capabilities,setCapabilities]=useState([]),[rows,setRows]=useState([]),[ifood,setIfood]=useState('unknown'),[query,setQuery]=useState(''),[category,setCategory]=useState('Todos'),[selected,setSelected]=useState(''),[loading,setLoading]=useState(false),[error,setError]=useState(false);
  const generation=useRef(0),detail=useRef(null),refreshRef=useRef(null);
+ const [recoveryOpen,setRecoveryOpen]=useState(false);
+ const dialogOpen=!!selected||recoveryOpen;
+ function closeDialog(){setSelected('');setRecoveryOpen(false);setActivation('')}
+ useEffect(()=>{
+  if(!dialogOpen)return;
+  const el=detail.current;
+  if(!el)return;
+  const opener=document.activeElement;
+  if(!el.open)el.showModal();
+  return()=>{if(el.open)el.close();if(opener instanceof HTMLElement&&opener.isConnected)opener.focus({preventScroll:true})};
+ },[dialogOpen,selected,recoveryOpen]);
  useEffect(()=>{
   let live=true,running=false;
   const refresh=async()=>{
@@ -42,7 +53,7 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
    }catch{if(live&&seq===generation.current){setRows([]);setCapabilities([]);setIfood('unknown');setError(true)}}
    finally{running=false;if(live&&seq===generation.current)setLoading(false)}
   };
-  setRows([]);setCapabilities([]);setIfood('unknown');setSelected('');setQuery('');setCategory('Todos');setError(false);refreshRef.current=refresh;
+  setRows([]);setCapabilities([]);setIfood('unknown');setSelected('');setRecoveryOpen(false);setQuery('');setCategory('Todos');setError(false);refreshRef.current=refresh;
   if(manager)void refresh();
   const timer=manager?setInterval(()=>{if(document.visibilityState==='visible')void refresh()},30000):null;
   const focus=()=>{if(document.visibilityState==='visible')void refresh()};
@@ -60,7 +71,7 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
   if(!window.confirm(enabling?'Ativar esta conexão verificada? Nenhuma contratação será feita automaticamente.':'Pausar novas operações deste parceiro?'))return;
   setActivationBusy(true);setActivation('');try{const r=await client.rpc('pitacco_merchant_integration_activate',{p_store:storeId,p_provider:current.id,p_enabled:enabling,p_revision:current.revision});if(r.error||r.data?.store_enabled!==enabling)throw Error('unconfirmed');setActivation('Preferência registrada. Atualizando situação.');}catch{setActivation('Não foi possível confirmar. Atualize antes de tentar novamente.')}finally{setActivationBusy(false);void refreshRef.current?.()}
  }
- function open(id){setActivation('');setSelected(id);requestAnimationFrame(()=>detail.current?.scrollIntoView({block:'nearest'}))}
+ function open(id){setActivation('');setRecoveryOpen(false);setSelected(id)}
  return <section className="mih-shell" aria-label="Integrações da loja">
   <header className="mih-hero"><div><span className="mih-kicker"><Plug size={16}/> CENTRAL DE INTEGRAÇÕES</span><h2>Conecte sua loja.</h2><p>Gerencie os parceiros disponíveis para {storeName||'seu estabelecimento'}, no seu ritmo.</p></div><button type="button" className="secondary" disabled={loading} onClick={()=>void refreshRef.current?.()}><RefreshCw size={16}/>{loading?'Consultando…':'Atualizar'}</button></header>
   <div className="mih-summary"><div><strong>{list.filter(p=>p.state==='active').length}</strong><span>Integrações ativas</span></div><div><strong>{list.filter(p=>p.state==='available').length}</strong><span>Disponíveis</span></div><div><strong>{list.filter(p=>['pending','attention','paused','unknown'].includes(p.state)).length}</strong><span>Acompanhar</span></div></div>
@@ -68,9 +79,9 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
   <label className="mih-search"><Search size={18}/><input type="search" aria-label="Buscar integração da loja" placeholder="Buscar parceiro..." value={query} onChange={e=>setQuery(e.target.value)}/></label>
   <div className="mih-filter" aria-label="Categorias de integração">{categories.map(c=><button type="button" key={c} aria-pressed={category===c} onClick={()=>{setCategory(c);setSelected('')}}>{c}</button>)}</div>
   {visible.length===0&&<p>Nenhuma integração disponível nesta categoria ou busca.</p>}
-  <div className="mih-grid">{visible.map(p=><button type="button" key={p.id} className="mih-provider" aria-expanded={p.id===selected} onClick={()=>open(p.id)}><span className="mih-mark" style={{background:p.color}}>{p.mark}</span><strong>{p.name}</strong><small>{p.description}</small><span className={'mih-state '+(p.state==='active'?'mih-active':'')}>{labels[p.state]||labels.unknown}</span><span className="mih-action">{p.state==='available'?'Conectar':'Gerenciar'}<ArrowRight size={15}/></span></button>)}</div>
-  {current&&<div ref={detail} className="mih-detail"><div className="mih-detail-heading"><h3>{current.name}</h3><button type="button" className="secondary" onClick={()=>setSelected('')}>Fechar</button></div>{current.id==='ifood'?<IfoodConnections key={storeId} client={client} storeId={storeId} canRead={manager}/>:<>{Number.isSafeInteger(current.revision)&&(current.enabled||current.state==='connected')&&<button type="button" disabled={activationBusy||loading} onClick={()=>void activate()}>{current.enabled?'Pausar novas operações':'Ativar conexão verificada'}</button>}{activation&&<p role="status">{activation}</p>}{current.id==='lalamove'?<MerchantLalamoveSetup key={storeId} client={client} storeId={storeId} onChanged={()=>void refreshRef.current?.()}/>:current.id==='uber-direct'?<MerchantUberSetup key={storeId} client={client} storeId={storeId} onChanged={()=>void refreshRef.current?.()}/>:<p>O serviço foi informado pelo servidor. O assistente específico ainda precisa ser disponibilizado; não envie credenciais fora do fluxo oficial.</p>}{currentCapabilities.length>0&&<section aria-label="Capacidades verificadas da conexão"><h4>Recursos autorizados nesta loja</h4><ul>{currentCapabilities.map(c=><li key={c.capability}>{capabilityLabels[c.capability]}</li>)}</ul><p>As áreas de operação precisam utilizar esta mesma autorização antes de iniciar novas transações.</p></section>}</>}</div>}
-  {(category==='Todos'||category==='Logística')&&<MerchantDeliveryRecoverySettings key={storeId} client={client} storeId={storeId}/>}
+  <div className="mih-grid">{visible.map(p=><button type="button" key={p.id} className="mih-provider" aria-haspopup="dialog" aria-expanded={p.id===selected} onClick={()=>open(p.id)}><span className="mih-mark" style={{background:p.color}}>{p.mark}</span><strong>{p.name}</strong><small>{p.description}</small><span className={'mih-state '+(p.state==='active'?'mih-active':'')}>{labels[p.state]||labels.unknown}</span><span className="mih-action">{p.state==='available'?'Conectar':'Gerenciar'}<ArrowRight size={15}/></span></button>)}</div>
+  {dialogOpen&&<dialog ref={detail} className="mih-detail mih-config-dialog" aria-label={recoveryOpen?'Configurar entregas sob demanda':'Configurar '+(current?.name||'integração')} onCancel={e=>{e.preventDefault();closeDialog()}}><div className="mih-detail-heading">{current&&<span className="mih-mark" style={{background:current.color}}>{current.mark}</span>}<h3>{recoveryOpen?'Entregas sob demanda':current?.name||'Integração'}</h3><button type="button" className="secondary" autoFocus onClick={closeDialog}>Fechar</button></div><div className="mih-config-body">{recoveryOpen?<MerchantDeliveryRecoverySettings key={storeId} client={client} storeId={storeId}/>:!current?<p role="status">Esta integração não está mais disponível para a loja.</p>:current.id==='ifood'?<IfoodConnections key={storeId} client={client} storeId={storeId} canRead={manager}/>:<>{Number.isSafeInteger(current.revision)&&(current.enabled||current.state==='connected')&&<button type="button" disabled={activationBusy||loading} onClick={()=>void activate()}>{current.enabled?'Pausar novas operações':'Ativar conexão verificada'}</button>}{activation&&<p role="status">{activation}</p>}{current.id==='lalamove'?<MerchantLalamoveSetup key={storeId} client={client} storeId={storeId} onChanged={()=>void refreshRef.current?.()}/>:current.id==='uber-direct'?<MerchantUberSetup key={storeId} client={client} storeId={storeId} onChanged={()=>void refreshRef.current?.()}/>:<p>O serviço foi informado pelo servidor. O assistente específico ainda precisa ser disponibilizado; não envie credenciais fora do fluxo oficial.</p>}{currentCapabilities.length>0&&<section aria-label="Capacidades verificadas da conexão"><h4>Recursos autorizados nesta loja</h4><ul>{currentCapabilities.map(c=><li key={c.capability}>{capabilityLabels[c.capability]}</li>)}</ul><p>As áreas de operação precisam utilizar esta mesma autorização antes de iniciar novas transações.</p></section>}</>}</div></dialog>}
+  {(category==='Todos'||category==='Logística')&&<button type="button" className="secondary mih-recovery-button" aria-haspopup="dialog" onClick={()=>{setSelected('');setRecoveryOpen(true)}}>Configurar entregas sob demanda <ArrowRight size={15}/></button>}
   <footer className="mih-security"><ShieldCheck size={20}/><div><strong>Você decide quais serviços utilizar.</strong><p>Novos parceiros aparecem após a liberação oficial. Suas conexões não ativam outras lojas.</p></div></footer>
  </section>
 }
