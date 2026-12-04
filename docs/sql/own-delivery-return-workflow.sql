@@ -158,7 +158,7 @@ begin
  if p_store is not null and not coalesce(public.is_store_manager(p_store),false) then raise exception 'Sem permissão' using errcode='42501';end if;
  if p_store is null and not coalesce(public.pitacco_courier_session_ready(),false) then raise exception 'Sem permissão' using errcode='42501';end if;
  return coalesce((select jsonb_agg(j order by stamp desc) from (
- select jsonb_build_object('delivery_id',r.delivery_id,'state',r.state,'reason',r.reason,'store_name',s.name,'latitude',s.latitude,'longitude',s.longitude,'public_number',public.pitacco_order_public_label(o.receipt,o.source),'items',case when p_store is not null then r.items end,'inspection',case when p_store is not null then r.inspection end,'damage_review_pending',r.damage_review_pending,'decision',v.decision,'debit_cents',v.debit_cents,'posted',false) j,r.requested_at stamp
+ select jsonb_build_object('delivery_id',r.delivery_id,'order_id',r.order_id,'courier_name',case when p_store is not null then c.name end,'customer_name',case when p_store is not null then o.receipt->>'customer' end,'requested_at',r.requested_at,'state',r.state,'reason',r.reason,'store_name',s.name,'latitude',s.latitude,'longitude',s.longitude,'public_number',public.pitacco_order_public_label(o.receipt,o.source),'items',case when p_store is not null then r.items end,'inspection',case when p_store is not null then r.inspection end,'damage_review_pending',r.damage_review_pending,'decision',v.decision,'debit_cents',v.debit_cents,'posted',false) j,r.requested_at stamp
  from pitacco_private.own_delivery_returns r join public.stores s on s.id=r.store_id join public.orders o on o.id=r.order_id and o.store_id=r.store_id join public.couriers c on c.id=r.courier_id left join pitacco_private.own_return_damage_decisions v on v.delivery_id=r.delivery_id
  where (p_store is not null and r.store_id=p_store) or (p_store is null and c.user_id=auth.uid() and c.active and c.store_id=r.store_id and c.fleet_type='propria' and r.state<>'received')
  order by r.requested_at desc limit 100
@@ -166,4 +166,25 @@ begin
 end $f$;
 revoke all on function public.pitacco_own_return_list(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_own_return_list(uuid) to authenticated;
+-- One atomic receipt and optional damage decision, never an actual debit.
+create or replace function public.pitacco_own_return_confirm(p_delivery uuid,p_inspection jsonb,p_decision text,p_loss_cents bigint default null,p_debit_cents bigint default 0,p_justification text default null,p_exclusive_fault boolean default false,p_driver_heard boolean default false,p_legal_basis text default null,p_evidence_reference text default null)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare j jsonb;v jsonb;h text;
+begin
+ if p_decision is null or p_decision not in ('waived','pending','approved_pending_posting') then raise exception 'Selecione uma decisão' using errcode='22023';end if;
+ j:=public.pitacco_own_return_action(p_delivery,'receive',null,p_inspection);
+ if j->>'damage_review_pending'='true' and p_decision<>'pending' then
+  if p_decision='approved_pending_posting' then
+   if length(btrim(coalesce(p_evidence_reference,''))) not between 5 and 200 then raise exception 'Informe referência da apuração' using errcode='22023';end if;
+   h:=encode(sha256(convert_to(btrim(p_evidence_reference),'UTF8')),'hex');
+   v:=public.pitacco_own_return_damage_decide(p_delivery,p_decision,p_loss_cents,p_debit_cents,p_justification,p_exclusive_fault,p_driver_heard,p_legal_basis,h);
+  else
+   v:=public.pitacco_own_return_damage_decide(p_delivery,'waived',0,0,'Loja optou por não descontar; perda não quantificada.');
+  end if;
+ elsif p_decision='approved_pending_posting' then raise exception 'Não há dano para desconto' using errcode='22023';
+ end if;
+ return j||jsonb_build_object('decision',coalesce(v->>'decision',case when j->>'damage_review_pending'='true' then 'pending' else 'not_applicable' end),'posted',false);
+end $f$;
+revoke all on function public.pitacco_own_return_confirm(uuid,jsonb,text,bigint,bigint,text,boolean,boolean,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_own_return_confirm(uuid,jsonb,text,bigint,bigint,text,boolean,boolean,text,text) to authenticated;
 commit;

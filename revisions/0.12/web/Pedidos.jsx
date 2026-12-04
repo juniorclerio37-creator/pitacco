@@ -2,6 +2,8 @@ import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Bike, CheckCircle2, ChefHat, Clock3, ClipboardList, FileText, Plus, Printer, ShoppingBag, TrendingUp, Truck, UserRound, UtensilsCrossed} from 'lucide-react';
 import './pedidos.css';
 import PartnerDeliveryCard from './PartnerDeliveryCard.jsx';
+import {useOwnReturns,OwnReturnCard,OwnReturnDialog} from './OwnReturnBoard.jsx';
+import {partitionOwnReturns} from './ownReturnBoard.mjs';
 import {nativeIfoodCancelCandidate} from './partner-delivery-card.mjs';
 import {usePartnerDeliveryCards} from './usePartnerDeliveryCards.mjs';
 import {observeWindowsBoardHeight} from './windowsBoardHeight.mjs';
@@ -77,6 +79,12 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const [filter,setFilter]=useState('all'),[search,setSearch]=useState(''),[selected,setSelected]=useState(null),[decision,setDecision]=useState(null);
  const [layout,setLayout]=useState('columns');
  const partnerCards=usePartnerDeliveryCards(client,storeId,orders);
+ const {rows:returnRows,refresh:refreshReturns}=useOwnReturns(client,storeId);
+ const [returnSelected,setReturnSelected]=useState(null);
+ useEffect(()=>{setReturnSelected(null)},[storeId]);
+ const returns=useMemo(()=>partitionOwnReturns(returnRows,search),[returnRows,search]);
+ const selectedReturn=returnRows.find(r=>r.delivery_id===returnSelected);
+ const openReturn=r=>{setSelected(null);setDecision(null);setReturnSelected(r.delivery_id)};
  const [groupMode,setGroupMode]=useState(false),[groupIds,setGroupIds]=useState([]),[groupOpen,setGroupOpen]=useState(false),[groupNotice,setGroupNotice]=useState('');
  const clearGroup=()=>{setGroupMode(false);setGroupIds([]);setGroupOpen(false)};
  useEffect(()=>{clearGroup();setGroupNotice('')},[storeId]);
@@ -104,8 +112,8 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const badgeByOrder=useMemo(()=>new Map(badges.map(b=>[b.order_id,b])),[badges]);
  const number=o=>publicOrderNumber(o,badgeByOrder.get(o?.id));
  const boardStage=o=>stage(o)==='rejected'?'cancelled':stage(o);
- const dailyOrders=useMemo(()=>orders.filter(o=>isDailyOrder(o,stage(o),day)),[orders,stage,day]);
- const counts=useMemo(()=>Object.fromEntries(stages.map(([id])=>[id,dailyOrders.filter(o=>boardStage(o)===id).length])),[dailyOrders,stage]);
+ const dailyOrders=useMemo(()=>orders.filter(o=>!returns.orderIds.has(o.id)&&isDailyOrder(o,stage(o),day)),[orders,stage,day,returns]);
+ const counts=useMemo(()=>Object.fromEntries(stages.map(([id])=>[id,dailyOrders.filter(o=>boardStage(o)===id).length+(id==='delivery'?returns.active.length:0)])),[dailyOrders,stage,returns]);
  const filtered=useMemo(()=>dailyOrders.filter(o=>(filter==='all'?(!terminal.has(stage(o))||(!popupLayout&&terminal.has(stage(o))&&['completed','cancelled'].includes(boardStage(o)))):boardStage(o)===filter)&&(!search||[number(o),o.receipt?.customer,o.receipt?.phone,...receiptItems(o.receipt).map(i=>i.name)].join(' ').toLowerCase().includes(search.toLowerCase()))),[dailyOrders,filter,search,stage,popupLayout]);
  const current=orders.find(o=>o.id===selected);
  const closeDetails=()=>{setSelected(null);setDecision(null)};
@@ -142,7 +150,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   }
  }
  const decisionApplies=(canDecide||canCancelOwn)&&decision?.id===current.id&&decision.status!=='ifood';
- const total=dailyOrders.filter(o=>!['cancelled','rejected'].includes(stage(o))).reduce((sum,o)=>sum+Number(o.gross||0),0); 
+ const total=orders.filter(o=>isDailyOrder(o,stage(o),day)&&!['cancelled','rejected'].includes(stage(o))).reduce((sum,o)=>sum+Number(o.gross||0),0); 
  // Agrupamento visual por etapa; a classificação continua sendo calculada a
  // partir dos estados confirmados do pedido e da coleta, não por drag-and-drop.
  const boardStages=[['analysis','Em análise'],['preparing','Em preparo'],['ready','Pronto'],['delivery','Em entrega']];
@@ -162,7 +170,9 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   [{id:'all',label:'',items:[...filtered].sort(byPriority)}];
 
  const boardGroups=mobileLayout?[{id:'mobile',label:'',items:[...filtered].sort(byPriority)}]:rawBoardGroups;
- const activeCount=dailyOrders.filter(o=>!terminal.has(stage(o))).length;
+ const activeCount=dailyOrders.filter(o=>!terminal.has(stage(o))).length+returns.active.length;
+ const returnVisible=filter==='all'||filter==='delivery';
+ const activeReturnCards=returnVisible?returns.active:[];
  return <div className={"pitacco-pedidos windows-cards-only"+(popupLayout?"":" web-compact-orders")+(mobileLayout?" mobile-order-board":"")} data-layout={!popupLayout&&client&&storeId?layout:"columns"}>
   <header className="pedidos-heading"><div><h2>Pedidos</h2>{mobileLayout?<p className="mobile-order-summary">{activeCount} {activeCount===1?'pedido em andamento':'pedidos em andamento'}</p>:<p>Acompanhe e processe os pedidos da sua loja.</p>}</div><span>Pedidos sincronizados com a loja</span>{popupLayout&&onNewOrder&&<button type="button" className="windows-order-create" onClick={onNewOrder}><Plus size={21} aria-hidden="true"/> Novo Pedido</button>}</header>
   {!popupLayout&&client&&storeId&&<nav className="pedidos-layout-switch" aria-label="Visualização dos pedidos">
@@ -176,18 +186,21 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   </button>)}<div className="pedidos-kpi"><TrendingUp size={23} aria-hidden="true"/><span><strong>{brl(total)}</strong>Total registrado*</span></div></div>:
   <div className="pedidos-kpis">{stages.map(([key,label])=><button key={key} className={'pedidos-kpi '+(filter===key?'selected':'')} onClick={()=>setFilter(key)}><strong>{counts[key]}</strong><span>{label}</span></button>)}<div className="pedidos-kpi"><strong>{brl(total)}</strong><span>Total registrado*</span></div></div>}
   {mobileLayout&&<div className="mobile-order-search"><label><span>Buscar pedidos</span><input aria-label="Buscar pedido, cliente ou item" placeholder="Nome, telefone ou código" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>}
-  <div className="pedidos-tabs" aria-label="Filtrar pedidos por situação"><button type="button" aria-pressed={filter==='all'} className={filter==='all'?'selected':''} onClick={()=>setFilter('all')}>{popupLayout?'Em andamento':'Pedidos'}</button>{visibleStages.map(([key,label])=><button type="button" key={key} data-order-filter={key} aria-pressed={filter===key} className={filter===key?'selected':''} onClick={()=>setFilter(key)}>{key==='completed'?'Concluídos':label} ({counts[key]})</button>)}{!mobileLayout&&<input aria-label="Buscar pedido, cliente ou item" placeholder="Buscar nome, telefone ou código…" value={search} onChange={e=>setSearch(e.target.value)}/>}</div>
+  <div className="pedidos-tabs" aria-label="Filtrar pedidos por situação"><button type="button" aria-pressed={filter==='all'} className={filter==='all'?'selected':''} onClick={()=>setFilter('all')}>{popupLayout?'Em andamento':'Pedidos'}</button>{visibleStages.map(([key,label])=><button type="button" key={key} data-order-filter={key} aria-pressed={filter===key} className={filter===key?'selected':''} onClick={()=>setFilter(key)}>{key==='completed'?'Concluídos':label} ({counts[key]})</button>)}<button type="button" aria-pressed={filter==='returned'} className={filter==='returned'?'selected':''} onClick={()=>setFilter('returned')}>Devoluções ({returns.received.length})</button>{!mobileLayout&&<input aria-label="Buscar pedido, cliente ou item" placeholder="Buscar nome, telefone ou código…" value={search} onChange={e=>setSearch(e.target.value)}/>}</div>
   {!!lateOrders.length&&<div className="order-deadline-alert" role="alert"><strong>{lateOrders.length} {lateOrders.length===1?'pedido em atraso':'pedidos em atraso'}</strong> · {lateOrders.map(o=>'#'+number(o)).join(', ')}</div>}
   {groupNotice&&<p role="status" className="notice">{groupNotice}</p>}
   {groupMode&&<div className="group-order-toolbar"><strong>{groupedOrders.length} pedidos selecionados</strong><span>Marque pedidos prontos de entrega própria.</span><button type="button" className="secondary" onClick={clearGroup}>Cancelar</button><button type="button" className="primary" disabled={groupedOrders.length<2||busy} onClick={()=>setGroupOpen(true)}>Selecionar entregador</button></div>}
   {groupOpen&&<GroupDeliveryDialog key={storeId} client={client} storeId={storeId} orders={groupedOrders} deliveryIds={groupedOrders.map(o=>deliveriesByOrder.get(o.id).id)} onClose={()=>setGroupOpen(false)} onSuccess={count=>{clearGroup();setGroupNotice(count+' pedidos agrupados. Aguardando coleta e saída do entregador.')}}/>}
   <div className="pedidos-split"><div ref={fillWindowsBoard?windowsBoardRef:undefined} className={"pedidos-list"+(showWindowsBoard&&!mobileLayout?" pedidos-kanban":mobileLayout?" mobile-order-grid":"")+(fillWindowsBoard?" windows-fill-board":"")} aria-label={showWindowsBoard?(popupLayout?"Quadro de pedidos em andamento":"Quadro de pedidos"):undefined}>
-   {!showWindowsBoard&&filtered.length===0&&<p className="pedidos-list-empty" role="status">{filter==='completed'?'Nenhum pedido concluído encontrado.':filter==='cancelled'?'Nenhum pedido cancelado ou recusado encontrado.':'Nenhum pedido encontrado.'}</p>}
-   {mobileLayout&&showWindowsBoard&&filtered.length===0&&<div className="mobile-order-empty" role="status"><ShoppingBag size={34} strokeWidth={1.6}/><strong>Nenhum pedido em andamento</strong><span>Novos pedidos aparecerão aqui.</span></div>}
+   {!showWindowsBoard&&filtered.length===0&&!activeReturnCards.length&&filter!=='returned'&&<p className="pedidos-list-empty" role="status">{filter==='completed'?'Nenhum pedido concluído encontrado.':filter==='cancelled'?'Nenhum pedido cancelado ou recusado encontrado.':'Nenhum pedido encontrado.'}</p>}
+   {mobileLayout&&showWindowsBoard&&filtered.length===0&&!activeReturnCards.length&&<div className="mobile-order-empty" role="status"><ShoppingBag size={34} strokeWidth={1.6}/><strong>Nenhum pedido em andamento</strong><span>Novos pedidos aparecerão aqui.</span></div>}
    {boardGroups.map(group=><section className="pedidos-stage-column" data-stage={group.id} key={group.id}>
-    {showWindowsBoard&&!mobileLayout&&<header className="pedidos-stage-title"><strong>{group.label}</strong><span>{group.items.length}</span></header>}
+    {showWindowsBoard&&!mobileLayout&&<header className="pedidos-stage-title"><strong>{group.label}</strong><span>{group.items.length+(group.id==='delivery'?activeReturnCards.length:0)}</span></header>}
     {(group.id==='ready'||(mobileLayout&&group.id==='mobile'&&(filter==='all'||filter==='ready')&&groupEligible.length>=2))&&client&&storeId&&!groupMode&&<button type="button" className="group-orders-start secondary" disabled={busy||groupEligible.length<2} onClick={()=>{setGroupNotice('');setGroupMode(true);setGroupIds([])}}>{popupLayout&&<Plus size={16} aria-hidden="true"/>}Agrupar pedidos</button>}
-    {showWindowsBoard&&group.items.length===0&&!mobileLayout&&<p className="pedidos-stage-empty">{popupLayout?<EmptyStage id={group.id}/>:"Nenhum pedido nesta etapa"}</p>}
+    {showWindowsBoard&&group.items.length===0&&!mobileLayout&&!(group.id==='delivery'&&activeReturnCards.length)&&<p className="pedidos-stage-empty">{popupLayout?<EmptyStage id={group.id}/>:"Nenhum pedido nesta etapa"}</p>}
+    {((group.id==='delivery'||group.id==='mobile'||group.id==='all')&&returnVisible)&&activeReturnCards.map(r=><OwnReturnCard key={r.delivery_id} row={r} onOpen={()=>openReturn(r)}/>)}
+    {filter==='returned'&&returns.received.map(r=><OwnReturnCard key={r.delivery_id} row={r} onOpen={()=>openReturn(r)}/>)}
+    {filter==='returned'&&!returns.received.length&&<p>Nenhuma devolução conferida.</p>}
     {group.items.map(o=>{
    const delivery=deliveriesByOrder.get(o.id);
    const source=sourceLabel(o.source)||o.channel||'Loja';
@@ -271,7 +284,8 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
    </article>;
   })}</section>)}</div>
   </div>
-  {current&&<OrderDetails key={current.id} order={current} delivery={currentDelivery} number={number(current)}
+  {selectedReturn&&<OwnReturnDialog key={selectedReturn.delivery_id} row={selectedReturn} client={client} onClose={()=>setReturnSelected(null)} onSaved={async()=>{await refreshReturns();setReturnSelected(null)}}/>}
+  {current&&!returns.orderIds.has(current.id)&&<OrderDetails key={current.id} order={current} delivery={currentDelivery} number={number(current)}
    stage={stage(current)} stageLabel={stages.find(([id])=>id===stage(current))?.[1]||'Em andamento'}
    platform={<PlatformIcon source={current.source}/>} origin={sourceLabel(current.source)||current.channel||'Loja'}
    localizer={currentLocalizer} items={receiptItems(current.receipt)} modifiers={readableModifiers}

@@ -1,0 +1,16 @@
+export function partitionOwnReturns(rows,search=''){
+ const valid=(Array.isArray(rows)?rows:[]).filter(r=>r?.delivery_id&&r.order_id&&['requested','returning','at_store','received'].includes(r.state));
+ const orderIds=new Set(valid.map(r=>r.order_id));
+ const q=String(search).trim().toLocaleLowerCase('pt-BR');
+ const shown=valid.filter(r=>!q||[r.public_number,r.customer_name,r.courier_name,...(Array.isArray(r.items)?r.items.map(i=>i.name):[])].join(' ').toLocaleLowerCase('pt-BR').includes(q));
+ const rank={at_store:0,requested:1,returning:2};
+ return {orderIds,active:shown.filter(r=>r.state!=='received').sort((a,b)=>rank[a.state]-rank[b.state]),received:shown.filter(r=>r.state==='received')};
+}
+export function returnInspectionValid(items,inspection){
+ return Array.isArray(items)&&items.length>0&&Array.isArray(inspection)&&inspection.length===items.length&&items.every(i=>{
+  const lines=inspection.filter(x=>x.line===i.line),x=lines[0];if(lines.length!==1)return false;
+  const counts=['eligible','quarantine','damaged','missing'].map(k=>x[k]);
+  return counts.every(n=>Number.isInteger(n)&&n>=0&&n<=i.quantity)&&counts.reduce((a,b)=>a+b,0)===i.quantity&&(!x.eligible||x.safety_checked===true);
+ });
+}
+export function returnCents(value){const s=String(value??'').trim().replace(',','.');if(!/^\d{1,7}(?:\.\d{1,2})?$/.test(s))return null;const n=Math.round(Number(s)*100);return n<=100000000?n:null;}
