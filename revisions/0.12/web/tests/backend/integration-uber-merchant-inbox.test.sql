@@ -14,7 +14,7 @@ insert into pitacco_private.integration_credential_vault(provider,environment,st
  ('uber-direct','sandbox','ba200000-0000-0000-0000-000000000002',1,'test-v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
 set local role authenticated;
 select set_config('request.jwt.claim.sub','ba100000-0000-0000-0000-000000000001',true);
-select set_config('request.jwt.claims','{"session_id":"ba100000-0000-0000-0000-000000000001","role":"authenticated"}',true);
+select set_config('request.jwt.claims','{"aal":"aal1","session_id":"ba100000-0000-0000-0000-000000000001","role":"authenticated"}',true);
 do $test$ begin
  assert public.pitacco_uber_merchant_webhook_status('ba200000-0000-0000-0000-000000000001','sandbox')->>'can_enable'='false';
  begin perform public.pitacco_uber_merchant_webhook_enable('ba200000-0000-0000-0000-000000000001',1,true);raise exception 'MFA bypass';exception when object_not_in_prerequisite_state then null;end;

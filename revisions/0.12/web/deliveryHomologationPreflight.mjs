@@ -4,7 +4,7 @@ export const preflightProviders=['uber-direct','99entrega','lalamove','ifood-shi
 const state=(key,status,detail)=>({key,status,detail});
 const revision=v=>Number.isSafeInteger(v)&&v>0;
 const count=v=>Number.isSafeInteger(v)&&v>=0;
-export async function runDeliveryPreflight(provider,{rpc,invoke}){
+export async function runDeliveryPreflight(provider,{rpc,invoke,storeId=null}){
  if(!preflightProviders.includes(provider))throw Error('unsupported_provider');
  const safe=async(fn)=>{try{const r=await fn();return r?.error?null:r?.data??null}catch{return null}};
  const release=await safe(()=>rpc('pitacco_owner_integration_catalog'));
@@ -43,8 +43,24 @@ export async function runDeliveryPreflight(provider,{rpc,invoke}){
   const raw=await safe(()=>rpc('pitacco_owner_delivery_sandbox_evidence',{p_provider:provider}));
   const legacy=['99entrega','ifood-shipping'].includes(provider);
   if(Array.isArray(raw)&&raw.length<=10&&raw.every(x=>x?.provider===provider&&x.environment==='sandbox'&&typeof x.scenario_id==='string'&&(legacy?Number.isFinite(Date.parse(x.expires_at))&&x.credential_revision===null&&x.current_credential===null&&x.cancellation_recorded===false:Number.isFinite(Date.parse(x.quoted_at))&&revision(x.credential_revision)&&typeof x.current_credential==='boolean')&&['dispatch_recorded','tracking_recorded','cancellation_recorded','cancellation_observed'].every(k=>typeof x[k]==='boolean')&&(!x.tracking_recorded||x.dispatch_recorded)&&(!x.cancellation_observed||x.tracking_recorded)&&(!x.cancellation_recorded||x.cancellation_observed))){
-   scenarios=raw.map(({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded})=>({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded}));
+   scenarios=raw.map(({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded,reservation_state,scenario_window_open,approval_expires_at})=>({scenario_id,quoted_at,expires_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_observed,cancellation_recorded,
+    reservation_state:['not_reserved','reserved','sending','submitted','uncertain','released'].includes(reservation_state)?reservation_state:null,
+    scenario_window_open:typeof scenario_window_open==='boolean'?scenario_window_open:null,
+    approval_expires_at:Number.isFinite(Date.parse(approval_expires_at))?approval_expires_at:null}));
   }
  }
- return {provider,steps,scenarios,releaseAvailable:releaseKnown?row.platform_enabled:null,fullHomologation:false};
+ // Selected merchant credentials are distinct from the global vault.
+ // Consult existing setup/status RPCs; do not rerun merchant credential writes.
+ let merchant=null;
+ if(['uber-direct','lalamove'].includes(provider)&&typeof storeId==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(storeId)){
+  const isUber=provider==='uber-direct',args={p_store:storeId,p_environment:'sandbox'};
+  const setup=await safe(()=>rpc(isUber?'pitacco_uber_merchant_status':'pitacco_lalamove_merchant_setup_status',args));
+  const webhook=await safe(()=>rpc(isUber?'pitacco_uber_merchant_webhook_status':'pitacco_lalamove_webhook_registration_status',args));
+  const configured=setup?.configured===true&&revision(setup.revision);
+  const linked=configured&&webhook?.configured===true&&webhook.revision===setup.revision;
+  merchant={storeId,configured:configured?true:setup?.configured===false?false:null,revision:configured?setup.revision:null,
+   receiverPrepared:linked?(isUber?webhook.receiver_enabled===true:webhook.registration_state==='registered'):null,
+   eventsVerified:linked?webhook.events_verified===true:null};
+ }
+ return {provider,steps,scenarios,merchant,releaseAvailable:releaseKnown?row.platform_enabled:null,fullHomologation:false};
 }

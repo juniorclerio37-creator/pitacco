@@ -53,3 +53,16 @@ test('99Entrega and iFood reuse historical evidence without inventing dates, rev
   const bad=await runDeliveryPreflight(p,fixture(p,{history:[{...x,cancellation_recorded:true}]}));assert.equal(bad.scenarios,null);
  }
 });
+
+test('selected store reuses existing scoped setup and webhook status; mismatch is never verified',async()=>{
+ const storeId='aa000000-0000-0000-0000-000000000001';
+ for(const p of ['uber-direct','lalamove']){
+  const f=fixture(p),prior=f.rpc;
+  f.rpc=async(name,args)=>{
+   if(name.includes('merchant_status')||name.includes('merchant_setup_status')){assert.equal(args.p_store,storeId);assert.equal(args.p_environment,'sandbox');return result({configured:true,revision:1})}
+   if(name.includes('merchant_webhook_status')||name.includes('webhook_registration_status'))return result({configured:true,revision:2,events_verified:true,receiver_enabled:true,registration_state:'registered'});
+   return prior(name,args);
+  };
+  const r=await runDeliveryPreflight(p,{...f,storeId});assert.equal(r.merchant.configured,true);assert.equal(r.merchant.receiverPrepared,null);assert.equal(r.merchant.eventsVerified,null);assert.equal(r.fullHomologation,false);
+ }
+});

@@ -138,6 +138,7 @@ do $test$ declare j jsonb;begin
  assert jsonb_array_length(j)=1;
  assert j->0->>'scenario_id'='bb500000-0000-0000-0000-000000000001';
  assert j->0->>'dispatch_recorded'='false','synthetic row without send permit is not dispatch evidence';
+ assert j->0->>'reservation_state'='released' and j->0?'scenario_window_open' and j->0?'approval_expires_at';
  assert j->0->>'tracking_recorded'='false' and j->0->>'cancellation_recorded'='false';
  assert not (j->0 ?| array['account_reference','provider_reference','contact_fingerprint','evidence_hash']);
  assert public.pitacco_owner_delivery_sandbox_evidence('uber-direct')='[]'::jsonb;

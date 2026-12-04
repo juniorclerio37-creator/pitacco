@@ -184,6 +184,9 @@ begin
   select q.quoted_at stamp,jsonb_build_object(
    'scenario_id',q.id,'provider',q.provider,'environment','sandbox','quoted_at',q.quoted_at,
    'credential_revision',q.credential_revision,
+   'expires_at',q.expires_at,'approval_expires_at',x.approved_until,
+   'reservation_state',coalesce(d.state,'not_reserved'),
+   'scenario_window_open',q.expires_at>now() and x.approved_until>now(),
    'current_credential',exists(select 1 from pitacco_private.integration_credential_vault v where v.provider=q.provider and v.store_id=q.store_id and v.environment='sandbox' and v.revision=q.credential_revision and v.revoked_at is null and not exists(select 1 from pitacco_private.integration_credential_vault newer where newer.provider=v.provider and newer.store_id=v.store_id and newer.environment=v.environment and newer.revision>v.revision)),
    'dispatch_recorded',coalesce(d.send_permit is not null and d.provider_reference is not null and d.state in ('submitted','released'),false),
    'tracking_recorded',coalesce(d.send_permit is not null and s.verified_at is not null and s.snapshot->>'verified'='true' and s.snapshot->>'provider'=q.provider and s.snapshot->>'environment'='sandbox',false),
