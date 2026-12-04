@@ -17,7 +17,7 @@ declare q pitacco_private.integration_hub_quote%rowtype; j jsonb; sid text:=auth
 begin
  if not pitacco_private.integration_lalamove_manager_allowed(p_store,auth.uid(),sid) then raise exception 'Sem permissão' using errcode='42501';end if;
  perform pg_advisory_xact_lock(hashtextextended('delivery-hub:'||p_order::text,0));
- select * into q from pitacco_private.integration_hub_quote where id=p_quote and store_id=p_store and order_id=p_order and provider='lalamove' and environment='sandbox' for update;
+ select * into q from pitacco_private.integration_hub_quote where id=p_quote and store_id=p_store and order_id=p_order and provider in ('lalamove','uber-direct') and environment='sandbox' for update;
  if not found then raise exception 'Cotação de teste indisponível' using errcode='42501';end if;
  perform 1 from pitacco_private.integration_hub_sandbox_fixture where quote_id=q.id and approved_until>clock_timestamp() for share;
  if not found then raise exception 'Cenário sintético não autorizado' using errcode='42501';end if;
@@ -28,34 +28,54 @@ begin
 end $f$;
 create or replace function public.pitacco_delivery_hub_sandbox_begin(p_reservation uuid,p_contact_fingerprint text)
 returns jsonb language plpgsql security definer set search_path='' as $f$
-declare d pitacco_private.integration_hub_dispatch%rowtype;q pitacco_private.integration_hub_quote%rowtype;s pitacco_private.integration_lalamove_merchant_setup%rowtype;permit uuid;t timestamptz:=clock_timestamp(); oid uuid;
+declare d pitacco_private.integration_hub_dispatch%rowtype;q pitacco_private.integration_hub_quote%rowtype;permit uuid;t timestamptz:=clock_timestamp(); oid uuid;
 begin
  select order_id into oid from pitacco_private.integration_hub_dispatch where id=p_reservation;
  if not found then raise exception 'Reserva indisponível' using errcode='42501';end if;
  perform pg_advisory_xact_lock(hashtextextended('delivery-hub:'||oid::text,0));
- select * into d from pitacco_private.integration_hub_dispatch where id=p_reservation and environment='sandbox' and provider='lalamove' and state='reserved' and actor_session is not null for update;
+ select * into d from pitacco_private.integration_hub_dispatch where id=p_reservation and environment='sandbox' and provider in ('lalamove','uber-direct') and state='reserved' and actor_session is not null for update;
  if not found or not pitacco_private.integration_lalamove_manager_allowed(d.store_id,d.actor_id,d.actor_session::text) then raise exception 'Autorização indisponível' using errcode='42501';end if;
  select * into q from pitacco_private.integration_hub_quote where id=d.quote_id and store_id=d.store_id and order_id=d.order_id and provider=d.provider and environment=d.environment for share;
- if not found or q.fee_cents<>d.fee_cents or q.expires_at<=t+interval '2 seconds' or q.expires_at>q.quoted_at+interval '5 minutes' or q.continuation->>'serviceType' is null or jsonb_array_length(q.continuation->'stopIds') is distinct from 2 then raise exception 'Cotação indisponível' using errcode='22023';end if;
+ if not found or q.fee_cents<>d.fee_cents or q.expires_at<=t+interval '2 seconds' or (q.provider='lalamove' and (q.expires_at>q.quoted_at+interval '5 minutes' or q.continuation->>'serviceType' is null or jsonb_array_length(q.continuation->'stopIds') is distinct from 2)) or (q.provider='uber-direct' and (q.expires_at>q.quoted_at+interval '15 minutes' or q.provider_quote !~ '^dqt_[A-Za-z0-9_-]{1,156}$')) then raise exception 'Cotação indisponível' using errcode='22023';end if;
  perform 1 from pitacco_private.integration_hub_sandbox_fixture where quote_id=q.id and contact_fingerprint=p_contact_fingerprint and approved_until>t+interval '2 seconds' for share;
  if not found then raise exception 'Cenário sintético não autorizado' using errcode='42501';end if;
  perform pitacco_private.integration_hub_quote_scope(d.store_id,d.order_id,q.provider,q.environment,q.credential_revision,q.connection_revision,q.release_revision,q.order_fingerprint,'delivery.dispatch');
- select * into s from pitacco_private.integration_lalamove_merchant_setup where store_id=d.store_id and environment='sandbox' and credential_revision=q.credential_revision and account_fingerprint=q.account_reference and receiver_enabled and webhook_verified for share;
+ if d.provider='lalamove' then
+  perform 1 from pitacco_private.integration_lalamove_merchant_setup where store_id=d.store_id and environment='sandbox' and credential_revision=q.credential_revision and account_fingerprint=q.account_reference and receiver_enabled and webhook_verified for share;
+ else
+  perform 1 from pitacco_private.integration_uber_merchant_setup where store_id=d.store_id and environment='sandbox' and credential_revision=q.credential_revision and customer_id::text=q.account_reference and receiver_enabled and webhook_verified_at is not null for share;
+ end if;
  if not found then raise exception 'Conta de teste indisponível' using errcode='42501';end if;
  if exists(select 1 from pitacco_private.integration_hub_dispatch where order_id=d.order_id and id<>d.id and state<>'released') or exists(select 1 from public.deliveries where order_id=d.order_id and store_id=d.store_id and status<>'cancelada') then raise exception 'Entrega existente' using errcode='55000';end if;
  permit:=gen_random_uuid();
  update pitacco_private.integration_hub_dispatch set state='sending',send_permit=permit,updated_at=clock_timestamp() where id=d.id;
- return jsonb_build_object('state','sending','permitId',permit,'reservationId',d.id,'provider',d.provider,'environment','sandbox','storeId',d.store_id,'orderId',d.order_id,'accountReference',q.account_reference,'credentialRevision',q.credential_revision,'estimateId',q.provider_quote,'feeCents',q.fee_cents,'expiresAt',floor(extract(epoch from q.expires_at)*1000)::bigint,'serviceType',q.continuation->>'serviceType','stopIds',q.continuation->'stopIds','contactFingerprint',p_contact_fingerprint,'vehicle',q.vehicle,'routeMeters',q.route_meters);
+ return jsonb_build_object('state','sending','permitId',permit,'reservationId',d.id,'provider',d.provider,'environment','sandbox','storeId',d.store_id,'orderId',d.order_id,'accountReference',q.account_reference,'credentialRevision',q.credential_revision,'estimateId',q.provider_quote,'feeCents',q.fee_cents,'expiresAt',floor(extract(epoch from q.expires_at)*1000)::bigint,'serviceType',q.continuation->>'serviceType','stopIds',q.continuation->'stopIds','contactFingerprint',p_contact_fingerprint,'vehicle',q.vehicle,'routeMeters',q.route_meters,'externalOrderId',q.external_reference,'createdAt',floor(extract(epoch from q.quoted_at)*1000)::bigint);
 end $f$;
 create or replace function public.pitacco_delivery_hub_sandbox_finish(p_reservation uuid,p_permit uuid,p_reference text,p_state text)
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare d pitacco_private.integration_hub_dispatch%rowtype;oid uuid;
 begin
- if p_state is null or p_state not in ('submitted','uncertain') or (p_state='submitted' and p_reference is null) or (p_reference is not null and p_reference !~ '^[0-9]{1,30}$') then raise exception 'Resultado inválido' using errcode='22023';end if;
+ if p_state is null or p_state not in ('submitted','uncertain') or (p_state='submitted' and p_reference is null) or (p_reference is not null and p_reference !~ '^([0-9]{1,30}|del_[A-Za-z0-9_-]{1,156}) then raise exception 'Resultado inválido' using errcode='22023';end if;
  select order_id into oid from pitacco_private.integration_hub_dispatch where id=p_reservation;
  if not found then raise exception 'Reserva indisponível' using errcode='42501';end if;
  perform pg_advisory_xact_lock(hashtextextended('delivery-hub:'||oid::text,0));
- select * into d from pitacco_private.integration_hub_dispatch where id=p_reservation and environment='sandbox' and provider='lalamove' and send_permit=p_permit for update;
+ select * into d from pitacco_private.integration_hub_dispatch where id=p_reservation and environment='sandbox' and provider in ('lalamove','uber-direct') and send_permit=p_permit for update;
+ if not found then raise exception 'Envio indisponível' using errcode='42501';end if;
+ if p_reference is not null and ((d.provider='lalamove' and p_reference !~ '^[0-9]{1,30}$') or (d.provider='uber-direct' and p_reference !~ '^del_[A-Za-z0-9_-]{1,156}$')) then raise exception 'Referência divergente' using errcode='22023';end if;
+ if d.state=p_state and d.provider_reference is not distinct from p_reference then return jsonb_build_object('state',d.state);end if;
+ if d.state<>'sending' then raise exception 'Envio já finalizado' using errcode='55000';end if;
+ update pitacco_private.integration_hub_dispatch set state=p_state,provider_reference=p_reference,updated_at=clock_timestamp() where id=d.id;
+ return jsonb_build_object('state',p_state);
+end $f$;
+revoke all on function public.pitacco_delivery_hub_sandbox_reserve(uuid,uuid,uuid,bigint),public.pitacco_delivery_hub_sandbox_begin(uuid,text),public.pitacco_delivery_hub_sandbox_finish(uuid,uuid,text,text) from public,anon,authenticated,service_role;
+-- Keep reservation unavailable to production browser clients until test deployment.
+grant execute on function public.pitacco_delivery_hub_sandbox_begin(uuid,text),public.pitacco_delivery_hub_sandbox_finish(uuid,uuid,text,text) to service_role;
+commit;
+) then raise exception 'Resultado inválido' using errcode='22023';end if;
+ select order_id into oid from pitacco_private.integration_hub_dispatch where id=p_reservation;
+ if not found then raise exception 'Reserva indisponível' using errcode='42501';end if;
+ perform pg_advisory_xact_lock(hashtextextended('delivery-hub:'||oid::text,0));
+ select * into d from pitacco_private.integration_hub_dispatch where id=p_reservation and environment='sandbox' and provider in ('lalamove','uber-direct') and send_permit=p_permit for update;
  if not found then raise exception 'Envio indisponível' using errcode='42501';end if;
  if d.state=p_state and d.provider_reference is not distinct from p_reference then return jsonb_build_object('state',d.state);end if;
  if d.state<>'sending' then raise exception 'Envio já finalizado' using errcode='55000';end if;
