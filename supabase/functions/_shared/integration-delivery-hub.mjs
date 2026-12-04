@@ -20,8 +20,8 @@ function allowed(c,x){
 function validQuote(q,c,x,t){
  return q?.storeId===c.storeId&&q.orderId===c.orderId&&q.environment===c.environment&&q.externalOrderId===c.externalOrderId&&q.routeRevision===c.routeRevision&&q.provider===x.provider&&q.accountReference===x.accountReference&&q.credentialRevision===x.credentialRevision&&q.connectionRevision===x.connectionRevision&&id(q.estimateId)&&q.currency==='BRL'&&Number.isSafeInteger(q.feeCents)&&q.feeCents>=0&&(q.durationMinutes===null||Number.isSafeInteger(q.durationMinutes)&&q.durationMinutes>=0)&&Number.isSafeInteger(q.createdAt)&&q.createdAt<=t+60000&&Number.isSafeInteger(q.expiresAt)&&q.expiresAt>t&&q.expiresAt>q.createdAt&&q.expiresAt-q.createdAt<=86400000&&partnerQuoteVehicleAllowed(q,c.routeMeters);
 }
-const sameRoute=(a,b)=>a.routeRevision===b.routeRevision&&a.routeMeters===b.routeMeters&&a.externalOrderId===b.externalOrderId;
-const sameConnection=(a,b)=>a.provider===b.provider&&a.accountReference===b.accountReference&&a.credentialRevision===b.credentialRevision&&a.connectionRevision===b.connectionRevision;
+const sameRoute=(a,b)=>a.routeRevision===b.routeRevision&&a.routeMeters===b.routeMeters&&a.externalOrderId===b.externalOrderId&&a.orderFingerprint===b.orderFingerprint;
+const sameConnection=(a,b)=>a.provider===b.provider&&a.accountReference===b.accountReference&&a.credentialRevision===b.credentialRevision&&a.connectionRevision===b.connectionRevision&&a.releaseRevision===b.releaseRevision;
 function boundedCall(adapter,c,x,timeoutMs){
  const controller=new AbortController();let timer;
  return Promise.race([Promise.resolve().then(()=>adapter.getQuotes(c,x,{signal:controller.signal})),new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('quote_timeout'))},timeoutMs)})]).finally(()=>clearTimeout(timer));
