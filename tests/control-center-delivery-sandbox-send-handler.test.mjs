@@ -63,3 +63,14 @@ test('99 store quote cannot cross account or fall back to global',async()=>{
  assert.equal((await make(true)(request(input))).status,503);
  const r=await make(false)(request(input));assert.equal(r.status,200);assert.equal((await r.json()).reservation_available,false);assert.equal(calls,1);
 });
+
+test('99 store send requires the exact authorized store, fee and single reservation',async()=>{
+ const body={action:'sendStore99',store_id:id(1),scenario_id:id(2),fee_cents:900,confirmed:true};
+ const a={authorized:true,environment:'sandbox',storeId:id(1),scenario_id:id(2),reservation_id:id(3),accountId:id(4),credentialRevision:1,fee_cents:900};
+ let calls=0;
+ const make=changed=>{let reads=0;return createSandboxSendHandler({storeSend99Enabled:true,authorizeStoreSend99:async()=>changed&&++reads>1?{...a,storeId:id(9)}:a,runStoreSend99:async({storeId,recheck})=>{await recheck();assert.equal(storeId,id(1));calls++;return {state:'uncertain'}}})};
+ assert.equal((await make(false)(request({...body,confirmed:false}))).status,400);
+ assert.equal((await make(true)(request(body))).status,503);
+ assert.equal(calls,0);
+ const r=await make(false)(request(body));assert.equal(r.status,200);assert.equal((await r.json()).state,'uncertain');assert.equal(calls,1);
+});

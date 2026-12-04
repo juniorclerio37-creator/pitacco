@@ -64,7 +64,7 @@ export async function runDeliveryPreflight(provider,{rpc,invoke,storeId=null}){
    receiverPrepared:linked?(isUber?webhook.receiver_enabled===true:webhook.registration_state==='registered'):null,
    eventsVerified:linked?webhook.events_verified===true:null};
  }
- return {provider,steps,scenarios,merchant,releaseAvailable:releaseKnown?row.platform_enabled:null,fullHomologation:false};
+ return {provider,storeId,steps,scenarios,merchant,releaseAvailable:releaseKnown?row.platform_enabled:null,fullHomologation:false};
 }
 
 const isUuid=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
@@ -149,5 +149,21 @@ export async function quoteStore99Sandbox(storeId,{invoke,confirmed=false}={}){
  if(!isUuid(storeId)||confirmed!==true||typeof invoke!=='function')throw Error('quote_not_authorized');
  const r=await invoke('integration-delivery-sandbox-send',{body:{action:'quoteStore99',store_id:storeId,confirmed:true}}),d=r?.data;
  if(r?.error||d?.state!=='quoted'||d.store_id!==storeId||d.environment!=='sandbox'||!isUuid(d.scenario_id)||!Number.isSafeInteger(d.fee_cents)||d.fee_cents<0||!revision(d.credential_revision)||d.dispatch_sent!==false||d.reservation_available!==false)throw Error('quote_unconfirmed');
+ return d;
+}
+
+export function canUseStore99Scenario(report,s,storeId,state,now=Date.now()){
+ return !!(report?.provider==='99entrega'&&isUuid(storeId)&&report.storeId===storeId&&report.scenarios?.includes(s)&&s.store_id===storeId&&isUuid(s.scenario_id)&&s.current_credential===true&&revision(s.credential_revision)&&Number.isFinite(Date.parse(s.quoted_at))&&Date.parse(s.expires_at)>now&&s.reservation_state===state&&Number.isSafeInteger(s.fee_cents)&&s.fee_cents>=0);
+}
+export async function reserveStore99Scenario(report,s,storeId,{rpc,confirmed=false}={}){
+ if(confirmed!==true||!canUseStore99Scenario(report,s,storeId,'not_reserved')||typeof rpc!=='function')throw Error('reservation_not_authorized');
+ const r=await rpc('pitacco_owner_99entrega_store_reserve',{p_store:storeId,p_quote:s.scenario_id,p_fee:s.fee_cents,p_confirmed:true}),d=r?.data;
+ if(r?.error||d?.scenario_id!==s.scenario_id||d.storeId!==storeId||d.environment!=='sandbox'||d.state!=='reserved'||d.provider_called!==false||d.fee_cents!==s.fee_cents)throw Error('reservation_unconfirmed');
+ return d;
+}
+export async function sendStore99Scenario(report,s,storeId,{invoke,confirmed=false}={}){
+ if(confirmed!==true||!canUseStore99Scenario(report,s,storeId,'reserved')||typeof invoke!=='function')throw Error('send_not_authorized');
+ const r=await invoke('integration-delivery-sandbox-send',{body:{action:'sendStore99',store_id:storeId,scenario_id:s.scenario_id,fee_cents:s.fee_cents,confirmed:true}}),d=r?.data;
+ if(r?.error||d?.scenario_id!==s.scenario_id||d.store_id!==storeId||d.environment!=='sandbox'||!['submitted','uncertain'].includes(d.state))throw Error('send_unconfirmed');
  return d;
 }

@@ -70,7 +70,29 @@ set local role service_role;
 do $test$ declare a uuid:='ad300000-0000-0000-0000-000000000001';s uuid:='ad200000-0000-0000-0000-000000000001';u uuid:='ad100000-0000-0000-0000-000000000001';o uuid:='ad400000-0000-0000-0000-000000000001';j jsonb;begin
  j:=public.pitacco_99entrega_store_quote_record(s,u,u,a,1,o,'pitacco-test-'||o::text,'store-quote',900,now(),now()+interval '5 minutes',repeat('a',64));
  assert j->>'storeId'=s::text;
+ perform set_config('test.store99_quote',j->>'quoteId',true);
  begin perform public.pitacco_99entrega_dispatch_reserve((j->>'quoteId')::uuid,900,repeat('a',64));raise exception 'store quote allowed through global reserve';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+set local role authenticated;
+do $test$ declare s uuid:='ad200000-0000-0000-0000-000000000001';q uuid:=current_setting('test.store99_quote')::uuid;j jsonb;begin
+ begin perform public.pitacco_owner_99entrega_store_reserve(s,q,899,true);raise exception 'fee mismatch';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_owner_99entrega_store_reserve('ad200000-0000-0000-0000-000000000002',q,900,true);raise exception 'cross store';exception when insufficient_privilege then null;end;
+ j:=public.pitacco_owner_99entrega_store_reserve(s,q,900,true);
+ assert j->>'storeId'=s::text and j->>'state'='reserved' and j->>'provider_called'='false';
+ j:=public.pitacco_owner_99entrega_store_send_authorize(s,q,900,true);
+ perform set_config('test.store99_reservation',j->>'reservation_id',true);
+ assert j->>'storeId'=s::text;
+end $test$;
+reset role;
+set local role service_role;
+do $test$ declare s uuid:='ad200000-0000-0000-0000-000000000001';r uuid:=current_setting('test.store99_reservation')::uuid;begin
+ assert public.pitacco_99entrega_portal_dispatch_context(r) is null;
+ assert public.pitacco_99entrega_store_portal_dispatch_context(s,r)->>'storeId'=s::text;
+ begin perform public.pitacco_99entrega_dispatch_begin(r);raise exception 'global send accepted';exception when insufficient_privilege then null;end;
+ assert public.pitacco_99entrega_store_dispatch_begin(s,r)->>'state'='sending';
+ assert public.pitacco_99entrega_dispatch_finish(r,null)->>'state'='uncertain';
+ begin perform public.pitacco_99entrega_store_dispatch_begin(s,r);raise exception 'replay accepted';exception when insufficient_privilege then null;end;
 end $test$;
 reset role;
 update pitacco_private.integration_credential_vault set revoked_at=now() where provider='99entrega' and store_id='ad200000-0000-0000-0000-000000000001';

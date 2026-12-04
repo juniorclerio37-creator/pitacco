@@ -8,7 +8,7 @@ async function read(req){
  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>2048)throw Error('invalid_body');raw+=decoder.decode(value,{stream:true})}return JSON.parse(raw+decoder.decode())}
  finally{void reader.cancel().catch(()=>{});reader.releaseLock()}
 }
-export function createSandboxSendHandler({enabled,authorize,loadFixture,run,cancelEnabled=false,authorizeCancel,runCancel,quote99Enabled=false,authorizeQuote99,runQuote99,send99Enabled=false,authorizeSend99,runSend99,cancel99Enabled=false,reconcile99Enabled=false,authorizeCancel99,runCancel99,partnerQuoteEnabled=false,authorizePartnerQuote,runPartnerQuote,lalamoveEnrollEnabled=false,storeQuote99Enabled=false,authorizeStoreQuote99,runStoreQuote99}={}){
+export function createSandboxSendHandler({enabled,authorize,loadFixture,run,cancelEnabled=false,authorizeCancel,runCancel,quote99Enabled=false,authorizeQuote99,runQuote99,send99Enabled=false,authorizeSend99,runSend99,cancel99Enabled=false,reconcile99Enabled=false,authorizeCancel99,runCancel99,partnerQuoteEnabled=false,authorizePartnerQuote,runPartnerQuote,lalamoveEnrollEnabled=false,storeQuote99Enabled=false,authorizeStoreQuote99,runStoreQuote99,storeSend99Enabled=false,authorizeStoreSend99,runStoreSend99}={}){
  return async req=>{
   const origin=req.headers.get('origin'),headers={'cache-control':'no-store','vary':'Origin','x-content-type-options':'nosniff'};
   if(origin===originAllowed){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
@@ -62,6 +62,20 @@ export function createSandboxSendHandler({enabled,authorize,loadFixture,run,canc
     const r=await runCancel99({intentId:a.intent_id,accountId:a.accountId,credentialRevision:a.credentialRevision,reconcile,recheck});
     if(!(reconcile?['checking','unavailable','cancellation_observed']:['cancellation_requested','cancellation_rejected','uncertain']).includes(r?.state)||r.allowNewDispatch!==false)return reply(503,'unconfirmed');
     return reply(200,r.state,{scenario_id:a.scenario_id,environment:'sandbox',allowNewDispatch:false});
+   }catch{return reply(503,'unconfirmed')}
+  }
+  if(input?.action==='sendStore99'){
+   if(storeSend99Enabled!==true||typeof authorizeStoreSend99!=='function'||typeof runStoreSend99!=='function')return reply(503,'disabled');
+   if(Object.keys(input).sort().join(',')!=='action,confirmed,fee_cents,scenario_id,store_id'||input.confirmed!==true||!uuid(input.store_id)||!uuid(input.scenario_id)||!Number.isSafeInteger(input.fee_cents)||input.fee_cents<0)return reply(400,'invalid_request');
+   const args={p_store:input.store_id,p_quote:input.scenario_id,p_fee:input.fee_cents,p_confirmed:true};
+   const valid=a=>a?.authorized===true&&a.storeId===input.store_id&&a.environment==='sandbox'&&a.scenario_id===input.scenario_id&&a.fee_cents===input.fee_cents&&uuid(a.reservation_id)&&uuid(a.accountId)&&Number.isSafeInteger(a.credentialRevision)&&a.credentialRevision>0;
+   let a;try{a=await authorizeStoreSend99(args,auth)}catch{return reply(403,'forbidden')}
+   if(!valid(a))return reply(403,'forbidden');
+   try{
+    const recheck=async()=>{const b=await authorizeStoreSend99(args,auth);if(!valid(b)||b.reservation_id!==a.reservation_id||b.accountId!==a.accountId||b.credentialRevision!==a.credentialRevision)throw Error('authorization_changed')};
+    const result=await runStoreSend99({storeId:a.storeId,scenarioId:a.scenario_id,reservationId:a.reservation_id,accountId:a.accountId,credentialRevision:a.credentialRevision,feeCents:a.fee_cents,recheck});
+    if(!['submitted','uncertain'].includes(result?.state))return reply(503,'unconfirmed');
+    return reply(200,result.state,{scenario_id:a.scenario_id,store_id:a.storeId,environment:'sandbox'});
    }catch{return reply(503,'unconfirmed')}
   }
   if(input?.action==='send99'){

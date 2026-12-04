@@ -23,6 +23,7 @@ type Store99Fixture={storeId:string,accountId:string,credentialRevision:number,a
 let store99Fixtures:Store99Fixture[]=[];
 try{const raw=env('PITACCO_99ENTREGA_STORE_QUOTE_FIXTURES');if(raw&&raw.length<=65536){const f=JSON.parse(raw);if(Array.isArray(f)&&f.length<=64)store99Fixtures=f}}catch{/* unavailable */}
 const storeQuote99Enabled=env('PITACCO_99ENTREGA_STORE_QUOTE_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey&&store99Fixtures.length);
+const storeSend99Enabled=storeQuote99Enabled&&env('PITACCO_99ENTREGA_STORE_SEND_ENABLED')==='true';
 const quote99Enabled=env('PITACCO_99ENTREGA_SANDBOX_QUOTE_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey&&fixture99);
 const send99Enabled=env('PITACCO_99ENTREGA_SANDBOX_SEND_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey&&fixture99);
 const cancel99Enabled=env('PITACCO_99ENTREGA_SANDBOX_CANCEL_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey);
@@ -34,7 +35,14 @@ try{const raw=env('PITACCO_PARTNER_SANDBOX_QUOTE_FIXTURES');if(raw&&raw.length<=
 const partnerQuoteEnabled=env('PITACCO_PARTNER_SANDBOX_QUOTE_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey&&quoteFixtures.length);
 const lalamoveEnrollEnabled=partnerQuoteEnabled&&env('PITACCO_LALAMOVE_SANDBOX_ENROLL_ENABLED')==='true';
 const enabled=sendConfigured&&(Object.keys(fixtures).length>0||quoteFixtures.some(f=>f?.provider==='lalamove'&&f.orderId&&f.dispatchFixture));
-Deno.serve(createSandboxSendHandler({partnerQuoteEnabled,lalamoveEnrollEnabled,storeQuote99Enabled,
+Deno.serve(createSandboxSendHandler({partnerQuoteEnabled,lalamoveEnrollEnabled,storeQuote99Enabled,storeSend99Enabled,
+ authorizeStoreSend99:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_99entrega_store_send_authorize',body,auth,publicKey)},
+ runStoreSend99:async(input:{storeId:string,scenarioId:string,reservationId:string,accountId:string,credentialRevision:number,feeCents:number,recheck:()=>Promise<void>})=>{
+  if(!storeSend99Enabled||!masterKey)throw Error('disabled');
+  const f=store99Fixtures.filter(x=>x?.storeId===input.storeId&&x.accountId===input.accountId&&x.credentialRevision===input.credentialRevision&&Date.parse(x.approvedUntil)>Date.now());
+  if(f.length!==1)throw Error('fixture_unavailable');const approved=f[0];
+  return create99EntregaPortalDispatchRunner({keyId,masterKey,rpc:(name:string,body:unknown)=>rpc(name,body,'Bearer '+serviceKey,serviceKey),loadFixture:async(accountId:string,revision:number,storeId:string|null)=>approved.accountId===accountId&&approved.credentialRevision===revision&&approved.storeId===storeId&&Date.parse(approved.approvedUntil)>Date.now()?approved.fixture:null})({...input,recheck:async()=>{if(Date.parse(approved.approvedUntil)<=Date.now())throw Error('fixture_expired');await input.recheck()}});
+ },
  authorizeStoreQuote99:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_99entrega_store_quote_authorize',body,auth,publicKey)},
  runStoreQuote99:async(input:{storeId:string,accountId:string,credentialRevision:number,actorId:string,sessionId:string,recheck:()=>Promise<void>})=>{
   if(!storeQuote99Enabled||!masterKey)throw Error('disabled');
