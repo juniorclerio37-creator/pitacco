@@ -20,8 +20,8 @@ android {
         applicationId 'br.com.pitacco.entregador'
         minSdk 26
         targetSdk 35
-        versionCode 38
-        versionName '2.0.18'
+        versionCode 39
+        versionName '2.0.19'
         manifestPlaceholders = [pitaccoAppLabel: 'Pitacco Entregador']
     }
     buildTypes {

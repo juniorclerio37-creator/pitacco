@@ -4,7 +4,7 @@ on:
     paths: ['pedidos/android-app/**', '.github/workflows/pedidos-apk.yml', 'scripts/build-pedidos-alert-audio.py', 'revisions/0.12/mobile_orders_0142.py', 'revisions/0.12/web/mobile*.mjs', 'revisions/0.12/web/Mobile*.jsx', 'supabase/migrations/**', 'tests/mobile-orders.test.mjs']
   workflow_dispatch:
   push:
-    branches: [main, 'work/integration-hub']
+    branches: [main, 'work/integration-hub', 'fix/incident-alert-coverage-20261204']
     paths: ['pedidos/android-app/release-approval.json', '.github/workflows/pedidos-apk.yml', '.github/workflows/unified-return-validation.yml']
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
           if-no-files-found: error
   signed:
     name: Compilar APK oficial para homologação
-    if: ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/work/integration-hub')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'work/pitacco-pedidos' || github.head_ref == 'work/pedidos-brand-icon' || github.head_ref == 'work/pedidos-safe-area' || github.head_ref == 'work/pedidos-bluetooth' || github.head_ref == 'work/merchant-staff-permissions') && github.base_ref == 'main')
+    if: ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/work/integration-hub' || github.ref == 'refs/heads/fix/incident-alert-coverage-20261204')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'work/pitacco-pedidos' || github.head_ref == 'work/pedidos-brand-icon' || github.head_ref == 'work/pedidos-safe-area' || github.head_ref == 'work/pedidos-bluetooth' || github.head_ref == 'work/merchant-staff-permissions') && github.base_ref == 'main')
     needs: test
     permissions:
       contents: read
@@ -92,10 +92,10 @@ jobs:
           trap 'rm -f "$PITACCO_ANDROID_KEYSTORE"' EXIT
           printf '%s' "$PITACCO_ANDROID_KEYSTORE_BASE64" | base64 -d > "$PITACCO_ANDROID_KEYSTORE"
           bash sign-release.sh app/build/outputs/apk/release/app-release-unsigned.apk distribution
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging distribution/Pitacco-Pedidos-1.0.1.apk | grep -F "package: name='br.com.pitacco.pedidos'" | grep -F "versionCode='2'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging distribution/Pitacco-Pedidos-1.0.2.apk | grep -F "package: name='br.com.pitacco.pedidos'" | grep -F "versionCode='3'"
       - uses: actions/upload-artifact@v4
         with:
-          name: Pitacco-Pedidos-1.0.1-assinado-homologacao
+          name: Pitacco-Pedidos-1.0.2-assinado-homologacao
           path: pedidos/android-app/distribution/*
           if-no-files-found: error
           retention-days: 7
@@ -114,13 +114,13 @@ jobs:
           import json
           with open('pedidos/android-app/release-approval.json') as f:
               approval=json.load(f)
-          assert approval.get('approved') is True and approval.get('version')=='1.0.1'
+          assert approval.get('approved') is True and approval.get('version')=='1.0.2'
           assert approval.get('approval_date') and approval.get('scope')=='Consolidated Pitacco release'
           print('Explicit owner authorization for this Android release confirmed.')
           PY
       - uses: actions/download-artifact@v4
         with:
-          name: Pitacco-Pedidos-1.0.1-assinado-homologacao
+          name: Pitacco-Pedidos-1.0.2-assinado-homologacao
           path: distribution
       - name: Verify signed package checksum
         working-directory: distribution
@@ -129,4 +129,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "pitacco-pedidos-v1.0.1-${GITHUB_SHA:0:12}" distribution/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --title "Pitacco Pedidos v1.0.1" --notes "Aplicativo exclusivo para operação de pedidos. Windows vinculado permanece responsável pela impressão automática. Impressão Bluetooth e Wi-Fi, configuração de impressoras por setor e notificações opt-in. A impressão automática depende de vínculo exclusivo e app aberto. A disponibilidade dos recursos depende da ativação do backend; compatibilidade física deve ser confirmada."
+          gh release create "pitacco-pedidos-v1.0.2-${GITHUB_SHA:0:12}" distribution/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --title "Pitacco Pedidos v1.0.2" --notes "Atualização interna do aplicativo, ocorrências e devoluções. Aplicativo exclusivo para operação de pedidos. Windows vinculado permanece responsável pela impressão automática. Impressão Bluetooth e Wi-Fi, configuração de impressoras por setor e notificações opt-in. A impressão automática depende de vínculo exclusivo e app aberto. A disponibilidade dos recursos depende da ativação do backend; compatibilidade física deve ser confirmada."

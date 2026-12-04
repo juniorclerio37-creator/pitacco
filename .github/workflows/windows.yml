@@ -9,7 +9,7 @@ on:
       - 'scripts/build-windows-brand-icon.py'
       - 'config/vps-public.json'
   push:
-    branches: [main, 'work/integration-hub']
+    branches: [main, 'work/integration-hub', 'fix/incident-alert-coverage-20261204']
     tags: ['v*']
     paths:
       - 'revisions/0.12/**'
@@ -139,7 +139,7 @@ jobs:
           assert '*' not in directives['connect-src']
           assert directives['object-src'] == ["'none'"]
           assert directives['default-src'] == ["'self'"]
-          assert config['version'] == '0.12.61'
+          assert config['version'] == '0.12.62'
           print('CSP production endpoint, WebSocket and security restrictions validated.')
       - name: Instalador NSIS
         env:
