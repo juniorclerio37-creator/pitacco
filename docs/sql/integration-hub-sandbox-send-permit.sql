@@ -194,15 +194,16 @@ begin
  if auth.uid() is null or auth.jwt()->>'aal' is distinct from 'aal2' or not pitacco_private.integration_vault_owner_allowed(auth.uid(),auth.jwt()->>'session_id') then raise exception 'Sem permissão' using errcode='42501';end if;
  if p_provider is null or p_provider not in ('lalamove','uber-direct','99entrega','ifood-shipping') then raise exception 'Conector sem projeção de evidências' using errcode='22023';end if;
  if p_provider='99entrega' then
-  -- The original 99 test ledger does not persist the credential revision or
-  -- quote creation time. Never invent either, or infer a final charge.
+  -- Legacy quotes without a creation timestamp remain historical evidence.
+  -- Newly recorded quotes carry their actual credential revision and timestamp.
   return coalesce((select jsonb_agg(z.j order by z.stamp desc) from (
    select q.expires_at stamp,jsonb_build_object('scenario_id',q.id,'provider','99entrega','environment','sandbox','expires_at',q.expires_at,
-    'credential_revision',null,'current_credential',null,
+    'credential_revision',case when q.quoted_at is not null then q.credential_revision end,'current_credential',case when q.quoted_at is not null and q.credential_revision is not null then pitacco_private.integration_99entrega_quote_credential(q.id) is not null end,
+    'fee_cents',q.fee_cents,'reservation_state',coalesce(r.state,'not_reserved'),
     'dispatch_recorded',coalesce(r.state='submitted' and d.environment_verified,false),
     'tracking_recorded',coalesce(r.state='submitted' and d.environment_verified and (d.revision>1 or (c.permit_id is not null and c.cancellation_observed_at>=c.sent_at and c.cancellation_observed_reference=c.observed_reference)),false),
     'cancellation_observed',coalesce(r.state='submitted' and d.environment_verified and c.permit_id is not null and c.cancellation_observed_at>=c.sent_at and c.cancellation_observed_reference=c.observed_reference,false),
-    'cancellation_recorded',false) j
+    'cancellation_recorded',false)||case when q.quoted_at is not null then jsonb_build_object('quoted_at',q.quoted_at) else '{}'::jsonb end j
    from pitacco_private.integration_dispatch_test_quote q
    join pitacco_private.integration_webhook_account a on a.id=q.account_id and a.provider='99entrega' and a.environment='sandbox' and a.verified_at is not null
    left join pitacco_private.integration_dispatch_test_reservation r on r.quote_id=q.id and r.account_id=q.account_id and r.test_order_id=q.test_order_id and r.external_reference=q.external_reference

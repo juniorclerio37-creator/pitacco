@@ -60,6 +60,23 @@ begin
  return q.credential_revision;
 end $f$;
 revoke all on function pitacco_private.integration_99entrega_quote_credential(uuid) from public,anon,authenticated,service_role;
+-- Resolve the one independently attested global pilot account. Do not choose
+-- arbitrarily when multiple accounts are configured; no browser account input.
+create or replace function public.pitacco_owner_99entrega_quote_authorize()
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a record;n integer:=0;j jsonb;
+begin
+ if auth.uid() is null or auth.jwt()->>'aal' is distinct from 'aal2' or not pitacco_private.integration_vault_owner_allowed(auth.uid(),auth.jwt()->>'session_id') then raise exception 'Sem permissão' using errcode='42501';end if;
+ for a in select id,sandbox_credential_revision from pitacco_private.integration_webhook_account where provider='99entrega' and environment='sandbox' and store_id is null and enabled and verified_at is not null and sandbox_credential_revision is not null loop
+  if public.pitacco_99entrega_bound_sandbox_credential(a.id,a.sandbox_credential_revision) is not null then
+   n:=n+1;j:=jsonb_build_object('authorized',true,'accountId',a.id,'credentialRevision',a.sandbox_credential_revision,'environment','sandbox');
+  end if;
+ end loop;
+ if n<>1 then return jsonb_build_object('authorized',false);end if;
+ return j;
+end $f$;
+revoke all on function public.pitacco_owner_99entrega_quote_authorize() from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_99entrega_quote_authorize() to authenticated;
 -- Persist a real response from the trusted quotation worker, not a browser.
 -- Synthetic UUIDs must not reference any actual sale.
 create or replace function public.pitacco_99entrega_test_quote_record(p_account uuid,p_revision bigint,p_test_order uuid,p_external text,p_estimate text,p_fee bigint,p_quoted timestamptz,p_expires timestamptz,p_fingerprint text)

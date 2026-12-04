@@ -1,3 +1,4 @@
+import {create99EntregaQuoteRunner} from '../_shared/integration-99entrega-quote-runner.mjs';
 import {createSandboxSendHandler} from './handler.mjs';
 import {createSandboxCancelRunner} from '../_shared/integration-delivery-sandbox-cancel-runner.mjs';
 import {createSandboxDispatchRunner} from '../_shared/integration-delivery-sandbox-dispatch-runner.mjs';
@@ -14,7 +15,16 @@ async function rpc(name:string,body:unknown,auth:string,key:string){
 }
 const enabled=env('PITACCO_DELIVERY_SANDBOX_SEND_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey)&&Object.keys(fixtures).length>0;
 const cancelEnabled=env('PITACCO_DELIVERY_SANDBOX_CANCEL_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey);
-Deno.serve(createSandboxSendHandler({enabled,cancelEnabled,
+// Independently approved provider sandbox fixture, never an actual sale.
+let fixture99:{accountId:string,credentialRevision:number,fixture:Record<string,unknown>}|null=null;
+try{const raw=env('PITACCO_99ENTREGA_SANDBOX_QUOTE_FIXTURE');if(raw&&raw.length<=16000)fixture99=JSON.parse(raw)}catch{/* unavailable */}
+const quote99Enabled=env('PITACCO_99ENTREGA_SANDBOX_QUOTE_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey&&fixture99);
+Deno.serve(createSandboxSendHandler({enabled,cancelEnabled,quote99Enabled,
+ authorizeQuote99:(auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_99entrega_quote_authorize',{},auth,publicKey)},
+ runQuote99:async(input:{accountId:string,credentialRevision:number,recheck:()=>Promise<void>})=>{
+  if(!quote99Enabled||!masterKey)throw Error('disabled');
+  return create99EntregaQuoteRunner({keyId,masterKey,rpc:(name:string,body:unknown)=>rpc(name,body,'Bearer '+serviceKey,serviceKey),loadFixture:async(accountId:string,revision:number)=>fixture99?.accountId===accountId&&fixture99?.credentialRevision===revision?fixture99.fixture:null})(input);
+ },
  authorizeCancel:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_delivery_sandbox_cancel_authorize',body,auth,publicKey)},
  runCancel:async({intentId,recheck}:{intentId:string,recheck:()=>Promise<void>})=>{
   if(!cancelEnabled||!masterKey)throw Error('disabled');

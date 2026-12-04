@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation,canCancelSandboxScenario,cancelSandboxScenario} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
+import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation,canSendSandboxReservation,sendSandboxReservation,canCancelSandboxScenario,cancelSandboxScenario,quote99Sandbox} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
 const result=data=>({data,error:null});
 const vault={configured:true,revision:2};
 const registry=p=>[{provider:p,connector_ready:false,production_approved:false,platform_enabled:false}];
@@ -104,4 +104,10 @@ test('cancel only verified submitted test before pickup, regardless of quote exp
  let calls=0;const invoke=async(name,args)=>{calls++;assert.equal(args.body.action,'cancel');assert.equal(args.body.store_has_package,true);return result({scenario_id:s.scenario_id,environment:'sandbox',state:'cancellation_requested',allowNewDispatch:false})};
  let denied=false;try{await cancelSandboxScenario(report,s,storeId,{invoke,feeAck:true})}catch{denied=true}assert.equal(denied,true);assert.equal(calls,0);
  assert.equal((await cancelSandboxScenario(report,s,storeId,{invoke,feeAck:true,storeHasPackage:true})).state,'cancellation_requested');assert.equal(calls,1);
+});
+
+test('99 quotation uses the existing portal endpoint without customer or account fields',async()=>{
+ let calls=0;const invoke=async(name,args)=>{calls++;assert.equal(name,'integration-delivery-sandbox-send');assert.equal(JSON.stringify(args.body),JSON.stringify({action:'quote99',confirmed:true}));return result({state:'quoted',environment:'sandbox',scenario_id:'aa000000-0000-0000-0000-000000000001',fee_cents:900,credential_revision:1})};
+ let denied=false;try{await quote99Sandbox({invoke})}catch{denied=true}assert.equal(denied,true);assert.equal(calls,0);
+ assert.equal((await quote99Sandbox({invoke,confirmed:true})).fee_cents,900);assert.equal(calls,1);
 });

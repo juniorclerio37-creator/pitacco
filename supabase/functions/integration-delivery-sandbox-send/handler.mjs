@@ -8,7 +8,7 @@ async function read(req){
  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>2048)throw Error('invalid_body');raw+=decoder.decode(value,{stream:true})}return JSON.parse(raw+decoder.decode())}
  finally{void reader.cancel().catch(()=>{});reader.releaseLock()}
 }
-export function createSandboxSendHandler({enabled,authorize,loadFixture,run,cancelEnabled=false,authorizeCancel,runCancel}={}){
+export function createSandboxSendHandler({enabled,authorize,loadFixture,run,cancelEnabled=false,authorizeCancel,runCancel,quote99Enabled=false,authorizeQuote99,runQuote99}={}){
  return async req=>{
   const origin=req.headers.get('origin'),headers={'cache-control':'no-store','vary':'Origin','x-content-type-options':'nosniff'};
   if(origin===originAllowed){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
@@ -20,6 +20,19 @@ export function createSandboxSendHandler({enabled,authorize,loadFixture,run,canc
   const auth=req.headers.get('authorization');
   if(!auth||!/^Bearer [^\s]+$/.test(auth)||auth.length>8192)return reply(401,'unauthorized');
   let input;try{input=await read(req)}catch{return reply(400,'invalid_request')}
+  if(input?.action==='quote99'){
+   if(quote99Enabled!==true||typeof authorizeQuote99!=='function'||typeof runQuote99!=='function')return reply(503,'disabled');
+   if(Object.keys(input).sort().join(',')!=='action,confirmed'||input.confirmed!==true)return reply(400,'invalid_request');
+   let a;try{a=await authorizeQuote99(auth)}catch{return reply(403,'forbidden')}
+   const valid=x=>x?.authorized===true&&x.environment==='sandbox'&&uuid(x.accountId)&&Number.isSafeInteger(x.credentialRevision)&&x.credentialRevision>0;
+   if(!valid(a))return reply(403,'sandbox_account_unavailable');
+   try{
+    const recheck=async()=>{const current=await authorizeQuote99(auth);if(!valid(current)||current.accountId!==a.accountId||current.credentialRevision!==a.credentialRevision)throw Error('authorization_changed')};
+    const result=await runQuote99({accountId:a.accountId,credentialRevision:a.credentialRevision,recheck});
+    if(!uuid(result?.quoteId)||!Number.isSafeInteger(result.feeCents)||result.feeCents<0||result.environment!=='sandbox'||result.credentialRevision!==a.credentialRevision)return reply(503,'unconfirmed');
+    return reply(200,'quoted',{scenario_id:result.quoteId,environment:'sandbox',fee_cents:result.feeCents,credential_revision:result.credentialRevision});
+   }catch{return reply(503,'unconfirmed')}
+  }
   if(input?.action==='cancel'){
    if(cancelEnabled!==true||![authorizeCancel,runCancel].every(f=>typeof f==='function'))return reply(503,'disabled');
    if(Object.keys(input).sort().join(',')!=='action,fee_ack,provider,scenario_id,store_has_package,store_id'||!uuid(input.store_id)||!uuid(input.scenario_id)||!['lalamove','uber-direct'].includes(input.provider)||input.fee_ack!==true||input.store_has_package!==true)return reply(400,'invalid_request');

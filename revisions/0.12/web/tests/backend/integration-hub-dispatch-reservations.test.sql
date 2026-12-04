@@ -61,6 +61,9 @@ insert into pitacco_private.platform_owner(user_id,login_name_hash) values('f910
 select set_config('request.jwt.claim.sub','f9100000-0000-0000-0000-000000000001',true);
 select set_config('request.jwt.claims','{"aal":"aal2","session_id":"f9100000-0000-0000-0000-000000000001"}',true);
 set local role authenticated;
+do $test$ begin
+ assert public.pitacco_owner_99entrega_quote_authorize()->>'credentialRevision'='1';
+end $test$;
 do $test$ declare j jsonb;v jsonb;begin
  j:=public.pitacco_owner_delivery_sandbox_evidence('99entrega');
  select value into v from jsonb_array_elements(j) where value->>'scenario_id'='f9300000-0000-0000-0000-000000000004';
@@ -71,6 +74,7 @@ do $test$ declare j jsonb;v jsonb;begin
 end $test$;
 reset role;
 do $test$ begin
+ assert not has_function_privilege('anon','public.pitacco_owner_99entrega_quote_authorize()','execute');
  assert not has_function_privilege('authenticated','public.pitacco_99entrega_bound_sandbox_credential(uuid,bigint)','execute');
  assert not has_function_privilege('authenticated','public.pitacco_99entrega_test_quote_record(uuid,bigint,uuid,text,text,bigint,timestamptz,timestamptz,text)','execute');
 end $test$;
