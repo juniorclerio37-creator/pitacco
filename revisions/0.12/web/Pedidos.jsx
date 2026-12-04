@@ -1,6 +1,8 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Bike, CheckCircle2, ChefHat, Clock3, ClipboardList, FileText, Plus, Printer, ShoppingBag, TrendingUp, Truck, UserRound, UtensilsCrossed} from 'lucide-react';
 import './pedidos.css';
+import PartnerDeliveryCard from './PartnerDeliveryCard.jsx';
+import {usePartnerDeliveryCards} from './usePartnerDeliveryCards.mjs';
 import {observeWindowsBoardHeight} from './windowsBoardHeight.mjs';
 import {scheduleInfo} from './scheduleInfo.mjs';
 import {orderDeadline} from './orderDeadline.mjs';
@@ -73,6 +75,7 @@ function DeliveryBadge({order,delivery}){
 export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers=[],badges=[],stage,onAccept,onAcceptIfood,onGetIfoodReasons,onRejectIfood,onDecision,onReady,onPickup,onConclude,onDetail,onAssign,onReprint,busy=false,actionError,merchantLayout=false,popupLayout=false,mobileLayout=false,manualPrint=false,onNewOrder,acceptMode='manual',dispatchMode='manual'}){
  const [filter,setFilter]=useState('all'),[search,setSearch]=useState(''),[selected,setSelected]=useState(null),[decision,setDecision]=useState(null);
  const [layout,setLayout]=useState('columns');
+ const partnerCards=usePartnerDeliveryCards(client,storeId,orders);
  const [groupMode,setGroupMode]=useState(false),[groupIds,setGroupIds]=useState([]),[groupOpen,setGroupOpen]=useState(false),[groupNotice,setGroupNotice]=useState('');
  const clearGroup=()=>{setGroupMode(false);setGroupIds([]);setGroupOpen(false)};
  useEffect(()=>{clearGroup();setGroupNotice('')},[storeId]);
@@ -215,6 +218,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
       {validLocalizer(badgeByOrder.get(o.id))&&<span className="pedidos-localizer" aria-label="Localizador de ligação do pedido"><strong>LOCALIZADOR</strong><b>{validLocalizer(badgeByOrder.get(o.id))}</b></span>}
      </div>
     </button>
+    {partnerCards.has(o.id)&&<PartnerDeliveryCard snapshot={partnerCards.get(o.id)}/>}
     {o.source==='proprio'&&o.status==='pending'&&stage(o)==='analysis'&&<div className="pedidos-card-actions">
      {<button type="button" className="secondary pedidos-reject-button" disabled={busy} onClick={()=>{setSelected(o.id);setDecision({id:o.id,status:'rejected',reason:''})}}>Recusar</button>}
      <button type="button" className="primary pedidos-step-button" disabled={busy} onClick={()=>onAccept(o.id)}>Aceitar</button>
