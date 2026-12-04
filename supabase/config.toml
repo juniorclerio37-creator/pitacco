@@ -38,3 +38,7 @@ verify_jwt = false
 
 [functions.merchant-order-push]
 verify_jwt = false
+
+# Dedicated callback verifies the relay key and provider signature, not a user JWT.
+[functions.integration-lalamove-merchant-webhook]
+verify_jwt = false
