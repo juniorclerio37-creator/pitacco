@@ -227,4 +227,7 @@ console.log('PASS Lalamove merchant webhook registration');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-uber-merchant-setup.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-uber-merchant-setup.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS Uber Direct merchant enrollment and cached OAuth token');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-uber-merchant-inbox.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-uber-merchant-inbox.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS Uber merchant webhook inbox and customer isolation');
 await db.close();
