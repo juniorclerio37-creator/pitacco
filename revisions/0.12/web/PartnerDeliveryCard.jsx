@@ -10,7 +10,9 @@ export default function PartnerDeliveryCard({snapshot,onOpenTracking,onOpenPhoto
  const fields=[['Modal',d.vehicle],['Placa',d.plate],['Contato',d.phone],['Chegada à loja',d.pickupMinutes!=null?d.pickupMinutes+' min':null],['Previsão de entrega',d.deliveryMinutes!=null?d.deliveryMinutes+' min':null]].filter(([,value])=>value!=null);
  return <section className={'pdc pdc-'+view.tone} aria-label={'Entrega parceira: '+d.provider}>
   <header className="pdc-head"><Symbol size={18} aria-hidden="true"/><div><small>{d.provider}</small><strong>{view.label}</strong><span>{view.detail}</span></div></header>
+  {view.progress&&<ol className="pdc-progress" aria-label="Etapas da entrega parceira">{view.progress.map(step=><li key={step.label} data-status={step.status} aria-current={step.status==='current'?'step':undefined}><span aria-hidden="true" className="pdc-step-dot"/><span>{step.label}<span className="pdc-sr-only">{step.status==='complete'?' — concluída':step.status==='current'?' — etapa atual':' — pendente'}</span></span></li>)}</ol>}
   {view.waitLabel&&<p className="pdc-overdue">{view.waitLabel}</p>}
+  {view.recoveryNote&&<p className="pdc-recovery">{view.recoveryNote}</p>}
   {d.name&&<div className="pdc-driver"><strong>{d.name}</strong>{d.photoAvailable&&typeof onOpenPhoto==='function'&&<button type="button" className="secondary" onClick={e=>{e.stopPropagation();onOpenPhoto()}}>Ver foto</button>}</div>}
   {fields.length>0&&<dl className="pdc-fields">{fields.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
   {d.pickupCode&&<div className="pdc-code"><span>Código de coleta</span><strong>{d.pickupCode}</strong></div>}

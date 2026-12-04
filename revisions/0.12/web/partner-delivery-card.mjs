@@ -36,8 +36,23 @@ export function partnerDeliveryDetails(snapshot,now=Date.now()){
  result.trackingAvailable=d.trackingAllowed===true&&d.trackingAvailable===true;
  return result;
 }
+// Progress is derived only from the verified partner state. Recovery states
+// deliberately do not imply that a previous collection or cancellation occurred.
+const milestones=['Busca','Aceite','Chegada à loja','Coleta','Entrega'];
+const reached={searching:0,courier_on_way:1,courier_arrived:2,in_delivery:3,delivered:4};
+const recoveryNotes={
+ reassigning:'Aguarde a confirmação de outro entregador pelo parceiro. Não solicite uma segunda entrega.',
+ checking:'A situação ainda não foi confirmada. Não despache novamente enquanto houver dúvida.',
+ attention:'Confira o motivo com o parceiro. Cancelamento ou devolução não libera automaticamente outra entrega.',
+ ready_for_requote:'A busca foi encerrada. Priorize os entregadores próprios e use a alocação existente somente após a liberação do sistema.'
+};
+export function partnerDeliveryProgress(state){
+ if(!Object.hasOwn(reached,state))return null;
+ const index=reached[state];
+ return milestones.map((label,i)=>({label,status:i<index||state==='delivered'?'complete':i===index?'current':'pending'}));
+}
 export function partnerDeliveryCard(snapshot){
  if(!snapshot||snapshot.verified!==true||!Object.hasOwn(states,snapshot.state))return null;
  const current=states[snapshot.state],overdue=snapshot.overdue===true&&['searching','reassigning','checking','ready_for_requote'].includes(snapshot.state);
- return {...current,details:partnerDeliveryDetails(snapshot),channel:'order_card',overdue,waitLabel:overdue?'Tempo máximo de espera excedido':null,tone:overdue?'danger':current.tone};
+ return {...current,progress:partnerDeliveryProgress(snapshot.state),recoveryNote:Object.hasOwn(recoveryNotes,snapshot.state)?recoveryNotes[snapshot.state]:null,details:partnerDeliveryDetails(snapshot),channel:'order_card',overdue,waitLabel:overdue?'Tempo máximo de espera excedido':null,tone:overdue?'danger':current.tone};
 }
