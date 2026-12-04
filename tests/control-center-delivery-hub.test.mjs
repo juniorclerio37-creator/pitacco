@@ -40,3 +40,14 @@ test('timeout isolates unavailable adapter; no unverified quote becomes selectab
  const f=fixture({lalamove:{getQuotes:()=>new Promise(()=>{})},'99entrega':{async getQuotes(c,x){return {quotes:[quote(c,x)]}}}},{timeoutMs:20});
  const r=await f.hub(request);assert.equal(r.quotes.length,1);assert.ok(r.unavailable.some(x=>x.provider==='lalamove'&&x.reason==='provider_unavailable'));
 });
+
+test('partner-distance mode accepts only measured eligible quotes without a common route',async()=>{
+ const context={...base,routeMeters:null,distanceSource:'partner',basisFingerprint:'a'.repeat(64)};
+ const f=fixture({lalamove:{async getQuotes(c,x){return {quotes:[{...quote(c,x,'bike'),distanceMeters:3001},{...quote(c,x),distanceMeters:7000},{...quote(c,x),estimateId:'unknown',distanceMeters:null},{...quote(c,x),estimateId:'long',distanceMeters:7001}]}}}},{context});
+ const r=await f.hub(request);assert.equal(r.quotes.length,1);assert.equal(r.quotes[0].distanceMeters,7000);
+});
+test('partner-distance offers are invalidated when the endpoint basis changes',async()=>{
+ const context={...base,routeMeters:null,distanceSource:'partner',basisFingerprint:'a'.repeat(64)};
+ let f;f=fixture({lalamove:{async getQuotes(c,x){f.change({...context,basisFingerprint:'b'.repeat(64)});return {quotes:[quote(c,x)]}}}},{context});
+ await assert.rejects(f.hub(request),/quote_context_changed/);assert.equal(f.persisted().length,0);
+});
