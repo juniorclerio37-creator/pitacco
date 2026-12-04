@@ -16,12 +16,12 @@ export default function MerchantDeliveryRecoverySettings({client,storeId}){
   }catch{if(seq===generation.current)setPhase('error')}finally{busy.current=false}
  }
  return <section className="mih-detail" aria-label="Recuperação de entregas"><h3>Entregas sob demanda</h3>
-  <p>Configure o limite de espera e como a loja deseja tratar uma busca sem entregador. Os alertas aparecem somente nos cards dos pedidos.</p>
+  <p>Os entregadores próprios da loja sempre têm prioridade. Configure o limite de espera e a alternativa quando não houver entregador próprio disponível. Os alertas aparecem somente nos cards dos pedidos.</p>
   {!row?<p role="status">{phase==='loading'?'Consultando preferências…':'Configuração ainda indisponível neste ambiente.'}</p>:<form onSubmit={save}>
    <label>Tempo máximo de espera<select value={wait} disabled={phase==='saving'} onChange={e=>setWait(Number(e.target.value))}>{[5,10,15,20].map(n=><option key={n} value={n}>{n} minutos</option>)}</select></label>
-   <label>Quando ninguém aceitar<select value={mode} disabled={phase==='saving'} onChange={e=>setMode(e.target.value)}><option value="manual">Aguardar decisão da loja</option><option value="partner">Buscar outro parceiro autorizado</option><option value="own">Priorizar entregador próprio</option></select></label>
+   <label>Quando ninguém aceitar<select value={mode} disabled={phase==='saving'} onChange={e=>setMode(e.target.value)}><option value="manual">Aguardar decisão da loja</option><option value="partner">Buscar outro parceiro se não houver entregador próprio disponível</option><option value="own">Aguardar disponibilidade da equipe própria</option></select></label>
    {mode==='partner'&&<label>Valor máximo por entrega (R$)<input inputMode="decimal" value={fee} onChange={e=>setFee(e.target.value)} disabled={phase==='saving'} required/></label>}
-   <p>Nenhuma nova contratação será iniciada antes da confirmação do encerramento da anterior e da localização do pedido.</p>
+   <p>Nenhuma nova contratação será iniciada antes da confirmação do encerramento da anterior, da localização do pedido e da indisponibilidade da equipe própria.</p>
    {!row.operational&&<p role="status">As preferências podem ser salvas, mas a recuperação automática ainda não está operacional.</p>}
    <button type="submit" disabled={phase==='saving'||phase==='error'||mode==='partner'&&cents(fee)===null}>{phase==='saving'?'Salvando…':'Salvar preferências'}</button>
   </form>}
