@@ -66,6 +66,7 @@ try {
     let studioPublished=null,studioDraftVersion=0,studioPublishedVersion=0,studioHistory=[];
     let studioNetworkFailOnce=true;
     const evidence=[],food99Evidence=[];
+    let shippingStatusReads=0;
     const ingredients = [];
     const movements = [];
     const settlements=[];
@@ -525,6 +526,12 @@ try {
       if(pathname==='/rest/v1/rpc/pitacco_admin_homologation_probe'){
         assert.equal(route.request().postDataJSON().p_store,store.id);
         return route.fulfill({headers,json:{menu_slug:'loja-teste',menu_has_checkout:true,has_active_products:true,sandbox_store_linked:true}});
+      }
+      if(pathname==='/functions/v1/ifood-shipping'){
+        assert.ok(adminMode);
+        assert.deepEqual(route.request().postDataJSON(),{action:'status',store_id:store.id});
+        shippingStatusReads++;
+        return route.fulfill({headers,json:{client_id:'shipping-fixture-client',merchant_id:'shipping-fixture-merchant',orders:[],external_create_enabled:false}});
       }
       if(pathname==='/functions/v1/payment-homologation'){
         assert.ok(adminMode);
@@ -1566,10 +1573,25 @@ try {
     await integrationHub.locator('.ih-provider').filter({has:page.getByText('iFood Sob Demanda',{exact:true})}).click();
     const shippingModal=page.getByRole('dialog',{name:'Configurar iFood Sob Demanda',exact:true});
     await shippingModal.getByRole('button',{name:'Abrir homologação Shipping',exact:true}).click();
-    await shippingModal.getByLabel('Loja de homologação Shipping',{exact:true}).selectOption(store.id);
-    await shippingModal.getByRole('region',{name:'Homologação Shipping iFood',exact:true}).waitFor();
+    assert.equal(await shippingModal.getByRole('button',{name:'Testes',exact:true}).getAttribute('aria-pressed'),'true');
+    const shippingStore=shippingModal.getByRole('combobox',{name:/Loja de homologação Shipping/});
+    await shippingStore.selectOption(store.id);
+    assert.equal(await shippingStore.inputValue(),store.id);
+    const shipping=shippingModal.getByRole('region',{name:'Homologação Shipping iFood',exact:true});
+    await shipping.getByText('Contexto de teste encontrado',{exact:true}).waitFor();
+    const stages=shipping.getByRole('navigation',{name:'Cenários oficiais Shipping',exact:true});
+    assert.equal(await stages.getByRole('button').count(),5);
+    const titles=['Polling de eventos','Pedido do iFood','Pedido externo','Alteração de endereço','Cancelamento'];
+    for(const [index,title] of titles.entries()){
+      const stage=stages.getByRole('button',{name:new RegExp(title)});
+      await stage.click();
+      await shipping.getByRole('heading',{name:title,exact:true}).waitFor();
+      assert.equal(await stage.getAttribute('aria-current'),'step');
+      await shipping.getByText('CENÁRIO '+(index+1)+' DE 5',{exact:true}).waitFor();
+      if(index===2||index===4)assert.equal(await shipping.getByRole('button',{name:'Consultar cotação de entrega',exact:true}).isEnabled(),true);
+    }
     assert.equal(await shippingModal.getByRole('region',{name:'Cinco etapas de homologação iFood',exact:true}).count(),0);
-    assert.equal(await shippingModal.getByRole('button',{name:'Preparar cenário autorizado',exact:true}).isEnabled(),true);
+    assert.equal(shippingStatusReads,1,'Only the synthetic Shipping context was read; no provider writes');
     await shippingModal.getByRole('button',{name:'Fechar',exact:true}).click();
     await shippingModal.waitFor({state:'detached'});
     await integrationHub.locator('.ih-provider').filter({has:page.getByText('99Food',{exact:true})}).click();
