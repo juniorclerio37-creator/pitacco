@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 const statusLabels={none:'Nenhuma solicitação',pending:'Aguardando decisão da loja',accepted:'Alteração confirmada pelo iFood',denied:'Alteração recusada pelo iFood',expired:'Prazo encerrado',address_unavailable:'Endereço solicitado não recebido',requesting:'Enviando solicitação',submitted:'Aguardando evento oficial',uncertain:'Resultado indefinido — não repetir',rejected:'API recusou a solicitação',failed:'Cancelamento recusado pelo iFood',cancelled:'Cancelamento confirmado pelo iFood'};
-export default function IfoodExternalShippingActions({client,store,externalId}){
+export default function IfoodExternalShippingActions({client,store,externalId,scenario=0}){
  const [status,setStatus]=useState(null),[reasons,setReasons]=useState(null),[selected,setSelected]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const running=useRef(false);
  const [condition,setCondition]=useState('');
@@ -14,9 +14,9 @@ export default function IfoodExternalShippingActions({client,store,externalId}){
  const pending=status?.address_state==='pending'&&Date.parse(status.address_expires_at)>Date.now()&&!status.terminal&&!['requesting','submitted','uncertain','cancelled'].includes(status.cancel_state);
  const canCancel=status?.pre_pickup_eligible===true&&!status.terminal&&!['requesting','submitted','uncertain','cancelled'].includes(status.cancel_state)&&!['requesting','submitted','uncertain'].includes(status.address_state);
  return <section aria-label="Alteração de endereço e cancelamento iFood">
- <h5>Alteração de endereço</h5><p role="status">{statusLabels[status?.address_state]||'Consultando eventos…'}</p>
+ {scenario!==5&&<><h5>Alteração de endereço</h5><p role="status">{statusLabels[status?.address_state]||'Consultando eventos…'}</p>
  {address&&<p>{[address.streetName,address.streetNumber,address.complement,address.neighborhood,address.city,address.state,address.postalCode].filter(Boolean).join(', ')}</p>}
- {pending&&<><p>Responder até {new Date(status.address_expires_at).toLocaleString('pt-BR')}</p><button type="button" disabled={busy} onClick={()=>decide('accept_address')}>Aceitar novo endereço</button>{' '}<button type="button" disabled={busy} onClick={()=>decide('deny_address')}>Recusar alteração</button></>}
+ {pending&&<><p>Responder até {new Date(status.address_expires_at).toLocaleString('pt-BR')}</p><button type="button" disabled={busy} onClick={()=>decide('accept_address')}>Aceitar novo endereço</button>{' '}<button type="button" disabled={busy} onClick={()=>decide('deny_address')}>Recusar alteração</button></>}</>}
  {status?.return_state&&status.return_state!=='none'&&<div role="status" className="notice"><strong>{({returning:'Retornando à loja',return_code_requested:'Código de devolução solicitado',returned:'Devolução informada pelo iFood'})[status.return_state]||'Devolução em verificação'}</strong><p>{status.return_state==='returned'?'Confira fisicamente os produtos antes de decidir uma nova entrega.':'Acompanhe a ocorrência pelo iFood e confirme o recebimento apenas quando o pedido retornar.'} Não solicite outro entregador enquanto a ocorrência estiver pendente.</p></div>}
  {status?.return_state==='returned'&&<div className="notice">
   {status.return_receipt?.received===true?<><strong>Recebimento físico registrado</strong><p>Condição: {({apparently_intact:'Sem avaria aparente',damaged:'Com avaria',incomplete:'Incompleto',not_assessed:'Não avaliado'})[status.return_receipt.package_condition]||'Em revisão'}. Não autoriza reenvio, consumo ou estorno automático.</p></>:<>
@@ -24,11 +24,11 @@ export default function IfoodExternalShippingActions({client,store,externalId}){
   <button type="button" disabled={busy||!condition} onClick={()=>{if(window.confirm('Confirma que recebeu fisicamente o pacote na loja? Isso não libera outro entregador nem altera o pagamento.'))run(async()=>{const r=await call('external_return_receipt',{confirmed:true,package_condition:condition});if(r?.received!==true)throw Error('Recebimento não confirmado.');setMessage('Recebimento físico registrado.');await refresh()})}}>Confirmar recebimento na loja</button></>}
  </div>}
  {status?.return_state&&status.return_state!=='none'&&<p>O Pitacco apenas acompanha a devolução informada. A contratação e eventuais cobranças de retorno são tratadas diretamente entre a loja e o iFood.</p>}
- <h5>Cancelamento da entrega externa</h5><p role="status">{statusLabels[status?.cancel_state]||'Consultando eventos…'}</p>
+ {scenario!==4&&<><h5>Cancelamento da entrega externa</h5><p role="status">{statusLabels[status?.cancel_state]||'Consultando eventos…'}</p>
  {status&&status.pre_pickup_eligible!==true&&!status.terminal&&<p>Cancelamento indisponível: confirme a situação anterior à coleta.</p>}
  {canCancel&&<button type="button" disabled={busy} onClick={()=>run(async()=>{setSelected('');const r=await call('external_reasons');if(!r.available)throw Error('Motivos indisponíveis: '+(r.provider_code||r.provider_http));setReasons(r.reasons||[])})}>Consultar motivos de cancelamento</button>}
  {canCancel&&reasons?.length===0&&<p>O iFood não permite cancelar este pedido agora.</p>}
- {canCancel&&reasons?.length>0&&<><label>Motivo de cancelamento<select value={selected} disabled={busy} onChange={e=>setSelected(e.target.value)}><option value="">Selecione um motivo</option>{reasons.map(r=><option key={r.cancelCodeId} value={r.cancelCodeId}>{r.description}</option>)}</select></label><button type="button" disabled={busy||!selected} onClick={()=>decide('cancel')}>Confirmar cancelamento</button></>}
+ {canCancel&&reasons?.length>0&&<><label>Motivo de cancelamento<select value={selected} disabled={busy} onChange={e=>setSelected(e.target.value)}><option value="">Selecione um motivo</option>{reasons.map(r=><option key={r.cancelCodeId} value={r.cancelCodeId}>{r.description}</option>)}</select></label><button type="button" disabled={busy||!selected} onClick={()=>decide('cancel')}>Confirmar cancelamento</button></>}</>}
  {message&&<p role="alert">{message}</p>}
  </section>;
 }

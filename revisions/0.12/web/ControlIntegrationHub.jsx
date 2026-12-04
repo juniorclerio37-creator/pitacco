@@ -53,7 +53,6 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
  const tools=React.Children.toArray(children);
  const tool=provider?.target?tools.find(tool=>React.isValidElement(tool)&&tool.props.id===provider.target):null;
  const selectedTool=provider?.target==='hub-general'&&tool?React.cloneElement(tool,{},React.Children.map(tool.props.children,child=>React.isValidElement(child)?React.cloneElement(child,{integrationId:provider.id}):child)):tool;
- const openTool=()=>{dialogBodyRef.current?.querySelector('#hub-ifood-shipping')?.scrollIntoView({block:'start'})};
  useEffect(()=>{
   if(!selected)return;
   const dialog=dialogRef.current;
@@ -113,11 +112,11 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
     </>}
     {step==='validate'&&<>
       {['99entrega','uber-direct','lalamove','ifood-shipping'].includes(provider.id)&&<label className="ih-test-store">{provider.id==='ifood-shipping'?'Loja de homologação Shipping':'Loja de teste (opcional)'}<select value={sandboxStore} onChange={e=>setSandboxStore(e.target.value)}><option value="">Selecione</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
-      <ControlDeliveryHomologation key={'preflight-'+provider.id} client={client} provider={provider.id} storeId={sandboxStore||null} onOpenIfood={openTool}/>
-      {provider.id==='ifood-shipping'?<section id="hub-ifood-shipping" className="ih-tool" aria-label="Testes específicos Shipping"><h3>Testes de entrega iFood</h3>{sandboxStore?<React.Fragment key={sandboxStore}><IfoodConnections client={client} storeId={sandboxStore} canRead test/><IfoodShippingTest client={client} store={sandboxStore}/></React.Fragment>:<p>Selecione a loja de homologação acima para consultar os pedidos elegíveis e testar as entregas de pedidos próprios.</p>}<p>Use somente pedidos e endereços do ambiente de teste. O aceite de uma solicitação não significa conclusão da entrega ou aprovação oficial.</p><a href="https://developer.ifood.com.br/pt-BR/" target="_blank" rel="noopener noreferrer">Abrir Portal do Desenvolvedor iFood</a></section>:selectedTool}
+      {provider.id!=='ifood-shipping'&&<ControlDeliveryHomologation key={'preflight-'+provider.id} client={client} provider={provider.id} storeId={sandboxStore||null}/>}
+      {provider.id==='ifood-shipping'?<section id="hub-ifood-shipping" className="ih-tool" aria-label="Testes específicos Shipping">{sandboxStore?<React.Fragment key={sandboxStore}><IfoodShippingTest client={client} store={sandboxStore}/><details className="ih-advanced"><summary>Vínculo da loja de teste</summary><IfoodConnections client={client} storeId={sandboxStore} canRead test/></details></React.Fragment>:<div className="ih-webhook"><h3>Comece a homologação Shipping</h3><p>Selecione a loja de homologação acima. Os cinco cenários oficiais serão exibidos diretamente, sem navegar pela homologação Order/Events.</p></div>}<p>Use somente pedidos e endereços do ambiente de teste. O aceite de uma solicitação não significa conclusão da entrega ou aprovação oficial.</p><a href="https://developer.ifood.com.br/pt-BR/" target="_blank" rel="noopener noreferrer">Abrir Portal do Desenvolvedor iFood</a></section>:selectedTool}
       {!selectedTool&&!['99entrega','uber-direct','lalamove','ifood-shipping'].includes(provider.id)&&<p>O roteiro de homologação depende dos requisitos oficiais deste serviço.</p>}
       <details className="ih-advanced"><summary>Orientações do fornecedor</summary><ControlIntegrationOnboarding key={provider.id} provider={provider.id}/></details>
-      {hasRelease&&<div className="ih-detail-actions"><button type="button" onClick={()=>changeStep('release')}>Ver liberação comercial <ArrowRight size={16}/></button></div>}
+      {hasRelease&&provider.id!=='ifood-shipping'&&<div className="ih-detail-actions"><button type="button" onClick={()=>changeStep('release')}>Ver liberação comercial <ArrowRight size={16}/></button></div>}
     </>}
     {step==='release'&&hasRelease&&<><ControlIntegrationRelease key={'release-'+provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/>{current.pending&&<p className="ih-info"><Info size={16}/> Confirme com a 99Entrega o vínculo individual e a responsabilidade financeira antes da liberação comercial.</p>}</>}
    </div>
