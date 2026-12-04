@@ -119,4 +119,31 @@ begin
  assert (select state='released' from pitacco_private.integration_hub_dispatch where id='bb600000-0000-0000-0000-000000000001');
  assert (select status='accepted' and gross=20 from public.orders where id='bb300000-0000-0000-0000-000000000001');
 end $test$;
+-- Reuse exactly the same sandbox records; owners only, even a store manager
+-- cannot read this global historical projection.
+set local role authenticated;
+do $test$ begin
+ begin perform public.pitacco_owner_delivery_sandbox_evidence('lalamove');raise exception 'TEST FAILURE manager read';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+insert into pitacco_private.platform_owner(user_id,login_name_hash) values('bb100000-0000-0000-0000-000000000001',sha256(convert_to('sandbox-evidence-owner','UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
+select set_config('request.jwt.claims','{"aal":"aal1","session_id":"bb100000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+do $test$ begin
+ begin perform public.pitacco_owner_delivery_sandbox_evidence('lalamove');raise exception 'TEST FAILURE MFA bypass';exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claims','{"aal":"aal2","session_id":"bb100000-0000-0000-0000-000000000001"}',true);
+do $test$ declare j jsonb;begin
+ j:=public.pitacco_owner_delivery_sandbox_evidence('lalamove');
+ assert jsonb_array_length(j)=1;
+ assert j->0->>'scenario_id'='bb500000-0000-0000-0000-000000000001';
+ assert j->0->>'dispatch_recorded'='false','synthetic row without send permit is not dispatch evidence';
+ assert j->0->>'tracking_recorded'='false' and j->0->>'cancellation_recorded'='false';
+ assert not (j->0 ?| array['account_reference','provider_reference','contact_fingerprint','evidence_hash']);
+ assert public.pitacco_owner_delivery_sandbox_evidence('uber-direct')='[]'::jsonb;
+end $test$;
+reset role;
+do $test$ begin
+ assert not has_function_privilege('anon','public.pitacco_owner_delivery_sandbox_evidence(text)','execute');
+end $test$;
 rollback;

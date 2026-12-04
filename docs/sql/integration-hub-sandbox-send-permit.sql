@@ -96,4 +96,33 @@ grant execute on function public.pitacco_delivery_hub_sandbox_dispatch_context(u
 revoke all on function public.pitacco_delivery_hub_sandbox_reserve(uuid,uuid,uuid,bigint),public.pitacco_delivery_hub_sandbox_begin(uuid,text),public.pitacco_delivery_hub_sandbox_finish(uuid,uuid,text,text) from public,anon,authenticated,service_role;
 -- Keep reservation unavailable to production browser clients until test deployment.
 grant execute on function public.pitacco_delivery_hub_sandbox_begin(uuid,text),public.pitacco_delivery_hub_sandbox_finish(uuid,uuid,text,text) to service_role;
+-- Owner-only historical projection of the SAME sandbox ledger. No new table,
+-- no duplicated report, no write, no provider call, no commercial approval.
+create or replace function public.pitacco_owner_delivery_sandbox_evidence(p_provider text)
+returns jsonb language plpgsql stable security definer set search_path='' as $f$
+begin
+ if auth.uid() is null or auth.jwt()->>'aal' is distinct from 'aal2' or not pitacco_private.integration_vault_owner_allowed(auth.uid(),auth.jwt()->>'session_id') then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_provider is null or p_provider not in ('lalamove','uber-direct') then raise exception 'Conector sem projeção de evidências' using errcode='22023';end if;
+ return coalesce((select jsonb_agg(z.j order by z.stamp desc) from (
+  select q.quoted_at stamp,jsonb_build_object(
+   'scenario_id',q.id,'provider',q.provider,'environment','sandbox','quoted_at',q.quoted_at,
+   'credential_revision',q.credential_revision,
+   'current_credential',exists(select 1 from pitacco_private.integration_credential_vault v where v.provider=q.provider and v.store_id=q.store_id and v.environment='sandbox' and v.revision=q.credential_revision and v.revoked_at is null and not exists(select 1 from pitacco_private.integration_credential_vault newer where newer.provider=v.provider and newer.store_id=v.store_id and newer.environment=v.environment and newer.revision>v.revision)),
+   'dispatch_recorded',coalesce(d.send_permit is not null and d.provider_reference is not null and d.state in ('submitted','released'),false),
+   'tracking_recorded',coalesce(d.send_permit is not null and s.verified_at is not null and s.snapshot->>'verified'='true' and s.snapshot->>'provider'=q.provider and s.snapshot->>'environment'='sandbox',false),
+   'cancellation_recorded',coalesce(d.send_permit is not null and i.permit_id is not null and i.sent_at is not null and s.snapshot->>'cancellationObserved'='true' and s.verified_at>=i.sent_at and s.snapshot->>'verified'='true' and s.snapshot->>'provider'=q.provider and s.snapshot->>'environment'='sandbox' and d.state='released' and r.intent_id is not null and f.intent_id is not null,false),
+   'checked_at',s.verified_at) j
+  from pitacco_private.integration_hub_quote q
+  join pitacco_private.integration_hub_sandbox_fixture x on x.quote_id=q.id
+  left join pitacco_private.integration_hub_dispatch d on d.quote_id=q.id and d.store_id=q.store_id and d.order_id=q.order_id and d.provider=q.provider and d.environment='sandbox'
+  left join pitacco_private.integration_hub_sandbox_snapshot s on s.dispatch_id=d.id
+  left join pitacco_private.integration_hub_cancel_intent i on i.dispatch_id=d.id
+  left join pitacco_private.integration_hub_cancel_review r on r.intent_id=i.id
+  left join pitacco_private.integration_hub_sandbox_cancel_finance f on f.intent_id=i.id and f.dispatch_id=d.id
+  where q.environment='sandbox' and q.provider=p_provider
+  order by q.quoted_at desc,q.id limit 10
+ )z),'[]'::jsonb);
+end $f$;
+revoke all on function public.pitacco_owner_delivery_sandbox_evidence(text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_delivery_sandbox_evidence(text) to authenticated;
 commit;

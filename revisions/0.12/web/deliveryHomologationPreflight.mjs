@@ -36,5 +36,14 @@ export async function runDeliveryPreflight(provider,{rpc,invoke}){
  }
  for(const [key,detail] of [['quote','Cotação real de teste vinculada à conta e ao cenário sintético.'],['dispatch','Solicitação de teste com autorização única, sem cliente real.'],['tracking','Consulta oficial da entrega e evento correspondente.'],['cancel','Cancelamento antes da coleta e confirmação do encerramento/custo.']])steps.push(state(key,'pending',detail));
  steps.push(state('approval',releaseKnown?(row.production_approved&&row.connector_ready?'recorded':'pending'):'unavailable',releaseKnown&&row.production_approved&&row.connector_ready?'Aprovação consta no registro comercial; não é resultado desta execução.':'Aprovação técnica e comercial ainda precisa ser confirmada.'));
- return {provider,steps,releaseAvailable:releaseKnown?row.platform_enabled:null,fullHomologation:false};
+ // Historical evidence is independent of the global vault probe and is
+ // presented per scenario, never combined across accounts or used as approval.
+ let scenarios=null;
+ if(['uber-direct','lalamove'].includes(provider)){
+  const raw=await safe(()=>rpc('pitacco_owner_delivery_sandbox_evidence',{p_provider:provider}));
+  if(Array.isArray(raw)&&raw.length<=10&&raw.every(x=>x?.provider===provider&&x.environment==='sandbox'&&typeof x.scenario_id==='string'&&Number.isFinite(Date.parse(x.quoted_at))&&revision(x.credential_revision)&&['current_credential','dispatch_recorded','tracking_recorded','cancellation_recorded'].every(k=>typeof x[k]==='boolean')&&(!x.tracking_recorded||x.dispatch_recorded)&&(!x.cancellation_recorded||x.tracking_recorded))){
+   scenarios=raw.map(({scenario_id,quoted_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_recorded})=>({scenario_id,quoted_at,credential_revision,current_credential,dispatch_recorded,tracking_recorded,cancellation_recorded}));
+  }
+ }
+ return {provider,steps,scenarios,releaseAvailable:releaseKnown?row.platform_enabled:null,fullHomologation:false};
 }

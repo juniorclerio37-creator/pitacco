@@ -24,9 +24,12 @@ begin
  assert position('Private Driver' in j::text)=0 and position('return_in_progress' in j::text)=0;
  assert public.pitacco_track_public_order('60000000-0000-0000-0000-000000000492')->>'partner_delivery_notice' is null;
  assert public.pitacco_track_public_order('60000000-0000-0000-0000-000000000493') is null;
- assert not has_function_privilege('anon','pitacco_private.public_partner_delivery_notice(uuid,uuid)','execute');
 end $test$;
 reset role;
+-- Inspect grants from the test administrator, not the anonymous role.
+do $test$ begin
+ assert not has_function_privilege('anon','pitacco_private.public_partner_delivery_notice(uuid,uuid)','execute');
+end $test$;
 update pitacco_private.integration_partner_order_card set state='in_delivery',occurrence=null where order_id='40000000-0000-0000-0000-000000000491';
 set local role anon;
 do $test$ begin
