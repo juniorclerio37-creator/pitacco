@@ -1409,6 +1409,22 @@ try {
       await support.getByText('Chamado criado.',{exact:false}).waitFor();
     }
     if (width <= 800) await page.getByRole('navigation',{name:'Atalhos do celular'}).getByRole('button',{name:'Mais',exact:true}).click();
+    await merchantNavigate('Integrações','Entregas parceiras');
+    const merchantHub=page.getByRole('region',{name:'Integrações da loja',exact:true});
+    await merchantHub.waitFor();
+    assert.equal(await merchantHub.getByRole('region',{name:'Recuperação de entregas'}).count(),0);
+    await merchantHub.locator('.mih-provider').filter({has:page.getByText('iFood',{exact:true})}).click();
+    const merchantIntegrationDialog=merchantHub.getByRole('dialog',{name:'Configurar iFood',exact:true});
+    await merchantIntegrationDialog.waitFor();
+    assert.equal(await merchantIntegrationDialog.evaluate(el=>el.matches(':modal')),true);
+    await merchantIntegrationDialog.getByRole('button',{name:'Fechar',exact:true}).click();
+    await merchantIntegrationDialog.waitFor({state:'detached'});
+    await merchantHub.getByRole('button',{name:'Configurar entregas sob demanda'}).click();
+    const recoveryDialog=merchantHub.getByRole('dialog',{name:'Configurar entregas sob demanda',exact:true});
+    await recoveryDialog.getByRole('region',{name:'Recuperação de entregas'}).waitFor();
+    assert.equal(await recoveryDialog.evaluate(el=>el.matches(':modal')),true);
+    await recoveryDialog.getByRole('button',{name:'Fechar',exact:true}).click();
+    await recoveryDialog.waitFor({state:'detached'});
     await merchantNavigate('Operação','Alertas');
     const alerts=page.getByRole('region',{name:'Central de alertas'});
     await alerts.getByText('Preparo acima do prazo',{exact:true}).waitFor();
