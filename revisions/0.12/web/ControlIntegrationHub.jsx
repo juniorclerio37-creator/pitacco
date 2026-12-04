@@ -4,6 +4,7 @@ import {integrationCatalog,integrationGroups,filterIntegrations,integrationStatu
 import {connectorSetupState} from './integrationSetupState.mjs';
 import ControlIntegrationOnboarding from './ControlIntegrationOnboarding.jsx';
 import ControlPartnerVault from './ControlPartnerVault.jsx';
+import ControlPartnerInbox from './ControlPartnerInbox.jsx';
 import Control99EntregaVault from './Control99EntregaVault.jsx';
 import Control99EntregaInbox from './Control99EntregaInbox.jsx';
 import ControlIntegrationRelease from './ControlIntegrationRelease.jsx';
@@ -66,7 +67,7 @@ export default function ControlIntegrationHub({client,children}){
    <div className="ih-detail-actions">{provider.target&&<button type="button" onClick={()=>openTool(provider)}>Abrir ferramentas existentes <ArrowRight size={16}/></button>}{provider.docs&&<a href={provider.docs} target="_blank" rel="noopener noreferrer">Documentação oficial <ArrowUpRight size={15}/></a>}</div>
    <ControlIntegrationOnboarding key={provider.id} provider={provider.id}/>
    {provider.id==='99entrega'&&<><Control99EntregaVault client={client} onChanged={reloadSetup}/><Control99EntregaInbox client={client}/></>}
-   {['uber-direct','lalamove'].includes(provider.id)&&<ControlPartnerVault key={provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/>}
+   {['uber-direct','lalamove'].includes(provider.id)&&<><ControlPartnerVault key={provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/><ControlPartnerInbox key={'inbox-'+provider.id} client={client} provider={provider.id}/></>}
    {!provider.target&&!['99entrega','uber-direct','lalamove'].includes(provider.id)&&<p className="ih-info"><Info size={16}/> Ainda não há ferramenta específica conectada a este cartão. Nenhuma credencial é solicitada nesta etapa.</p>}
    <ControlIntegrationRelease key={'release-'+provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/>
   </section>}
