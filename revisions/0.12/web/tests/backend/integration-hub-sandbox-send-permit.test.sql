@@ -11,13 +11,15 @@ insert into pitacco_private.integration_lalamove_merchant_setup(store_id,environ
 insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext) values('lalamove','sandbox','bb200000-0000-0000-0000-000000000001',1,'test-v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
 insert into pitacco_private.integration_hub_quote(id,store_id,order_id,provider,environment,account_reference,credential_revision,connection_revision,release_revision,route_revision,order_fingerprint,route_meters,provider_quote,external_reference,vehicle,fee_cents,quoted_at,expires_at,continuation) values('bb500000-0000-0000-0000-000000000001','bb200000-0000-0000-0000-000000000001','bb300000-0000-0000-0000-000000000001','lalamove','sandbox',repeat('a',64),1,1,1,1,pitacco_private.integration_hub_order_fingerprint('bb200000-0000-0000-0000-000000000001','bb300000-0000-0000-0000-000000000001'),2500,'fixture_quote','fixture_order','moto',900,now(),now()+interval '5 minutes','{"serviceType":"MOTORCYCLE","stopIds":["stop-a","stop-b"]}');
 
-update pitacco_private.integration_provider_release set connector_ready=true,production_approved=true,platform_enabled=true where provider='lalamove';
-insert into pitacco_private.integration_store_connection(store_id,provider,store_eligible,connected,credentials_verified,store_enabled,capabilities) values('bb200000-0000-0000-0000-000000000001','lalamove',true,true,true,true,array['delivery.quote','delivery.dispatch']);
+-- Explicit sandbox approval does not require production activation.
+update pitacco_private.integration_provider_release set connector_ready=false,production_approved=false,platform_enabled=false where provider='lalamove';
+insert into pitacco_private.integration_store_connection(store_id,provider,store_eligible,connected,credentials_verified,store_enabled,capabilities) values('bb200000-0000-0000-0000-000000000001','lalamove',true,true,true,false,array['delivery.quote','delivery.dispatch']);
 -- No live grants: exercise only in rollback transaction.
 do $test$ begin
  assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_sandbox_reserve(uuid,uuid,uuid,bigint)','execute');
  assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_sandbox_begin(uuid,text)','execute');
  assert not has_table_privilege('service_role','pitacco_private.integration_hub_sandbox_fixture','insert');
+ assert not has_function_privilege('authenticated','pitacco_private.integration_hub_sandbox_dispatch_scope(uuid)','execute');
 end $test$;
 grant execute on function public.pitacco_delivery_hub_sandbox_reserve(uuid,uuid,uuid,bigint),public.pitacco_delivery_hub_release_unsent(uuid,uuid,uuid) to authenticated;
 set local role authenticated;
@@ -61,5 +63,7 @@ reset role;
 do $test$ begin
  assert (select state='uncertain' from pitacco_private.integration_hub_dispatch where id=current_setting('pitacco.test_send_reservation')::uuid);
  assert (select status='accepted' from public.orders where id='bb300000-0000-0000-0000-000000000001');
+ assert (select not connector_ready and not production_approved and not platform_enabled from pitacco_private.integration_provider_release where provider='lalamove');
+ assert not (select store_enabled from pitacco_private.integration_store_connection where store_id='bb200000-0000-0000-0000-000000000001' and provider='lalamove');
 end $test$;
 rollback;

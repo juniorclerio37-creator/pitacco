@@ -11,6 +11,46 @@ alter table pitacco_private.integration_hub_sandbox_fixture enable row level sec
 revoke all on pitacco_private.integration_hub_sandbox_fixture from public,anon,authenticated,service_role;
 alter table pitacco_private.integration_hub_dispatch add column if not exists actor_session uuid,
  add column if not exists send_permit uuid;
+-- A preapproved synthetic quote may be exercised before commercial release.
+-- The private fixture is still database-admin enrolled, not browser writable.
+-- This gate NEVER creates or validates a production quote or changes release flags.
+create or replace function pitacco_private.integration_hub_sandbox_dispatch_scope(p_quote uuid)
+returns void language plpgsql set search_path='' as $f$
+declare q pitacco_private.integration_hub_quote%rowtype;
+begin
+ select * into q from pitacco_private.integration_hub_quote where id=p_quote and environment='sandbox' and provider in ('lalamove','uber-direct') for share;
+ if not found or q.expires_at<=clock_timestamp() or q.vehicle not in ('moto','bike') then raise exception 'Cotação de teste indisponível' using errcode='42501';end if;
+ perform 1 from pitacco_private.integration_hub_sandbox_fixture x where x.quote_id=q.id and x.approved_until>clock_timestamp() for share;
+ if not found then raise exception 'Cenário sintético não autorizado' using errcode='42501';end if;
+ if pitacco_private.integration_hub_order_fingerprint(q.store_id,q.order_id) is distinct from q.order_fingerprint then raise exception 'Pedido alterado' using errcode='40001';end if;
+ -- Preserve revision invalidation, but never require commercial publication
+ -- for a separately authorized sandbox scenario.
+ perform 1 from pitacco_private.integration_provider_release r where r.provider=q.provider and r.revision=q.release_revision for share;
+ if not found then raise exception 'Revisão do conector alterada' using errcode='42501';end if;
+ perform 1 from pitacco_private.integration_store_connection c where c.store_id=q.store_id and c.provider=q.provider and c.revision=q.connection_revision and c.store_eligible and c.connected and c.credentials_verified and 'delivery.dispatch'=any(c.capabilities) for share;
+ if not found then raise exception 'Conexão de teste indisponível' using errcode='42501';end if;
+ perform 1 from pitacco_private.integration_credential_vault v where v.provider=q.provider and v.environment='sandbox' and v.store_id=q.store_id and v.revision=q.credential_revision and v.revoked_at is null and not exists(select 1 from pitacco_private.integration_credential_vault n where n.provider=v.provider and n.environment=v.environment and n.store_id=v.store_id and n.revision>v.revision) for share;
+ if not found then raise exception 'Credencial de teste indisponível' using errcode='42501';end if;
+ if q.provider='lalamove' then
+  perform 1 from pitacco_private.integration_lalamove_merchant_setup m where m.store_id=q.store_id and m.environment='sandbox' and m.credential_revision=q.credential_revision and m.account_fingerprint=q.account_reference and m.receiver_enabled and m.webhook_verified for share;
+ else
+  perform 1 from pitacco_private.integration_uber_merchant_setup m where m.store_id=q.store_id and m.environment='sandbox' and m.credential_revision=q.credential_revision and m.customer_id::text=q.account_reference and m.receiver_enabled and m.webhook_verified_at is not null for share;
+ end if;
+ if not found then raise exception 'Conta de teste indisponível' using errcode='42501';end if;
+end $f$;
+revoke all on function pitacco_private.integration_hub_sandbox_dispatch_scope(uuid) from public,anon,authenticated,service_role;
+-- Reuse the existing reservation transaction, exclusion lock and idempotency.
+-- Only its sandbox branch changes; the production scope remains verbatim.
+do $patch$
+declare f text;original text:=$old$perform pitacco_private.integration_hub_quote_scope(p_store,p_order,q.provider,q.environment,q.credential_revision,q.connection_revision,q.release_revision,q.order_fingerprint,'delivery.dispatch');$old$;
+begin
+ select pg_get_functiondef('public.pitacco_delivery_hub_reserve(uuid,uuid,uuid,bigint)'::regprocedure) into f;
+ if strpos(f,'pitacco_private.integration_hub_sandbox_dispatch_scope(q.id)')=0 then
+  if strpos(f,original)=0 then raise exception 'Unexpected reservation definition';end if;
+  execute replace(f,original,'if q.environment=''sandbox'' and q.provider in (''lalamove'',''uber-direct'') then perform pitacco_private.integration_hub_sandbox_dispatch_scope(q.id);else '||original||' end if;');
+ end if;
+end $patch$;
+revoke all on function public.pitacco_delivery_hub_reserve(uuid,uuid,uuid,bigint) from public,anon,authenticated,service_role;
 create or replace function public.pitacco_delivery_hub_sandbox_reserve(p_store uuid,p_order uuid,p_quote uuid,p_fee bigint)
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare q pitacco_private.integration_hub_quote%rowtype; j jsonb; sid text:=auth.jwt()->>'session_id';
@@ -39,7 +79,7 @@ begin
  if not found or q.fee_cents<>d.fee_cents or q.expires_at<=t+interval '2 seconds' or (q.provider='lalamove' and (q.expires_at>q.quoted_at+interval '5 minutes' or q.continuation->>'serviceType' is null or jsonb_array_length(q.continuation->'stopIds') is distinct from 2)) or (q.provider='uber-direct' and (q.expires_at>q.quoted_at+interval '15 minutes' or q.provider_quote !~ '^dqt_[A-Za-z0-9_-]{1,156}$')) then raise exception 'Cotação indisponível' using errcode='22023';end if;
  perform 1 from pitacco_private.integration_hub_sandbox_fixture where quote_id=q.id and contact_fingerprint=p_contact_fingerprint and approved_until>t+interval '2 seconds' for share;
  if not found then raise exception 'Cenário sintético não autorizado' using errcode='42501';end if;
- perform pitacco_private.integration_hub_quote_scope(d.store_id,d.order_id,q.provider,q.environment,q.credential_revision,q.connection_revision,q.release_revision,q.order_fingerprint,'delivery.dispatch');
+ perform pitacco_private.integration_hub_sandbox_dispatch_scope(q.id);
  if d.provider='lalamove' then
   perform 1 from pitacco_private.integration_lalamove_merchant_setup where store_id=d.store_id and environment='sandbox' and credential_revision=q.credential_revision and account_fingerprint=q.account_reference and receiver_enabled and webhook_verified for share;
  else
@@ -78,7 +118,7 @@ begin
  select * into q from pitacco_private.integration_hub_quote where id=d.quote_id and store_id=d.store_id and order_id=d.order_id and environment='sandbox' and provider=d.provider;
  if not found or q.expires_at<=t+interval '2 seconds' or q.fee_cents<>d.fee_cents then return null;end if;
  if not exists(select 1 from pitacco_private.integration_hub_sandbox_fixture where quote_id=q.id and approved_until>t+interval '2 seconds') then return null;end if;
- perform pitacco_private.integration_hub_quote_scope(d.store_id,d.order_id,q.provider,q.environment,q.credential_revision,q.connection_revision,q.release_revision,q.order_fingerprint,'delivery.dispatch');
+ perform pitacco_private.integration_hub_sandbox_dispatch_scope(q.id);
  if d.provider='lalamove' then
   select receiver_id into r from pitacco_private.integration_lalamove_merchant_setup where store_id=d.store_id and environment='sandbox' and account_fingerprint=q.account_reference and credential_revision=q.credential_revision and receiver_enabled and webhook_verified;
   if not found then return null;end if;
