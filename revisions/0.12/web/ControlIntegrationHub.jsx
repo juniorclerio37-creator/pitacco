@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {Search,ArrowUpRight,ArrowRight,RefreshCw,Plug,ShieldCheck,FlaskConical,Globe,Info} from 'lucide-react';
 import {integrationCatalog,integrationGroups,filterIntegrations,integrationStatus} from './integrationCatalog.mjs';
 import ControlIntegrationOnboarding from './ControlIntegrationOnboarding.jsx';
+import ControlPartnerVault from './ControlPartnerVault.jsx';
 import Control99EntregaVault from './Control99EntregaVault.jsx';
 import Control99EntregaInbox from './Control99EntregaInbox.jsx';
 import ControlIntegrationRelease from './ControlIntegrationRelease.jsx';
@@ -51,7 +52,8 @@ export default function ControlIntegrationHub({client,children}){
    <ControlIntegrationRelease key={'release-'+provider.id} client={client} provider={provider.id}/>
    <ControlIntegrationOnboarding key={provider.id} provider={provider.id}/>
    {provider.id==='99entrega'&&<><Control99EntregaVault client={client}/><Control99EntregaInbox client={client}/></>}
-   {!provider.target&&provider.id!=='99entrega'&&<p className="ih-info"><Info size={16}/> Ainda não há ferramenta específica conectada a este cartão. Nenhuma credencial é solicitada nesta etapa.</p>}
+   {['uber-direct','lalamove'].includes(provider.id)&&<ControlPartnerVault key={provider.id} client={client} provider={provider.id}/>}
+   {!provider.target&&!['99entrega','uber-direct','lalamove'].includes(provider.id)&&<p className="ih-info"><Info size={16}/> Ainda não há ferramenta específica conectada a este cartão. Nenhuma credencial é solicitada nesta etapa.</p>}
   </section>}
   <div className="ih-tools-head"><h2>Ferramentas de integrações e homologação</h2><p>As conexões, evidências e ações anteriores continuam disponíveis abaixo.</p></div>
   {children}
