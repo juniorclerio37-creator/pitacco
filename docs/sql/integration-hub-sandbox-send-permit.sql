@@ -67,6 +67,32 @@ begin
  update pitacco_private.integration_hub_dispatch set state=p_state,provider_reference=p_reference,updated_at=clock_timestamp() where id=d.id;
  return jsonb_build_object('state',p_state);
 end $f$;
+-- Read the current reservation and credentials before any provider I/O.
+-- The worker must still obtain the one-use permit immediately before sending.
+create or replace function public.pitacco_delivery_hub_sandbox_dispatch_context(p_reservation uuid)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare d pitacco_private.integration_hub_dispatch%rowtype;q pitacco_private.integration_hub_quote%rowtype;a jsonb;r uuid;t timestamptz:=clock_timestamp();
+begin
+ select * into d from pitacco_private.integration_hub_dispatch where id=p_reservation and environment='sandbox' and provider in ('lalamove','uber-direct') and state='reserved' and actor_session is not null;
+ if not found or not pitacco_private.integration_lalamove_manager_allowed(d.store_id,d.actor_id,d.actor_session::text) then return null;end if;
+ select * into q from pitacco_private.integration_hub_quote where id=d.quote_id and store_id=d.store_id and order_id=d.order_id and environment='sandbox' and provider=d.provider;
+ if not found or q.expires_at<=t+interval '2 seconds' or q.fee_cents<>d.fee_cents then return null;end if;
+ if not exists(select 1 from pitacco_private.integration_hub_sandbox_fixture where quote_id=q.id and approved_until>t+interval '2 seconds') then return null;end if;
+ perform pitacco_private.integration_hub_quote_scope(d.store_id,d.order_id,q.provider,q.environment,q.credential_revision,q.connection_revision,q.release_revision,q.order_fingerprint,'delivery.dispatch');
+ if d.provider='lalamove' then
+  select receiver_id into r from pitacco_private.integration_lalamove_merchant_setup where store_id=d.store_id and environment='sandbox' and account_fingerprint=q.account_reference and credential_revision=q.credential_revision and receiver_enabled and webhook_verified;
+  if not found then return null;end if;
+  a:=public.pitacco_lalamove_merchant_receiver_context(r,'sandbox');
+ else
+  select receiver_id into r from pitacco_private.integration_uber_merchant_setup where store_id=d.store_id and environment='sandbox' and customer_id::text=q.account_reference and credential_revision=q.credential_revision and receiver_enabled and webhook_verified_at is not null;
+  if not found then return null;end if;
+  a:=public.pitacco_uber_merchant_receiver_context(r,'sandbox');
+ end if;
+ if a is null or a->>'store_id' is distinct from d.store_id::text or (a->>'revision')::bigint is distinct from q.credential_revision then return null;end if;
+ return jsonb_build_object('reservationId',d.id,'provider',d.provider,'environment','sandbox','storeId',d.store_id,'orderId',d.order_id,'estimateId',q.provider_quote,'externalOrderId',q.external_reference,'accountReference',q.account_reference,'credentialRevision',q.credential_revision,'feeCents',q.fee_cents,'createdAt',floor(extract(epoch from q.quoted_at)*1000)::bigint,'expiresAt',floor(extract(epoch from q.expires_at)*1000)::bigint,'serviceType',q.continuation->>'serviceType','stopIds',q.continuation->'stopIds','vehicle',q.vehicle,'routeMeters',q.route_meters,'account',a);
+end $f$;
+revoke all on function public.pitacco_delivery_hub_sandbox_dispatch_context(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_delivery_hub_sandbox_dispatch_context(uuid) to service_role;
 revoke all on function public.pitacco_delivery_hub_sandbox_reserve(uuid,uuid,uuid,bigint),public.pitacco_delivery_hub_sandbox_begin(uuid,text),public.pitacco_delivery_hub_sandbox_finish(uuid,uuid,text,text) from public,anon,authenticated,service_role;
 -- Keep reservation unavailable to production browser clients until test deployment.
 grant execute on function public.pitacco_delivery_hub_sandbox_begin(uuid,text),public.pitacco_delivery_hub_sandbox_finish(uuid,uuid,text,text) to service_role;
