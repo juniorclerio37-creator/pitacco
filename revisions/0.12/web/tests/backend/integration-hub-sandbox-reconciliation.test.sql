@@ -1,0 +1,35 @@
+begin;
+insert into auth.users(id,email,email_confirmed_at) values('bb100000-0000-0000-0000-000000000001','reconcile-fixture@example.invalid',now());
+insert into public.stores(id,name) values('bb200000-0000-0000-0000-000000000001','Sandbox reconciliation');
+insert into public.store_members(store_id,user_id,role) values('bb200000-0000-0000-0000-000000000001','bb100000-0000-0000-0000-000000000001','gestor');
+select set_config('request.jwt.claim.sub','bb100000-0000-0000-0000-000000000001',true);
+select set_config('request.jwt.claims','{"sub":"bb100000-0000-0000-0000-000000000001","role":"authenticated"}',true);
+select public.pitacco_merchant_confirm_plan_change('bb200000-0000-0000-0000-000000000001','free','2026-11-24-v4');
+insert into public.orders(id,store_id,channel,gross,source,status,preparation_status,receipt) values('bb300000-0000-0000-0000-000000000001','bb200000-0000-0000-0000-000000000001','Delivery próprio',20,'proprio','accepted','ready','{}');
+insert into pitacco_private.integration_lalamove_merchant_setup(store_id,environment,account_fingerprint,receiver_id,credential_revision,city_count,receiver_enabled) values('bb200000-0000-0000-0000-000000000001','sandbox',repeat('a',64),'bb400000-0000-0000-0000-000000000001',1,1,true);
+insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext) values('lalamove','sandbox','bb200000-0000-0000-0000-000000000001',1,'test-v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
+insert into pitacco_private.integration_hub_quote(id,store_id,order_id,provider,environment,account_reference,credential_revision,connection_revision,release_revision,route_revision,order_fingerprint,route_meters,provider_quote,external_reference,vehicle,fee_cents,quoted_at,expires_at) values('bb500000-0000-0000-0000-000000000001','bb200000-0000-0000-0000-000000000001','bb300000-0000-0000-0000-000000000001','lalamove','sandbox',repeat('a',64),1,1,1,1,repeat('b',64),2500,'fixture_quote','fixture_order','moto',900,now(),now()+interval '5 minutes');
+insert into pitacco_private.integration_hub_dispatch(id,quote_id,store_id,order_id,actor_id,environment,provider,fee_cents,state,provider_reference) values('bb600000-0000-0000-0000-000000000001','bb500000-0000-0000-0000-000000000001','bb200000-0000-0000-0000-000000000001','bb300000-0000-0000-0000-000000000001','bb100000-0000-0000-0000-000000000001','sandbox','lalamove',900,'submitted','123');
+set local role service_role;
+do $test$ declare r uuid:='bb400000-0000-0000-0000-000000000001';d uuid:='bb600000-0000-0000-0000-000000000001';j jsonb;l uuid;begin
+ perform public.pitacco_lalamove_merchant_inbox_record(r,'sandbox',1,repeat('c',64),'999','123','COMPLETED',now());
+ assert public.pitacco_delivery_hub_sandbox_reconcile_claim() is null,'replacement not adopted';
+ perform public.pitacco_lalamove_merchant_inbox_record(r,'sandbox',1,repeat('d',64),'123',null,'COMPLETED',now());
+ j:=public.pitacco_delivery_hub_sandbox_reconcile_claim();
+ assert j->>'dispatch_id'=d::text and j->>'provider_reference'='123';
+ l:=(j->>'lease_id')::uuid;
+ assert public.pitacco_delivery_hub_sandbox_reconcile_claim() is null,'concurrent read forbidden';
+ assert public.pitacco_delivery_hub_sandbox_reconcile_finish(d,gen_random_uuid(),'delivered','moto')->>'committed'='false';
+ j:=public.pitacco_delivery_hub_sandbox_reconcile_finish(d,l,'courier_on_way','moto');
+ assert j->>'reconciled'='true';
+ assert public.pitacco_delivery_hub_sandbox_reconcile_finish(d,l,'delivered','moto')->>'committed'='false';
+end $test$;
+reset role;
+do $test$ begin
+ assert (select snapshot->>'state'='courier_on_way' from pitacco_private.integration_hub_sandbox_snapshot where dispatch_id='bb600000-0000-0000-0000-000000000001');
+ assert (select status='accepted' from public.orders where id='bb300000-0000-0000-0000-000000000001');
+ assert not exists(select 1 from pitacco_private.integration_partner_order_card where order_id='bb300000-0000-0000-0000-000000000001');
+ assert (select count(*) from pitacco_private.integration_lalamove_merchant_inbox where receiver_id='bb400000-0000-0000-0000-000000000001' and state='reconciled')=1;
+ assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_sandbox_reconcile_claim()','execute');
+end $test$;
+rollback;
