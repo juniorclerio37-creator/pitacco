@@ -46,6 +46,8 @@ jobs:
           node-version: '24'
       - run: node --test tests/own-return-board.test.mjs tests/mobile-stage-board.test.mjs entregador/own-return-flow.test.mjs tests/own-return-push.test.mjs tests/order-tracking.test.mjs
       - run: node --test tests/courier-push.test.mjs tests/mobile-orders.test.mjs tests/courier-native-push-consent.test.mjs
+      - name: Validate all four delivery partner connectors and shared controls
+        run: node --test tests/control-center-*.test.mjs tests/merchant-integration-hub.test.mjs tests/ifood-shipping-requests.test.mjs tests/ifood-shipping-events.test.mjs
       - name: Build web without publishing
         run: |
           PITACCO_WEB_ONLY=1 bash scripts/build-cloudflare.sh

@@ -104,49 +104,7 @@ console.log('PASS deployed Flex baseline before staff overlays');
 // Dedicated CI rehearsal: stop at the pre-staff schema for a schema-only clone.
 // This is a test harness switch, not a migration or production entry point.
 if(process.env.PITACCO_CI_STAFF_BASELINE_ONLY==='1'){
- // Unified return package: explicit ordering, isolated fixtures only.
-// These staged SQL files are deliberately not auto-applied to production.
-for(const [sql,regression] of [
- [
-  "integration-hub-customer-tracking-notice.sql",
-  "integration-hub-customer-tracking-notice.test.sql"
- ],
- [
-  "own-delivery-return-workflow.sql",
-  "own-delivery-return-workflow.test.sql"
- ],
- [
-  "own-delivery-return-finance.sql",
-  "own-return-finance.test.sql"
- ],
- [
-  "own-delivery-return-stock.sql",
-  null
- ],
- [
-  "own-delivery-return-beverages.sql",
-  "own-return-beverages.test.sql"
- ],
- [
-  "own-delivery-return-close.sql",
-  "own-return-close.test.sql"
- ],
- [
-  "own-delivery-return-push.sql",
-  null
- ],
- [
-  "own-delivery-return-tracking.sql",
-  "own-return-tracking.test.sql"
- ]
-]){
- try{
-  await db.exec(await fs.readFile(new URL('../../../docs/sql/'+sql,import.meta.url),'utf8'));
-  console.log('PASS staged return dependency',sql);
-  if(regression){await db.exec(await fs.readFile(new URL(regression,fixtureDirectory),'utf8'));console.log('PASS staged return SQL regression',regression);}
- }catch(e){console.error('FAIL staged return validation',sql,regression,e.message,e.detail,e.where);throw e}
-}
-await db.close();
+ await db.close();
  console.log('PASS pre-staff baseline prepared for rollback rehearsal');
  process.exit(0);
 }
@@ -288,4 +246,50 @@ console.log('PASS merchant quote preview with current tenant and production acco
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-partner-quote-context.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-route-basis.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS trusted partner route basis and location isolation');
+// Unified return package: explicit ordering, isolated fixtures only.
+// These staged SQL files are deliberately not auto-applied to production.
+for(const [sql,regression] of [
+ [
+  "integration-hub-ifood-external-pre-pickup.sql",
+  "integration-hub-ifood-return-receipt.test.sql"
+ ],
+ [
+  "integration-hub-customer-tracking-notice.sql",
+  "integration-hub-customer-tracking-notice.test.sql"
+ ],
+ [
+  "own-delivery-return-workflow.sql",
+  "own-delivery-return-workflow.test.sql"
+ ],
+ [
+  "own-delivery-return-finance.sql",
+  "own-return-finance.test.sql"
+ ],
+ [
+  "own-delivery-return-stock.sql",
+  null
+ ],
+ [
+  "own-delivery-return-beverages.sql",
+  "own-return-beverages.test.sql"
+ ],
+ [
+  "own-delivery-return-close.sql",
+  "own-return-close.test.sql"
+ ],
+ [
+  "own-delivery-return-push.sql",
+  null
+ ],
+ [
+  "own-delivery-return-tracking.sql",
+  "own-return-tracking.test.sql"
+ ]
+]){
+ try{
+  await db.exec(await fs.readFile(new URL('../../../docs/sql/'+sql,import.meta.url),'utf8'));
+  console.log('PASS staged return dependency',sql);
+  if(regression){await db.exec(await fs.readFile(new URL(regression,fixtureDirectory),'utf8'));console.log('PASS staged return SQL regression',regression);}
+ }catch(e){console.error('FAIL staged return validation',sql,regression,e.message,e.detail,e.where);throw e}
+}
 await db.close();
