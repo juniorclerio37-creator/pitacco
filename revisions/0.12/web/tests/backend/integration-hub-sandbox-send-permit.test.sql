@@ -17,6 +17,7 @@ insert into pitacco_private.integration_store_connection(store_id,provider,store
 -- No live grants: exercise only in rollback transaction.
 do $test$ begin
  assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_sandbox_reserve(uuid,uuid,uuid,bigint)','execute');
+ assert not has_function_privilege('anon','public.pitacco_owner_delivery_sandbox_reserve(uuid,text,uuid,bigint,boolean)','execute');
  assert not has_function_privilege('authenticated','public.pitacco_delivery_hub_sandbox_begin(uuid,text)','execute');
  assert not has_table_privilege('service_role','pitacco_private.integration_hub_sandbox_fixture','insert');
  assert not has_function_privilege('authenticated','pitacco_private.integration_hub_sandbox_dispatch_scope(uuid)','execute');
@@ -29,11 +30,25 @@ end $test$;
 reset role;
 insert into pitacco_private.integration_hub_sandbox_fixture(quote_id,contact_fingerprint,approved_until) values('bb500000-0000-0000-0000-000000000001',repeat('c',64),now()+interval '5 minutes');
 set local role authenticated;
+do $test$ begin
+ begin perform public.pitacco_owner_delivery_sandbox_reserve('bb200000-0000-0000-0000-000000000001','lalamove','bb500000-0000-0000-0000-000000000001',900,true);raise exception 'nonowner reserve';exception when insufficient_privilege then null;end;
+end $test$;
+reset role;
+insert into pitacco_private.platform_owner(user_id,login_name_hash) values('bb100000-0000-0000-0000-000000000001',sha256(convert_to('sandbox-reservation-owner','UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
+select set_config('request.jwt.claims','{"aal":"aal1","session_id":"bb100000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+do $test$ begin
+ begin perform public.pitacco_owner_delivery_sandbox_reserve('bb200000-0000-0000-0000-000000000001','lalamove','bb500000-0000-0000-0000-000000000001',900,true);raise exception 'MFA bypass';exception when insufficient_privilege then null;end;
+end $test$;
+select set_config('request.jwt.claims','{"aal":"aal2","session_id":"bb100000-0000-0000-0000-000000000001"}',true);
 do $test$ declare s uuid:='bb200000-0000-0000-0000-000000000001';o uuid:='bb300000-0000-0000-0000-000000000001';q uuid:='bb500000-0000-0000-0000-000000000001';j jsonb;begin
  begin perform public.pitacco_delivery_hub_sandbox_reserve(s,o,q,899);raise exception 'wrong fee';exception when invalid_parameter_value then null;end;
- j:=public.pitacco_delivery_hub_sandbox_reserve(s,o,q,900);
- assert j->>'state'='reserved';
- perform set_config('pitacco.test_send_reservation',j->>'reservationId',true);
+ begin perform public.pitacco_owner_delivery_sandbox_reserve(s,'uber-direct',q,900,true);raise exception 'wrong provider';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_owner_delivery_sandbox_reserve(s,'lalamove',q,899,true);raise exception 'wrong fee';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_owner_delivery_sandbox_reserve(s,'lalamove',q,900,false);raise exception 'no consent';exception when invalid_parameter_value then null;end;
+ j:=public.pitacco_owner_delivery_sandbox_reserve(s,'lalamove',q,900,true);
+ assert j->>'state'='reserved' and j->>'provider_called'='false' and j->>'environment'='sandbox';
+ perform set_config('pitacco.test_send_reservation',j->>'reservation_id',true);
  begin perform public.pitacco_delivery_hub_sandbox_reserve(s,o,q,900);raise exception 'duplicate reservation';exception when unique_violation then null;end;
 end $test$;
 reset role;

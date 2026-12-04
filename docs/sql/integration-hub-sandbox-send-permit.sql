@@ -136,6 +136,23 @@ grant execute on function public.pitacco_delivery_hub_sandbox_dispatch_context(u
 revoke all on function public.pitacco_delivery_hub_sandbox_reserve(uuid,uuid,uuid,bigint),public.pitacco_delivery_hub_sandbox_begin(uuid,text),public.pitacco_delivery_hub_sandbox_finish(uuid,uuid,text,text) from public,anon,authenticated,service_role;
 -- Keep reservation unavailable to production browser clients until test deployment.
 grant execute on function public.pitacco_delivery_hub_sandbox_begin(uuid,text),public.pitacco_delivery_hub_sandbox_finish(uuid,uuid,text,text) to service_role;
+-- Control Center may reserve only an already enrolled synthetic quote.
+-- This is not a send permit, fixture enrollment or an authorization of production.
+create or replace function public.pitacco_owner_delivery_sandbox_reserve(p_store uuid,p_provider text,p_quote uuid,p_fee bigint,p_confirmed boolean)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare q pitacco_private.integration_hub_quote%rowtype;j jsonb;
+begin
+ if auth.uid() is null or auth.jwt()->>'aal' is distinct from 'aal2' or not coalesce(pitacco_private.integration_sandbox_enrollment_allowed(p_store,auth.uid(),auth.jwt()->>'session_id'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_confirmed is distinct from true or p_provider is null or p_provider not in ('uber-direct','lalamove') or p_fee is null or p_fee<0 then raise exception 'Confirme o cenário de teste e o valor' using errcode='22023';end if;
+ select * into q from pitacco_private.integration_hub_quote where id=p_quote and store_id=p_store and provider=p_provider and environment='sandbox';
+ if not found then raise exception 'Cotação de teste indisponível' using errcode='42501';end if;
+ -- The original transaction re-locks the quote, validates fee, fixture,
+ -- all revisions, the order fingerprint, manager session and exclusion.
+ j:=public.pitacco_delivery_hub_sandbox_reserve(p_store,q.order_id,p_quote,p_fee);
+ return jsonb_build_object('scenario_id',q.id,'provider',q.provider,'store_id',q.store_id,'environment','sandbox','reservation_id',j->>'reservationId','state',j->>'state','fee_cents',j->'feeCents','provider_called',false);
+end $f$;
+revoke all on function public.pitacco_owner_delivery_sandbox_reserve(uuid,text,uuid,bigint,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_delivery_sandbox_reserve(uuid,text,uuid,bigint,boolean) to authenticated;
 -- Owner-only historical projection of the SAME sandbox ledger. No new table,
 -- no duplicated report, no write, no provider call, no commercial approval.
 create or replace function public.pitacco_owner_delivery_sandbox_evidence(p_provider text)
@@ -185,6 +202,7 @@ begin
    'scenario_id',q.id,'provider',q.provider,'environment','sandbox','quoted_at',q.quoted_at,
    'credential_revision',q.credential_revision,
    'expires_at',q.expires_at,'approval_expires_at',x.approved_until,
+   'store_id',q.store_id,'fee_cents',q.fee_cents,
    'reservation_state',coalesce(d.state,'not_reserved'),
    'scenario_window_open',q.expires_at>now() and x.approved_until>now(),
    'current_credential',exists(select 1 from pitacco_private.integration_credential_vault v where v.provider=q.provider and v.store_id=q.store_id and v.environment='sandbox' and v.revision=q.credential_revision and v.revoked_at is null and not exists(select 1 from pitacco_private.integration_credential_vault newer where newer.provider=v.provider and newer.store_id=v.store_id and newer.environment=v.environment and newer.revision>v.revision)),

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {runDeliveryPreflight} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
+import {runDeliveryPreflight,canPrepareSandboxReservation,prepareSandboxReservation} from '../revisions/0.12/web/deliveryHomologationPreflight.mjs';
 const result=data=>({data,error:null});
 const vault={configured:true,revision:2};
 const registry=p=>[{provider:p,connector_ready:false,production_approved:false,platform_enabled:false}];
@@ -65,4 +65,19 @@ test('selected store reuses existing scoped setup and webhook status; mismatch i
   };
   const r=await runDeliveryPreflight(p,{...f,storeId});assert.equal(r.merchant.configured,true);assert.equal(r.merchant.receiverPrepared,null);assert.equal(r.merchant.eventsVerified,null);assert.equal(r.fullHomologation,false);
  }
+});
+
+test('portal reserves only exact approved sandbox scenario with selected store, revision and fee',async()=>{
+ const storeId='aa000000-0000-0000-0000-000000000001',scenario={scenario_id:'aa000000-0000-0000-0000-000000000002',store_id:storeId,credential_revision:2,current_credential:true,scenario_window_open:true,reservation_state:'not_reserved',fee_cents:900};
+ const report={provider:'lalamove',merchant:{storeId,configured:true,eventsVerified:true,receiverPrepared:true,revision:2},scenarios:[scenario]};
+ assert.equal(canPrepareSandboxReservation(report,scenario,storeId),true);
+ for(const changed of [{...scenario,store_id:'other'},{...scenario,reservation_state:'uncertain'},{...scenario,credential_revision:1},{...scenario,scenario_window_open:false},{...scenario,fee_cents:null}]){
+  assert.equal(canPrepareSandboxReservation({...report,scenarios:[changed]},changed,storeId),false);
+ }
+ assert.equal(canPrepareSandboxReservation({...report,merchant:{...report.merchant,eventsVerified:false}},scenario,storeId),false);
+ let calls=0;
+ const rpc=async(name,args)=>{calls++;assert.equal(name,'pitacco_owner_delivery_sandbox_reserve');assert.equal(args.p_fee,900);assert.equal(args.p_store,storeId);return result({scenario_id:scenario.scenario_id,store_id:storeId,provider:'lalamove',environment:'sandbox',state:'reserved',fee_cents:900,provider_called:false,reservation_id:'aa000000-0000-0000-0000-000000000003'})};
+ let denied=false;try{await prepareSandboxReservation(report,scenario,storeId,{rpc})}catch{denied=true}assert.equal(denied,true);assert.equal(calls,0);
+ assert.equal((await prepareSandboxReservation(report,scenario,storeId,{rpc,confirmed:true})).state,'reserved');assert.equal(calls,1);
+ denied=false;try{await prepareSandboxReservation(report,scenario,storeId,{confirmed:true,rpc:async()=>result({state:'reserved',provider_called:true})})}catch{denied=true}assert.equal(denied,true);
 });
