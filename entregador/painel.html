@@ -933,7 +933,7 @@ function ownReturnCard(r){
 function incidentWhatsApp(i){const c=incidentContacts.get(i.id);if(!c?.phone)return element('small','','WhatsApp da loja não cadastrado ou indisponível.');const platform={ifood:'iFood','99food':'99Food',keeta:'Keeta',proprio:'Loja'}[c.source]||'Loja';const kind=incidentKinds.find(x=>x[0]===i.kind)?.[1]||'Ocorrência';const a=element('a','btn incident-whatsapp','Falar com a loja pelo WhatsApp');a.href='https://wa.me/'+c.phone+'?text='+encodeURIComponent('Olá! Estou com uma ocorrência no pedido #'+c.order_number+' — '+platform+'. '+kind+'.');return a;}
 const incidentKinds=[['customer_missing','Não localizei o cliente'],['wrong_address','Endereço incorreto'],['payment','Problema com pagamento'],['customer_refused','Cliente recusou o pedido'],['code','Problema com código'],['vehicle','Problema com veículo'],['system_error','Pedido travado / erro do sistema'],['other','Outra ocorrência']];
 async function reportIncident(d,kind){
- if(busy||!window.confirm('Avisar a loja? O pedido continuará em andamento.'))return;
+ if(busy||(incidentRows.get(d.id)||[]).length||!window.confirm('Avisar a loja? O pedido continuará em andamento.'))return;
  busy=true;try{const {error}=await sb.rpc('pitacco_report_delivery_incident',{p_delivery:d.id,p_kind:kind});if(error)throw error;await refresh(true);message('Ocorrência registrada. A loja poderá acompanhar.','success');}catch(e){message(String(e?.message||'Não foi possível avisar a loja.'));}finally{busy=false;}
 }
 async function resolveIncident(i){if(busy)return;busy=true;try{const {error}=await sb.rpc('pitacco_update_delivery_incident',{p_incident:i.id,p_state:'resolved'});if(error)throw error;await refresh(true);message('Ocorrência resolvida.','success');}catch(e){message(String(e?.message||'Não foi possível resolver.'));}finally{busy=false;}}
@@ -1384,10 +1384,12 @@ function card(d){
  if(['atribuida','aceita','retirada'].includes(d.status)){
   const live=incidentRows.get(d.id)||[];
   for(const i of live){const kind=incidentKinds.find(x=>x[0]===i.kind)?.[1]||'Ocorrência';stageExtras.append(element('p','compact-arrival-notice',kind+' · '+(i.state==='acknowledged'?'Loja está verificando':'Aguardando loja')));stageExtras.append(incidentWhatsApp(i));stageExtras.append(createAction(i.kind==='customer_missing'?'Cliente localizado':'Ocorrência resolvida','secondary',()=>resolveIncident(i)));}
-  if(d.arrived_at&&!live.some(i=>i.kind==='customer_missing'))stageExtras.append(createAction('Não localizei o cliente','secondary',()=>reportIncident(d,'customer_missing')));
-  const incidentMenu=element('details','courier-secondary-tools');incidentMenu.append(element('summary','','Informar outra ocorrência'));
-  for(const [kind,label] of incidentKinds.slice(1))if(!live.some(i=>i.kind===kind))incidentMenu.append(createAction(label,'secondary',()=>reportIncident(d,kind)));
-  stageExtras.append(incidentMenu);
+  if(!live.length){
+   if(d.arrived_at)stageExtras.append(createAction('Não localizei o cliente','secondary',()=>reportIncident(d,'customer_missing')));
+   const incidentMenu=element('details','courier-secondary-tools');incidentMenu.append(element('summary','','Informar ocorrência'));
+   for(const [kind,label] of incidentKinds.slice(1))incidentMenu.append(createAction(label,'secondary',()=>reportIncident(d,kind)));
+   stageExtras.append(incidentMenu);
+  }
   const reasons=ownReturnsReady?ownReturnReasons(d,courier):[];
   if(reasons.length){
    const menu=element('details','courier-secondary-tools');menu.append(element('summary','','Solicitar devolução à loja'));
