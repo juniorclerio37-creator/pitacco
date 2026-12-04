@@ -233,4 +233,7 @@ console.log('PASS Uber merchant webhook inbox and customer isolation');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-sandbox-reconciliation.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-sandbox-reconciliation.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS sandbox delivery reconciliation isolation and lease');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-sandbox-send-permit.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('integration-hub-sandbox-send-permit.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS one-use Lalamove sandbox send permits');
 await db.close();
