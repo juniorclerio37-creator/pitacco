@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-export default function Control99EntregaVault({client}){
+export default function Control99EntregaVault({client,onChanged}){
  const [status,setStatus]=useState(null),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[confirmed,setConfirmed]=useState(false);
  const [lastTest,setLastTest]=useState(null);
  const mounted=useRef(false),form=useRef(null),running=useRef(false);
@@ -20,7 +20,7 @@ export default function Control99EntregaVault({client}){
    const r=await client.functions.invoke('integration-vault-pilot',{body});
    if(!mounted.current)return;
    if(r.error||r.data?.configured!==true||r.data?.authenticated!==true){setNotice('Não foi possível confirmar o teste e a gravação. Atualize a situação antes de tentar novamente.');await refresh();return}
-   setNotice('Autenticação OAuth aceita e credenciais gravadas. O ambiente da conta e a homologação ainda precisam ser confirmados.');await refresh();
+   setNotice('Autenticação OAuth aceita e credenciais gravadas. O ambiente da conta e a homologação ainda precisam ser confirmados.');await refresh();onChanged?.();
   }catch{if(mounted.current){setNotice('Resultado não confirmado. Atualize a situação.');await refresh()}}
   finally{body.client_id='';body.client_secret='';running.current=false;if(mounted.current)setBusy(false)}
  }
