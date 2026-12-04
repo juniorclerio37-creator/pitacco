@@ -14,13 +14,14 @@ export function partnerDeliveryRecovery(snapshot){
  if(status==='collected'&&custody==='courier')return hold('in_delivery','pickup_confirmed');
  if(!['courier_cancelled','cancelled','expired','searching','returning','returned'].includes(status))return hold('checking','unknown_delivery_state');
  if(custody==='courier'||custody==='unknown'||custody==='delivered'||status==='returning')return hold('attention','package_custody_unresolved','urgent');
- if(replacement==='active'||replacement==='searching')return hold('reassigning','provider_searching');
+ if(replacement==='active'||replacement==='searching')return hold(status==='searching'?'searching':'reassigning','provider_searching');
  if(replacement!=='closed'||allAttemptsClosed!==true)return hold('checking','prior_dispatch_not_closed');
  if(chargesResolved!==true)return hold('attention','prior_charge_unresolved','urgent');
  if(!['courier_cancelled','cancelled','expired','returned'].includes(status))return hold('checking','closure_not_confirmed');
  return {state:'ready_for_requote',reason:'previous_dispatch_closed_package_available',priority:'normal',allowNewDispatch:true};
 }
 const messages={
+ searching:'Aguardando um entregador parceiro aceitar.',
  courier_on_way:'Entregador parceiro a caminho da loja.',
  courier_arrived:'Entregador parceiro chegou à loja.',
  reassigning:'Entregador desistiu. O parceiro está buscando outro entregador.',
@@ -29,8 +30,8 @@ const messages={
  in_delivery:'Pedido coletado pelo entregador parceiro.'
 };
 // One stable key per trusted delivery transition. Persist/deduplicate at the
-// notification outbox before fanout to web, Windows and Android. Never include PII.
+// visual state outbox before fanout to web, Windows and Android. Never include PII.
 export function partnerDeliveryNotice(previous,current,{deliveryId,revision}={}){
  if(!current||previous?.state===current.state||!Object.hasOwn(messages,current.state)||typeof deliveryId!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(deliveryId)||!Number.isSafeInteger(revision)||revision<1)return null;
- return {dedupeKey:deliveryId+':'+revision+':'+current.state,state:current.state,priority:current.priority,text:messages[current.state]};
+ return {dedupeKey:deliveryId+':'+revision+':'+current.state,state:current.state,priority:current.priority,channel:'order_card',text:messages[current.state]};
 }
