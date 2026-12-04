@@ -178,3 +178,15 @@ export async function cancelStore99Scenario(report,s,storeId,{invoke,reconcile=f
  if(r?.error||d?.scenario_id!==s.scenario_id||d.store_id!==storeId||d.environment!=='sandbox'||d.allowNewDispatch!==false||!(reconcile?['checking','unavailable','cancellation_observed']:['cancellation_requested','cancellation_rejected','uncertain']).includes(d.state))throw Error('cancel_unconfirmed');
  return d;
 }
+
+export async function prepareDeliveryScenario(provider,storeId,{invoke}={}){
+ if(!preflightProviders.includes(provider)||!isUuid(storeId)||typeof invoke!=='function')throw Error('invalid_scope');
+ if(provider==='ifood-shipping'){
+  const r=await invoke('ifood-shipping',{body:{action:'status',store_id:storeId}}),d=r?.data;
+  if(r?.error||d?.environment!=='test'||!Array.isArray(d.orders))throw Error('preparation_unconfirmed');
+  return {state:d.orders.length===1?'prepared':'blocked',reason:d.orders.length===1?'ifood_order_ready':d.orders.length?'ifood_select_order':'ifood_order_required',vehicles:[],provider_called:false,dispatch_sent:false};
+ }
+ const r=await invoke('integration-delivery-sandbox-send',{body:{action:'prepareScenario',provider,store_id:storeId}}),d=r?.data;
+ if(r?.error||!['prepared','blocked'].includes(d?.state)||d.provider!==provider||d.store_id!==storeId||d.environment!=='sandbox'||typeof d.reason!=='string'||!Array.isArray(d.vehicles)||d.vehicles.some(x=>!['moto','bike'].includes(x))||d.provider_called!==false||d.dispatch_sent!==false)throw Error('preparation_unconfirmed');
+ return d;
+}

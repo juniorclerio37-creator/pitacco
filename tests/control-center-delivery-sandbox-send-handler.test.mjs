@@ -85,3 +85,10 @@ test('99 store cancellation and confirmation are store-bound, with no new dispat
  assert.equal((await handle(request(body))).status,200);
  const r=await handle(request({action:'reconcileStore99',store_id:id(1),scenario_id:id(2)}));assert.equal(r.status,200);assert.equal((await r.json()).allowNewDispatch,false);assert.equal(calls,2);
 });
+
+test('scenario preparation redacts trusted fixture data and never dispatches',async()=>{
+ let calls=0;const body={action:'prepareScenario',provider:'99entrega',store_id:id(1)};
+ const handler=createSandboxSendHandler({prepareScenario:async()=>{calls++;return {state:'prepared',reason:'quote_ready',vehicles:['moto'],expires_at:'2099-01-01T00:00:00Z',provider_called:false,dispatch_sent:false,secret:'never-return'}}});
+ assert.equal((await handler(request({...body,address:'real customer'}))).status,400);
+ const r=await handler(request(body));assert.equal(r.status,200);const d=await r.json();assert.equal(d.dispatch_sent,false);assert.equal(d.secret,undefined);assert.equal(calls,1);
+});

@@ -212,13 +212,9 @@ grant execute on function public.pitacco_owner_partner_sandbox_quote_authorize(u
 -- order. No creation of sales, store connections or commercial permissions.
 -- The existing test-only store classification is intentionally restrictive:
 -- ordinary stores, even if a browser sets a receipt flag, are not eligible.
-create or replace function public.pitacco_lalamove_sandbox_quote_record(p_store uuid,p_order uuid,p_actor uuid,p_session uuid,p_order_fingerprint text,p_city text,p_quote jsonb,p_contact_fingerprint text,p_approved_until timestamptz)
-returns jsonb language plpgsql security definer set search_path='' as $f$
-declare q pitacco_private.integration_hub_quote%rowtype;s pitacco_private.integration_lalamove_merchant_setup%rowtype;c pitacco_private.integration_store_connection%rowtype;r bigint;t timestamptz:=clock_timestamp();created timestamptz;expires timestamptz;distance numeric;fee numeric;v_vehicle text;v_service text;distance_limit integer;
+create or replace function pitacco_private.integration_hub_assert_synthetic_order(p_store uuid,p_order uuid,p_order_fingerprint text)
+returns void language plpgsql set search_path='' as $f$
 begin
- if not coalesce(pitacco_private.integration_sandbox_enrollment_allowed(p_store,p_actor,p_session::text),false) then raise exception 'Sem permissão' using errcode='42501';end if;
- if p_order is null or p_order_fingerprint is null or p_order_fingerprint !~ '^[0-9a-f]{64}$' or p_contact_fingerprint is null or p_contact_fingerprint !~ '^[0-9a-f]{64}$' or p_approved_until is null or p_approved_until<=t+interval '2 seconds' or p_approved_until>t+interval '24 hours' then raise exception 'Autorização sintética inválida' using errcode='22023';end if;
- perform pg_advisory_xact_lock(hashtextextended('delivery-hub:'||p_order::text,0));
  if not exists(select 1 from pitacco_private.ifood_merchants where store_id=p_store and test_only)
  or exists(select 1 from pitacco_private.ifood_merchants where store_id=p_store and not test_only)
  or exists(select 1 from public.orders where store_id=p_store and (receipt->>'pitacco_sandbox_fixture') is distinct from 'true' and (receipt->>'ifood_test') is distinct from 'true')
@@ -226,6 +222,27 @@ begin
  or exists(select 1 from public.deliveries where store_id=p_store and order_id=p_order)
  or exists(select 1 from pitacco_private.integration_hub_dispatch where order_id=p_order and state<>'released') then raise exception 'Cenário não isolado' using errcode='42501';end if;
  if pitacco_private.integration_hub_order_fingerprint(p_store,p_order) is distinct from p_order_fingerprint then raise exception 'Cenário alterado' using errcode='40001';end if;
+end $f$;
+revoke all on function pitacco_private.integration_hub_assert_synthetic_order(uuid,uuid,text) from public,anon,authenticated,service_role;
+-- Readiness only, shares the same isolation and fingerprint assertion as recording.
+create or replace function public.pitacco_lalamove_sandbox_prepare(p_store uuid,p_order uuid,p_order_fingerprint text)
+returns boolean language plpgsql security definer set search_path='' as $f$
+begin
+ if p_store is null or p_order is null or p_order_fingerprint is null or p_order_fingerprint !~ '^[0-9a-f]{64}$' then return false;end if;
+ perform pg_advisory_xact_lock(hashtextextended('delivery-hub:'||p_order::text,0));
+ perform pitacco_private.integration_hub_assert_synthetic_order(p_store,p_order,p_order_fingerprint);
+ return exists(select 1 from pitacco_private.integration_store_connection where store_id=p_store and provider='lalamove' and store_eligible and connected and credentials_verified and not store_enabled and 'delivery.quote'=any(capabilities) and 'delivery.dispatch'=any(capabilities));
+end $f$;
+revoke all on function public.pitacco_lalamove_sandbox_prepare(uuid,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_lalamove_sandbox_prepare(uuid,uuid,text) to service_role;
+create or replace function public.pitacco_lalamove_sandbox_quote_record(p_store uuid,p_order uuid,p_actor uuid,p_session uuid,p_order_fingerprint text,p_city text,p_quote jsonb,p_contact_fingerprint text,p_approved_until timestamptz)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare q pitacco_private.integration_hub_quote%rowtype;s pitacco_private.integration_lalamove_merchant_setup%rowtype;c pitacco_private.integration_store_connection%rowtype;r bigint;t timestamptz:=clock_timestamp();created timestamptz;expires timestamptz;distance numeric;fee numeric;v_vehicle text;v_service text;distance_limit integer;
+begin
+ if not coalesce(pitacco_private.integration_sandbox_enrollment_allowed(p_store,p_actor,p_session::text),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_order is null or p_order_fingerprint is null or p_order_fingerprint !~ '^[0-9a-f]{64}$' or p_contact_fingerprint is null or p_contact_fingerprint !~ '^[0-9a-f]{64}$' or p_approved_until is null or p_approved_until<=t+interval '2 seconds' or p_approved_until>t+interval '24 hours' then raise exception 'Autorização sintética inválida' using errcode='22023';end if;
+ perform pg_advisory_xact_lock(hashtextextended('delivery-hub:'||p_order::text,0));
+ perform pitacco_private.integration_hub_assert_synthetic_order(p_store,p_order,p_order_fingerprint);
  select * into s from pitacco_private.integration_lalamove_merchant_setup where store_id=p_store and environment='sandbox' and receiver_enabled and webhook_verified for share;
  if not found then raise exception 'Conta de teste indisponível' using errcode='42501';end if;
  select revision into r from pitacco_private.integration_provider_release where provider='lalamove' for share;

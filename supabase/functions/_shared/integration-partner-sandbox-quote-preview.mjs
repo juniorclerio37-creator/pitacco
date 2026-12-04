@@ -26,7 +26,7 @@ export function createPartnerSandboxQuotePreview({rpc,keyId,masterKey,loadFixtur
   const enrolling=enrollVehicle!==null;
   if(enrolling&&(s.provider!=='lalamove'||!['bike','moto'].includes(enrollVehicle)||!uuid(s.actorId)||!uuid(s.sessionId)||!uuid(f.orderId)||! /^[0-9a-f]{64}$/.test(f.orderFingerprint||'')||!validContacts(f.dispatchFixture)||Date.parse(f.approvedUntil)>now()+86400000))throw Error('enrollment_fixture_unavailable');
   const syntheticId=enrolling?f.orderId:newId();if(!uuid(syntheticId))throw Error('invalid_fixture');
-  if(enrolling&&await rpc('pitacco_delivery_hub_snapshot',{p_store:s.storeId,p_order:syntheticId})!==f.orderFingerprint)throw Error('fixture_changed');
+  if(enrolling&&await rpc('pitacco_lalamove_sandbox_prepare',{p_store:s.storeId,p_order:syntheticId,p_order_fingerprint:f.orderFingerprint})!==true)throw Error('fixture_changed');
   const externalOrderId='pitacco-test-'+syntheticId;
   let rows;
   if(s.provider==='lalamove'){
@@ -60,7 +60,7 @@ export function createPartnerSandboxQuotePreview({rpc,keyId,masterKey,loadFixtur
 }
 
 const contact=c=>c&&Object.keys(c).sort().join(',')==='name,phone'&&typeof c.name==='string'&&c.name.trim().length>0&&c.name.length<=100&&!/[\u0000-\u001f\u007f]/.test(c.name)&&typeof c.phone==='string'&&/^\+55\d{10,11}$/.test(c.phone);
-function validContacts(f){return !!(f&&Object.keys(f).sort().join(',')==='recipient,sender'&&contact(f.sender)&&contact(f.recipient))}
+export function validContacts(f){return !!(f&&Object.keys(f).sort().join(',')==='recipient,sender'&&contact(f.sender)&&contact(f.recipient))}
 export function resolveLalamoveEnrolledFixture(c,fixtures,now=Date.now()){
  if(c?.provider!=='lalamove'||c.environment!=='sandbox'||!uuid(c.storeId)||!uuid(c.orderId)||!Number.isSafeInteger(c.credentialRevision)||!Array.isArray(fixtures))return null;
  const matches=fixtures.filter(f=>f?.provider==='lalamove'&&f.storeId===c.storeId&&f.orderId===c.orderId&&f.credentialRevision===c.credentialRevision&&f.accountReference===c.accountReference&&Date.parse(f.approvedUntil)>now&&validContacts(f.dispatchFixture));

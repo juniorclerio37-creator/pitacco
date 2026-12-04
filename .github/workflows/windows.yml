@@ -19,6 +19,7 @@ on:
       - 'scripts/configure-windows-vps.py'
       - 'scripts/build-windows-brand-icon.py'
       - 'config/vps-public.json'
+      - '.github/workflows/unified-return-validation.yml'
 permissions:
   contents: read
 jobs:

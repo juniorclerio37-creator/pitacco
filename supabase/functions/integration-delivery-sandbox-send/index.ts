@@ -1,5 +1,6 @@
 import {create99EntregaQuoteRunner,create99EntregaPortalDispatchRunner,create99EntregaPortalCancelRunner} from '../_shared/integration-99entrega-quote-runner.mjs';
 import {createPartnerSandboxQuotePreview,resolveLalamoveEnrolledFixture} from '../_shared/integration-partner-sandbox-quote-preview.mjs';
+import {prepareApprovedDeliveryScenario} from '../_shared/integration-sandbox-scenario-preparation.mjs';
 import {createSandboxSendHandler} from './handler.mjs';
 import {createSandboxCancelRunner} from '../_shared/integration-delivery-sandbox-cancel-runner.mjs';
 import {createSandboxDispatchRunner} from '../_shared/integration-delivery-sandbox-dispatch-runner.mjs';
@@ -37,7 +38,12 @@ try{const raw=env('PITACCO_PARTNER_SANDBOX_QUOTE_FIXTURES');if(raw&&raw.length<=
 const partnerQuoteEnabled=env('PITACCO_PARTNER_SANDBOX_QUOTE_ENABLED')==='true'&&!!(url&&publicKey&&serviceKey&&keyId&&masterKey&&quoteFixtures.length);
 const lalamoveEnrollEnabled=partnerQuoteEnabled&&env('PITACCO_LALAMOVE_SANDBOX_ENROLL_ENABLED')==='true';
 const enabled=sendConfigured&&(Object.keys(fixtures).length>0||quoteFixtures.some(f=>f?.provider==='lalamove'&&f.orderId&&f.dispatchFixture));
-Deno.serve(createSandboxSendHandler({partnerQuoteEnabled,lalamoveEnrollEnabled,storeQuote99Enabled,storeSend99Enabled,storeCancel99Enabled,storeReconcile99Enabled,
+Deno.serve(createSandboxSendHandler({
+ prepareScenario:async({provider,storeId,auth}:{provider:string,storeId:string,auth:string})=>{
+  if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');
+  const s=await rpc(provider==='99entrega'?'pitacco_owner_99entrega_store_quote_authorize':'pitacco_owner_partner_sandbox_quote_authorize',provider==='99entrega'?{p_store:storeId}:{p_store:storeId,p_provider:provider},auth,publicKey);
+  return prepareApprovedDeliveryScenario({scope:s,provider,storeId,storeFixtures:store99Fixtures,partnerFixtures:quoteFixtures,rpc:(name:string,body:unknown)=>rpc(name,body,'Bearer '+serviceKey,serviceKey),flags:{storeQuote99:storeQuote99Enabled,partnerQuote:partnerQuoteEnabled,lalamoveEnroll:lalamoveEnrollEnabled}});
+ },partnerQuoteEnabled,lalamoveEnrollEnabled,storeQuote99Enabled,storeSend99Enabled,storeCancel99Enabled,storeReconcile99Enabled,
  authorizeStoreCancel99:(body:unknown,auth:string)=>{if(auth==='Bearer '+serviceKey||auth==='Bearer '+publicKey)throw Error('unauthorized');return rpc('pitacco_owner_99entrega_store_cancel_authorize',body,auth,publicKey)},
  runStoreCancel99:async(input:{storeId:string,intentId:string,accountId:string,credentialRevision:number,reconcile:boolean,recheck:()=>Promise<void>})=>{
   if(!(input.reconcile?storeReconcile99Enabled:storeCancel99Enabled)||!masterKey)throw Error('disabled');

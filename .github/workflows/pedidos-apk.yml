@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'work/integration-hub']
-    paths: ['pedidos/android-app/release-approval.json', '.github/workflows/pedidos-apk.yml']
+    paths: ['pedidos/android-app/release-approval.json', '.github/workflows/pedidos-apk.yml', '.github/workflows/unified-return-validation.yml']
 permissions:
   contents: read
 jobs:

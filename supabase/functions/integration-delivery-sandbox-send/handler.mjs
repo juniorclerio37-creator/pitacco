@@ -8,7 +8,7 @@ async function read(req){
  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>2048)throw Error('invalid_body');raw+=decoder.decode(value,{stream:true})}return JSON.parse(raw+decoder.decode())}
  finally{void reader.cancel().catch(()=>{});reader.releaseLock()}
 }
-export function createSandboxSendHandler({enabled,authorize,loadFixture,run,cancelEnabled=false,authorizeCancel,runCancel,quote99Enabled=false,authorizeQuote99,runQuote99,send99Enabled=false,authorizeSend99,runSend99,cancel99Enabled=false,reconcile99Enabled=false,authorizeCancel99,runCancel99,partnerQuoteEnabled=false,authorizePartnerQuote,runPartnerQuote,lalamoveEnrollEnabled=false,storeQuote99Enabled=false,authorizeStoreQuote99,runStoreQuote99,storeSend99Enabled=false,authorizeStoreSend99,runStoreSend99,storeCancel99Enabled=false,storeReconcile99Enabled=false,authorizeStoreCancel99,runStoreCancel99}={}){
+export function createSandboxSendHandler({enabled,authorize,loadFixture,run,cancelEnabled=false,authorizeCancel,runCancel,quote99Enabled=false,authorizeQuote99,runQuote99,send99Enabled=false,authorizeSend99,runSend99,cancel99Enabled=false,reconcile99Enabled=false,authorizeCancel99,runCancel99,partnerQuoteEnabled=false,authorizePartnerQuote,runPartnerQuote,lalamoveEnrollEnabled=false,storeQuote99Enabled=false,authorizeStoreQuote99,runStoreQuote99,storeSend99Enabled=false,authorizeStoreSend99,runStoreSend99,storeCancel99Enabled=false,storeReconcile99Enabled=false,authorizeStoreCancel99,runStoreCancel99,prepareScenario}={}){
  return async req=>{
   const origin=req.headers.get('origin'),headers={'cache-control':'no-store','vary':'Origin','x-content-type-options':'nosniff'};
   if(origin===originAllowed){headers['access-control-allow-origin']=origin;headers['access-control-allow-methods']='POST, OPTIONS';headers['access-control-allow-headers']='authorization, apikey, content-type, x-client-info, x-supabase-api-version'}
@@ -20,6 +20,15 @@ export function createSandboxSendHandler({enabled,authorize,loadFixture,run,canc
   const auth=req.headers.get('authorization');
   if(!auth||!/^Bearer [^\s]+$/.test(auth)||auth.length>8192)return reply(401,'unauthorized');
   let input;try{input=await read(req)}catch{return reply(400,'invalid_request')}
+  if(input?.action==='prepareScenario'){
+   if(typeof prepareScenario!=='function')return reply(503,'disabled');
+   if(Object.keys(input).sort().join(',')!=='action,provider,store_id'||!uuid(input.store_id)||!['99entrega','lalamove','uber-direct'].includes(input.provider))return reply(400,'invalid_request');
+   try{
+    const d=await prepareScenario({provider:input.provider,storeId:input.store_id,auth});
+    if(!['prepared','blocked'].includes(d?.state)||!['account_unverified','fixture_unavailable','fixture_invalid','executor_disabled','comparison_only','service_unverified','synthetic_order_required','synthetic_order_changed','quote_ready'].includes(d.reason)||!Array.isArray(d.vehicles)||d.vehicles.some(v=>!['moto','bike'].includes(v))||d.provider_called!==false||d.dispatch_sent!==false)return reply(503,'unconfirmed');
+    return reply(200,d.state,{provider:input.provider,store_id:input.store_id,environment:'sandbox',reason:d.reason,vehicles:d.vehicles,expires_at:d.expires_at??null,provider_called:false,dispatch_sent:false});
+   }catch{return reply(403,'forbidden')}
+  }
   if(input?.action==='lalamoveEnroll'){
    if(lalamoveEnrollEnabled!==true||typeof authorizePartnerQuote!=='function'||typeof runPartnerQuote!=='function')return reply(503,'disabled');
    if(Object.keys(input).sort().join(',')!=='action,confirmed,store_id,vehicle'||input.confirmed!==true||!uuid(input.store_id)||!['bike','moto'].includes(input.vehicle))return reply(400,'invalid_request');

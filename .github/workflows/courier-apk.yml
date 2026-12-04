@@ -12,7 +12,7 @@ on:
     paths: ['entregador/android-app/**', '.github/workflows/courier-apk.yml']
   push:
     branches: [main, 'work/integration-hub']
-    paths: ['entregador/android-app/**', '.github/workflows/courier-apk.yml']
+    paths: ['entregador/android-app/**', '.github/workflows/courier-apk.yml', '.github/workflows/unified-return-validation.yml']
 permissions:
   contents: read
 jobs:
@@ -31,6 +31,7 @@ jobs:
           gradle-version: '8.9'
       - name: Prepare test sound without production Firebase credentials
         run: |
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
           command -v ffmpeg >/dev/null
           python3 entregador/android-app/generate-alert.py
           python3 entregador/android-app/verify-voice-alert.py
@@ -151,6 +152,7 @@ jobs:
           trap 'rm -f app/google-services.json' EXIT
           umask 077
           printf '%s' "$PITACCO_FIREBASE_ANDROID_JSON" > app/google-services.json
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
           command -v ffmpeg >/dev/null
           python3 generate-alert.py
           python3 verify-voice-alert.py

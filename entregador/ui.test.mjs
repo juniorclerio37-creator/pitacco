@@ -687,7 +687,8 @@ test("five tabs, a single current-stage action and merchant arrival sync",()=>{
  assert.match(page,/stage==="collect"/);
  assert.match(page,/stage==="arrive"/);
  assert.match(page,/stage==="code"/);
- assert.match(page,/arrivalProximity\(current,mapLastGps,arrivalSignals\)/);
+ assert.match(page,/const normalCurrent=splitCourierReturns\(current,ownReturnRows\)\.ordinary/);
+ assert.match(page,/arrivalProximity\(normalCurrent,mapLastGps,arrivalSignals\)/);
  assert.match(page,/pitacco_driver_depart_single/);
  assert.match(source,/zIndexOffset:2000/);
  assert.match(fleet,/arrived_at,created_at/);

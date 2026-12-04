@@ -8,7 +8,7 @@ export default function IfoodShippingTest({client,store}){
  const [status,setStatus]=useState(null),[order,setOrder]=useState(''),[result,setResult]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [lat,setLat]=useState(''),[lng,setLng]=useState('');
  async function call(action,extra={}){const r=await client.functions.invoke('ifood-shipping',{body:{action,store_id:store,...extra}});if(r.error){const d=await r.error.context?.clone?.().json().catch(()=>null);throw Error(d?.error||'Shipping indisponível.');}return r.data;}
- async function run(action,extra){setBusy(true);setError('');setResult(null);try{const d=await call(action,extra);if(action==='status')setStatus(d);else setResult(d)}catch(e){setError(e.message)}finally{setBusy(false)}}
+ async function run(action,extra){setBusy(true);setError('');setResult(null);try{const d=await call(action,extra);if(action==='status'){setStatus(d);setOrder(old=>d.orders?.some(o=>o.id===old)?old:d.orders?.length===1?d.orders[0].id:'')}else setResult(d)}catch(e){setError(e.message)}finally{setBusy(false)}}
  useEffect(()=>{setStatus(null);setOrder('');run('status')},[store,client]);
  return <section className="panel" aria-label="Homologação Shipping iFood">
   <h4>iFood Shipping · Entregador parceiro</h4>
