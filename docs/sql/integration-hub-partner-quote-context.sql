@@ -47,7 +47,6 @@ returns jsonb language plpgsql security definer set search_path='' as $f$
 declare a uuid:=auth.uid();sid text:=auth.jwt()->>'session_id';c jsonb;
 begin
  if a is null or sid is null or not coalesce(public.is_store_manager(p_store),false) or not pitacco_private.integration_lalamove_manager_allowed(p_store,a,sid) then raise exception 'Sem permissão' using errcode='42501';end if;
- if pitacco_private.integration_own_courier_available(p_store) then return jsonb_build_object('available',false,'reason','own_priority');end if;
  c:=public.pitacco_delivery_hub_lalamove_quote_context(p_store,p_order,a,sid::uuid);
  if c is null then return jsonb_build_object('available',false);end if;
  return jsonb_build_object('available',true,'actorId',a,'sessionId',sid,'storeId',p_store,'orderId',p_order);
