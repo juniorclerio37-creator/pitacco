@@ -36,13 +36,31 @@ export async function read99EntregaTestCard(c,{fetcher=fetch}={}){
  const state=states[d.status],info=d.driver_info;
  // Waiting does not distinguish arrival; never infer it from coordinates.
  const active=['courier_on_way','in_delivery'].includes(state);
- return card('99entrega',state,vehicle,active&&info?driver(d.order_id,info.name,info.vehicle_info?.plate_no,vehicle):null);
+ return {...card('99entrega',state,vehicle,active&&info?driver(d.order_id,info.name,info.vehicle_info?.plate_no,vehicle):null),...(state==='attention'?{occurrence:'delivery_issue'}:{})};
 }
 export async function readUberDirectTestCard(c,{fetcher=fetch}={}){
  guard(c);if(!uuid.test(c.customerId||'')||!c.providerOrderId.startsWith('del_'))throw Error('unverified_context');
  const d=await get('https://api.uber.com/v1/customers/'+c.customerId+'/deliveries/'+c.providerOrderId,auth(c),fetcher);
+ // A return is a distinct trip. Require a unique linked ret_ ID and the
+ // reverse link before treating its completion as evidence of a return.
  const states={pending:'searching',pickup:'courier_on_way',pickup_complete:'in_delivery',dropoff:'in_delivery',delivered:'delivered',canceled:'attention',returned:'attention'};
  if(d?.id!==c.providerOrderId||d.live_mode!==false||!Object.hasOwn(states,d.status))throw Error('invalid_response');
+ if(['canceled','returned'].includes(d.status)){
+  const links=d.related_deliveries;
+  if(links!=null&&!Array.isArray(links))return {...card('uber-direct','attention',null),cancellationObserved:false,occurrence:'return_checking'};
+  const returns=(links||[]).filter(x=>x?.relationship==='returned');
+  if(returns.length||d.status==='returned'){
+   if(returns.length!==1||!/^ret_[A-Za-z0-9_-]{1,156}$/.test(returns[0]?.id||''))return {...card('uber-direct','attention',null),cancellationObserved:false,occurrence:'return_checking'};
+   const returnId=returns[0].id;
+   let ret;
+   try{ret=await get('https://api.uber.com/v1/customers/'+c.customerId+'/deliveries/'+returnId,auth(c),fetcher)}catch{return {...card('uber-direct','attention',null),cancellationObserved:false,occurrence:'return_checking'};}
+   if(ret?.id!==returnId||ret.live_mode!==false||!Array.isArray(ret.related_deliveries)||ret.related_deliveries.filter(x=>x?.relationship==='original').length!==1||!ret.related_deliveries.some(x=>x?.relationship==='original'&&x.id===d.id))return {...card('uber-direct','attention',null),cancellationObserved:false,occurrence:'return_checking'};
+   const occurrence=ret.status==='delivered'&&d.status==='returned'?'return_reported':['pending','pickup','pickup_complete','dropoff'].includes(ret.status)&&d.status==='canceled'?'return_in_progress':'return_checking';
+   return {...card('uber-direct','attention',null),cancellationObserved:false,occurrence};
+  }
+  // No return reference is not proof that a post-pickup issue was resolved.
+  return {...card('uber-direct','attention',null),cancellationObserved:d.status==='canceled'&&!d.undeliverable_reason,occurrence:'delivery_issue'};
+ }
  let state=states[d.status];if(state==='searching'&&c.previousAssignmentVerified===true)state='reassigning';
  // courier_imminent means one minute away, not actual arrival.
  const active=['courier_on_way','in_delivery'].includes(state);
@@ -65,7 +83,7 @@ export async function readLalamoveTestCard(c,{fetcher=fetch,now=Date.now}={}){
  if(order?.orderId!==c.providerOrderId||!Object.hasOwn(states,order.status))throw Error('invalid_response');
  let state=states[order.status];if(state==='searching'&&c.previousAssignmentVerified===true)state='reassigning';
  const vehicle=c.vehicleVerified===true&&['moto','car','bike','van','utility','truck','walking'].includes(c.vehicle)?c.vehicle:null;
- if(!['courier_on_way','in_delivery'].includes(state)||!id(order.driverId))return {...card('lalamove',state,vehicle),cancellationObserved:order.status==='CANCELED'};
+ if(!['courier_on_way','in_delivery'].includes(state)||!id(order.driverId))return {...card('lalamove',state,vehicle),cancellationObserved:order.status==='CANCELED',...(state==='attention'?{occurrence:'delivery_issue'}:{})};
  const response=await lalaGet(c,path+'/drivers/'+order.driverId,fetcher,now,true);
  if(response===null)return card('lalamove',state,vehicle);
  const d=response?.data;if(d?.driverId!==order.driverId)throw Error('invalid_response');

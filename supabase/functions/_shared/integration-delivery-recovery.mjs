@@ -6,6 +6,12 @@ export function partnerDeliveryRecovery(snapshot){
  if(!snapshot||snapshot.verified!==true||snapshot.bindingVerified!==true)return hold('checking','provider_confirmation_pending');
  const {status,custody,replacement,allAttemptsClosed,chargesResolved}=snapshot;
  if(!['store','courier','returned','delivered','unknown'].includes(custody)||!['active','searching','closed','unknown'].includes(replacement))return hold('checking','unknown_delivery_state');
+ // After a return, the provider's status is not physical custody proof.
+ if(status==='returning')return hold('attention','return_in_progress','urgent');
+ if(status==='returned'){
+  if(custody!=='returned'||snapshot.physicalReceiptVerified!==true)return hold('attention','return_receipt_pending','urgent');
+  if(snapshot.redeliveryApproved!==true)return hold('attention','redelivery_decision_pending','urgent');
+ }
  if(status==='delivered'&&custody==='delivered')return hold('delivered','delivery_confirmed');
  if(status==='assigned'||status==='arrived'){
   if(custody==='store')return hold(status==='assigned'?'courier_on_way':'courier_arrived','courier_confirmed');

@@ -51,10 +51,17 @@ export function partnerDeliveryProgress(state){
  const index=reached[state];
  return milestones.map((label,i)=>({label,status:i<index||state==='delivered'?'complete':i===index?'current':'pending'}));
 }
+const occurrenceViews={
+ delivery_issue:{label:'Entrega não concluída ou encerrada',detail:'Consulte o parceiro para verificar o motivo e a situação do pacote.',note:'Não presuma devolução nem estorno.'},
+ return_checking:{label:'Verificando devolução',detail:'Ainda não foi possível confirmar a rota de retorno.',note:'Não solicite outro entregador.'},
+ return_in_progress:{label:'Retornando à loja',detail:'O parceiro confirmou uma rota de devolução em andamento.',note:'Aguarde o retorno. Não solicite outro entregador.'},
+ return_reported:{label:'Devolução informada pelo parceiro',detail:'Confira se o pacote foi recebido fisicamente na loja.',note:'Não autoriza reenvio automático nem estorno.'}
+};
 export function partnerDeliveryCard(snapshot){
  if(!snapshot||snapshot.verified!==true||!Object.hasOwn(states,snapshot.state))return null;
- const current=states[snapshot.state],overdue=snapshot.overdue===true&&['searching','reassigning','checking','ready_for_requote'].includes(snapshot.state);
- return {...current,progress:partnerDeliveryProgress(snapshot.state),recoveryNote:Object.hasOwn(recoveryNotes,snapshot.state)?recoveryNotes[snapshot.state]:null,details:partnerDeliveryDetails(snapshot),channel:'order_card',overdue,waitLabel:overdue?'Tempo máximo de espera excedido':null,tone:overdue?'danger':current.tone};
+ const occurrence=snapshot.state==='attention'&&Object.hasOwn(occurrenceViews,snapshot.occurrence)?occurrenceViews[snapshot.occurrence]:null;
+ const current=occurrence?{...states[snapshot.state],label:occurrence.label,detail:occurrence.detail}:states[snapshot.state],overdue=snapshot.overdue===true&&['searching','reassigning','checking','ready_for_requote'].includes(snapshot.state);
+ return {...current,progress:partnerDeliveryProgress(snapshot.state),recoveryNote:occurrence?.note??(Object.hasOwn(recoveryNotes,snapshot.state)?recoveryNotes[snapshot.state]:null),details:partnerDeliveryDetails(snapshot),channel:'order_card',overdue,waitLabel:overdue?'Tempo máximo de espera excedido':null,tone:overdue?'danger':current.tone};
 }
 
 // A native iFood test order uses the existing shipping manager. This is a UI

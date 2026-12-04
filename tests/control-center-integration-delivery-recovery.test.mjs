@@ -29,3 +29,12 @@ test('assigned and arrived alerts do not authorize another delivery',()=>{
   assert.ok(partnerDeliveryNotice(null,state,{deliveryId:'delivery-1',revision:1}));
  }
 });
+
+test('return requires physical receipt and explicit redelivery decision in addition to closure',()=>{
+ const returned={...cancelled,status:'returned',custody:'returned',replacement:'closed',allAttemptsClosed:true,chargesResolved:true};
+ assert.equal(partnerDeliveryRecovery(returned).reason,'return_receipt_pending');
+ assert.equal(partnerDeliveryRecovery({...returned,physicalReceiptVerified:true}).reason,'redelivery_decision_pending');
+ assert.equal(partnerDeliveryRecovery({...returned,physicalReceiptVerified:true,redeliveryApproved:true}).allowNewDispatch,true);
+ assert.equal(partnerDeliveryRecovery({...returned,physicalReceiptVerified:true,redeliveryApproved:true,chargesResolved:false}).allowNewDispatch,false);
+ assert.equal(partnerDeliveryRecovery({...returned,status:'returning'}).reason,'return_in_progress');
+});

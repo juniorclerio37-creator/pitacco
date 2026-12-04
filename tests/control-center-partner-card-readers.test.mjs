@@ -39,3 +39,20 @@ test('only exact cancellation is observed; return, rejection and expiration are 
  assert.equal((await lr('CANCELED')).cancellationObserved,true);
  for(const state of ['REJECTED','EXPIRED','ASSIGNING_DRIVER'])assert.equal((await lr(state)).cancellationObserved,false);
 });
+
+test('Uber return trip must be verified separately and never implies customer delivery',async()=>{
+ const c={...base,providerOrderId:'del_fixture',customerId:'f1000000-0000-0000-0000-000000000001'};
+ for(const [original,status,reverse,expected] of [['canceled','dropoff','del_fixture','return_in_progress'],['returned','delivered','del_fixture','return_reported'],['returned','delivered','del_other','return_checking'],['returned','dropoff','del_fixture','return_checking']]){
+  let calls=0;
+  const result=await readUberDirectTestCard(c,{fetcher:async(url,opts)=>{
+   calls++;assert.equal(opts.method,'GET');
+   return Response.json(calls===1?{id:c.providerOrderId,live_mode:false,status:original,related_deliveries:[{id:'ret_fixture',relationship:'returned'}]}:{id:'ret_fixture',live_mode:false,status,related_deliveries:[{id:reverse,relationship:'original'}]});
+  }});
+  assert.equal(calls,2);assert.equal(result.state,'attention');assert.equal(result.occurrence,expected);assert.equal(result.cancellationObserved,false);
+ }
+});
+test('other partner terminal status alone is never a confirmed return',async()=>{
+ const n=await read99EntregaTestCard(base,{fetcher:async()=>Response.json({errno:0,data:{external_order_id:'external1',order_id:'order1',new_order_id:'',status:'closed'}})});
+ const l=await readLalamoveTestCard({...base,providerOrderId:'123',apiKey:'pk_test_fixture',apiSecret:'sk_test_fixture'},{fetcher:async()=>Response.json({data:{orderId:'123',status:'REJECTED'}})});
+ assert.equal(n.occurrence,'delivery_issue');assert.equal(l.occurrence,'delivery_issue');
+});

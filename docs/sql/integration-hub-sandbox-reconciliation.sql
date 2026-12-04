@@ -233,4 +233,18 @@ begin
 end $f$;
 revoke all on function public.pitacco_delivery_hub_sandbox_cancel_context(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_delivery_hub_sandbox_cancel_context(uuid) to service_role;
+-- Redacted return evidence; never expose related delivery IDs or credentials.
+create or replace function public.pitacco_delivery_hub_sandbox_reconcile_finish_v3(p_dispatch uuid,p_lease uuid,p_state text,p_vehicle text,p_cancel_observed boolean,p_occurrence text)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare j jsonb;
+begin
+ if p_occurrence is not null and (p_state is distinct from 'attention' or p_occurrence not in ('delivery_issue','return_checking','return_in_progress','return_reported') or (p_cancel_observed is true and p_occurrence<>'delivery_issue')) then raise exception 'Ocorrência inválida' using errcode='22023';end if;
+ j:=public.pitacco_delivery_hub_sandbox_reconcile_finish_v2(p_dispatch,p_lease,p_state,p_vehicle,p_cancel_observed);
+ if j->>'committed'='true' and j->>'reconciled'='true' and p_occurrence is not null then
+  update pitacco_private.integration_hub_sandbox_snapshot set snapshot=snapshot||jsonb_build_object('occurrence',p_occurrence) where dispatch_id=p_dispatch;
+ end if;
+ return j;
+end $f$;
+revoke all on function public.pitacco_delivery_hub_sandbox_reconcile_finish_v3(uuid,uuid,text,text,boolean,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_delivery_hub_sandbox_reconcile_finish_v3(uuid,uuid,text,text,boolean,text) to service_role;
 commit;

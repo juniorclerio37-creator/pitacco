@@ -61,3 +61,11 @@ test('card never announces reallocation solely from a cancellation response',()=
  assert.match(partnerCancellationView({...snapshot,cancellation:c}).message,/Verificando/);
  assert.match(partnerCancellationView({...snapshot,state:'ready_for_requote',cancellation:{...c,allowNewDispatch:true}}).message,/Selecione/);
 });
+
+test('return occurrence is distinct from customer delivery or cancellation',()=>{
+ for(const [occurrence,label] of [['return_in_progress','Retornando à loja'],['return_reported','Devolução informada pelo parceiro'],['return_checking','Verificando devolução']]){
+  const view=partnerDeliveryCard({...snapshot,state:'attention',occurrence});assert.equal(view.label,label);assert.equal(view.progress,null);assert.equal(view.details.name,undefined);
+  assert.equal(partnerCancellationView({...snapshot,state:'attention',occurrence,cancellation:{verified:true,state:'available',available:true,operational:true}}),null);
+ }
+ assert.equal(partnerDeliveryCard({...snapshot,state:'courier_on_way',occurrence:'return_reported'}).label,'Entregador aceitou');
+});

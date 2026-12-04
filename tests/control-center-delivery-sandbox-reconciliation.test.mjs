@@ -12,13 +12,13 @@ function fixture({changed=false,unavailable=false,idle=false,status='ASSIGNING_D
  const worker=createSandboxReconciler({keyId,masterKey,now:()=>time,rpc:async(name,p)=>{
   if(name==='pitacco_delivery_hub_sandbox_reconcile_claim')return idle?null:claim;
   if(name==='pitacco_lalamove_merchant_receiver_context')return changed?{...account,revision:2}:account;
-  if(name==='pitacco_delivery_hub_sandbox_reconcile_finish_v2'){writes.push(p);return {committed:true,reconciled:!!p.p_state}}
+  if(name==='pitacco_delivery_hub_sandbox_reconcile_finish_v3'){writes.push(p);return {committed:true,reconciled:!!p.p_state}}
   throw Error('unexpected RPC');
  },fetcher:async(url,o)=>{requests.push(url);assert.equal(o.method,'GET');assert.equal(url,'https://rest.sandbox.lalamove.com/v3/orders/123');return unavailable?Response.json({}, {status:503}):Response.json({data:{orderId:'123',status}})}});
  return {worker,requests,writes};
 }
 test('reads exact partner order rather than trusting callback status',async()=>{
- const f=fixture();assert.deepEqual(await f.worker(),{state:'reconciled'});assert.equal(f.requests.length,1);assert.deepEqual(f.writes,[{p_dispatch:id(4),p_lease:id(6),p_state:'searching',p_vehicle:'moto',p_cancel_observed:false}]);
+ const f=fixture();assert.deepEqual(await f.worker(),{state:'reconciled'});assert.equal(f.requests.length,1);assert.deepEqual(f.writes,[{p_dispatch:id(4),p_lease:id(6),p_state:'searching',p_vehicle:'moto',p_cancel_observed:false,p_occurrence:null}]);
 });
 test('credential change or unavailable API defers without writing a guessed card',async()=>{
  for(const cfg of [{changed:true},{unavailable:true}]){const f=fixture(cfg);assert.deepEqual(await f.worker(),{state:'deferred'});assert.equal(f.writes[0].p_state,null);if(cfg.changed)assert.equal(f.requests.length,0)}
@@ -28,3 +28,5 @@ test('unbound events do not cause provider calls',async()=>{
 });
 
 test('cancellation is persisted as observation only',async()=>{const f=fixture({status:'CANCELED'});assert.deepEqual(await f.worker(),{state:'reconciled'});assert.equal(f.writes[0].p_state,'attention');assert.equal(f.writes[0].p_cancel_observed,true);});
+
+test('terminal partner issue is redacted in the persisted observation',async()=>{const f=fixture({status:'REJECTED'});await f.worker();assert.equal(f.writes[0].p_occurrence,'delivery_issue');assert.equal(f.writes[0].p_cancel_observed,false);});

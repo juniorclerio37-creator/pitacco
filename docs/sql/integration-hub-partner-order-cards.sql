@@ -15,6 +15,7 @@ create table if not exists pitacco_private.integration_partner_order_card(
  verified_at timestamptz not null,
  revision bigint not null default 1
 );
+alter table pitacco_private.integration_partner_order_card add column if not exists occurrence text check(occurrence in ('delivery_issue','return_checking','return_in_progress','return_reported'));
 alter table pitacco_private.integration_partner_order_card enable row level security;
 revoke all on pitacco_private.integration_partner_order_card from public,anon,authenticated,service_role;
 -- Managers and staff with the canonical orders.view permission may read.
@@ -27,6 +28,7 @@ begin
  if p_orders is null or cardinality(p_orders)>100 then raise exception 'Consulta inválida' using errcode='22023';end if;
  return coalesce((select jsonb_agg(jsonb_build_object('order_id',c.order_id,'snapshot',
  jsonb_strip_nulls(jsonb_build_object('verified',true,'provider',c.provider,'state',c.state,'vehicle',c.vehicle,'overdue',c.overdue,
+ 'occurrence',case when c.state='attention' then c.occurrence end,
  'assignmentId',case when c.state in ('courier_on_way','courier_arrived','in_delivery') then c.assignment_id end,
  'driver',case when c.state in ('courier_on_way','courier_arrived','in_delivery') and c.assignment_id is not null and c.verified_at>=now()-interval '5 minutes' then
  jsonb_strip_nulls(jsonb_build_object('assignmentVerified',true,'assignmentId',c.assignment_id,'name',c.driver_name,'plate',c.driver_plate,'pickupEta',c.pickup_eta_ms,'deliveryEta',c.delivery_eta_ms)) end))))
