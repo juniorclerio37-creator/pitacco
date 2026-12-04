@@ -60,7 +60,11 @@ jobs:
           orders = Path('web/Operations.jsx').read_text(encoding='utf-8')
           native = Path('web/src-tauri/src/main.rs').read_text(encoding='utf-8')
           admin = Path('web/AdminApp.jsx').read_text(encoding='utf-8')
+          finance = Path('web/CourierFinance.jsx').read_text(encoding='utf-8')
+          ready = Path('web/ReadyConfirmation.jsx').read_text(encoding='utf-8')
           checks = {
+              'saldo financeiro acumulado': all(x in finance for x in ('pitacco_own_return_account_balances','Saldo acumulado','balance<0','Math.min(balance','pitacco_register_courier_payout')),
+              'conferencia de pedido pronto': all(x in ready for x in ('pitacco_store_ready_confirmation','Sim, está pronto','Ainda não')),
               'backend oficial no Windows': 'const useOfficial=' in app,
               'gestor validado por loja': 'useStoreManagerAccess(supabase,session?.user?.id,selected)' in app,
               'pedidos filtrados por loja': "eq('store_id',storeId)" in orders and 'order.store_id===storeId' in orders,
@@ -139,7 +143,7 @@ jobs:
           assert '*' not in directives['connect-src']
           assert directives['object-src'] == ["'none'"]
           assert directives['default-src'] == ["'self'"]
-          assert config['version'] == '0.12.63'
+          assert config['version'] == '0.12.64'
           print('CSP production endpoint, WebSocket and security restrictions validated.')
       - name: Instalador NSIS
         env:
@@ -385,7 +389,7 @@ jobs:
           tag=os.environ['PITACCO_TAG']
           signature=Path('release-ready/Pitacco-Windows-Setup.exe.sig').read_text(encoding='utf-8').strip()
           version=Path('release-ready/WINDOWS-VERSION.txt').read_text(encoding='ascii').strip()
-          manifest={'version':version,'notes':'Atualização Pitacco Windows com correções de pedidos, despachos e alertas.',
+          manifest={'version':version,'notes':'Atualização Pitacco Windows com saldo acumulado do entregador, inclusive negativo, e compensação nos próximos ganhos.',
              'platforms':{'windows-x86_64':{
                  'url':f'https://github.com/juniorclerio37-creator/pitacco/releases/download/{tag}/Pitacco-Windows-Setup.exe',
                  'signature':signature}}}
