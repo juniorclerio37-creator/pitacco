@@ -29,8 +29,29 @@ p=Path("web/src-tauri/src/main.rs")
 s=p.read_text(encoding="utf-8")
 anchor="notify_new_order,play_order_alert,play_order_bell,play_order_alert_combo"
 assert s.count(anchor)==1, "Tauri registry changed"
-s=s.replace(anchor,"notify_new_order,start_background_order_watch,stop_background_order_watch,windows_alert_health,update_background_order_sound,announce_order_arrivals,play_order_alert,play_order_bell,play_order_alert_combo",1)
+s=s.replace(anchor,"notify_new_order,start_background_order_watch,stop_background_order_watch,windows_alert_health,update_background_order_sound,open_incident_whatsapp,announce_order_arrivals,play_order_alert,play_order_bell,play_order_alert_combo",1)
 rust=r'''
+// Open only the fixed WhatsApp HTTPS destination, never a shell command.
+#[tauri::command]
+fn open_incident_whatsapp(url:String)->Result<(),String>{
+ let parsed=reqwest::Url::parse(&url).map_err(|_|"Endereço inválido".to_string())?;
+ let number=parsed.path().trim_start_matches('/');
+ if parsed.scheme()!="https"||parsed.host_str()!=Some("wa.me")||parsed.port().is_some()||!parsed.username().is_empty()||parsed.password().is_some()||parsed.fragment().is_some()||number.len()<10||number.len()>15||!number.bytes().all(|b|b.is_ascii_digit())||url.len()>2048||parsed.query_pairs().any(|(k,_)|k!="text"){return Err("Link de WhatsApp inválido".into());}
+ #[cfg(target_os="windows")]
+ {
+  use std::os::windows::ffi::OsStrExt;
+  use std::ffi::{OsStr,c_void};
+  #[link(name="shell32")]
+  extern "system" {fn ShellExecuteW(hwnd:*mut c_void,operation:*const u16,file:*const u16,parameters:*const u16,directory:*const u16,show_cmd:i32)->isize;}
+  let target:Vec<u16>=OsStr::new(parsed.as_str()).encode_wide().chain(std::iter::once(0)).collect();
+  let operation:Vec<u16>=OsStr::new("open").encode_wide().chain(std::iter::once(0)).collect();
+  let result=unsafe{ShellExecuteW(std::ptr::null_mut(),operation.as_ptr(),target.as_ptr(),std::ptr::null(),std::ptr::null(),1)};
+  if result<=32{return Err("Não foi possível abrir o WhatsApp no navegador padrão".into());}
+  return Ok(());
+ }
+ #[cfg(not(target_os="windows"))]
+ Err("Abertura externa não disponível neste sistema".into())
+}
 // Both the live WebView and native watcher use the same per-store ID ledger.
 static PITACCO_ANNOUNCED_ORDERS:std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String,std::collections::HashSet<String>>>>=std::sync::OnceLock::new();
 #[tauri::command]
