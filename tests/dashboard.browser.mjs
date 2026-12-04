@@ -1563,6 +1563,15 @@ try {
       await modal.getByRole('button',{name:'Fechar',exact:true}).click();
       await modal.waitFor({state:'detached'});
     }
+    await integrationHub.locator('.ih-provider').filter({has:page.getByText('iFood Sob Demanda',{exact:true})}).click();
+    const shippingModal=page.getByRole('dialog',{name:'Configurar iFood Sob Demanda',exact:true});
+    await shippingModal.getByRole('button',{name:'Abrir homologação Shipping',exact:true}).click();
+    await shippingModal.getByLabel('Loja de homologação Shipping',{exact:true}).selectOption(store.id);
+    await shippingModal.getByRole('region',{name:'Homologação Shipping iFood',exact:true}).waitFor();
+    assert.equal(await shippingModal.getByRole('region',{name:'Cinco etapas de homologação iFood',exact:true}).count(),0);
+    assert.equal(await shippingModal.getByRole('button',{name:'Preparar cenário autorizado',exact:true}).isEnabled(),true);
+    await shippingModal.getByRole('button',{name:'Fechar',exact:true}).click();
+    await shippingModal.waitFor({state:'detached'});
     await integrationHub.locator('.ih-provider').filter({has:page.getByText('99Food',{exact:true})}).click();
     const food99Modal=page.getByRole('dialog',{name:'Configurar 99Food',exact:true});
     await food99Modal.getByRole('button',{name:'Testes',exact:true}).click();
