@@ -6,7 +6,8 @@ export default function ControlIntegrationOnboarding({provider,webhookOnly=false
  const [environment,setEnvironment]=useState('sandbox'),[step,setStep]=useState(0),[result,setResult]=useState('idle'),[copied,setCopied]=useState(false);
  const pending=useRef(null);
  const url=proposedWebhookUrl(provider,environment);
- useEffect(()=>{setResult('idle');setCopied(false);return()=>{pending.current?.abort();pending.current=null}},[provider,environment]);
+ useEffect(()=>{setResult('idle');setCopied(false);if(webhookOnly&&url)void verify();return()=>{pending.current?.abort();pending.current=null}},[provider,environment,webhookOnly]);
+ if(webhookOnly&&provider==='ifood')return <section className="ih-webhook" aria-label="Webhook de pedidos iFood"><h4><Globe size={17}/> Webhook Order/Events existente</h4><p>Endereço de produção utilizado pela integração na VPS. Consulte os registros de pedidos para verificar o recebimento. Não substitua a URL nem altere a assinatura durante a operação.</p><label>Webhook de produção<input readOnly value="https://api.pitacco.com.br/functions/v1/ifood-orders/production" onFocus={e=>e.currentTarget.select()}/></label><button type="button" className="secondary" onClick={async()=>{try{await navigator.clipboard.writeText('https://api.pitacco.com.br/functions/v1/ifood-orders/production');setCopied(true)}catch{setCopied(false)}}}><Copy size={15}/>{copied?'Copiado':'Copiar endereço'}</button><p>O endereço é exibido para consulta; o recebimento de eventos autenticados não foi testado nesta tela.</p></section>;
  if(!config||webhookOnly&&!config.webhook)return <p className="ih-info">Não há receptor de webhook específico confirmado para este serviço neste assistente. Use as ferramentas oficiais já configuradas, quando disponíveis.</p>;
  const current=config.steps[step]||config.steps[0];
  async function verify(){
