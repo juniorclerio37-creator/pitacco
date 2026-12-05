@@ -42,6 +42,26 @@ async function forward(request,env,provider,respond,fetcher,merchant=null){
   return respond([400,401,413,415].includes(r.status)?r.status:503,{error:'event_not_acknowledged'});
  }catch{return respond(503,{error:'receiver_unavailable'})}
 }
+// Isolated Mercado Pago sandbox relay. No body is needed for signature receipt.
+async function forwardMercadoPago(request,env,respond,fetcher){
+ if(env?.PITACCO_MP_WEBHOOK_SANDBOX_RELAY_ENABLED!=='true'||typeof env.PITACCO_PARTNER_WEBHOOK_RELAY_KEY!=='string'||!/^[A-Za-z0-9_-]{43,128}$/.test(env.PITACCO_PARTNER_WEBHOOK_RELAY_KEY))return null;
+ try{
+  const origin=new URL(env.PITACCO_PARTNER_WEBHOOK_ORIGIN);
+  if(origin.origin!=='https://api.pitacco.com.br'||origin.pathname!=='/'||origin.search||origin.hash||origin.username||origin.password)return null;
+  const incoming=new URL(request.url),target=new URL('/functions/v1/integration-mercado-pago-webhook/sandbox',origin);
+  const headers={'x-pitacco-relay-key':env.PITACCO_PARTNER_WEBHOOK_RELAY_KEY};
+  if(request.method==='POST'){
+   if(incoming.searchParams.getAll('type').length!==1||incoming.searchParams.get('type')!=='payment'||incoming.searchParams.getAll('data.id').length!==1||!/^\d{1,30}$/.test(incoming.searchParams.get('data.id')||'')||[...incoming.searchParams.keys()].some(k=>!['type','data.id'].includes(k)))return respond(400,{error:'unsupported_notification'});
+   target.search=incoming.search;
+   for(const h of ['x-signature','x-request-id']){const v=request.headers.get(h);if(!v||v.length>512)return respond(401,{error:'invalid_signature'});headers[h]=v}
+  }else if(incoming.search)return respond(404,{error:'not_found'});
+  const upstream=await fetcher(target.href,{method:request.method,headers,redirect:'error',signal:AbortSignal.timeout(12000)});
+  const d=await upstream.json();
+  if(request.method==='GET')return respond(200,{protocol:'pitacco-webhook-bootstrap-v1',provider:'mercado-pago',environment:'sandbox',reachable:true,accepts_events:upstream.ok&&d?.protocol==='pitacco-mp-receiver-v1'&&d.environment==='sandbox'&&d.ready===true,provider_verified:false});
+  if(upstream.status===200&&d?.recorded===true)return new Response(null,{status:200,headers:{'Cache-Control':'no-store'}});
+  return respond([400,401].includes(upstream.status)?upstream.status:503,{error:'event_not_acknowledged'});
+ }catch{return respond(503,{error:'receiver_unavailable'})}
+}
 export function handleIntegrationBootstrap(request,env={},fetcher=fetch){
  const url=new URL(request.url);
  if(url.hostname!=='pitacco.com.br'||!url.pathname.startsWith('/api/integrations/webhooks/'))return null;
@@ -58,6 +78,9 @@ export function handleIntegrationBootstrap(request,env={},fetcher=fetch){
   return forward(request,env,provider,respond,fetcher,{environment,receiverId});
  }
  const match=/^\/api\/integrations\/webhooks\/([a-z0-9-]+)\/(sandbox|production)$/.exec(url.pathname);
+ if(url.protocol==='https:'&&match?.[1]==='mercado-pago'&&match[2]==='sandbox'&&['GET','POST'].includes(request.method)&&env.PITACCO_MP_WEBHOOK_SANDBOX_RELAY_ENABLED==='true'){
+  return forwardMercadoPago(request,env,respond,fetcher).then(result=>result||respond(503,{error:'provider_verifier_not_configured'}));
+ }
  if(url.protocol!=='https:'||!match||!providers.has(match[1])||url.search)return respond(404,{error:'not_found'});
  const [,provider,environment]=match;
  if(environment==='sandbox'&&relayTarget(env,provider)&&['GET','POST'].includes(request.method))return forward(request,env,provider,respond,fetcher);

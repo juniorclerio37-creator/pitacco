@@ -38,5 +38,5 @@ export function proposedWebhookUrl(provider,environment){
  return 'https://pitacco.com.br/api/integrations/webhooks/'+provider+'/'+environment;
 }
 export function validBootstrapReceipt(data,provider,environment){
- return !!proposedWebhookUrl(provider,environment)&&data?.protocol==='pitacco-webhook-bootstrap-v1'&&data.provider===provider&&data.environment===environment&&data.reachable===true&&typeof data.accepts_events==='boolean'&&data.provider_verified===false&&(!data.accepts_events||environment==='sandbox'&&['uber-direct','lalamove'].includes(provider));
+ return !!proposedWebhookUrl(provider,environment)&&data?.protocol==='pitacco-webhook-bootstrap-v1'&&data.provider===provider&&data.environment===environment&&data.reachable===true&&typeof data.accepts_events==='boolean'&&data.provider_verified===false&&(!data.accepts_events||environment==='sandbox'&&['uber-direct','lalamove','mercado-pago'].includes(provider));
 }
