@@ -1171,6 +1171,31 @@ async function verifyCode(d,code,manual=false){
   return false;
  }finally{busy=false;}
 }
+async function confirmWithoutCode(d){
+ if(busy)return false;
+ if(d.source!=="proprio"||d.logistics_provider!=="loja")
+  throw Error("A conclusão sem código está disponível somente para entregas próprias da loja.");
+ if(!d.arrived_at)throw Error("Registre primeiro a chegada ao cliente.");
+ busy=true;message("");
+ try{
+  // Only the authenticated backend may complete the delivery and audit the exception.
+  const {data,error}=await sb.rpc("pitacco_driver_complete_without_code",{p_delivery:d.id});
+  if(error)throw Error(error.message||"A entrega sem código não foi autorizada pelo servidor.");
+  if(data?.delivered!==true||data?.confirmation_mode!=="without_code")
+   throw Error("O servidor não confirmou a conclusão sem código.");
+  codeDrafts.delete(d.id);
+  orderDetails.close();
+  rememberCompletedBatchStop(d);
+  try{await refresh(true);}
+  catch{message("Entrega concluída sem código. Atualize a lista para conferir.","warning");}
+  message("Entrega concluída sem código e sinalizada para a loja.","success");
+  return true;
+ }catch(error){
+  const detail=String(error?.message||"Não foi possível concluir sem código.");
+  message(detail,"warning");
+  throw error;
+ }finally{busy=false;}
+}
 async function openDeliveryFinish(d){
  if(isNotificationDiagnostic(d)){
   message("Este registro é apenas um teste interno de notificação, sem cliente ou código de entrega. Não é possível concluí-lo.","warning");
@@ -1214,6 +1239,7 @@ async function openDeliveryFinish(d){
   delivery,payment,
   onConfirmPayment:()=>confirmCourierCollection(d),
   onVerifyCode:digits=>verifyCode(d,digits,manual),
+  onCompleteWithoutCode:d.source==="proprio"&&!manual?()=>confirmWithoutCode(d):undefined,
   onProviderRetry:d.source==="ifood"?async()=>{
    const result=await sendIfoodArrival(d);
    if(result.provider_state!=="submitted"&&result.provider_state!=="confirmed")
