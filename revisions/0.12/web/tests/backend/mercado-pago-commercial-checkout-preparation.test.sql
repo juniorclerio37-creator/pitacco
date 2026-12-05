@@ -1,0 +1,40 @@
+begin;
+insert into auth.users(id,email,email_confirmed_at) values('fb810000-0000-0000-0000-000000000001','mp-checkout-fixture@example.invalid',now());
+insert into public.stores(id,name) values('fb820000-0000-0000-0000-000000000001','Commercial checkout fixture');
+insert into public.store_members(store_id,user_id,role) values('fb820000-0000-0000-0000-000000000001','fb810000-0000-0000-0000-000000000001','gestor');
+select set_config('request.jwt.claim.sub','fb810000-0000-0000-0000-000000000001',true);
+select set_config('request.jwt.claims','{"sub":"fb810000-0000-0000-0000-000000000001","role":"authenticated"}',true);
+select public.pitacco_merchant_confirm_plan_change('fb820000-0000-0000-0000-000000000001','free','2026-11-24-v4');
+select public.save_public_menu_settings('fb820000-0000-0000-0000-000000000001','commercial-pix-fixture',true,true,true,0,array['dinheiro','pix_manual'],'Chave fixture');
+select public.pitacco_store_hours_save_v2('fb820000-0000-0000-0000-000000000001',
+ (select jsonb_agg(jsonb_build_object('weekday',day,'slot',1,'opens_minute',0,'closes_minute',1440)) from generate_series(1,7) day),false,0,true);
+insert into public.products(id,store_id,name,price,cost,menu_active) values('fb830000-0000-0000-0000-000000000001','fb820000-0000-0000-0000-000000000001','Açaí fixture',25.50,5,true);
+insert into pitacco_private.integration_credential_vault(provider,environment,revision,key_id,iv,ciphertext) values('mercado-pago','production',1,'v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
+insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext) values('mercado-pago','production','fb820000-0000-0000-0000-000000000001',1,'v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
+insert into pitacco_private.mp_production_oauth_connection(store_id,merchant_user_id,platform_revision,credential_revision,expires_at) values('fb820000-0000-0000-0000-000000000001','456',1,1,now()+interval '30 days');
+insert into pitacco_private.mp_commercial_pix_store(store_id,enabled) values('fb820000-0000-0000-0000-000000000001',true);
+insert into public.acceptance_settings(store_id,source,mode,enabled) values('fb820000-0000-0000-0000-000000000001','proprio','automatic',true);
+select set_config('request.jwt.claim.sub','',true);
+select set_config('request.jwt.claims','{"role":"anon"}',true);
+do $test$
+declare s uuid:='fb820000-0000-0000-0000-000000000001'; q uuid:=gen_random_uuid(); items jsonb:='[{"product_id":"fb830000-0000-0000-0000-000000000001","quantity":2,"options":[]}]'; r jsonb; a uuid;
+begin
+ assert not pitacco_private.mp_commercial_pix_ready(s);
+ assert not has_function_privilege('anon','pitacco_private.mp_commercial_checkout_prepare(text,uuid,text,text,text,jsonb,text,text,integer,uuid,timestamptz,text,text,text,bigint,boolean)','execute');
+ begin perform pitacco_private.mp_commercial_checkout_prepare('commercial-pix-fixture',q,'Cliente','21999990001','',items,'pickup','',5100);raise exception 'release bypass';exception when insufficient_privilege then null;end;
+ update pitacco_private.mp_commercial_pix_release set enabled=true where singleton;
+ assert pitacco_private.mp_commercial_pix_ready(s);
+ begin perform pitacco_private.mp_commercial_checkout_prepare('commercial-pix-fixture',q,'Cliente','21999990001','',items,'pickup','',1);raise exception 'underpayment accepted';exception when invalid_parameter_value then null;end;
+ assert not exists(select 1 from pitacco_private.mp_commercial_pix_intent where store_id=s);
+ r:=pitacco_private.mp_commercial_checkout_prepare('commercial-pix-fixture',q,'Cliente','21999990001','',items,'pickup','',5100);
+ a:=(r->>'intent_id')::uuid;
+ assert a is not null and (r->>'amount_cents')::int=5100;
+ assert r=pitacco_private.mp_commercial_checkout_prepare('commercial-pix-fixture',q,'Cliente','21999990001','',items,'pickup','',5100);
+ assert not exists(select 1 from public.orders where store_id=s);
+ assert not exists(select 1 from public.public_checkouts where store_id=s);
+ assert (select checkout_payload->>'fulfillment'='pickup' from pitacco_private.mp_commercial_pix_intent where id=a);
+ begin perform pitacco_private.mp_commercial_checkout_prepare('commercial-pix-fixture',q,'Outro cliente','21999990001','',items,'pickup','',5100);raise exception 'changed checkout accepted';exception when invalid_parameter_value then null;end;
+ update pitacco_private.mp_commercial_pix_store set enabled=false where store_id=s;
+ assert not pitacco_private.mp_commercial_pix_ready(s);
+end $test$;
+rollback;
