@@ -1,6 +1,8 @@
-// Store the official SDK session only on a trusted device; never retain passwords.
-const preference='pitacco-windows-remember-session', emailKey='pitacco-windows-login-email';
-export function windowsRememberLogin(storage){
+// The SDK owns token rotation and revocation. "Salvar login" only remembers the email.
+// Keep the historical preference and storage keys, so installed sessions survive updates.
+export function windowsRememberLogin(storage,device='windows'){
+ const prefix=device==='android'?'pitacco-orders':'pitacco-windows';
+ const preference=prefix+'-remember-session',emailKey=prefix+'-login-email';
  const memory=new Map();
  const read=k=>{try{return storage?.getItem(k)??null}catch{return null}};
  const write=(k,v)=>{try{storage?.setItem(k,v)}catch{}};
@@ -11,11 +13,14 @@ export function windowsRememberLogin(storage){
   get email(){return remember?read(emailKey)||'':''},
   choose(value,email){
    remember=!!value;write(preference,remember?'1':'0');
-   if(remember)write(emailKey,email);else remove(emailKey);
+   if(remember)write(emailKey,String(email||'').trim());else remove(emailKey);
   },
   storage:{
-   getItem(k){return remember?read(k)??memory.get(k)??null:memory.get(k)??null},
-   setItem(k,v){memory.set(k,v);if(remember)write(k,v);else remove(k)},
+   getItem(k){
+    try{if(storage)return storage.getItem(k)??null}catch{}
+    return memory.get(k)??null;
+   },
+   setItem(k,v){memory.set(k,v);write(k,v)},
    removeItem(k){memory.delete(k);remove(k)}
   }
  }
