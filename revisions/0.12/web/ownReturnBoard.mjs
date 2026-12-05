@@ -42,3 +42,18 @@ export function beverageRecoveryQuantity(row){
  if(![confirmed,recovered,available].every(Number.isInteger)||confirmed<0||recovered<0||available<1||available>20||available!==Math.max(0,confirmed-recovered))return 0;
  return available;
 }
+
+export function returnConfirmationIssue({items,inspection,decision,loss,partial,note,reference,fault,heard,basis}){
+ if(!returnInspectionValid(items,inspection))return 'Confira todas as quantidades e confirme a segurança dos itens aptos.';
+ if(!['full','partial'].includes(decision))return '';
+ if(!inspection.some(i=>i.damaged>0||i.missing>0))return 'Indique o item danificado ou não recebido.';
+ const lossCents=returnCents(loss),debitCents=decision==='full'?lossCents:returnCents(partial);
+ if(!(lossCents>0))return 'Informe o prejuízo comprovado em reais (ex.: 25,00).';
+ if(!(debitCents>0)||debitCents>lossCents)return 'Informe um desconto maior que zero e até o valor do prejuízo.';
+ if(String(note??'').trim().length<5)return 'Informe a justificativa (mínimo de 5 caracteres).';
+ if(String(reference??'').trim().length<5)return 'Informe a referência da apuração (mínimo de 5 caracteres).';
+ if(!['agreement_and_proven_fault','proven_intent','lawful_independent_contract'].includes(basis))return 'Selecione a base legal ou contratual.';
+ if(!fault)return 'Confirme a responsabilidade exclusiva comprovada.';
+ if(!heard)return 'Confirme que o entregador foi notificado e ouvido.';
+ return '';
+}

@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {partitionOwnReturns,returnInspectionValid,returnCents,returnFinancialStatus,returnFinancialActions,returnRestockQuantity,beverageRecoveryQuantity} from '../revisions/0.12/web/ownReturnBoard.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {partitionOwnReturns,returnInspectionValid,returnCents,returnConfirmationIssue,returnFinancialStatus,returnFinancialActions,returnRestockQuantity,beverageRecoveryQuantity} from '../revisions/0.12/web/ownReturnBoard.mjs';
 const rows=[{delivery_id:'a',order_id:'1',state:'returning',customer_name:'Ana'},{delivery_id:'b',order_id:'2',state:'at_store'},{delivery_id:'c',order_id:'3',state:'received'}];
 test('active returns stay visible and historical returns remain separate',()=>{const p=partitionOwnReturns(rows);assert.equal(p.active.length,2);assert.equal(p.active[0].delivery_id,'b');assert.equal(p.received.length,1);assert.equal(p.orderIds.size,3)});
 test('search never reopens underlying normal order',()=>{const p=partitionOwnReturns(rows,'Ana');assert.equal(p.active.length,1);assert.equal(p.orderIds.size,3)});
@@ -19,3 +19,13 @@ test('financial state and available actions distinguish decision, authorization 
 test('finished stock credit requires eligible exact product, enabled stock and sanitation; never twice',()=>{const item={finished_product_id:'p',quantity:2},inspection={eligible:1,safety_checked:true},status={enabled:true,restocked:false};assert.equal(returnRestockQuantity(item,inspection,status),1);assert.equal(returnRestockQuantity(item,{...inspection,eligible:3},status),0);assert.equal(returnRestockQuantity(item,{...inspection,safety_checked:false},status),0);assert.equal(returnRestockQuantity({...item,finished_product_id:null},inspection,status),0);assert.equal(returnRestockQuantity(item,inspection,{...status,restocked:true}),0);assert.equal(returnRestockQuantity(item,inspection,{...status,enabled:false}),0)});
 
 test('sealed beverage recovery uses only server-confirmed uncredited units',()=>{const row={product_id:'p',confirmed:3,recovered:1,available:2};assert.equal(beverageRecoveryQuantity(row),2);assert.equal(beverageRecoveryQuantity({...row,available:3}),0);assert.equal(beverageRecoveryQuantity({...row,recovered:3,available:0}),0);assert.equal(beverageRecoveryQuantity({...row,confirmed:2.5}),0);assert.equal(beverageRecoveryQuantity({...row,product_id:null}),0)});
+
+test('return confirmation explains missing discount data; waived and deferred receipt remain available',()=>{
+ const state={items:[{line:1,quantity:1}],inspection:[{line:1,eligible:0,quarantine:0,damaged:1,missing:0,safety_checked:false}],decision:'full',loss:'25,00',partial:'',note:'Avaria comprovada',reference:'Ocorrência 123',fault:true,heard:true,basis:'agreement_and_proven_fault'};
+ assert.equal(returnConfirmationIssue(state),'');
+ for(const [change,expected] of [[{loss:''},'prejuízo'],[{note:'x'},'justificativa'],[{reference:''},'referência'],[{basis:''},'base legal'],[{fault:false},'responsabilidade'],[{heard:false},'notificado'],[{decision:'partial',partial:'30'},'desconto']])assert.ok(returnConfirmationIssue({...state,...change}).includes(expected));
+ assert.equal(returnConfirmationIssue({...state,decision:'partial',partial:'15,00'}),'');
+ assert.equal(returnConfirmationIssue({...state,decision:'pending',reference:'',fault:false}),'');
+ assert.equal(returnConfirmationIssue({...state,decision:'waived',reference:'',fault:false}),'');
+ assert.notEqual(returnConfirmationIssue({...state,decision:'pending',inspection:[]}), '');
+});
