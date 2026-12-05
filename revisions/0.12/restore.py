@@ -288,8 +288,8 @@ ui.write_text(content,encoding='utf-8')
 # Isolated OAuth return screen, after legacy app overlays.
 ui=pathlib.Path('web/src.jsx')
 content=ui.read_text(encoding='utf-8')
-anchor="createRoot(document.getElementById('root')).render(<App/>);"
+anchor=".render(<WorkspaceBoundary><App/></WorkspaceBoundary>);"
 assert content.count(anchor)==1, 'Merchant OAuth callback mount anchor changed'
 content="import {captureMercadoPagoCallback,MercadoPagoOAuthCallback} from './MerchantMercadoPagoSetup.jsx';\n"+content
-content=content.replace(anchor,"createRoot(document.getElementById('root')).render(captureMercadoPagoCallback()?<MercadoPagoOAuthCallback client={supabase}/>:<App/>);",1)
+content=content.replace(anchor,".render(<WorkspaceBoundary>{captureMercadoPagoCallback()?<MercadoPagoOAuthCallback client={supabase}/>:<App/>}</WorkspaceBoundary>);",1)
 ui.write_text(content,encoding='utf-8')
