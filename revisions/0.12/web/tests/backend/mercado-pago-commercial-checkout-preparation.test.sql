@@ -36,6 +36,13 @@ begin
  begin perform pitacco_private.mp_commercial_checkout_prepare('commercial-pix-fixture',q,'Outro cliente','21999990001','',items,'pickup','',5100);raise exception 'changed checkout accepted';exception when invalid_parameter_value then null;end;
  assert not has_function_privilege('authenticated','pitacco_private.mp_commercial_checkout_finalize(uuid)','execute');
  assert pitacco_private.mp_commercial_checkout_finalize(a)->>'state'='waiting';
+ update pitacco_private.mp_commercial_pix_release set enabled=false where singleton;
+ assert not pitacco_private.mp_commercial_pix_claim(a);
+ update pitacco_private.mp_commercial_pix_release set enabled=true where singleton;
+ update pitacco_private.mp_commercial_pix_store set enabled=false where store_id=s;
+ assert not pitacco_private.mp_commercial_pix_claim(a);
+ assert (select dispatch_state='reserved' from pitacco_private.mp_commercial_pix_intent where id=a);
+ update pitacco_private.mp_commercial_pix_store set enabled=true where store_id=s;
  assert pitacco_private.mp_commercial_pix_claim(a);
  perform pitacco_private.mp_commercial_pix_record(a,s,'456',5100,'123456','pending',now()-interval '1 second');
  assert public.pitacco_mp_commercial_webhook_scope('123456') is null;

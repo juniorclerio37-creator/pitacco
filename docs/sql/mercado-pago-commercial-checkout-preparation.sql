@@ -26,6 +26,20 @@ returns boolean language sql stable set search_path='' as $f$
 $f$;
 revoke all on function pitacco_private.mp_commercial_pix_ready(uuid) from public,anon,authenticated,service_role;
 
+-- Recheck release and store eligibility when the reserved attempt is claimed.
+-- This supersedes the ledger-only claim after the readiness function exists.
+create or replace function pitacco_private.mp_commercial_pix_claim(p_intent uuid)
+returns boolean language plpgsql security invoker set search_path='' as $f$
+begin
+ update pitacco_private.mp_commercial_pix_intent a set dispatch_state='claimed'
+ where a.id=p_intent and pitacco_private.mp_commercial_pix_ready(a.store_id) and a.dispatch_state='reserved' and a.expires_at>now()+interval '30 minutes'
+ and exists(select 1 from pitacco_private.mp_production_oauth_connection c where c.store_id=a.store_id and c.merchant_user_id=a.merchant_user_id and c.platform_revision=a.platform_revision and c.credential_revision=a.credential_revision and c.expires_at>now())
+ and exists(select 1 from pitacco_private.integration_credential_vault v where v.provider='mercado-pago' and v.environment='production' and v.store_id=a.store_id and v.revision=a.credential_revision and v.revoked_at is null)
+ and exists(select 1 from pitacco_private.integration_credential_vault v where v.provider='mercado-pago' and v.environment='production' and v.store_id is null and v.revision=a.platform_revision and v.revoked_at is null);
+ return found;
+end $f$;
+revoke all on function pitacco_private.mp_commercial_pix_claim(uuid) from public,anon,authenticated,service_role;
+
 -- Add a separate online payment method without placing it into the normal
 -- PDV/public configuration arrays or altering manual Pix. Keep existing
 -- checkout behavior for every other method.
