@@ -186,7 +186,7 @@
 
 /* Compact approved tablet presentation: no financial summary or bottom navigation. */
 .pitacco-mobile-orders:has(.mobile-tablet-board){padding:7px 8px max(10px,env(safe-area-inset-bottom))}
-.pitacco-mobile-orders:has(.mobile-tablet-board) .orders-mobile-header{padding:5px 7px;gap:6px;min-height:44px;border-radius:12px;background:linear-gradient(100deg,var(--mobile-surface) 70%,#e9dbff)}
+.pitacco-mobile-orders:has(.mobile-tablet-board) .orders-mobile-header{padding:5px 7px;gap:6px;min-height:44px;border-radius:12px;background:var(--mobile-surface)}
 .pitacco-mobile-orders.pitacco-theme-dark:has(.mobile-tablet-board) .orders-mobile-header{background:var(--mobile-surface)}
 .pitacco-mobile-orders:has(.mobile-tablet-board) .orders-shop{padding:5px 7px;gap:7px}
 .pitacco-mobile-orders:has(.mobile-tablet-board) .orders-shop :is(.orders-store-logo,.orders-store-initial){width:32px;height:32px}
@@ -199,21 +199,50 @@
 .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .mobile-order-search input{min-height:36px;padding:7px 10px}
 .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-tabs{padding:0 0 3px;gap:4px}
 .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-tabs button{min-height:36px;padding:6px 9px;font-size:12px}
-.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-tabs button.selected{background:#7424bb;border-color:#7424bb;color:white}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-tabs button.selected{background:#f65308;border-color:#f65308;color:white}
 .pitacco-mobile-orders .mobile-tablet-board .tablet-pending-banner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px;border:1px solid #e4a648;border-radius:10px;padding:8px;background:#fff4db;color:#874900;text-align:left;min-height:40px;font-size:12px}
 .pitacco-mobile-orders .mobile-tablet-board .tablet-pending-banner span{font-size:11px}
-.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active>.pedidos-stage-column[data-stage=analysis]{--lane-color:#a52d3b;--lane-bg:#fce7ec}
-.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active>.pedidos-stage-column[data-stage=preparing]{--lane-color:#a85400;--lane-bg:#fff0d9}
-.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active>.pedidos-stage-column[data-stage=ready]{--lane-color:#155eb8;--lane-bg:#e4efff}
-.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active>.pedidos-stage-column[data-stage=delivery]{--lane-color:#18733c;--lane-bg:#e1f5e8}
+.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active>.pedidos-stage-column[data-stage=analysis]{--lane-color:#a52326;--lane-bg:#fbecef;--lane-line:#ecc1c9;--lane-count:#f5d5dc;--lane-accent:#e85461}
+.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active>.pedidos-stage-column[data-stage=preparing]{--lane-color:#b94d08;--lane-bg:#fff1e7;--lane-line:#f1ceaa;--lane-count:#fce1c6;--lane-accent:#f4a329}
+.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active>.pedidos-stage-column[data-stage=ready]{--lane-color:#0756c4;--lane-bg:#ecf1fc;--lane-line:#c0d3f4;--lane-count:#d6e4fc;--lane-accent:#619cf3}
+.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active>.pedidos-stage-column[data-stage=delivery]{--lane-color:#246c32;--lane-bg:#eaf4ed;--lane-line:#c2ddc7;--lane-count:#d6ebda;--lane-accent:#79b955}
 .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-list.mobile-tablet-active>.pedidos-stage-column{background:var(--lane-bg,var(--mobile-bg));padding:4px;gap:7px}
-.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .mobile-tablet-active .pedidos-stage-title{background:var(--lane-color,#48556a);color:white;border:0;border-radius:9px;padding:9px 5px;flex-wrap:nowrap;min-height:37px;font-size:clamp(12px,1.8vw,17px)}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .mobile-tablet-active .pedidos-stage-title{display:flex;align-items:center;justify-content:space-between;align-self:stretch;width:100%;box-sizing:border-box;max-width:100%;background:var(--lane-bg,var(--mobile-bg));color:var(--lane-color,var(--mobile-text));border:0;border-bottom:1px solid var(--lane-line,var(--mobile-line));border-radius:0;padding:7px 4px;flex-wrap:wrap;min-height:35px;margin:0;font-size:clamp(12px,1.8vw,17px);font-weight:800}
 .pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active .pedidos-stage-title strong{display:flex;align-items:center;gap:4px;min-width:0;flex:1}
 .pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active .pedidos-stage-title svg{flex:none}
-.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active .pedidos-stage-title span{background:#ffffff30;color:white;flex:none;min-width:18px;text-align:center}
+.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active .pedidos-stage-title span{background:var(--lane-count,var(--mobile-quiet));color:var(--lane-color,var(--mobile-text));flex:none;min-width:22px;padding:3px 6px;text-align:center;border-radius:999px}
 .pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active .pedidos-stage-title .mobile-return-warning{color:white;background:#a5222d;border-radius:5px;padding:3px}
 .pitacco-mobile-orders.pitacco-theme-dark .pitacco-pedidos.mobile-tablet-board .mobile-tablet-active>.pedidos-stage-column{background:var(--mobile-quiet)}
 .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-number{font-size:clamp(13px,1.9vw,17px)}
 .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board :is(.pedidos-compact-customer,.pedidos-compact-item){font-size:clamp(12px,1.7vw,15px)}
 .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card-actions>button{min-height:40px;font-size:12px}
 @media(max-width:600px){.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active .pedidos-stage-title svg{display:none}}
+
+/* Original 03/12 tablet concept: soft lanes, a full-width title and compact white cards.
+   Keep the existing dynamic acceptance projection, actions, and accessible settings. */
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .mobile-tablet-active>.pedidos-stage-column{align-items:stretch;gap:7px;padding:6px;border:0;border-radius:11px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .mobile-tablet-active .pedidos-stage-title strong{display:block;flex:1 1 0;min-width:0;overflow-wrap:normal;white-space:normal}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .mobile-tablet-active .pedidos-stage-title>span{font-size:12px;line-height:1.2}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .mobile-tablet-active .pedidos-card.order-card{border-left:3px solid var(--lane-accent,var(--mobile-line));border-radius:11px;box-shadow:0 2px 5px #17213312}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card-select{padding:8px 7px 5px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-content{gap:4px;line-height:1.3}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-heading{gap:4px;min-height:23px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-heading .pedidos-platform-icon{width:22px;height:22px;flex-basis:22px;border-radius:6px;font-size:11px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-heading .pedidos-platform-icon[data-platform=loja]{background:#f36b15}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-heading small{padding-left:0;border:0;font-size:10px;white-space:nowrap}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-total{margin-left:auto;padding:0;background:transparent;color:#c64b0a;white-space:nowrap;font-weight:850}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-customer{font-weight:800}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-customer>svg,.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-item>svg{display:none}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-item>span{white-space:normal;overflow-wrap:anywhere}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-meta{gap:3px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card-actions{margin:0 7px;padding:4px 0 7px;border-top:0;gap:5px;flex-wrap:wrap;align-items:stretch}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card-actions>button{min-height:36px;border-radius:7px;padding:5px 6px;font-size:12px;line-height:1.2}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card-actions>.pedidos-card-print{order:0;flex:0 0 34px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card-actions>.pedidos-card-details{order:1;flex:1 1 65px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card-actions>button.primary{order:3;flex:1 1 100%;background:#ee6507!important;border-color:#ee6507!important}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card-actions>.pedidos-card-cancel{order:4;flex:1 1 65px;min-height:32px}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-stage-empty{min-height:110px;flex:0 0 auto;margin:18px 0 0;padding:10px 3px;gap:7px;opacity:.8}
+.pitacco-mobile-orders.pitacco-theme-dark .pitacco-pedidos.mobile-tablet-board .mobile-tablet-active>.pedidos-stage-column{--lane-bg:var(--mobile-quiet);--lane-count:#42454a;--lane-line:var(--mobile-line)}
+.pitacco-mobile-orders.pitacco-theme-dark .pitacco-pedidos.mobile-tablet-board .mobile-tablet-active .pedidos-stage-title{color:var(--mobile-text)}
+.pitacco-mobile-orders.pitacco-theme-dark .pitacco-pedidos.mobile-tablet-board .mobile-tablet-active .pedidos-stage-title>span{color:var(--mobile-text)}
+.pitacco-mobile-orders.pitacco-theme-dark .pitacco-pedidos.mobile-tablet-board .pedidos-compact-total{color:#ffae79}

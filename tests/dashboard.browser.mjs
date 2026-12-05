@@ -1955,6 +1955,13 @@ try {
           assert.ok(geometry.rects.every((r,i)=>r.x>=geometry.left-1&&r.right<=geometry.right+1&&r.overflow==='auto'&&(i===0||r.x>geometry.rects[i-1].x)),'All four lanes fit without horizontal scrolling');
           assert.ok(geometry.scrollWidth<=geometry.clientWidth+2);
           assert.equal(await grid.locator('.pedidos-stage-title').count(),ids.length);
+          assert.ok(await grid.locator('.pedidos-stage-title').evaluateAll(headers=>headers.every(h=>{
+            const lane=h.parentElement,rect=h.getBoundingClientRect(),parent=lane.getBoundingClientRect();
+            const style=getComputedStyle(lane);
+            const innerWidth=lane.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+            return rect.width>=innerWidth-2&&rect.right<=parent.right+1&&rect.left>=parent.left-1&&getComputedStyle(h).display==='flex';
+          })),'Stage headers must span the lane rather than shrink to a colored badge');
+          assert.equal(await grid.locator('.pedidos-card .store-stage').count(),0,'Stage label is already in the column header');
           assert.equal(await grid.locator('.mobile-stage-toggle').count(),0);
         }
         await assertTabletBoard();
