@@ -9,14 +9,20 @@ export default function MerchantMercadoPagoPixPilot({client,storeId}){
  const [status,setStatus]=useState(null),[email,setEmail]=useState(''),[type,setType]=useState('CPF'),[document,setDocument]=useState(''),[consent,setConsent]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[qr,setQr]=useState(null);
  const live=useRef(false),running=useRef(false);
  const invoke=async body=>client.functions.invoke(endpoint,{body:{...body,store_id:storeId}});
- async function refresh(){
-  if(running.current)return;running.current=true;setBusy(true);
+ async function refresh(background=false){
+  if(running.current)return;running.current=true;if(!background)setBusy(true);
   try{const r=await invoke({action:'status'});if(r.error||typeof r.data?.ready!=='boolean')throw Error('unavailable');
-   if(live.current){setStatus(r.data);if(r.data.payment_status!=='pending')setQr(null);setMessage('')}
-  }catch{if(live.current){setStatus(null);setQr(null);setMessage('Piloto Pix ainda não liberado ou indisponível para esta sessão.')}}
+   if(live.current){setStatus(r.data);if(r.data.payment_status!=='pending')setQr(null);if(!background)setMessage('')}
+  }catch{if(live.current&&!background){setStatus(null);setQr(null);setMessage('Piloto Pix ainda não liberado ou indisponível para esta sessão.')}}
   finally{running.current=false;if(live.current)setBusy(false)}
  }
  useEffect(()=>{live.current=true;void refresh();return()=>{live.current=false}},[client,storeId]);
+ useEffect(()=>{
+  if(!status?.payment_id||!['pending','in_process'].includes(status.payment_status))return;
+  const timer=setInterval(()=>{if(documentVisibility())void refresh(true)},10000);
+  return()=>clearInterval(timer);
+ },[client,storeId,status?.payment_id,status?.payment_status]);
+ function documentVisibility(){return typeof window!=='undefined'&&window.document.visibilityState==='visible'}
  async function create(){
   const retry=status?.retry_available===true&&status.dispatch_state==='unknown'&&uuid(status.attempt_id);
   if(running.current||status?.ready!==true||(!retry&&status.attempt_id)||!id(status.merchant_user_id)||!consent||!/^\S+@\S+\.\S+$/.test(email)||!new RegExp('^\\d{'+(type==='CPF'?11:14)+'}$').test(document))return;
@@ -48,6 +54,7 @@ export default function MerchantMercadoPagoPixPilot({client,storeId}){
   <p role="status">{busy?'Consultando…':status?.attempt_id?labels[status.payment_status||status.dispatch_state]||'Em verificação':canCreate?'Disponível para gerar':status?'Ainda não liberado':'Situação não confirmada'}</p>
   {canCreate&&<>{retryAvailable&&<p>Para reenviar a tentativa original, informe exatamente o mesmo e-mail e documento usados anteriormente. Não será criada outra referência de pagamento.</p>}<label>E-mail do pagador<input type="email" autoComplete="off" value={email} onChange={e=>setEmail(e.target.value)} disabled={busy}/></label><label>Documento do pagador<select value={type} onChange={e=>{setType(e.target.value);setDocument('')}} disabled={busy}><option>CPF</option><option>CNPJ</option></select></label><label>Número<input inputMode="numeric" autoComplete="off" value={document} maxLength={type==='CPF'?11:14} onChange={e=>setDocument(e.target.value.replace(/\D/g,''))} disabled={busy}/></label><label><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={busy}/> {retryAvailable?'Autorizo reenviar a mesma cobrança real de R$ 1,00.':'Autorizo gerar uma cobrança real de R$ 1,00 para esta conta recebedora.'}</label><button type="button" disabled={!consent||busy||!email||document.length!==(type==='CPF'?11:14)} onClick={()=>void create()}>{retryAvailable?'Reenviar tentativa original':'Gerar Pix real de R$ 1,00'}</button></>}
   {status?.payment_id&&<p>ID do pagamento: {status.payment_id}</p>}
+  {status?.webhook_verified_at&&status.webhook_verified_status===status.payment_status&&<p role="status">Pagamento sincronizado automaticamente pelo webhook do Mercado Pago.</p>}
   {qr&&<div><img src={'data:image/png;base64,'+qr.image} alt="QR Code Pix do piloto" width="200" height="200"/><label>Pix Copia e Cola<textarea readOnly value={qr.code}/></label><button type="button" className="secondary" onClick={()=>void navigator.clipboard.writeText(qr.code).then(()=>setMessage('Código copiado.'),()=>setMessage('Selecione e copie o código acima.'))}>Copiar Pix</button></div>}
   {status?.attempt_id&&['claimed','unknown','recorded'].includes(status.dispatch_state)&&<button type="button" disabled={busy} onClick={()=>void reconcile()}>Consultar pagamento no Mercado Pago</button>}
   <button type="button" className="secondary" disabled={busy} onClick={()=>void refresh()}>Atualizar situação</button>
