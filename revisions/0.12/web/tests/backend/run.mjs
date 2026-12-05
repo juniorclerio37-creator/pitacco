@@ -199,6 +199,8 @@ await db.exec(await fs.readFile(new URL('mercado-pago-platform-vault.test.sql',f
 console.log('PASS Mercado Pago platform vault isolation');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-webhook-sandbox.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('mercado-pago-webhook-sandbox.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-webhook-production.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('mercado-pago-webhook-production.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS Mercado Pago sandbox webhook inbox');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-partner-vault.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-partner-vault.test.sql',fixtureDirectory),'utf8'));
