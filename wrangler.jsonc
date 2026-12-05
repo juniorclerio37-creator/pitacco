@@ -25,6 +25,22 @@
         "limit": 4,
         "period": 60
       }
+    },
+    {
+      "name": "MP_CHECKOUT_LIMIT",
+      "namespace_id": "250821",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    },
+    {
+      "name": "MP_CREATE_LIMIT",
+      "namespace_id": "250822",
+      "simple": {
+        "limit": 8,
+        "period": 60
+      }
     }
   ]
 }
