@@ -36,3 +36,33 @@ test('single claimed dispatch, payer HMAC binding, unknown outcome recovery neve
  assert.equal((await handler(req())).status,409);assert.equal(providerCalls,1);
  const recovered=await handler(req({action:'reconcile',store_id:store,attempt_id:id}));assert.equal(recovered.status,200);assert.equal((await recovered.json()).payment_status,'approved');assert.equal(providerCalls,1);
 });
+
+test('explicit replay uses identical original provider payload and key; wrong payer and second replay cannot dispatch',async()=>{
+ const credential={...await sealCredentials({access_token:'APP_USR-fixture',live_mode:'true',merchant_user_id:'456',expires_at},{provider:'mercado-pago',environment:'production',storeId:store,revision:1},'v1',key),revision:1};
+ let authorized=false,binding,unknown=false,retried=false,recorded=false,requests=[];
+ const attempt={id,store_id:store,merchant_user_id:'456',amount_cents:100,authorized:true,dispatch_state:'claimed'};
+ const response={id:987,collector_id:456,live_mode:true,external_reference:'pitacco-mp-pilot-'+id,payment_method_id:'pix',currency_id:'BRL',transaction_amount:1,status:'pending',point_of_interaction:{transaction_data:{qr_code:'fixture-qr-code-1234567890',qr_code_base64:'YWJjZA=='}}};
+ const handler=createPixPilotHandler({...cfg,fetcher:async(url,o)=>{
+  const n=new URL(url).pathname.split('/').at(-1),p=o.body?JSON.parse(o.body):{};
+  if(n==='pitacco_mp_production_oauth_authorize')return Response.json({actor,session_id:session,store_id:store});
+  if(n==='pitacco_mp_pilot_pix_authorize'){if(authorized)return new Response(null,{status:409});authorized=true;binding=p.p_payer_binding;return Response.json({attempt_id:id,merchant_user_id:'456'})}
+  if(n==='pitacco_mp_pilot_pix_claim'){assert.equal(p.p_payer_binding,binding);return Response.json({attempt,credential,expires_at})}
+  if(n==='pitacco_mp_pilot_pix_read_scope')return Response.json({attempt:{...attempt,dispatch_state:recorded?'recorded':'unknown',payment_id:recorded?'987':null},credential,expires_at});
+  if(n==='search'){assert.equal(o.method,'GET');return Response.json({paging:{total:0},results:[]})}
+  if(n==='pitacco_mp_pilot_pix_retry_claim'){if(retried||!unknown||p.p_payer_binding!==binding)return new Response(null,{status:403});retried=true;assert.equal(p.p_attempt,id);return Response.json({attempt,credential,expires_at})}
+  if(n==='payments'){requests.push({body:o.body,key:o.headers['X-Idempotency-Key']});if(requests.length===1)throw Error('timeout');assert.equal(requests.length,2);return Response.json(response)}
+  if(n==='pitacco_mp_pilot_pix_record'){if(p.p_payment_id===null){unknown=true;return Response.json({dispatch_state:'unknown'})}recorded=true;return Response.json({dispatch_state:'recorded',payment_id:'987',payment_status:'pending'})}
+  if(n==='pitacco_mp_pilot_pix_status')return Response.json({ready:true,attempt_id:id,dispatch_state:recorded?'recorded':'unknown'});
+  if(n==='pitacco_mp_pilot_pix_retry_status')return Response.json(unknown&&!retried&&!recorded);
+  assert.fail('unexpected '+n);
+ }});
+ assert.equal((await handler(req())).status,409);
+ const status=await handler(req({action:'status',store_id:store}));assert.equal((await status.json()).retry_available,true);
+ const retry={...body,action:'retry',attempt_id:id};
+ assert.equal((await handler(req({...retry,confirm:false}))).status,400);
+ assert.equal((await handler(req({...retry,payer:{...body.payer,email:'different@example.invalid'}}))).status,409);
+ assert.equal(requests.length,1);
+ const r=await handler(req(retry));assert.equal(r.status,200);assert.equal((await r.json()).qr_code,response.point_of_interaction.transaction_data.qr_code);
+ assert.deepEqual(requests[0],requests[1]);assert.equal(requests[1].key,id);
+ assert.equal((await handler(req(retry))).status,409);assert.equal(requests.length,2);
+});
