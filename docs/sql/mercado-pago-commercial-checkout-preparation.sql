@@ -137,4 +137,31 @@ end $f$;
 revoke all on function public.pitacco_mp_commercial_dispatch_scope(uuid,uuid,uuid,boolean),public.pitacco_mp_commercial_dispatch_record(uuid,uuid,uuid,text,integer,text,text,timestamptz) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_mp_commercial_dispatch_scope(uuid,uuid,uuid,boolean),public.pitacco_mp_commercial_dispatch_record(uuid,uuid,uuid,text,integer,text,text,timestamptz) to service_role;
 
+
+-- Checkout ownership uses a separate random 256-bit bearer capability, never
+-- a phone number or a public request ID. Store only its SHA-256 digest.
+alter table pitacco_private.mp_commercial_pix_intent add column if not exists client_capability_hash text check(client_capability_hash ~ '^[0-9a-f]{64});
+create or replace function public.pitacco_mp_commercial_prepare_bound(
+ p_capability text,p_slug text,p_request uuid,p_customer text,p_phone text,p_address text,p_items jsonb,
+ p_fulfillment text,p_notes text,p_expected_cents integer,p_quote uuid default null,
+ p_scheduled_for timestamptz default null,p_key text default '',p_coupon text default '',
+ p_reward text default '',p_price_revision bigint default null,p_use_loyalty boolean default false)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare s uuid; a pitacco_private.mp_commercial_pix_intent%rowtype; digest text; result jsonb; i uuid;
+begin
+ if p_capability is null or p_capability !~ '^[0-9a-f]{64} or p_request is null then raise exception 'Checkout indisponível' using errcode='42501';end if;
+ select store_id into s from public.public_menu_settings where slug=p_slug and enabled;
+ if s is null then raise exception 'Checkout indisponível' using errcode='42501';end if;
+ digest:=encode(sha256(convert_to(p_capability,'UTF8')),'hex');
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('mp-commercial-pix:'||s::text||':'||p_request::text,0));
+ select * into a from pitacco_private.mp_commercial_pix_intent where store_id=s and checkout_id=p_request;
+ if found and a.client_capability_hash is distinct from digest then raise exception 'Checkout indisponível' using errcode='42501';end if;
+ result:=pitacco_private.mp_commercial_checkout_prepare(p_slug,p_request,p_customer,p_phone,p_address,p_items,p_fulfillment,p_notes,p_expected_cents,p_quote,p_scheduled_for,p_key,p_coupon,p_reward,p_price_revision,p_use_loyalty);
+ i:=(result->>'intent_id')::uuid;
+ update pitacco_private.mp_commercial_pix_intent set client_capability_hash=digest where id=i and client_capability_hash is null;
+ return result||jsonb_build_object('store_id',s,'checkout_id',p_request);
+end $f$;
+revoke all on function public.pitacco_mp_commercial_prepare_bound(text,text,uuid,text,text,text,jsonb,text,text,integer,uuid,timestamptz,text,text,text,bigint,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_mp_commercial_prepare_bound(text,text,uuid,text,text,text,jsonb,text,text,integer,uuid,timestamptz,text,text,text,bigint,boolean) to service_role;
+
 commit;

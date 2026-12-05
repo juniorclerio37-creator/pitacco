@@ -26,10 +26,14 @@ begin
  assert pitacco_private.mp_commercial_pix_ready(s);
  begin perform pitacco_private.mp_commercial_checkout_prepare('commercial-pix-fixture',q,'Cliente','21999990001','',items,'pickup','',1);raise exception 'underpayment accepted';exception when invalid_parameter_value then null;end;
  assert not exists(select 1 from pitacco_private.mp_commercial_pix_intent where store_id=s);
- r:=pitacco_private.mp_commercial_checkout_prepare('commercial-pix-fixture',q,'Cliente','21999990001','',items,'pickup','',5100);
+ assert not has_function_privilege('anon','public.pitacco_mp_commercial_prepare_bound(text,text,uuid,text,text,text,jsonb,text,text,integer,uuid,timestamptz,text,text,text,bigint,boolean)','execute');
+ r:=public.pitacco_mp_commercial_prepare_bound(repeat('a',64),'commercial-pix-fixture',q,'Cliente','21999990001','',items,'pickup','',5100);
+ assert r->>'store_id'=s::text and r->>'checkout_id'=q::text;
+ assert (select client_capability_hash=encode(sha256(convert_to(repeat('a',64),'UTF8')),'hex') from pitacco_private.mp_commercial_pix_intent where id=(r->>'intent_id')::uuid);
+ begin perform public.pitacco_mp_commercial_prepare_bound(repeat('b',64),'commercial-pix-fixture',q,'Cliente','21999990001','',items,'pickup','',5100);raise exception 'capability bypass';exception when insufficient_privilege then null;end;
  a:=(r->>'intent_id')::uuid;
  assert a is not null and (r->>'amount_cents')::int=5100;
- assert r=pitacco_private.mp_commercial_checkout_prepare('commercial-pix-fixture',q,'Cliente','21999990001','',items,'pickup','',5100);
+ assert r=public.pitacco_mp_commercial_prepare_bound(repeat('a',64),'commercial-pix-fixture',q,'Cliente','21999990001','',items,'pickup','',5100);
  assert not exists(select 1 from public.orders where store_id=s);
  assert not exists(select 1 from public.public_checkouts where store_id=s);
  assert (select checkout_payload->>'fulfillment'='pickup' from pitacco_private.mp_commercial_pix_intent where id=a);
