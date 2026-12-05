@@ -86,6 +86,9 @@ function cardPayment(order){
  return {state:'review',label:'Pagamento a conferir'};
 }
 function DeliveryBadge({order,delivery}){
+ if(delivery?.status==='entregue' && delivery.completion_without_code_at){
+  return <span className="pedidos-delivery-badge" data-delivery="without-code" title="Entrega confirmada pelo entregador sem o código do cliente"><CheckCircle2 size={15} aria-hidden="true"/>Concluído sem código</span>;
+ }
  const {type,label}=deliveryType(order,delivery);
  return <span className="pedidos-delivery-badge" data-delivery={type}>{type==='pickup'?<ShoppingBag size={15} aria-hidden="true"/>:<Bike size={15} aria-hidden="true"/>}{label}</span>;
 }
@@ -291,6 +294,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
        {((mobileLayout&&(!tabletBoard||tabletHistory))||!showWindowsBoard||stage(o)==='rejected')&&<span className="store-stage" data-stage={stage(o)}>{stages.find(([id])=>id===stage(o))?.[1]||'Em andamento'}</span>}
        <span className="pedidos-payment-pill" data-payment={cardPayment(o).state}>{popupLayout&&cardPayment(o).state==='paid'&&<CheckCircle2 size={15} aria-hidden="true"/>}{cardPayment(o).label}</span>
        <DeliveryBadge order={o} delivery={delivery}/>
+       {delivery?.completion_without_code_at&&<span className="pedidos-no-code-time" title="Concluído sem validação do PIN">Confirmado em {new Date(delivery.completion_without_code_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}{couriers.find(c=>c.id===delivery.courier_id)?.name?' · '+couriers.find(c=>c.id===delivery.courier_id).name:''}</span>}
       </span>
       {o.source==='proprio'&&o.receipt?.delivery_service==='priority'&&<span className="order-priority-label">⚡ Entrega prioritária</span>}
       {deadline&&<span className="order-deadline" data-state={deadline.state}><Clock3 size={13} aria-hidden="true"/><span>{deadline.label}</span><b>{deadline.text}</b></span>}
