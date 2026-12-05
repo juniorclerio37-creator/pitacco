@@ -233,6 +233,8 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-lalam
 await db.exec(await fs.readFile(new URL('integration-hub-lalamove-merchant-setup.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-production-pilot-oauth.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('mercado-pago-production-pilot-oauth.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-production-pix-pilot.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('mercado-pago-production-pix-pilot.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-configuration-visibility.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-configuration-visibility.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-99entrega-store-vault.test.sql',fixtureDirectory),'utf8'));
