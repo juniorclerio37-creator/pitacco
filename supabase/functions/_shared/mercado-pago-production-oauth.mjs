@@ -22,3 +22,20 @@ export async function exchangeMercadoPagoProductionCode({client_id,client_secret
  let body;try{body=await response.json()}catch{throw Error('invalid_token_response')}
  return validateProductionToken(body,now);
 }
+
+// Server-only primitive. Caller must hold an exclusive, durable refresh claim for
+// the confirmed store and credential revision, and persist BOTH rotated tokens
+// atomically before releasing it. Do not retry an ambiguous provider outcome.
+// No scheduled task or payment path invokes this primitive yet.
+export async function refreshMercadoPagoProductionToken({client_id,client_secret,refresh_token,merchant_user_id},{fetcher=fetch,now=Date.now()}={}){
+ if(!clientId(client_id)||!token(client_secret)||!token(refresh_token)||!clientId(merchant_user_id)||/^0+$/.test(merchant_user_id))throw Error('invalid_refresh_input');
+ let response;
+ try{
+  response=await fetcher(TOKEN,{method:'POST',headers:{'content-type':'application/json',accept:'application/json'},body:JSON.stringify({client_id,client_secret,grant_type:'refresh_token',refresh_token}),redirect:'error',signal:AbortSignal.timeout(10000)});
+ }catch{throw Error('oauth_refresh_outcome_unknown')}
+ if(!response.ok)throw Error(response.status===400||response.status===401?'oauth_refresh_rejected':'oauth_refresh_outcome_unknown');
+ let body;try{body=await response.json()}catch{throw Error('oauth_refresh_outcome_unknown')}
+ const fields=validateProductionToken(body,now);
+ if(fields.merchant_user_id!==merchant_user_id)throw Error('oauth_refresh_identity_mismatch');
+ return fields;
+}
