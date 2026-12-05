@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import MerchantMercadoPagoPixPilot from './MerchantMercadoPagoPixPilot.jsx';
 import {prepareMpRedirect,takeMpCallback,validMpStatus,isMpCallback,mpOAuthEndpoint} from './mercadoPagoOAuthBrowser.mjs';
 export default function MerchantMercadoPagoSetup({client,storeId,environment='sandbox'}){
  const endpoint=mpOAuthEndpoint(environment),production=environment==='production';
@@ -44,6 +45,7 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   {status&&!status.configured&&!status.pending&&<><label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Autorizo a vinculação {production?'da conta real da loja piloto':'de uma conta de teste'}.</label><button type="button" disabled={busy||!confirmed} onClick={()=>void connect()}>Conectar Mercado Pago</button></>}
   <button type="button" className="secondary" disabled={busy} onClick={()=>void refresh()}>Atualizar situação</button>
   {message&&<p role="status">{message}</p>}
+  {production&&status?.connected===true&&<MerchantMercadoPagoPixPilot key={storeId} client={client} storeId={storeId}/>}
  </section>
 }
 let callbackPayload=null,callbackTask=null;
