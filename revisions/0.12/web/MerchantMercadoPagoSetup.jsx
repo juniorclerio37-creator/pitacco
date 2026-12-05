@@ -3,7 +3,7 @@ import {CheckCircle2,ExternalLink,ShieldCheck} from 'lucide-react';
 import MerchantMercadoPagoPixPilot from './MerchantMercadoPagoPixPilot.jsx';
 import './merchant-modern.css';
 import {prepareMpRedirect,takeMpCallback,validMpStatus,isMpCallback,mpOAuthEndpoint} from './mercadoPagoOAuthBrowser.mjs';
-export default function MerchantMercadoPagoSetup({client,storeId,environment='sandbox',showPilot=true,initialStatus=null,onConnected}){
+export default function MerchantMercadoPagoSetup({client,storeId,environment='sandbox',showPilot=true,initialStatus=null,onConnectionChanged}){
  const endpoint=mpOAuthEndpoint(environment),production=environment==='production';
  const [status,setStatus]=useState(()=>validMpStatus(initialStatus,environment)?initialStatus:null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const running=useRef(false),live=useRef(false);
@@ -14,7 +14,8 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   }catch{if(live.current){setStatus(null);setMessage('Não foi possível consultar a conexão.')}}
   finally{running.current=false;if(live.current)setBusy(false)}
  }
- useEffect(()=>{live.current=true;void refresh();return()=>{live.current=false}},[client,storeId,environment]);
+ useEffect(()=>{live.current=true;if(!validMpStatus(initialStatus,environment))void refresh();return()=>{live.current=false}},[client,storeId,environment]);
+ useEffect(()=>{if(validMpStatus(initialStatus,environment)&&!running.current)setStatus(initialStatus)},[initialStatus,environment]);
  async function confirmAccount(accept){
   const pending=status?.pending;
   if(!production||!pending?.pending_confirmation||running.current)return;
@@ -22,7 +23,7 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   try{
    const r=await client.rpc('pitacco_mp_production_oauth_confirm',{p_store:storeId,p_claim:pending.claim_id,p_merchant_user_id:pending.merchant_user_id,p_accept:accept});
    if(r.error|| (accept?r.data?.connected!==true||r.data?.environment!=='production'||r.data?.payments_enabled!==false||r.data?.split_enabled!==false:r.data?.cancelled!==true))throw Error('unconfirmed');
-   if(live.current){setStatus({...status,pending:null,configured:accept,connected:accept});if(accept)onConnected?.();}
+   if(live.current){setStatus({...status,pending:null,configured:accept,connected:accept});onConnectionChanged?.(accept);}
   }catch{if(live.current)setMessage('Não foi possível confirmar. Atualize a situação e tente novamente.')}
   finally{running.current=false;if(live.current)setBusy(false)}
  }
@@ -38,7 +39,7 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   }catch{if(live.current)setMessage('Não foi possível iniciar. Atualize a situação e tente novamente.')}
   finally{running.current=false;if(live.current)setBusy(false)}
  }
- // The payment-method modal has its own brand header. Do not repeat it, or expose the pilot form.
+ // The payment-method card supplies its own brand header. Never expose the pilot form here.
  // Checkout activation stays disabled until a server-backed commercial capability is implemented.
  if(production&&!showPilot&&status?.connected===true)return <section className="mp-payment-summary" aria-label="Recebimento online Mercado Pago">
   <div className="mp-payment-account">
