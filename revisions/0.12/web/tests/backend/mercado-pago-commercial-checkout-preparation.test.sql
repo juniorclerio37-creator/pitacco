@@ -43,8 +43,16 @@ begin
  assert not pitacco_private.mp_commercial_pix_claim(a);
  assert (select dispatch_state='reserved' from pitacco_private.mp_commercial_pix_intent where id=a);
  update pitacco_private.mp_commercial_pix_store set enabled=true where store_id=s;
- assert pitacco_private.mp_commercial_pix_claim(a);
- perform pitacco_private.mp_commercial_pix_record(a,s,'456',5100,'123456','pending',now()-interval '1 second');
+ assert not has_function_privilege('anon','public.pitacco_mp_commercial_dispatch_scope(uuid,uuid,uuid,boolean)','execute');
+ assert not has_function_privilege('authenticated','public.pitacco_mp_commercial_dispatch_record(uuid,uuid,uuid,text,integer,text,text,timestamptz)','execute');
+ assert has_function_privilege('service_role','public.pitacco_mp_commercial_dispatch_scope(uuid,uuid,uuid,boolean)','execute');
+ begin perform public.pitacco_mp_commercial_dispatch_scope(s,gen_random_uuid(),a,true);raise exception 'cross checkout scope';exception when insufficient_privilege then null;end;
+ r:=public.pitacco_mp_commercial_dispatch_scope(s,q,a,true);
+ assert r#>>'{attempt,id}'=a::text and r#>>'{attempt,dispatch_state}'='claimed';
+ assert public.pitacco_mp_commercial_dispatch_scope(s,q,a,true) is null;
+ assert public.pitacco_mp_commercial_dispatch_scope(s,q,a,false)#>>'{attempt,dispatch_state}'='claimed';
+ assert public.pitacco_mp_commercial_dispatch_record(s,q,a,'456',5100,'123456','pending',now()-interval '1 second')->>'payment_status'='pending';
+ assert public.pitacco_mp_commercial_dispatch_scope(s,q,a,false)#>>'{attempt,payment_id}'='123456';
  assert public.pitacco_mp_commercial_webhook_scope('123456') is null;
  assert not has_function_privilege('anon','public.pitacco_mp_commercial_webhook_scope(text)','execute');
  assert not has_function_privilege('authenticated','public.pitacco_mp_commercial_webhook_apply(uuid,uuid,text,uuid,text,integer,text,timestamptz)','execute');

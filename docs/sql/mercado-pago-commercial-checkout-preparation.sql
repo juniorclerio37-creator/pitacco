@@ -105,4 +105,36 @@ begin
 end $f$;
 revoke all on function pitacco_private.mp_commercial_checkout_prepare(text,uuid,text,text,text,jsonb,text,text,integer,uuid,timestamptz,text,text,text,bigint,boolean) from public,anon,authenticated,service_role;
 
+
+-- Trusted backend only. Scope is bound to the exact prepared checkout.
+-- A create claim is committed before an external request; recovery never claims.
+create or replace function public.pitacco_mp_commercial_dispatch_scope(p_store uuid,p_checkout uuid,p_intent uuid,p_claim boolean)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a pitacco_private.mp_commercial_pix_intent%rowtype; c pitacco_private.mp_production_oauth_connection%rowtype; v pitacco_private.integration_credential_vault%rowtype;
+begin
+ select * into a from pitacco_private.mp_commercial_pix_intent where id=p_intent and store_id=p_store and checkout_id=p_checkout and checkout_payload is not null for update;
+ if not found or p_claim is null then raise exception 'Checkout indisponível' using errcode='42501';end if;
+ if p_claim then
+  if not pitacco_private.mp_commercial_pix_claim(a.id) then return null;end if;
+  select * into a from pitacco_private.mp_commercial_pix_intent where id=p_intent;
+ elsif a.dispatch_state not in ('claimed','unknown','recorded') then return null;
+ end if;
+ select * into c from pitacco_private.mp_production_oauth_connection where store_id=a.store_id and merchant_user_id=a.merchant_user_id and expires_at>now();
+ if not found or (p_claim and (c.credential_revision<>a.credential_revision or c.platform_revision<>a.platform_revision)) then raise exception 'Conta indisponível' using errcode='42501';end if;
+ select * into v from pitacco_private.integration_credential_vault where provider='mercado-pago' and environment='production' and store_id=a.store_id and revision=c.credential_revision and revoked_at is null;
+ if not found or not exists(select 1 from pitacco_private.integration_credential_vault where provider='mercado-pago' and environment='production' and store_id is null and revision=c.platform_revision and revoked_at is null) then raise exception 'Credencial indisponível' using errcode='42501';end if;
+ return jsonb_build_object('attempt',jsonb_build_object('id',a.id,'checkout_id',a.checkout_id,'store_id',a.store_id,'merchant_user_id',a.merchant_user_id,'amount_cents',a.amount_cents,'currency','BRL','authorized',true,'dispatch_state',a.dispatch_state,'payment_id',a.payment_id,'expires_at',a.expires_at),'credential',jsonb_build_object('version',1,'revision',v.revision,'key_id',v.key_id,'iv',v.iv,'ciphertext',v.ciphertext),'expires_at',c.expires_at);
+end $f$;
+
+create or replace function public.pitacco_mp_commercial_dispatch_record(p_store uuid,p_checkout uuid,p_intent uuid,p_merchant text,p_amount integer,p_payment text,p_status text,p_updated timestamptz)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare status text;
+begin
+ if not exists(select 1 from pitacco_private.mp_commercial_pix_intent where id=p_intent and store_id=p_store and checkout_id=p_checkout and checkout_payload is not null) then raise exception 'Checkout indisponível' using errcode='42501';end if;
+ status:=pitacco_private.mp_commercial_pix_record(p_intent,p_store,p_merchant,p_amount,p_payment,p_status,p_updated);
+ return jsonb_build_object('payment_id',p_payment,'payment_status',status);
+end $f$;
+revoke all on function public.pitacco_mp_commercial_dispatch_scope(uuid,uuid,uuid,boolean),public.pitacco_mp_commercial_dispatch_record(uuid,uuid,uuid,text,integer,text,text,timestamptz) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_mp_commercial_dispatch_scope(uuid,uuid,uuid,boolean),public.pitacco_mp_commercial_dispatch_record(uuid,uuid,uuid,text,integer,text,text,timestamptz) to service_role;
+
 commit;
