@@ -5,11 +5,14 @@ s=p.read_text(encoding='utf-8')
 assert s.count('function App(){')==1
 s="import MobileOrders,{ordersAppMode} from './MobileOrders.jsx';\n"+s.replace('function App(){','function MerchantApp(){',1)
 s="import {mobileDiagnosticFetch} from './mobileConnectionDiagnostics.mjs';\n"+s
+a0="const nativeLogin=nativeAvailable()?windowsRememberLogin(storage):null;"
+assert s.count(a0)==1,'Expected native session adapter'
+s=s.replace(a0,"const nativeLogin=nativeAvailable()?windowsRememberLogin(storage):ordersAppMode()&&mobileNative()?windowsRememberLogin(storage,'android'):null;",1)
 a='createClient(url,key,nativeLogin?'
 assert s.count(a)==1,'Expected shared API client'
-s=s.replace(a,"createClient(url,key,ordersAppMode()?{global:{fetch:mobileDiagnosticFetch()}}:nativeLogin?",1)
+s=s.replace(a,"createClient(url,key,ordersAppMode()?{global:{fetch:mobileDiagnosticFetch()},auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,...(nativeLogin?{storage:nativeLogin.storage}:{})}}:nativeLogin?",1)
 s="import StaffSessionGate from './StaffSessionGate.jsx';\nimport StaffInviteJoin from './StaffInviteJoin.jsx';\nimport {mobileNative} from './mobilePrintBridge.mjs';\n"+s
-s+="\nfunction App(){const legacy=()=>ordersAppMode()?<MobileOrders client={supabase}/>:<MerchantApp/>;if(import.meta.env.VITE_PITACCO_STAFF_STAGING!=='1'||!supabase)return legacy();if(!nativeAvailable()&&!ordersAppMode()&&new URLSearchParams(location.search).get('pitacco_staff_join')==='1')return <StaffInviteJoin client={supabase}/>;return <StaffSessionGate client={supabase} legacy={legacy} nativeLogin={nativeLogin} ordersDevice={ordersAppMode()&&mobileNative()&&!nativeAvailable()}/>;}\n"
+s+="\nfunction App(){const legacy=()=>ordersAppMode()?<MobileOrders client={supabase} nativeLogin={nativeLogin}/>:<MerchantApp/>;if(import.meta.env.VITE_PITACCO_STAFF_STAGING!=='1'||!supabase)return legacy();if(!nativeAvailable()&&!ordersAppMode()&&new URLSearchParams(location.search).get('pitacco_staff_join')==='1')return <StaffInviteJoin client={supabase}/>;return <StaffSessionGate client={supabase} legacy={legacy} nativeLogin={nativeLogin} ordersDevice={ordersAppMode()&&mobileNative()&&!nativeAvailable()}/>;}\n"
 p.write_text(s,encoding='utf-8')
 p=Path('web/Operations.jsx')
 s=p.read_text(encoding='utf-8')
