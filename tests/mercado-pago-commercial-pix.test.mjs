@@ -77,3 +77,20 @@ test('trusted dispatcher persists claim before POST, records QR, and recovery ne
  assert.equal(recorded,true);assert.equal(posts,1);
  await dispatchCommercialPix({...input,action:'recover'},deps);assert.equal(posts,1);
 });
+
+test('checkout bridge checks capability before dispatch and waits for signed finalization',async()=>{
+ const {commercialCheckout}=await import('../supabase/functions/_shared/mercado-pago-commercial-checkout.mjs');
+ const cap='a'.repeat(64),input={slug:'fixture-store',checkoutId:a.checkout_id,capability:cap,action:'create',checkout:{p_items:[{}],p_expected_cents:4255,p_store:'wrong'},payer:{email:'buyer@example.invalid',identification_type:'CPF',identification_number:'12345678909'}};
+ let state='reserved',pay=null,final='waiting',prepares=0,dispatches=0,receipts=0;
+ const deps={enabled:true,now:()=>now,rpc:async(name,args)=>{
+  assert.equal(args.p_slug,input.slug);assert.equal(args.p_request,a.checkout_id);if(args.p_capability!==cap)throw Error('forbidden');
+  if(name==='pitacco_mp_commercial_prepare_bound'){prepares++;assert.equal(args.p_store,undefined);return {intent_id:a.id,store_id:store,checkout_id:a.checkout_id}}
+  assert.equal(name,'pitacco_mp_commercial_client_status');return {intent_id:a.id,store_id:store,checkout_id:a.checkout_id,amount_cents:4255,expires_at:a.expires_at,dispatch_state:state,payment_status:pay,finalization_state:final,order:{payment_status:'paid'}};
+ },dispatch:async args=>{dispatches++;assert.equal(args.storeId,store);state='recorded';pay=args.action==='create'?'pending':'approved';return {payment_id:'789',status:pay,amount_cents:4255,expires_at:a.expires_at,qr_code:'fixture',qr_code_base64:'fixture'}},reconcile:async()=>{receipts++;}};
+ await assert.rejects(commercialCheckout(input,{...deps,enabled:false}),{message:'commercial_pix_disabled'});assert.equal(prepares,0);
+ await assert.rejects(commercialCheckout({...input,capability:'b'.repeat(64),action:'recover'},deps),{message:'forbidden'});assert.equal(dispatches,0);
+ const pending=await commercialCheckout(input,deps);assert.equal(pending.qr_code,'fixture');assert.equal(pending.order,undefined);
+ await commercialCheckout(input,deps);assert.equal(dispatches,1);
+ const approved=await commercialCheckout({...input,action:'recover'},deps);assert.equal(approved.payment_status,'approved');assert.equal(approved.order,undefined);assert.equal(approved.qr_code,undefined);assert.equal(receipts,2);
+ final='completed';const complete=await commercialCheckout({...input,action:'status'},deps);assert.equal(complete.order.payment_status,'paid');assert.equal(dispatches,2);
+});
