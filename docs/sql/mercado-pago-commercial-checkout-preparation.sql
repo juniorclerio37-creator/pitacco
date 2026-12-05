@@ -36,6 +36,57 @@ begin
  if strpos(d,anchor)=0 then raise exception 'Unexpected checkout payment validation definition';end if;
  d:=replace(d,anchor,'select case when p_payment=''pix_mercado_pago'' then pitacco_private.mp_commercial_pix_ready(p_store) and not (auth.uid() is not null and public.is_store_manager(p_store) and current_setting(''pitacco.pdv_checkout_scope'',true) is not distinct from p_store::text||'':''||p_request::text) else coalesce(p_payment=any(methods) or');
  if strpos(d,'false)')=0 then raise exception 'Unexpected checkout expression';end if;
- execute replace(d,'false)','false) end');
+ if strpos(d,'false)'||chr(10)||' from')=0 then raise exception 'Unexpected checkout expression boundary';end if;
+ execute replace(d,'false)'||chr(10)||' from','false) end'||chr(10)||' from');
 end $migration$;
+
+-- Store the validated request privately for eventual server-side finalization.
+-- No CPF, payer email, credentials or browser-visible token is stored here.
+alter table pitacco_private.mp_commercial_pix_intent add column if not exists checkout_payload jsonb;
+create or replace function pitacco_private.mp_commercial_checkout_prepare(
+ p_slug text,p_request uuid,p_customer text,p_phone text,p_address text,p_items jsonb,
+ p_fulfillment text,p_notes text,p_expected_cents integer,p_quote uuid default null,
+ p_scheduled_for timestamptz default null,p_key text default '',p_coupon text default '',
+ p_reward text default '',p_price_revision bigint default null,p_use_loyalty boolean default false)
+returns jsonb language plpgsql security invoker set search_path='' as $f$
+declare s uuid; a pitacco_private.mp_commercial_pix_intent%rowtype; payload jsonb; detail text; calculated jsonb; intent uuid; result jsonb;
+begin
+ select store_id into s from public.public_menu_settings where slug=p_slug and enabled;
+ if s is null or p_request is null or p_expected_cents is null or p_expected_cents not between 1 and 1000000 or not pitacco_private.mp_commercial_pix_ready(s) then raise exception 'Pix online indisponível' using errcode='42501';end if;
+ if p_use_loyalty is null or (not p_use_loyalty and (coalesce(p_coupon,'')<>'' or coalesce(p_reward,'')<>'' or coalesce(p_key,'')<>'')) then raise exception 'Benefícios inválidos' using errcode='22023';end if;
+ payload:=jsonb_build_object('slug',p_slug,'request',p_request,'customer',p_customer,'phone',p_phone,'address',p_address,'items',p_items,'fulfillment',p_fulfillment,'notes',p_notes,'expected_cents',p_expected_cents,'quote',p_quote,'scheduled_for',p_scheduled_for,'key',p_key,'coupon',p_coupon,'reward',p_reward,'price_revision',p_price_revision,'use_loyalty',p_use_loyalty);
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('mp-commercial-pix:'||s::text||':'||p_request::text,0));
+ select * into a from pitacco_private.mp_commercial_pix_intent where store_id=s and checkout_id=p_request;
+ if found then
+  if a.checkout_payload is distinct from payload or a.amount_cents<>p_expected_cents then raise exception 'Checkout divergente' using errcode='22023';end if;
+  return jsonb_build_object('intent_id',a.id,'amount_cents',a.amount_cents,'expires_at',a.expires_at);
+ end if;
+ if exists(select 1 from public.public_checkouts where store_id=s and request_id=p_request) then raise exception 'Pedido já registrado' using errcode='22023';end if;
+ -- This subtransaction must abort at the commercial order trigger, before
+ -- any order, print, commission, stock movement or coupon can be committed.
+ begin
+  if p_price_revision is not null then
+   result:=public.pitacco_confirm_priced_public_checkout(p_slug,p_request,p_customer,p_phone,p_address,p_items,p_fulfillment,'pix_mercado_pago',p_notes,p_expected_cents::bigint,p_price_revision,p_key,p_coupon,p_reward,p_quote,p_scheduled_for,p_use_loyalty);
+  elsif p_use_loyalty then
+   result:=public.pitacco_loyalty_checkout(p_slug,p_request,p_customer,p_phone,p_address,p_items,p_fulfillment,'pix_mercado_pago',p_notes,coalesce(p_key,''),coalesce(p_coupon,''),coalesce(p_reward,''),p_quote,p_scheduled_for,null);
+  elsif p_fulfillment='delivery' then
+   result:=public.pitacco_checkout_quoted_delivery(p_slug,p_request,p_customer,p_phone,p_address,p_items,p_fulfillment,'pix_mercado_pago',p_notes,p_quote,p_scheduled_for);
+  elsif p_scheduled_for is not null then
+   result:=public.pitacco_checkout_scheduled_order(p_slug,p_request,p_customer,p_phone,p_address,p_items,p_fulfillment,'pix_mercado_pago',p_notes,p_scheduled_for);
+  else
+   result:=public.checkout_public_order(p_slug,p_request,p_customer,p_phone,p_address,p_items,p_fulfillment,'pix_mercado_pago',p_notes);
+  end if;
+  raise exception 'Checkout não interrompido pelo bloqueio Pix' using errcode='PMP02';
+ exception when sqlstate 'PMP01' then
+  get stacked diagnostics detail=PG_EXCEPTION_DETAIL;
+  calculated:=detail::jsonb;
+ end;
+ if (calculated->>'amount_cents')::integer is distinct from p_expected_cents then raise exception 'Total atualizado. Confira o valor do pedido.' using errcode='22023';end if;
+ intent:=pitacco_private.mp_commercial_pix_reserve(s,p_request,p_expected_cents,calculated->>'checkout_fingerprint');
+ update pitacco_private.mp_commercial_pix_intent set checkout_payload=payload where id=intent and checkout_payload is null returning * into a;
+ if not found then raise exception 'Reserva não confirmada';end if;
+ return jsonb_build_object('intent_id',a.id,'amount_cents',a.amount_cents,'expires_at',a.expires_at);
+end $f$;
+revoke all on function pitacco_private.mp_commercial_checkout_prepare(text,uuid,text,text,text,jsonb,text,text,integer,uuid,timestamptz,text,text,text,bigint,boolean) from public,anon,authenticated,service_role;
+
 commit;
