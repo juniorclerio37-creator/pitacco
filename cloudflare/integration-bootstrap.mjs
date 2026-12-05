@@ -53,7 +53,7 @@ async function forwardMercadoPago(request,env,respond,fetcher){
   if(request.method==='POST'){
    if(incoming.searchParams.getAll('type').length!==1||incoming.searchParams.get('type')!=='payment'||incoming.searchParams.getAll('data.id').length!==1||!/^\d{1,30}$/.test(incoming.searchParams.get('data.id')||'')||[...incoming.searchParams.keys()].some(k=>!['type','data.id'].includes(k)))return respond(400,{error:'unsupported_notification'});
    target.search=incoming.search;
-   for(const h of ['x-signature','x-request-id']){const v=request.headers.get(h);if(!v||v.length>512)return respond(401,{error:'invalid_signature'});headers[h]=v}
+   for(const h of ['x-signature','x-request-id']){const v=request.headers.get(h);if(v&&v.length>512)return respond(401,{error:'invalid_signature'});if(v)headers[h]=v}
   }else if(incoming.search)return respond(404,{error:'not_found'});
   const upstream=await fetcher(target.href,{method:request.method,headers,redirect:'error',signal:AbortSignal.timeout(12000)});
   // Do not parse a gateway HTML/plain-text denial as a receiver response.

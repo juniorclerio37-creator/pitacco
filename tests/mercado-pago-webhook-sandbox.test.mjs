@@ -45,3 +45,35 @@ test('gateway denial is not a successful readiness receipt and never reveals ups
  assert.equal(jsonDenied.status,503);
  assert.deepEqual(await jsonDenied.json(),{error:'receiver_not_confirmed',upstream_status:403});
 });
+
+test('rejection diagnostics distinguish causes without logging credentials or accepting invalid events',async()=>{
+ const reasons=[];
+ const receiver=createMercadoPagoSandboxReceiver({...args,diagnostic:r=>reasons.push(r),record:async()=>assert.fail('invalid event persisted')});
+ for(const [changes,reason] of [
+  [{'x-signature':''},'signature_missing'],
+  [{'x-request-id':''},'request_id_missing'],
+  [{'x-request-id':'invalid id'},'request_id_format'],
+  [{'x-signature':'ts=bad,v1=bad'},'signature_format'],
+  [{'x-signature':signature.replace(ts,'1600000000000')},'timestamp_outside_window'],
+  [{'x-signature':signature.replace(ts,'1900000000000')},'timestamp_future'],
+  [{'x-signature':signature.replace(/v1=.*/,'v1='+'0'.repeat(64))},'signature_mismatch']
+ ]){
+  const response=await receiver(req(undefined,{headers:{...headers,...changes}}));
+  assert.equal(response.status,401);
+  assert.equal(reasons.at(-1),reason);
+ }
+ const count=reasons.length;
+ await receiver(req(undefined,{headers:{...headers,'x-signature':''}}));
+ assert.equal(reasons.length,count);
+ assert.ok(reasons.every(r=>/^[a-z_]+$/.test(r)));
+ assert.ok(!JSON.stringify(reasons).includes(signature));
+});
+test('relay passes missing signature to sandbox diagnostic without accepting it',async()=>{
+ const reasons=[];
+ const env={PITACCO_MP_WEBHOOK_SANDBOX_RELAY_ENABLED:'true',PITACCO_PARTNER_WEBHOOK_ORIGIN:'https://api.pitacco.com.br',PITACCO_PARTNER_WEBHOOK_RELAY_KEY:relayKey};
+ const receiver=createMercadoPagoSandboxReceiver({...args,diagnostic:r=>reasons.push(r),record:async()=>assert.fail('invalid event persisted')});
+ const request=new Request('https://pitacco.com.br/api/integrations/webhooks/mercado-pago/sandbox?type=payment&data.id='+dataId,{method:'POST',headers:{'x-request-id':requestId}});
+ const response=await handleIntegrationBootstrap(request,env,(url,options)=>receiver(new Request(url,options)));
+ assert.equal(response.status,401);
+ assert.deepEqual(reasons,['signature_missing']);
+});
