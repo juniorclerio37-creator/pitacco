@@ -302,7 +302,7 @@ import {arrivalProximity} from "./arrival-proximity.mjs";
 import {paymentSummaryPanel,courierCollectStep} from "./payment-ui.mjs";
 import {deliveryBucket,compactPaymentChip,safeFinishedToday,isNotificationDiagnostic} from "./compact-dashboard.mjs";
 import {pickupEquipmentReminderType,showPickupReminder} from "./pickup-reminder.mjs";
-import {showArrivalConfirmation,showDeliveryFinish} from "./delivery-confirmation.mjs";
+import {showArrivalConfirmation,showDeliveryFinish,reconcileIfoodConfirmation} from "./delivery-confirmation.mjs";
 import {isMerchantIfoodDelivery,ifoodDispatchOutcome,recordDepartureAndDispatch,dispatchBeforeArrival} from "./ifood-departure.mjs";
 const $=id=>document.getElementById(id);
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{autoRefreshToken:true,persistSession:true}});
@@ -1144,16 +1144,15 @@ async function verifyCode(d,code,manual=false){
    if(!/^[0-9]{4}$/.test(digits)){
     inlineCodeError(d.id,"Código incorreto");return false;
    }
-   let result;
-   try{result=await ifoodDriverAction(d.id,"verify",digits);}
-   catch(error){
-    if(error.providerState==="invalid_code"||
-       (error.status===409&&/iFood não validou esse código|código incorreto|código inválido/i.test(String(error.message)))){
-     inlineCodeError(d.id,"Código incorreto");return false;
-    }
-    throw error;
-   }
-   if(!result?.verified){inlineCodeError(d.id,"Código incorreto");return false;}
+   const result=await reconcileIfoodConfirmation(
+    ()=>ifoodDriverAction(d.id,"verify",digits),
+    async()=>{
+     const {data,error}=await sb.rpc("pitacco_driver_ifood_completion_status",{p_delivery:d.id});
+     if(error)throw error;
+     return data;
+    });
+   if(result==="invalid_code"){inlineCodeError(d.id,"Código incorreto");return false;}
+   if(result!=="confirmed")throw Error("A confirmação do iFood ainda não foi sincronizada.");
   }else throw Error("A validação oficial desta plataforma ainda depende de homologação");
   codeDrafts.delete(d.id);
   orderDetails.close();
@@ -1166,7 +1165,7 @@ async function verifyCode(d,code,manual=false){
   const details=String(error?.message||"Erro ao confirmar a entrega");
   inlineCodeError(d.id,/tentativas esgotadas/i.test(details)?
    "Tentativas esgotadas. Solicite ajuda à loja.":
-   /Registre primeiro a chegada|Confirme o recebimento/.test(details)?details:
+   /Registre primeiro a chegada|Confirme o recebimento|A confirmação do iFood ainda não foi sincronizada/.test(details)?details:
    /código incorreto|código inválido/i.test(details)?"Código incorreto":
    "Não foi possível confirmar a entrega. Verifique a conexão e tente novamente.");
   return false;

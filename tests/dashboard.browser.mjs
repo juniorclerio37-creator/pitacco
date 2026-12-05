@@ -722,6 +722,10 @@ try {
         flowOrder.preparation_status='ready';
         return route.fulfill({headers,json:null});
       }
+      if(pathname==='/rest/v1/rpc/auto_assign_delivery'){
+        assert.deepEqual(route.request().postDataJSON(),{s:store.id});
+        return route.fulfill({headers,json:null});
+      }
       if (pathname==='/rest/v1/rpc/pitacco_store_couriers'&&logisticsOrders.includes(flowOrder)){
         return route.fulfill({headers,json:[flowCourier]});
       }

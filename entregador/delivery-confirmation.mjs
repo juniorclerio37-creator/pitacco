@@ -318,3 +318,18 @@ export function showDeliveryFinish({delivery,payment,onConfirmPayment,onVerifyCo
  else codeStep(ctx,delivery,payment,args);
  return true;
 }
+
+// A lost HTTP response or a CONCLUDED webhook racing the PIN result must not
+// cause a second provider mutation. Only the authenticated, exact-delivery
+// terminal status RPC may recover an uncertain response.
+export async function reconcileIfoodConfirmation(verify,readCompletion){
+ try{
+  const result=await verify();
+  if(result?.verified===true&&result?.delivered===true)return "confirmed";
+  if(result?.provider_state==="invalid_code")return "invalid_code";
+ }catch(error){
+  if(error?.providerState==="invalid_code"||(error?.status===409&&/iFood não validou esse código|código incorreto|código inválido/i.test(String(error?.message))))return "invalid_code";
+ }
+ try{if(await readCompletion()===true)return "confirmed";}catch{/* Unavailable is not success. */}
+ return "pending";
+}
