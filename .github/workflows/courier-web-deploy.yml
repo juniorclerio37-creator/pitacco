@@ -1,0 +1,93 @@
+name: Pitacco Entregador — publicar interface oficial
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'entregador/*.html'
+      - 'entregador/*.mjs'
+      - 'entregador/*.css'
+      - 'entregador/*.svg'
+      - 'config/vps-public.json'
+      - 'scripts/configure-vps-release.mjs'
+      - 'scripts/build-courier-worker.mjs'
+      - 'wrangler.courier.jsonc'
+      - '.github/workflows/courier-web-deploy.yml'
+permissions:
+  contents: read
+concurrency:
+  group: pitacco-courier-production
+  cancel-in-progress: false
+jobs:
+  preflight:
+    name: Verificar autorização de publicação
+    runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - name: Conferir token de implantação sem expô-lo
+        id: check
+        shell: bash
+        env:
+          PITACCO_SITE_TOKEN: ${{ secrets.PITACCO_SITE_CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN || secrets.PITACCO_ADMIN_CLOUDFLARE_API_TOKEN }}
+          PITACCO_VPS_ANON_KEY: ${{ vars.PITACCO_VPS_ANON_KEY }}
+          PITACCO_ADMIN_ACCOUNT: ${{ vars.PITACCO_ADMIN_CLOUDFLARE_ACCOUNT_ID }}
+          USING_ADMIN_TOKEN: ${{ secrets.PITACCO_SITE_CLOUDFLARE_API_TOKEN == '' && secrets.CLOUDFLARE_API_TOKEN == '' && secrets.PITACCO_ADMIN_CLOUDFLARE_API_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PITACCO_SITE_TOKEN" ]]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Publicação aguardando autorização"
+              echo "Configure no repositório o segredo \`PITACCO_SITE_CLOUDFLARE_API_TOKEN\` com permissão limitada a Workers Scripts Edit e a conta do Pitacco."
+              echo "O aplicativo em produção permanece intacto até a credencial existir."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Token de publicação do Pitacco Site não configurado no GitHub."
+          elif [[ "$USING_ADMIN_TOKEN" == "true" && "$PITACCO_ADMIN_ACCOUNT" != "f6dc4301a05e5b950e9766e68354f1ac" ]]; then
+            echo "::error::A credencial alternativa do Admin não está associada à conta esperada do Pitacco."
+            exit 1
+          else
+            if [[ "$USING_ADMIN_TOKEN" == "true" ]]; then
+              echo "Usando a credencial Cloudflare existente do Admin na mesma conta; nenhum segredo foi alterado." >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    name: Atualizar somente pitacco-entregador
+    needs: preflight
+    if: needs.preflight.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Validar aplicativo e regras
+        run: node --test entregador/*.test.mjs tests/courier-native-push-consent.test.mjs tests/courier-startup-performance.test.mjs
+      - name: Construir e publicar interface no Worker existente
+        env:
+          PITACCO_VPS_ANON_KEY: ${{ vars.PITACCO_VPS_ANON_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: f6dc4301a05e5b950e9766e68354f1ac
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PITACCO_SITE_CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN || secrets.PITACCO_ADMIN_CLOUDFLARE_API_TOKEN }}
+        run: |
+          node scripts/build-courier-worker.mjs
+          node --check web/dist-courier/worker.mjs
+          npx --yes wrangler@4.162.0 deploy --config wrangler.courier.jsonc --keep-vars
+      - name: Confirmar arquivos oficiais por conteúdo
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsSL --max-time 15 "https://entregador.pitacco.com.br/painel.html?v=${GITHUB_SHA}-${attempt}" -o /tmp/pitacco-courier.html &&
+              curl -fsSL --max-time 15 "https://entregador.pitacco.com.br/pickup-reminder.mjs?v=${GITHUB_SHA}-${attempt}" -o /tmp/pitacco-pickup.mjs &&
+              grep -qF 'Saldo acumulado' /tmp/pitacco-courier.html &&
+              grep -qF 'pitacco_own_return_list' /tmp/pitacco-courier.html &&
+              grep -qF 'return_alert:' /tmp/pitacco-courier.html &&
+              grep -qF 'pickupEquipmentReminderType' /tmp/pitacco-pickup.mjs; then
+              echo "Interface oficial do entregador confirmada."
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
