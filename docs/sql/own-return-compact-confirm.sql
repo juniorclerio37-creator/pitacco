@@ -127,4 +127,15 @@ begin
 end $f$;
 revoke all on function public.pitacco_own_return_confirm_compact(uuid,jsonb,text,boolean,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_own_return_confirm_compact(uuid,jsonb,text,boolean,boolean) to authenticated;
+-- The name is visible in historical manager details, never exposed to couriers.
+do $patch$
+declare f text;anchor text:=$adelivery_id',r.delivery_id,'order_id',r.order_id$a$;
+begin
+ select pg_get_functiondef('public.pitacco_own_return_list(uuid)'::regprocedure) into f;
+ if strpos(f,'''received_name''')=0 then
+  if strpos(f,anchor)=0 or strpos(f,'pitacco_courier_session_ready()')=0 then raise exception 'Unexpected return list definition';end if;
+  execute replace(f,anchor,anchor||$a$,'received_name',case when p_store is not null then r.received_name end$a$);
+ end if;
+end $patch$;
+
 commit;
