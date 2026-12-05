@@ -1,0 +1,55 @@
+-- Finalize a paid immutable checkout once. Internal-only; no provider calls.
+-- If inventory, opening hours, quote, coupon, price or plan changes after
+-- payment, preserve the approved payment and queue it for reconciliation.
+-- No commercial release until refund/recovery and live verification exist.
+begin;
+alter table pitacco_private.mp_commercial_pix_intent
+ add column if not exists finalized_at timestamptz,
+ add column if not exists finalization_state text not null default 'waiting' check(finalization_state in ('waiting','completed','review_required')),
+ add column if not exists checkout_result jsonb,
+ add column if not exists review_at timestamptz;
+create or replace function pitacco_private.mp_commercial_checkout_finalize(p_intent uuid)
+returns jsonb language plpgsql security invoker set search_path='' as $f$
+declare a pitacco_private.mp_commercial_pix_intent%rowtype; p jsonb; r jsonb; oid uuid; s uuid;
+begin
+ -- Same lock order as preparation; the immutable intent row serializes retries.
+ select store_id,checkout_id into s,oid from pitacco_private.mp_commercial_pix_intent where id=p_intent;
+ if not found then raise exception 'Pagamento indisponível' using errcode='42501';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('mp-commercial-pix:'||s::text||':'||oid::text,0));
+ select * into a from pitacco_private.mp_commercial_pix_intent where id=p_intent for update;
+ if a.finalization_state='completed' and a.order_id is not null and a.checkout_result is not null then
+  return jsonb_build_object('state','completed','order',a.checkout_result,'payment_status',a.payment_status);
+ end if;
+ if a.dispatch_state<>'recorded' or a.payment_status is distinct from 'approved' or a.approved_at is null or a.payment_id is null then
+  return jsonb_build_object('state','waiting','payment_status',a.payment_status);
+ end if;
+ if a.finalization_state='review_required' then return jsonb_build_object('state','review_required','payment_status',a.payment_status);end if;
+ p:=a.checkout_payload;
+ begin
+  if p is null or a.order_id is not null or (p->>'request')::uuid is distinct from a.checkout_id or (p->>'expected_cents')::integer is distinct from a.amount_cents then raise exception 'Snapshot inválido';end if;
+  if not exists(select 1 from public.public_menu_settings where store_id=a.store_id and slug=p->>'slug') then raise exception 'Cardápio alterado';end if;
+  if p->>'price_revision' is not null then
+   r:=public.pitacco_confirm_priced_public_checkout(p->>'slug',a.checkout_id,p->>'customer',p->>'phone',p->>'address',p->'items',p->>'fulfillment','pix_mercado_pago',p->>'notes',a.amount_cents::bigint,(p->>'price_revision')::bigint,p->>'key',p->>'coupon',p->>'reward',(p->>'quote')::uuid,(p->>'scheduled_for')::timestamptz,(p->>'use_loyalty')::boolean);
+  elsif (p->>'use_loyalty')::boolean then
+   r:=public.pitacco_loyalty_checkout(p->>'slug',a.checkout_id,p->>'customer',p->>'phone',p->>'address',p->'items',p->>'fulfillment','pix_mercado_pago',p->>'notes',coalesce(p->>'key',''),coalesce(p->>'coupon',''),coalesce(p->>'reward',''),(p->>'quote')::uuid,(p->>'scheduled_for')::timestamptz,null);
+  elsif p->>'fulfillment'='delivery' then
+   r:=public.pitacco_checkout_quoted_delivery(p->>'slug',a.checkout_id,p->>'customer',p->>'phone',p->>'address',p->'items',p->>'fulfillment','pix_mercado_pago',p->>'notes',(p->>'quote')::uuid,(p->>'scheduled_for')::timestamptz);
+  elsif p->>'scheduled_for' is not null then
+   r:=public.pitacco_checkout_scheduled_order(p->>'slug',a.checkout_id,p->>'customer',p->>'phone',p->>'address',p->'items',p->>'fulfillment','pix_mercado_pago',p->>'notes',(p->>'scheduled_for')::timestamptz);
+  else
+   r:=public.checkout_public_order(p->>'slug',a.checkout_id,p->>'customer',p->>'phone',p->>'address',p->'items',p->>'fulfillment','pix_mercado_pago',p->>'notes');
+  end if;
+  oid:=(r->>'order_id')::uuid;
+  if oid is null or not exists(select 1 from pitacco_private.mp_commercial_pix_intent i join public.orders o on o.id=i.order_id join public.public_checkouts pc on pc.order_id=o.id and pc.store_id=o.store_id and pc.request_id=o.request_id where i.id=a.id and i.order_id=oid and o.store_id=a.store_id and o.request_id=a.checkout_id and round(o.gross*100)::integer=a.amount_cents and o.receipt->>'mp_payment_id'=a.payment_id and o.receipt->>'payment_status'='paid') then raise exception 'Pedido pago não confirmado';end if;
+  r:=r||jsonb_build_object('payment_status','paid','amount_to_collect',0);
+  update pitacco_private.mp_commercial_pix_intent set finalized_at=now(),finalization_state='completed',checkout_result=r where id=a.id;
+  return jsonb_build_object('state','completed','order',r,'payment_status','approved');
+ exception when others then
+  -- The subtransaction rolls back every partial order effect. Do not leak
+  -- raw exception text or create a second charge. Preserve paid intent.
+  update pitacco_private.mp_commercial_pix_intent set finalization_state='review_required',review_at=now() where id=a.id;
+  return jsonb_build_object('state','review_required','payment_status','approved');
+ end;
+end $f$;
+revoke all on function pitacco_private.mp_commercial_checkout_finalize(uuid) from public,anon,authenticated,service_role;
+commit;
