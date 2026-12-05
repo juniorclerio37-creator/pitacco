@@ -4,6 +4,7 @@ import {integrationCatalog,integrationGroups,filterIntegrations} from './integra
 import {integrationCardState} from './integrationSetupState.mjs';
 import ControlIntegrationOnboarding from './ControlIntegrationOnboarding.jsx';
 import ControlPartnerVault from './ControlPartnerVault.jsx';
+import ControlMercadoPagoVault from './ControlMercadoPagoVault.jsx';
 import ControlPartnerInbox from './ControlPartnerInbox.jsx';
 import Control99EntregaVault from './Control99EntregaVault.jsx';
 import Control99EntregaInbox from './Control99EntregaInbox.jsx';
@@ -93,13 +94,14 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
     <div className="ih-model-note"><strong>{current.label}</strong><p>{current.detail}</p><span className={'ih-status ih-status-pill ih-'+current.tone}><i/>{current.status}</span></div>
     {step==='connect'&&<>
       <h3>Credenciais e conexão</h3>
-      {current.type==='merchant'&&<p>As credenciais comerciais pertencem a cada lojista e são cadastradas na conta dele. Abaixo, utilize somente as ferramentas de homologação da plataforma.</p>}
+      {current.type==='merchant'&&provider.id!=='mercado-pago'&&<p>As credenciais comerciais pertencem a cada lojista e são cadastradas na conta dele. Abaixo, utilize somente as ferramentas de homologação da plataforma.</p>}
+      {provider.id==='mercado-pago'&&<ControlMercadoPagoVault client={client} onChanged={reloadSetup}/>}
       {provider.id==='99entrega'&&<Control99EntregaVault client={client} onChanged={reloadSetup}/>}
       {['uber-direct','lalamove'].includes(provider.id)&&<ControlPartnerVault key={provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/>}
       {provider.id==='ifood-shipping'&&<section className="ih-webhook"><h4>Conta de homologação Shipping</h4><p>Utiliza a conta de teste iFood autorizada no servidor. Não altere a conexão Order/Events de produção. Selecione a loja na aba Testes e consulte a conexão e o aplicativo de teste.</p><button type="button" onClick={()=>changeStep('validate')}>Abrir homologação Shipping</button></section>}
       {provider.id==='ifood'&&<p className="ih-info"><Info size={16}/> A conexão Order/Events existente é preservada. O formulário de credenciais centrais não está ligado ao cofre por este painel; não substitua as chaves em uso.</p>}
       {provider.target==='hub-99food'&&<p className="ih-info"><Info size={16}/> As credenciais do portal dependem da autorização da 99Food. O cadastro protegido ainda não está disponível nesta interface.</p>}
-      {!['99entrega','uber-direct','lalamove'].includes(provider.id)&&!['hub-ifood','hub-99food'].includes(provider.target)&&<p className="ih-info"><Info size={16}/> {current.type==='merchant'?'O cadastro de produção é individual, pelo lojista.':'O formulário de credenciais centrais ainda não está conectado a uma operação segura nesta interface. As configurações já existentes no servidor permanecem intactas.'}</p>}
+      {!['99entrega','uber-direct','lalamove','mercado-pago'].includes(provider.id)&&!['hub-ifood','hub-99food'].includes(provider.target)&&<p className="ih-info"><Info size={16}/> {current.type==='merchant'?'O cadastro de produção é individual, pelo lojista.':'O formulário de credenciais centrais ainda não está conectado a uma operação segura nesta interface. As configurações já existentes no servidor permanecem intactas.'}</p>}
       {['99entrega','uber-direct','lalamove'].includes(provider.id)&&<><label className="ih-test-store">Estabelecimento de teste (opcional)<select value={sandboxStore} onChange={e=>setSandboxStore(e.target.value)}><option value="">Selecione</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>{sandboxStore&&<section className="ih-webhook"><h4>Conta individual de homologação</h4><p>Somente credenciais de teste, sem ativar entregas comerciais.</p>{provider.id==='99entrega'?<Control99EntregaVault key={'99-'+sandboxStore} client={client} storeId={sandboxStore} onChanged={reloadSetup}/>:provider.id==='lalamove'?<MerchantLalamoveSetup key={'lala-'+sandboxStore} client={client} storeId={sandboxStore} sandboxOnly onChanged={reloadSetup}/>:<MerchantUberSetup key={'uber-'+sandboxStore} client={client} storeId={sandboxStore} sandboxOnly onChanged={reloadSetup}/>}</section>}</>}
       {provider.docs&&<a className="ih-doclink" href={provider.docs} target="_blank" rel="noopener noreferrer">Onde encontrar as credenciais <ArrowUpRight size={15}/></a>}
       <div className="ih-detail-actions"><button type="button" onClick={()=>changeStep('webhook')}>Ver webhook <ArrowRight size={16}/></button></div>
