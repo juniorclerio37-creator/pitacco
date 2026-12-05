@@ -1,6 +1,6 @@
 begin;
 insert into auth.users(id,email,email_confirmed_at) values('ad710000-0000-0000-0000-000000000001','visibility-owner@example.invalid',now()),('ad710000-0000-0000-0000-000000000002','visibility-manager@example.invalid',now());
-insert into auth.sessions(id,user_id) values('ad710000-0000-0000-0000-000000000001','ad710000-0000-0000-0000-000000000001'),('ad710000-0000-0000-0000-000000000002','ad710000-0000-0000-0000-000000000002');
+insert into auth.sessions(id,user_id) values('ad710000-0000-0000-0000-000000000001','ad710000-0000-0000-0000-000000000001'),('ad710000-0000-0000-0000-000000000002','ad710000-0000-0000-0000-000000000002') on conflict do nothing;
 insert into pitacco_private.platform_owner(user_id,login_name_hash) values('ad710000-0000-0000-0000-000000000001',sha256(convert_to('visibility-owner','UTF8'))) on conflict(singleton) do update set user_id=excluded.user_id;
 insert into public.stores(id,name) values('ad720000-0000-0000-0000-000000000001','Visibility test'),('ad720000-0000-0000-0000-000000000002','Other store');
 insert into public.store_members(store_id,user_id,role) values('ad720000-0000-0000-0000-000000000001','ad710000-0000-0000-0000-000000000002','gestor');
