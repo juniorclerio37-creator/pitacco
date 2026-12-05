@@ -1,10 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {CheckCircle2} from 'lucide-react';
+import {CheckCircle2,ExternalLink,ShieldCheck} from 'lucide-react';
 import MerchantMercadoPagoPixPilot from './MerchantMercadoPagoPixPilot.jsx';
+import './merchant-modern.css';
 import {prepareMpRedirect,takeMpCallback,validMpStatus,isMpCallback,mpOAuthEndpoint} from './mercadoPagoOAuthBrowser.mjs';
-export default function MerchantMercadoPagoSetup({client,storeId,environment='sandbox',showPilot=true}){
+export default function MerchantMercadoPagoSetup({client,storeId,environment='sandbox',showPilot=true,initialStatus=null,onConnected}){
  const endpoint=mpOAuthEndpoint(environment),production=environment==='production';
- const [status,setStatus]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
+ const [status,setStatus]=useState(()=>validMpStatus(initialStatus,environment)?initialStatus:null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const running=useRef(false),live=useRef(false);
  async function refresh(){
   if(running.current)return;running.current=true;setBusy(true);
@@ -13,7 +14,7 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   }catch{if(live.current){setStatus(null);setMessage('Não foi possível consultar a conexão.')}}
   finally{running.current=false;if(live.current)setBusy(false)}
  }
- useEffect(()=>{live.current=true;void refresh();return()=>{live.current=false}},[client,storeId]);
+ useEffect(()=>{live.current=true;void refresh();return()=>{live.current=false}},[client,storeId,environment]);
  async function confirmAccount(accept){
   const pending=status?.pending;
   if(!production||!pending?.pending_confirmation||running.current)return;
@@ -21,7 +22,7 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   try{
    const r=await client.rpc('pitacco_mp_production_oauth_confirm',{p_store:storeId,p_claim:pending.claim_id,p_merchant_user_id:pending.merchant_user_id,p_accept:accept});
    if(r.error|| (accept?r.data?.connected!==true||r.data?.environment!=='production'||r.data?.payments_enabled!==false||r.data?.split_enabled!==false:r.data?.cancelled!==true))throw Error('unconfirmed');
-   if(live.current)setStatus({...status,pending:null,configured:accept,connected:accept});
+   if(live.current){setStatus({...status,pending:null,configured:accept,connected:accept});if(accept)onConnected?.();}
   }catch{if(live.current)setMessage('Não foi possível confirmar. Atualize a situação e tente novamente.')}
   finally{running.current=false;if(live.current)setBusy(false)}
  }
@@ -42,12 +43,24 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
  if(production&&!showPilot&&status?.connected===true)return <section className="mp-payment-summary" aria-label="Recebimento online Mercado Pago">
   <div className="mp-payment-account">
    <div className="mp-payment-connected" role="status"><CheckCircle2 size={20} aria-hidden="true"/><strong>Conta conectada</strong></div>
-   <p className="mp-payment-caption">Receba diretamente na sua conta Mercado Pago.</p>
+   <p className="mp-payment-caption">Conta vinculada para recebimentos online.</p>
   </div>
   <label className="mp-payment-option modern-switch-row">
    <span className="mp-payment-option-copy"><strong>Pix automático</strong><small id="mp-pix-availability">Disponível após a conclusão da integração comercial.</small></span>
    <input type="checkbox" role="switch" aria-label="Pix automático" aria-describedby="mp-pix-availability" checked={false} disabled/>
   </label>
+ </section>;
+ if(production&&!showPilot)return <section aria-label="Conectar Mercado Pago" className="mp-connect-content">
+  {status?.pending?.pending_confirmation===true?<>
+   <div className="mp-connect-copy"><h4>É esta a sua conta?</h4><p>{status.pending.account_hint||'Conta Mercado Pago · '+status.pending.merchant_user_id}</p><small>Confirme a conta que receberá os pagamentos da loja.</small></div>
+   <div className="mp-connect-actions"><button type="button" className="mp-connect-primary" disabled={busy} onClick={()=>void confirmAccount(true)}>Confirmar conta</button><button type="button" className="secondary" disabled={busy} onClick={()=>void confirmAccount(false)}>Usar outra conta</button></div>
+  </>:status&&!status.configured&&!status.pending?<>
+   <p className="mp-connect-description">Conecte sua conta para receber pagamentos online diretamente no Mercado Pago.</p>
+   <button type="button" className="mp-connect-primary" disabled={busy} onClick={()=>void connect()}>{busy?'Conectando…':'Conectar Mercado Pago'}<ExternalLink size={16} aria-hidden="true"/></button>
+   <small className="mp-connect-security"><ShieldCheck size={15} aria-hidden="true"/> Autorização segura pelo Mercado Pago. Sem cadastrar credenciais no Pitacco.</small>
+  </>:<p role="status">{busy?'Consultando conexão…':status?.configured?'Sua conexão precisa de revisão.':'Conexão indisponível no momento.'}</p>}
+  {(!status||message||status.configured&&!status.connected)&&<button type="button" className="secondary" disabled={busy} onClick={()=>void refresh()}>Tentar novamente</button>}
+  {message&&<p role="status">{message}</p>}
  </section>;
  return <section aria-label="Conectar Mercado Pago" className="mih-detail">
   <h4>Conecte sua conta Mercado Pago</h4><p>Receba pagamentos diretamente na conta Mercado Pago da sua loja.</p>
