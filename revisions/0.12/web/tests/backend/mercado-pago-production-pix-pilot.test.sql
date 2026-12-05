@@ -29,8 +29,13 @@ do $test$ declare s uuid:='fe720000-0000-0000-0000-000000000001';a uuid:='fe7100
  assert public.pitacco_mp_production_oauth_envelope(s,a,a)->>'revision'='1';
  j:=public.pitacco_mp_production_oauth_start(s,a,a,1,repeat('a',43),'v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
  perform public.pitacco_mp_production_oauth_consume(s,a,a,repeat('a',43));
- begin perform public.pitacco_mp_production_oauth_commit((j->>'claim')::uuid,s,a,a,'999',now()+interval '1 day','v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');raise exception 'wrong seller bypass';exception when insufficient_privilege then null;end;
- assert public.pitacco_mp_production_oauth_commit((j->>'claim')::uuid,s,a,a,'456',now()+interval '1 day','v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA')->>'connected'='true';
+ assert public.pitacco_mp_production_oauth_stage((j->>'claim')::uuid,s,a,a,'456','me***@example.invalid',now()+interval '1 day','v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA')->>'pending_confirmation'='true';
+ perform set_config('test.mp_pix_claim',j->>'claim',true);
+end $test$;
+reset role;
+set local role authenticated;
+do $test$ declare s uuid:='fe720000-0000-0000-0000-000000000001'; c uuid:=current_setting('test.mp_pix_claim')::uuid;begin
+ assert public.pitacco_mp_production_oauth_confirm(s,c,'456',true)->>'connected'='true';
 end $test$;
 reset role;
 do $test$ begin
