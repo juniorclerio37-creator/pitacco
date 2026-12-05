@@ -317,7 +317,9 @@ test('merchant settings are reachable only through the gear and do not unmount t
  assert.match(ui,/onMobileStatus=\{setSync\}/);
  assert.equal((ui.match(/<MobileAutoPrintPanel /g)||[]).length,1);
  assert.match(overlay,/!ordersOnly&&\['Painel','Pedidos'\].includes\(view\)&&soundControl/);
- assert.match(css,/\.pedidos-list\.mobile-order-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+ assert.match(css,/@media\(min-width:600px\)\{[\s\S]*?grid-template-columns:repeat\(4,minmax\(270px,1fr\)\)/);
+ assert.match(css,/grid-template-columns:repeat\(4,minmax\(270px,1fr\)\)[^}]*overflow-x:auto/);
+ assert.doesNotMatch(read('web/Pedidos.jsx'),/className="mobile-active-overview"/);
  assert.match(css,/#ed7028/);
 });
 
