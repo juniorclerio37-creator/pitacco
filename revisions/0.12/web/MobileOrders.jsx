@@ -14,7 +14,7 @@ import {mobileNative} from './mobilePrintBridge.mjs';
 import {validReceiptLogoPath} from './receiptBranding.mjs';
 import {useOrdersAppUpdate,OrdersUpdateBanner,OrdersUpdateSettings} from './MobileOrdersUpdate.jsx';
 export const ordersAppMode=()=>new URLSearchParams(location.search).get('pitacco_pedidos')==='1';
-export default function MobileOrders({client}){
+export default function MobileOrders({client,nativeLogin}){
  const [session,setSession]=useState(undefined),[stores,setStores]=useState([]),[storeId,setStoreId]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[view,setView]=useState('Pedidos'),[theme,setTheme]=useState(()=>localStorage.getItem('pitacco-orders-theme')||'light');
  const [sound,setSound]=useState(()=>localStorage.getItem('pitacco-orders-sound')!=='off');
  const alerts=useMobileOrderAlerts(storeId,sound);
@@ -37,8 +37,8 @@ export default function MobileOrders({client}){
  useEffect(()=>{setStores([]);setStoreId('');setView('Pedidos');if(!uid)return;let live=true;client.rpc('pitacco_my_merchant_stores').then(({data,error})=>{if(!live)return;if(error){setError(error.message);return;}const rows=Array.isArray(data)?data:[];setStores(rows);const saved=localStorage.getItem('pitacco-orders-store:'+uid);setStoreId(rows.some(s=>s.id===saved)?saved:rows.length===1?rows[0].id:'')});return()=>{live=false}},[client,uid]);
  const navigate=target=>setView(target==='Novo Pedido'?'Novo Pedido':'Pedidos');
  async function select(id){if(id===storeId)return;try{await push.clear()}catch(e){setError(e.message||'Não foi possível desativar as notificações da loja anterior.');return}setStoreId(id);setToolsOpen(false);setView('Pedidos');if(uid)localStorage.setItem('pitacco-orders-store:'+uid,id)}
- async function signOut(){try{await push.clear()}catch(e){setError(e.message||'Não foi possível desativar notificações.');return}const {error}=await client.auth.signOut();if(error){setError(error.message);return}setToolsOpen(false)}
- async function login(e){e.preventDefault();setBusy(true);setError('');try{const form=new FormData(e.currentTarget);const {error}=await client.auth.signInWithPassword({email:String(form.get('email')).trim(),password:String(form.get('password'))});if(error)throw error}catch(e){setError(e.message||'Não foi possível entrar.')}finally{setBusy(false)}}
+ async function signOut(){try{await push.clear()}catch(e){setError(e.message||'Não foi possível desativar notificações.');return}const {error}=await client.auth.signOut(nativeLogin?{scope:'local'}:undefined);if(error){setError(error.message);return}setToolsOpen(false)}
+ async function login(e){e.preventDefault();setBusy(true);setError('');try{const form=new FormData(e.currentTarget);const email=String(form.get('email')).trim();if(nativeLogin)nativeLogin.choose(form.get('rememberLogin')==='on',email);const {error}=await client.auth.signInWithPassword({email,password:String(form.get('password'))});if(error)throw error}catch(e){setError(e.message||'Não foi possível entrar.')}finally{setBusy(false)}}
  return <main className={'pitacco-mobile-orders pitacco-theme-'+theme}>
  <div className="orders-mobile-header" role="banner">
  <div className="orders-brand"><img src="/pitacco-windows-icon.svg" alt=""/><div><strong>Pitacco</strong><small>Pedidos</small></div></div>
@@ -67,7 +67,7 @@ export default function MobileOrders({client}){
  {error&&toolsOpen&&<p role="alert">{error}</p>}
  </div></dialog>
  {error&&<p role="alert">{error}</p>}
- {!client?<p role="alert">Conexão indisponível.</p>:session===undefined?<p role="status">Conectando…</p>:!uid?<form className="panel orders-mobile-login" onSubmit={login}><div className="orders-login-mark"><ShoppingBag size={28}/></div><h2>Entre na sua loja</h2><p>Gerencie seus pedidos em um só lugar.</p><label>E-mail<input name="email" type="email" autoComplete="username" required/></label><label>Senha<input name="password" type="password" autoComplete="current-password" required/></label><button disabled={busy}>{busy?'Entrando…':'Entrar'}</button></form>:<>
+ {!client?<p role="alert">Conexão indisponível.</p>:session===undefined?<p role="status">Conectando…</p>:!uid?<form className="panel orders-mobile-login" onSubmit={login}><div className="orders-login-mark"><ShoppingBag size={28}/></div><h2>Entre na sua loja</h2><p>Gerencie seus pedidos em um só lugar.</p><label>E-mail<input name="email" type="email" autoComplete="username" defaultValue={nativeLogin?.email||''} required/></label><label>Senha<input name="password" type="password" autoComplete="current-password" required/></label>{nativeLogin&&<label><input type="checkbox" name="rememberLogin" defaultChecked={nativeLogin.remember}/> Salvar login (lembrar e-mail)</label>}<button disabled={busy}>{busy?'Entrando…':'Entrar'}</button></form>:<>
  {!storeId&&stores.length>0&&<button type="button" className="secondary orders-select-store" onClick={()=>setToolsOpen(true)}>Selecionar estabelecimento</button>}
  {storeId&&access.status==='error'&&<button onClick={access.retry}>Tentar verificar acesso novamente</button>}
  {storeId&&access.status==='loading'&&<p role="status">Verificando acesso…</p>}
