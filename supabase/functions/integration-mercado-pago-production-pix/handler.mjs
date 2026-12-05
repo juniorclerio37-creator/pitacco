@@ -45,7 +45,7 @@ export function createPixPilotHandler({enabled=false,supabaseUrl,publicKey,servi
     const {attempt,context}=await load(await rpc('pitacco_mp_pilot_pix_read_scope',{...ids,p_attempt:input.attempt_id}));
     const result=attempt.payment_id?await readProductionPilotPix(context,attempt,attempt.payment_id,{fetcher,now:now()}):await recoverProductionPilotPix(context,attempt,{fetcher,now:now()});
     const saved=await record(attempt,result);if(saved?.payment_id!==result.payment_id||saved.payment_status!==result.status)throw Error('unconfirmed');
-    return reply(200,{...saved,amount_cents:100,environment:'production'});
+    return reply(200,{...saved,attempt_id:attempt.id,amount_cents:100,environment:'production',...(result.qr_code?{qr_code:result.qr_code,qr_code_base64:result.qr_code_base64}:{})});
    }
    const payer=input.payer;
    if(input.confirm!==true||input.amount_cents!==100||!numeric(input.merchant_user_id)||!payer||Object.keys(payer).sort().join(',')!=='email,identification_number,identification_type'||typeof payer.email!=='string'||payer.email.length>254||!/^\S+@\S+\.\S+$/.test(payer.email)||typeof payer.identification_number!=='string'||!(payer.identification_type==='CPF'?/^\d{11}$/.test(payer.identification_number):payer.identification_type==='CNPJ'&&/^\d{14}$/.test(payer.identification_number)))return reply(400,{error:'explicit_confirmation_required'});
