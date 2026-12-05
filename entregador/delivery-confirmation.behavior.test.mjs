@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {showDeliveryFinish,showArrivalConfirmation} from "./delivery-confirmation.mjs";
+import {showDeliveryFinish,showArrivalConfirmation,reconcileIfoodConfirmation} from "./delivery-confirmation.mjs";
 
 class FakeElement {
  constructor(tag){
@@ -215,4 +215,19 @@ test("voucher pago online não pede nova cobrança",async()=>{
   onVerifyCode:async()=>true});
  const dlg=find(body,"#deliveryFinishDialog");assert.ok(find(dlg,".verify-input"));assert.equal(buttonWith(dlg,"Sim, recebi"),undefined);
  await buttonWith(dlg,"Cancelar").emit("click");
+});
+
+test("iFood lost response reconciles exact completed delivery without resending PIN",async()=>{
+ let calls=0,reads=0;
+ assert.equal(await reconcileIfoodConfirmation(async()=>{calls++;throw Error("network");},async()=>{reads++;return true;}),"confirmed");
+ assert.equal(calls,1);assert.equal(reads,1);
+});
+test("iFood invalid PIN, absent terminal proof and unavailable status cannot falsely finish",async()=>{
+ let reads=0;
+ const invalid=Object.assign(Error("Código incorreto"),{providerState:"invalid_code"});
+ assert.equal(await reconcileIfoodConfirmation(async()=>{throw invalid;},async()=>{reads++;return true;}),"invalid_code");
+ assert.equal(reads,0);
+ assert.equal(await reconcileIfoodConfirmation(async()=>({verified:true,delivered:false}),async()=>false),"pending");
+ assert.equal(await reconcileIfoodConfirmation(async()=>{throw Error("network");},async()=>{throw Error("unavailable");}),"pending");
+ assert.equal(await reconcileIfoodConfirmation(async()=>({verified:true,delivered:true}),async()=>{throw Error("not needed");}),"confirmed");
 });
