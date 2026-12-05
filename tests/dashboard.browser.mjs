@@ -80,6 +80,7 @@ try {
       scheduled_release_at:new Date(Date.now()+5_400_000).toISOString(),
       receipt:{display_number:'D-181',customer:'Cliente agendado',items:[],payment:'pix_manual'}
     };
+    let tabletFixtureAcceptance='manual';
     const pendingOrder = {
       id:'30000000-0000-0000-0000-000000000001', store_id:store.id, status:'pending',
       source:'proprio', gross:25, fees:0, created_at:new Date().toISOString(),
@@ -181,6 +182,7 @@ try {
         assert.equal(route.request().postDataJSON().p_store_id,store.id);
         return route.fulfill({headers,json:catalog});
       }
+      if(pathname==='/rest/v1/acceptance_settings')return route.fulfill({headers,json:[{source:'proprio',mode:tabletFixtureAcceptance,enabled:true}]});
       if(pathname==='/rest/v1/products')return route.fulfill({headers,json:[merchantProduct]});
       if(pathname==='/rest/v1/rpc/pitacco_list_complements'){
         assert.deepEqual(route.request().postDataJSON(),{p_store_id:store.id,p_product_id:merchantProduct.id});
@@ -1941,18 +1943,18 @@ try {
       const grid=board.locator('.mobile-order-grid');
       assert.equal(await board.locator('.mobile-active-overview').count(),0);
       if(width===768){
-        async function assertTabletBoard(){
+        async function assertTabletBoard(ids=['analysis','preparing','ready']){
           const geometry=await grid.evaluate(el=>{
             const bounds=el.getBoundingClientRect();
             const lanes=[...el.querySelectorAll(':scope > .pedidos-stage-column')];
             return {ids:lanes.map(lane=>lane.dataset.stage),rects:lanes.map(lane=>{const r=lane.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,height:r.height,overflow:getComputedStyle(lane).overflowY}}),left:bounds.left,right:bounds.right,scrollWidth:el.scrollWidth,clientWidth:el.clientWidth};
           });
-          assert.deepEqual(geometry.ids,['analysis','preparing','ready','delivery']);
+          assert.deepEqual(geometry.ids,ids);
           assert.equal(new Set(geometry.rects.map(r=>Math.round(r.y))).size,1,'Four operational lanes must share a row');
           assert.equal(new Set(geometry.rects.map(r=>Math.round(r.height))).size,1,'Lanes fill the same height');
           assert.ok(geometry.rects.every((r,i)=>r.x>=geometry.left-1&&r.right<=geometry.right+1&&r.overflow==='auto'&&(i===0||r.x>geometry.rects[i-1].x)),'All four lanes fit without horizontal scrolling');
           assert.ok(geometry.scrollWidth<=geometry.clientWidth+2);
-          assert.equal(await grid.locator('.pedidos-stage-title').count(),4);
+          assert.equal(await grid.locator('.pedidos-stage-title').count(),ids.length);
           assert.equal(await grid.locator('.mobile-stage-toggle').count(),0);
         }
         await assertTabletBoard();
@@ -1964,8 +1966,17 @@ try {
         await board.locator('.mobile-tablet-active').waitFor();
         await assertTabletBoard();
         await page.setViewportSize({width:1024,height:700});
-        await assertTabletBoard();
+        await grid.locator('[data-stage=delivery]').waitFor();
+        await assertTabletBoard(['analysis','preparing','ready','delivery']);
         await page.setViewportSize({width,height:900});
+        tabletFixtureAcceptance='automatic';
+        await board.locator('.tablet-acceptance-mode[data-mode=automatic]').waitFor({timeout:15000});
+        await assertTabletBoard(['preparing','ready','delivery']);
+        await board.locator('.tablet-pending-banner').click();
+        await grid.locator('[data-stage=analysis] .pedidos-card').first().waitFor();
+        await board.getByRole('button',{name:'Pedidos',exact:true}).click();
+        await assertTabletBoard(['preparing','ready','delivery']);
+        tabletFixtureAcceptance='manual';
       }else{
         assert.deepEqual(await grid.evaluate(el=>{const s=getComputedStyle(el);return [s.display,s.flexDirection]}),['flex','column']);
         const stageIds=['analysis','preparing','ready','delivery','scheduled','completed','cancelled','returned'];

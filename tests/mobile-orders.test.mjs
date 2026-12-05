@@ -317,9 +317,11 @@ test('merchant settings are reachable only through the gear and do not unmount t
  assert.match(ui,/onMobileStatus=\{setSync\}/);
  assert.equal((ui.match(/<MobileAutoPrintPanel /g)||[]).length,1);
  assert.match(overlay,/!ordersOnly&&\['Painel','Pedidos'\].includes\(view\)&&soundControl/);
- assert.match(css,/\.mobile-tablet-active\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\) minmax\(0,1\.12fr\) minmax\(0,1fr\)[^}]*overflow:hidden/);
+ assert.match(css,/\.mobile-tablet-active\{display:grid;grid-template-columns:repeat\(var\(--tablet-columns,3\),minmax\(0,1fr\)\)[^}]*overflow:hidden/);
  assert.match(css,/\.mobile-tablet-active>\.pedidos-stage-column\{[^}]*overflow-y:auto;overflow-x:hidden/);
- assert.match(read('web/Pedidos.jsx'),/tabletActiveStages=new Set\(\['analysis','preparing','ready','delivery'\]\)/);
+ assert.match(read('web/Pedidos.jsx'),/tabletActiveStages=new Set\(tabletMainStageIds\(tabletMode,tabletWide\)\)/);
+ assert.match(read('web/Pedidos.jsx'),/!mobileLayout&&\(merchantLayout\?/);
+ assert.match(read('web/Pedidos.jsx'),/tabletMode==='automatic'&&tabletPendingCount>0/);
  assert.doesNotMatch(read('web/Pedidos.jsx'),/className="mobile-active-overview"/);
  assert.match(css,/#ed7028/);
 });
