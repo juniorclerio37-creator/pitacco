@@ -3,7 +3,7 @@ import {CheckCircle2,ExternalLink,ShieldCheck} from 'lucide-react';
 import MerchantMercadoPagoPixPilot from './MerchantMercadoPagoPixPilot.jsx';
 import './merchant-modern.css';
 import {prepareMpRedirect,takeMpCallback,validMpStatus,isMpCallback,mpOAuthEndpoint} from './mercadoPagoOAuthBrowser.mjs';
-export default function MerchantMercadoPagoSetup({client,storeId,environment='sandbox',showPilot=true,initialStatus=null,onConnectionChanged}){
+export default function MerchantMercadoPagoSetup({client,storeId,environment='sandbox',showPilot=true,compactCard=false,initialStatus=null,onConnectionChanged}){
  const endpoint=mpOAuthEndpoint(environment),production=environment==='production';
  const [status,setStatus]=useState(()=>validMpStatus(initialStatus,environment)?initialStatus:null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const running=useRef(false),live=useRef(false);
@@ -42,10 +42,10 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
  // The payment-method card supplies its own brand header. Never expose the pilot form here.
  // Checkout activation stays disabled until a server-backed commercial capability is implemented.
  if(production&&!showPilot&&status?.connected===true)return <section className="mp-payment-summary" aria-label="Recebimento online Mercado Pago">
-  <div className="mp-payment-account">
+  {!compactCard&&<div className="mp-payment-account">
    <div className="mp-payment-connected" role="status"><CheckCircle2 size={20} aria-hidden="true"/><strong>Conta conectada</strong></div>
    <p className="mp-payment-caption">Conta vinculada para recebimentos online.</p>
-  </div>
+  </div>}
   <label className="mp-payment-option modern-switch-row">
    <span className="mp-payment-option-copy"><strong>Pix automático</strong><small id="mp-pix-availability">Disponível após a conclusão da integração comercial.</small></span>
    <input type="checkbox" role="switch" aria-label="Pix automático" aria-describedby="mp-pix-availability" checked={false} disabled/>
