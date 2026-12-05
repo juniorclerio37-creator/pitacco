@@ -1,3 +1,4 @@
+import {reconcilePilotWebhook} from '../_shared/mercado-pago-pilot-webhook-confirmation.mjs';
 import {createMercadoPagoProductionReceiver} from './handler.mjs';
 import {openCredentials} from '../_shared/integration-credential-crypto.mjs';
 const env=(name:string)=>Deno.env.get(name)||'';
@@ -19,5 +20,12 @@ Deno.serve(createMercadoPagoProductionReceiver({
   const fields=await openCredentials(e,{provider:'mercado-pago',environment:'production',storeId:null,revision:e.revision},async()=>key);
   return {revision:e.revision,secret:fields.webhook_secret};
  },
- record:(payload:unknown)=>rpc('pitacco_mp_webhook_production_record',payload)
+ record:async(payload:{p_payment_id:string})=>{
+  const receipt=await rpc('pitacco_mp_webhook_production_record',payload);
+  if(receipt?.recorded===true){
+   if(!key)throw Error('unavailable');
+   await reconcilePilotWebhook(payload.p_payment_id,{rpc,keyId,masterKey:key});
+  }
+  return receipt;
+ }
 }));
