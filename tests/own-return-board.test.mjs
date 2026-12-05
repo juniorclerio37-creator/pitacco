@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {partitionOwnReturns,returnInspectionValid,returnCents,returnConfirmationIssue,returnFinancialStatus,returnFinancialActions,returnRestockQuantity,beverageRecoveryQuantity} from '../revisions/0.12/web/ownReturnBoard.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {partitionOwnReturns,returnInspectionValid,returnCents,returnConfirmationIssue,updateReturnCondition,returnFinancialStatus,returnFinancialActions,returnRestockQuantity,beverageRecoveryQuantity} from '../revisions/0.12/web/ownReturnBoard.mjs';
 const rows=[{delivery_id:'a',order_id:'1',state:'returning',customer_name:'Ana'},{delivery_id:'b',order_id:'2',state:'at_store'},{delivery_id:'c',order_id:'3',state:'received'}];
 test('active returns stay visible and historical returns remain separate',()=>{const p=partitionOwnReturns(rows);assert.equal(p.active.length,2);assert.equal(p.active[0].delivery_id,'b');assert.equal(p.received.length,1);assert.equal(p.orderIds.size,3)});
 test('search never reopens underlying normal order',()=>{const p=partitionOwnReturns(rows,'Ana');assert.equal(p.active.length,1);assert.equal(p.orderIds.size,3)});
@@ -28,4 +28,16 @@ test('return confirmation explains missing discount data; waived and deferred re
  assert.equal(returnConfirmationIssue({...state,decision:'pending',reference:'',fault:false}),'');
  assert.equal(returnConfirmationIssue({...state,decision:'waived',reference:'',fault:false}),'');
  assert.notEqual(returnConfirmationIssue({...state,decision:'pending',inspection:[]}), '');
+});
+
+test('selecting apt explicitly records the line assessment without another checkbox',()=>{
+ const original={line:1,eligible:0,quarantine:1,damaged:0,missing:0,safety_checked:false};
+ const apt=updateReturnCondition(original,'eligible',1,true);
+ assert.equal(apt.safety_checked,true);
+ assert.equal(returnInspectionValid([{line:1,quantity:1}],[apt]),true);
+ assert.equal(updateReturnCondition(apt,'damaged',1,true).safety_checked,false);
+ assert.deepEqual(original,{line:1,eligible:0,quarantine:1,damaged:0,missing:0,safety_checked:false});
+ const mixed=updateReturnCondition({...original,quarantine:1},'eligible',2);
+ assert.equal(returnInspectionValid([{line:1,quantity:3}],[mixed]),true);
+ assert.equal(updateReturnCondition(mixed,'eligible',0).safety_checked,false);
 });

@@ -44,7 +44,7 @@ export function beverageRecoveryQuantity(row){
 }
 
 export function returnConfirmationIssue({items,inspection,decision,loss,partial,note,reference,fault,heard,basis}){
- if(!returnInspectionValid(items,inspection))return 'Confira todas as quantidades e confirme a segurança dos itens aptos.';
+ if(!returnInspectionValid(items,inspection))return 'Confira a condição e a quantidade de todos os itens.';
  if(!['full','partial'].includes(decision))return '';
  if(!inspection.some(i=>i.damaged>0||i.missing>0))return 'Indique o item danificado ou não recebido.';
  const lossCents=returnCents(loss),debitCents=decision==='full'?lossCents:returnCents(partial);
@@ -56,4 +56,14 @@ export function returnConfirmationIssue({items,inspection,decision,loss,partial,
  if(!fault)return 'Confirme a responsabilidade exclusiva comprovada.';
  if(!heard)return 'Confirme que o entregador foi notificado e ouvido.';
  return '';
+}
+
+/** Selecting an apt quantity is the manager's explicit assessment of that quantity.
+ * The API keeps its existing per-line safety attestation; quarantine is the default.
+ */
+export function updateReturnCondition(item,condition,quantity,single=false){
+ const keys=['eligible','quarantine','damaged','missing'];
+ if(!keys.includes(condition))return item;
+ const next=single?{...item,...Object.fromEntries(keys.map(k=>[k,k===condition?1:0]))}:{...item,[condition]:quantity};
+ return {...next,safety_checked:next.eligible>0};
 }
