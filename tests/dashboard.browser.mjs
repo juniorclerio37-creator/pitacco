@@ -1937,9 +1937,20 @@ try {
       assert.equal(await board.locator('.pedidos-kpis').isVisible(),false);
       assert.equal(await board.locator('.pedidos-stage-empty').count(),0);
       const grid=board.locator('.mobile-order-grid');
-      // Each stage now has its own responsive card grid. The outer board
-      // stacks independent sections instead of flattening all cards into one grid.
-      assert.deepEqual(await grid.evaluate(el=>{const s=getComputedStyle(el);return [s.display,s.flexDirection]}),['flex','column']);
+      // Phones stack stages; tablets keep the four operational lanes on one row.
+      assert.equal(await board.locator('.mobile-active-overview').count(),0);
+      assert.equal(await grid.evaluate(el=>getComputedStyle(el).display),width===375?'flex':'grid');
+      if(width>=600){
+        const geometry=await grid.evaluate(el=>{
+          const lanes=[...el.querySelectorAll(':scope > .pedidos-stage-column')].slice(0,4);
+          return {rects:lanes.map(lane=>({x:lane.offsetLeft,y:lane.offsetTop,width:lane.offsetWidth})),scrollWidth:el.scrollWidth,clientWidth:el.clientWidth};
+        });
+        assert.equal(new Set(geometry.rects.map(r=>r.y)).size,1,'Four operational lanes must share a row');
+        assert.ok(geometry.rects.every((r,i)=>r.width>=270&&(i===0||r.x>geometry.rects[i-1].x)));
+        if(width===768)assert.ok(geometry.scrollWidth>geometry.clientWidth,'Narrow tablet must scroll lanes inside the board');
+      }else{
+        assert.equal(await grid.evaluate(el=>getComputedStyle(el).flexDirection),'column');
+      }
       const stageIds=['analysis','preparing','ready','delivery','scheduled','completed','cancelled','returned'];
       const sections=grid.locator(':scope > .pedidos-stage-column');
       const actualStageIds=await sections.evaluateAll(nodes=>nodes.map(el=>el.dataset.stage));
