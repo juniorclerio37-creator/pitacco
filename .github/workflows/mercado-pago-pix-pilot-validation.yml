@@ -8,6 +8,7 @@ on:
       - 'supabase/functions/_shared/mercado-pago-pix-commercial.mjs'
       - 'supabase/functions/_shared/mercado-pago-commercial-dispatch.mjs'
       - 'supabase/functions/_shared/mercado-pago-commercial-checkout.mjs'
+      - 'supabase/functions/integration-mercado-pago-commercial-checkout/**'
       - 'tests/mercado-pago-commercial-pix.test.mjs'
       - 'docs/sql/mercado-pago-production-pix-pilot.sql'
       - '.github/workflows/mercado-pago-pix-pilot-validation.yml'

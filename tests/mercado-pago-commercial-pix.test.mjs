@@ -94,3 +94,21 @@ test('checkout bridge checks capability before dispatch and waits for signed fin
  const approved=await commercialCheckout({...input,action:'recover'},deps);assert.equal(approved.payment_status,'approved');assert.equal(approved.order,undefined);assert.equal(approved.qr_code,undefined);assert.equal(receipts,2);
  final='completed';const complete=await commercialCheckout({...input,action:'status'},deps);assert.equal(complete.order.payment_status,'paid');assert.equal(dispatches,2);
 });
+
+test('private checkout relay rejects untrusted calls and never leaks upstream errors',async()=>{
+ const {createCommercialCheckoutHandler}=await import('../supabase/functions/integration-mercado-pago-commercial-checkout/handler.mjs');
+ const relayKey='k'.repeat(43),input={action:'status',slug:'fixture-store',checkoutId:a.checkout_id,capability:'a'.repeat(64)};
+ let calls=0;
+ const opts={enabled:false,relayKey,supabaseUrl:'https://supabase.invalid',serviceKey:'service-test',keyId:'v1',masterKey:new Uint8Array(32),checkout:async(i)=>{calls++;assert.deepEqual(i,input);return {finalization_state:'waiting'}}};
+ const request=(data=input,key=relayKey,extra={})=>new Request('https://api.pitacco.com.br/functions/v1/integration-mercado-pago-commercial-checkout',{method:'POST',headers:{'content-type':'application/json','x-pitacco-checkout-relay-key':key,...extra},body:JSON.stringify(data)});
+ const handler=createCommercialCheckoutHandler(opts);
+ assert.equal((await handler(request(input,'wrong'))).status,403);
+ assert.equal((await handler(request({...input,action:'create',checkout:{},payer:{}}))).status,503);
+ assert.equal((await handler(request({...input,other:'x'}))).status,400);
+ assert.equal((await handler(request(input,relayKey,{'content-length':'32769'}))).status,413);
+ assert.equal((await handler(request({...input,slug:'x'.repeat(33000)}))).status,413);
+ assert.equal(calls,0);
+ const r=await handler(request());assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'no-store');assert.equal(calls,1);
+ const rejected=await createCommercialCheckoutHandler({...opts,checkout:async()=>{throw Error('private credential detail')}})(request());
+ assert.equal(rejected.status,409);assert.deepEqual(await rejected.json(),{error:'checkout_unconfirmed'});
+});
