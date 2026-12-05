@@ -37,5 +37,11 @@ test('unknown outcome recovery searches exact reference and reads matching payme
   assert.equal(url,'https://api.mercadopago.com/v1/payments/987');return Response.json({...valid,status:'approved'});
  }});
  assert.equal(result.status,'approved');assert.equal(reads,2);
- for(const results of [[],[{id:987},{id:988}]])await assert.rejects(recoverProductionPilotPix(context,a,{now,fetcher:async()=>Response.json({paging:{total:results.length},results})}),/payment_outcome_unknown/);
+ for(const results of [[],[{id:987},{id:988}]])await assert.rejects(recoverProductionPilotPix(context,a,{now,fetcher:async()=>Response.json({paging:{total:results.length},results})}),results.length===0?/payment_not_found/:/payment_outcome_unknown/);
+});
+
+test('valid payment without QR is preserved and provider errors are reduced to safe numeric codes',async()=>{
+ const result=await createProductionPilotPix(context,attempt,payer,{now,fetcher:async()=>Response.json({...valid,point_of_interaction:null})});
+ assert.equal(result.payment_id,'987');assert.equal(result.status,'pending');assert.equal(result.qr_code,undefined);
+ await assert.rejects(createProductionPilotPix(context,attempt,payer,{now,fetcher:async()=>Response.json({message:'private diagnostic',cause:[{code:2054,description:'private payer details'}]},{status:400})}),e=>e.message==='provider_http_400_2054');
 });
