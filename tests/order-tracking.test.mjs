@@ -89,7 +89,7 @@ test('partner logistics occurrence is neutral and cannot masquerade as sale canc
  const start=html.indexOf('function render(d){'),end=html.indexOf('let hasTrackingSnapshot',start);
  const source=html.slice(start,end);
  const elements=new Map(),maps=[];
- const get=id=>{if(!elements.has(id))elements.set(id,{hidden:false,textContent:'',children:[],replaceChildren(){this.children=[]},append(...x){this.children.push(...x)}});return elements.get(id)};
+ const get=id=>{if(!elements.has(id))elements.set(id,{hidden:false,textContent:'',style:{},children:[],replaceChildren(){this.children=[]},append(...x){this.children.push(...x)}});return elements.get(id)};
  const document={title:'',visibilityState:'visible',documentElement:{style:{setProperty(){}}},createElement:()=>({append(){},textContent:'',className:''})};
  const run=new Function('$','renderContact','renderLocation','statusFor','money','document','window','scheduleFormat','let previous=null;'+source+';return render')(
   get,()=>{},v=>maps.push(v),()=>4,v=>String(v),document,{},new Intl.DateTimeFormat('pt-BR'));
@@ -111,7 +111,7 @@ test('partner logistics occurrence is neutral and cannot masquerade as sale canc
 test('own return hides cancelled customer destination, PIN and ETA while a separate order is unchanged',()=>{
  const source=html.slice(html.indexOf('function render(d){'),html.indexOf('let hasTrackingSnapshot'));
  const nodes=new Map(),maps=[];
- const get=id=>{if(!nodes.has(id))nodes.set(id,{hidden:false,textContent:'',children:[],replaceChildren(){this.children=[]},append(...x){this.children.push(...x)}});return nodes.get(id)};
+ const get=id=>{if(!nodes.has(id))nodes.set(id,{hidden:false,textContent:'',style:{},children:[],replaceChildren(){this.children=[]},append(...x){this.children.push(...x)}});return nodes.get(id)};
  const doc={title:'',visibilityState:'visible',documentElement:{style:{setProperty(){}}},createElement:()=>({append(){},textContent:'',className:''})};
  const run=new Function('$','renderContact','renderLocation','statusFor','money','document','window','scheduleFormat','let previous=null;'+source+';return render')(get,()=>{},v=>maps.push(v),()=>4,v=>String(v),doc,{},new Intl.DateTimeFormat('pt-BR'));
  const order={status:'accepted',fulfillment:'delivery',delivery_status:'retirada',delivery_code:'123456',courier_position:{latitude:1,longitude:2},delivery_eta:{earliest_at:'2026-12-04T16:00:00Z',latest_at:'2026-12-04T17:00:00Z'},store:{name:'Fixture'},items:[]};
@@ -119,6 +119,9 @@ test('own return hides cancelled customer destination, PIN and ETA while a separ
  assert.equal(get('currentStatus').textContent,'Entrega em verificação');assert.equal(get('deliveryPinCard').hidden,true);assert.equal(get('deliveryPin').textContent,'');assert.equal(get('deliveryEta').hidden,true);assert.equal(get('steps').children.length,0);assert.ok(maps.every(x=>x===null));
  run({...order,status:'cancelled',own_delivery_notice:'delivery_issue'});
  assert.equal(get('currentStatus').textContent,'Pedido cancelado');assert.equal(get('deliveryPinCard').hidden,true);assert.ok(maps.every(x=>x===null));
+ run({...order,own_delivery_notice:'delivery_cancelled',partner_delivery_notice:'delivery_issue',delivery_status:null,scheduled_for:'2026-12-04T17:00:00Z'});
+ assert.equal(get('currentStatus').textContent,'Pedido cancelado');assert.equal(get('currentStatus').style.color,'#b91c1c');assert.equal(get('deliveryPinCard').hidden,true);assert.equal(get('deliveryEta').hidden,true);assert.equal(get('scheduledFor').hidden,true);assert.equal(get('steps').children.length,0);assert.ok(maps.every(x=>x===null));
  run(order);
+ assert.equal(get('currentStatus').style.color,'');
  assert.equal(get('currentStatus').textContent,'Saiu para entrega');assert.equal(get('deliveryPinCard').hidden,false);assert.equal(get('deliveryPin').textContent,'123456');assert.equal(get('deliveryEta').hidden,false);assert.equal(maps[maps.length-1],order.courier_position);
 });
