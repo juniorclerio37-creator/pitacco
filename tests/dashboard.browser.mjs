@@ -1977,6 +1977,11 @@ try {
       await dialog.getByRole('button',{name:'Sair da conta',exact:true}).waitFor();
       await dialog.getByRole('button',{name:'Fechar configurações'}).click();
       await dialog.waitFor({state:'hidden'});
+      // A full document reload must restore the authenticated order workspace without a new login.
+      await page.reload();
+      await board.waitFor();
+      await board.locator('.pedidos-card').first().waitFor();
+      assert.equal(await mobile.locator('form.orders-mobile-login').count(),0,'Persisted session must survive a full reload');
       await board.getByRole('button',{name:'Novo Pedido',exact:true}).click();
       await mobile.getByRole('button',{name:'Voltar aos pedidos'}).waitFor();
       await mobile.getByRole('button',{name:'Voltar aos pedidos'}).click();
