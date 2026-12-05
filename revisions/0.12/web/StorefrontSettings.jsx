@@ -7,6 +7,8 @@ import {storefrontLink} from './storefrontLink.mjs';
 import DeliveryCodeSettings from './DeliveryCodeSettings.jsx';
 import {ModernModal,IntegrationRow,BrandTile} from './MerchantModern.jsx';
 import PaymentHomologation from './PaymentHomologation.jsx';
+import MerchantMercadoPagoSetup from './MerchantMercadoPagoSetup.jsx';
+import {validMpStatus} from './mercadoPagoOAuthBrowser.mjs';
 import {ShoppingBag,Truck,Store,Wallet,CreditCard,ScanLine,Banknote,Smartphone,Utensils,KeyRound,Link2,Monitor,Percent,PlusCircle,MinusCircle,CheckCircle2,Calculator,Info,ChevronDown,ChevronUp,Save,Equal,Clock} from 'lucide-react';
 
 const origin=import.meta.env.VITE_PITACCO_HOMOLOGACAO==='1'
@@ -528,8 +530,29 @@ function DeliveryAreaPricing({client,store}){
 
 function PaymentProviders({client,storeId}){
  const [choices,setChoices]=useState(null),[busy,setBusy]=useState(false),[attempt,setAttempt]=useState(0),[selected,setSelected]=useState(''),[failure,setFailure]=useState(''),[notice,setNotice]=useState('');
- useEffect(()=>{let live=true;setChoices(null);client.from('pitacco_store_payment_providers').select('provider,requested_enabled').eq('store_id',storeId).then(({data,error})=>{if(!live)return;if(error)setFailure(error.message);else setChoices(Object.fromEntries((data||[]).map(row=>[row.provider,row.requested_enabled])))});return()=>{live=false}},[client,storeId,attempt]);
- async function save(e){e.preventDefault();setBusy(true);setFailure('');setNotice('');try{const rows=Object.keys(providers).map(provider=>({store_id:storeId,provider,requested_enabled:!!choices[provider]}));const {error}=await client.from('pitacco_store_payment_providers').upsert(rows,{onConflict:'store_id,provider'});if(error)throw error;setNotice('Preferências de integração salvas. A ativação depende da homologação.')}catch(e){setFailure(e.message||'Não foi possível salvar.')}finally{setBusy(false)}}
- return <section className="modern-workspace" aria-label="Integrações de pagamento"><div className="modern-section-title"><h3>Provedores online</h3></div><p className="modern-hint">Configure os provedores para recebimento online. A disponibilidade depende da homologação.</p>{failure&&<p role="alert">{failure}</p>}{choices===null&&(failure?<button onClick={()=>setAttempt(x=>x+1)}>Tentar novamente</button>:<p>Carregando provedores…</p>)}{choices&&<div className="modern-stack">{Object.entries(providers).sort(([a],[b])=>a==='pagbank'?-1:b==='pagbank'?1:0).map(([id,label])=><IntegrationRow key={id} id={id} label={label} status={choices[id]?'Solicitado':'Não conectado'} pending={!!choices[id]} onClick={()=>{setSelected(id);setNotice('')}}/>)}<IntegrationRow id="asaas" label="Asaas" status="Pendente" pending onClick={()=>setSelected('asaas')}/></div>}
- {selected&&<ModernModal title={providers[selected]||'Asaas'} subtitle="Configuração do provedor" icon={<BrandTile id={selected}/>} onClose={()=>setSelected('')}>{selected==='asaas'?<p>O Asaas ainda não está homologado como provedor de checkout desta loja.</p>:<><form onSubmit={save}><label className="modern-switch-row"><span>Solicitar recebimento online</span><input type="checkbox" checked={!!choices[selected]} onChange={e=>setChoices(x=>({...x,[selected]:e.target.checked}))}/></label><p className="modern-hint">Preferência não ativa pagamentos. Credenciais de produção não são solicitadas antes de existir conexão homologada.</p><button type="submit" className="modern-primary" disabled={busy}>Salvar preferências de integração</button>{notice&&<p role="status">{notice}</p>}</form><PaymentHomologation client={client} store={storeId} provider={selected} merchant/></>}</ModernModal>}</section>
+ const [mp,setMp]=useState({visible:false,status:null,checked:false});
+ useEffect(()=>{
+  let live=true;
+  setChoices(null);setMp({visible:false,status:null,checked:false});setSelected('');
+  client.from('pitacco_store_payment_providers').select('provider,requested_enabled').eq('store_id',storeId).then(({data,error})=>{if(!live)return;if(error)setFailure(error.message);else setChoices(Object.fromEntries((data||[]).map(row=>[row.provider,row.requested_enabled])))});
+  async function refreshMp(){
+   try{
+    const visibility=await client.rpc('pitacco_merchant_integration_visibility',{p_store:storeId});
+    if(!live)return;
+    if(visibility.error||!Array.isArray(visibility.data)||!visibility.data.includes('mercado-pago')){setMp({visible:false,status:null,checked:true});return}
+    if(window.location.origin!=='https://app.pitacco.com.br'){setMp({visible:true,status:null,checked:true});return}
+    const r=await client.functions.invoke('integration-mercado-pago-production-oauth',{body:{action:'status',store_id:storeId}});
+    if(live)setMp({visible:true,status:!r.error&&validMpStatus(r.data,'production')?r.data:null,checked:true});
+   }catch{if(live)setMp({visible:false,status:null,checked:true})}
+  }
+  void refreshMp();
+  const onFocus=()=>{if(document.visibilityState==='visible')void refreshMp()};
+  window.addEventListener('focus',onFocus);
+  return()=>{live=false;window.removeEventListener('focus',onFocus)};
+ },[client,storeId,attempt]);
+ async function save(e){e.preventDefault();if(!selected||selected==='mercado_pago'||!Object.hasOwn(providers,selected))return;setBusy(true);setFailure('');setNotice('');try{const rows=[{store_id:storeId,provider:selected,requested_enabled:!!choices[selected]}];const {error}=await client.from('pitacco_store_payment_providers').upsert(rows,{onConflict:'store_id,provider'});if(error)throw error;setNotice('Preferência de integração salva. A ativação depende da homologação.')}catch(e){setFailure(e.message||'Não foi possível salvar.')}finally{setBusy(false)}}
+ function close(){const wasMp=selected==='mercado_pago';setSelected('');if(wasMp)setAttempt(x=>x+1)}
+ const mpLabel=!mp.checked?'Consultando…':mp.status?.connected?'Conta conectada':mp.status?.pending?'Aguardando confirmação':mp.status?'Conectar conta':'Em preparação';
+ return <section className="modern-workspace" aria-label="Integrações de pagamento"><div className="modern-section-title"><h3>Provedores online</h3></div><p className="modern-hint">Conecte os provedores disponíveis para recebimento online. O Pix do Mercado Pago utilizará a mesma conta da Central de Integrações.</p>{failure&&<p role="alert">{failure}</p>}{choices===null&&(failure?<button onClick={()=>setAttempt(x=>x+1)}>Tentar novamente</button>:<p>Carregando provedores…</p>)}{choices&&<div className="modern-stack">{Object.entries(providers).filter(([id])=>id!=='mercado_pago'||mp.visible).sort(([a],[b])=>a==='pagbank'?-1:b==='pagbank'?1:0).map(([id,label])=><IntegrationRow key={id} id={id} label={label} status={id==='mercado_pago'?mpLabel:choices[id]?'Solicitado':'Não conectado'} pending={id==='mercado_pago'?!mp.status?.connected:!!choices[id]} onClick={()=>{setSelected(id);setNotice('')}}/>)}<IntegrationRow id="asaas" label="Asaas" status="Pendente" pending onClick={()=>setSelected('asaas')}/></div>}
+ {selected&&<ModernModal title={providers[selected]||'Asaas'} subtitle={selected==='mercado_pago'?'Conexão oficial da conta':'Configuração do provedor'} icon={<BrandTile id={selected}/>} onClose={close}>{selected==='mercado_pago'?mp.visible&&mp.status?<MerchantMercadoPagoSetup key={storeId} client={client} storeId={storeId} environment="production" showPilot={false}/>:<p role="status">A conexão oficial ainda não está disponível para esta loja. Não é necessário cadastrar credenciais ou realizar pagamentos de teste.</p>:selected==='asaas'?<p>O Asaas ainda não está homologado como provedor de checkout desta loja.</p>:<><form onSubmit={save}><label className="modern-switch-row"><span>Solicitar recebimento online</span><input type="checkbox" checked={!!choices[selected]} onChange={e=>setChoices(x=>({...x,[selected]:e.target.checked}))}/></label><p className="modern-hint">Preferência não ativa pagamentos. Credenciais de produção não são solicitadas antes de existir conexão homologada.</p><button type="submit" className="modern-primary" disabled={busy}>Salvar preferências de integração</button>{notice&&<p role="status">{notice}</p>}</form><PaymentHomologation client={client} store={storeId} provider={selected} merchant/></>}</ModernModal>}</section>
 }
