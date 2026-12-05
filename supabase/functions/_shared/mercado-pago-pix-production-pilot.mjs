@@ -36,6 +36,8 @@ export async function readProductionPilotPix(context,attempt,paymentId,{fetcher=
  const body=await request(base+'/'+numeric(paymentId),context,{method:'GET'},fetcher);
  const result=verify(body,context,attempt,reference);
  if(result.payment_id!==numeric(paymentId))throw Error('payment_scope_unconfirmed');
+ const qr=body.point_of_interaction?.transaction_data;
+ if(result.status==='pending'&&typeof qr?.qr_code==='string'&&qr.qr_code.length>=20&&qr.qr_code.length<=4096&&typeof qr.qr_code_base64==='string'&&qr.qr_code_base64.length<=300000&&/^[A-Za-z0-9+/]+={0,2}$/.test(qr.qr_code_base64))return {...result,qr_code:qr.qr_code,qr_code_base64:qr.qr_code_base64};
  return result;
 }
 
