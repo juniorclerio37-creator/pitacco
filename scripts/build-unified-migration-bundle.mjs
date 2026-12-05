@@ -41,7 +41,8 @@ export const unifiedSqlFiles=Object.freeze([
   "incident-own-return-resolution.sql",
   "manual-dispatch-stale-gps.sql",
   "automatic-dispatch-idle-without-gps.sql",
-  "own-return-visible-cancel-alert.sql"
+  "own-return-visible-cancel-alert.sql",
+  "own-return-compact-confirm.sql"
 ]);
 const sha256=s=>createHash('sha256').update(s).digest('hex');
 export function extractTransactionBody(sql){

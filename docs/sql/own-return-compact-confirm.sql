@@ -129,7 +129,7 @@ revoke all on function public.pitacco_own_return_confirm_compact(uuid,jsonb,text
 grant execute on function public.pitacco_own_return_confirm_compact(uuid,jsonb,text,boolean,boolean) to authenticated;
 -- The name is visible in historical manager details, never exposed to couriers.
 do $patch$
-declare f text;anchor text:=$adelivery_id',r.delivery_id,'order_id',r.order_id$a$;
+declare f text;anchor text:=$a$'delivery_id',r.delivery_id,'order_id',r.order_id$a$;
 begin
  select pg_get_functiondef('public.pitacco_own_return_list(uuid)'::regprocedure) into f;
  if strpos(f,'''received_name''')=0 then
