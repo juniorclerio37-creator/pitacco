@@ -52,4 +52,21 @@ begin
  end;
 end $f$;
 revoke all on function pitacco_private.mp_commercial_checkout_finalize(uuid) from public,anon,authenticated,service_role;
+
+-- Resolve checkout ownership without returning the digest or customer details.
+-- Pending transactions can be recovered even when new sales are disabled.
+create or replace function public.pitacco_mp_commercial_client_status(p_slug text,p_request uuid,p_capability text)
+returns jsonb language plpgsql stable security definer set search_path='' as $f$
+declare a pitacco_private.mp_commercial_pix_intent%rowtype;
+begin
+ if p_capability is null or p_capability !~ '^[0-9a-f]{64} or p_request is null then raise exception 'Checkout indisponível' using errcode='42501';end if;
+ select i.* into a from pitacco_private.mp_commercial_pix_intent i
+ join public.public_menu_settings m on m.store_id=i.store_id and m.slug=p_slug
+ where i.checkout_id=p_request and i.client_capability_hash=encode(sha256(convert_to(p_capability,'UTF8')),'hex');
+ if not found then raise exception 'Checkout indisponível' using errcode='42501';end if;
+ return jsonb_build_object('intent_id',a.id,'checkout_id',a.checkout_id,'store_id',a.store_id,'amount_cents',a.amount_cents,'expires_at',a.expires_at,'dispatch_state',a.dispatch_state,'payment_status',a.payment_status,'finalization_state',a.finalization_state,'order',case when a.finalization_state='completed' and a.order_id is not null then a.checkout_result else null end);
+end $f$;
+revoke all on function public.pitacco_mp_commercial_client_status(text,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_mp_commercial_client_status(text,uuid,text) to service_role;
+
 commit;

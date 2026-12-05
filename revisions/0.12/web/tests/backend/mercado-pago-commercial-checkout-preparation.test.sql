@@ -34,6 +34,12 @@ begin
  a:=(r->>'intent_id')::uuid;
  assert a is not null and (r->>'amount_cents')::int=5100;
  assert r=public.pitacco_mp_commercial_prepare_bound(repeat('a',64),'commercial-pix-fixture',q,'Cliente','21999990001','',items,'pickup','',5100);
+ assert not has_function_privilege('anon','public.pitacco_mp_commercial_client_status(text,uuid,text)','execute');
+ assert not has_function_privilege('authenticated','public.pitacco_mp_commercial_client_status(text,uuid,text)','execute');
+ assert public.pitacco_mp_commercial_client_status('commercial-pix-fixture',q,repeat('a',64))->>'dispatch_state'='reserved';
+ assert public.pitacco_mp_commercial_client_status('commercial-pix-fixture',q,repeat('a',64))->>'order' is null;
+ begin perform public.pitacco_mp_commercial_client_status('commercial-pix-fixture',q,repeat('b',64));raise exception 'status capability bypass';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_mp_commercial_client_status('wrong-store',q,repeat('a',64));raise exception 'status cross-store bypass';exception when insufficient_privilege then null;end;
  assert not exists(select 1 from public.orders where store_id=s);
  assert not exists(select 1 from public.public_checkouts where store_id=s);
  assert (select checkout_payload->>'fulfillment'='pickup' from pitacco_private.mp_commercial_pix_intent where id=a);
@@ -72,6 +78,8 @@ begin
  r:=pitacco_private.mp_commercial_checkout_finalize(a);
  assert r->>'state'='completed' and r#>>'{order,payment_status}'='paid';
  assert r=pitacco_private.mp_commercial_checkout_finalize(a);
+ assert public.pitacco_mp_commercial_client_status('commercial-pix-fixture',q,repeat('a',64))#>>'{order,payment_status}'='paid';
+ assert public.pitacco_mp_commercial_client_status('commercial-pix-fixture',q,repeat('a',64))->>'finalization_state'='completed';
  assert (select count(*) from public.orders where store_id=s)=1;
  assert (select receipt->>'mp_payment_id'='123456' and receipt->>'payment_status'='paid' from public.orders where store_id=s);
  q:=gen_random_uuid();
