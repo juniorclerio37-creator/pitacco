@@ -51,7 +51,7 @@ begin
  if exists(select 1 from pitacco_private.mp_store_oauth_claim where store_id=p_store and created_at>now()-interval '30 seconds') then raise exception 'Aguarde';end if;
  delete from pitacco_private.mp_store_oauth_claim where created_at<now()-interval '1 day';
  -- Revoke older outstanding authorizations when a newer one is requested.
- update pitacco_private.mp_store_oauth_claim set consumed_at=now(),iv=null,ciphertext=null where store_id=p_store and consumed_at is null;
+ delete from pitacco_private.mp_store_oauth_claim where store_id=p_store and consumed_at is null;
  insert into pitacco_private.mp_store_oauth_claim(store_id,actor,session_id,platform_revision,state_hash,key_id,iv,ciphertext) values(p_store,p_actor,p_session,p_platform_revision,p_state_hash,p_key_id,p_iv,p_ciphertext) returning id into claim_id;
  return jsonb_build_object('started',true,'claim',claim_id);
 end $f$;
