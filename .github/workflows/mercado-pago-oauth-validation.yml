@@ -6,6 +6,9 @@ on:
       - 'supabase/functions/_shared/integration-credential-crypto.mjs'
       - 'supabase/functions/integration-mercado-pago-store-oauth/**'
       - 'docs/sql/mercado-pago-store-oauth-sandbox.sql'
+      - 'docs/sql/mercado-pago-production-pilot-oauth.sql'
+      - 'supabase/functions/_shared/mercado-pago-production-oauth.mjs'
+      - 'supabase/functions/integration-mercado-pago-production-oauth/**'
       - 'tests/mercado-pago*oauth*.test.mjs'
       - '.github/workflows/mercado-pago-oauth-validation.yml'
   workflow_dispatch:
@@ -19,4 +22,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/mercado-pago-oauth.test.mjs tests/mercado-pago-store-oauth.test.mjs
+      - run: node --test tests/mercado-pago*oauth*.test.mjs
