@@ -59,7 +59,7 @@ create or replace function public.pitacco_mp_commercial_client_status(p_slug tex
 returns jsonb language plpgsql stable security definer set search_path='' as $f$
 declare a pitacco_private.mp_commercial_pix_intent%rowtype;
 begin
- if p_capability is null or p_capability !~ '^[0-9a-f]{64} or p_request is null then raise exception 'Checkout indisponível' using errcode='42501';end if;
+ if p_capability is null or p_capability !~ '^[0-9a-f]{64}$' or p_request is null then raise exception 'Checkout indisponível' using errcode='42501';end if;
  select i.* into a from pitacco_private.mp_commercial_pix_intent i
  join public.public_menu_settings m on m.store_id=i.store_id and m.slug=p_slug
  where i.checkout_id=p_request and i.client_capability_hash=encode(sha256(convert_to(p_capability,'UTF8')),'hex');

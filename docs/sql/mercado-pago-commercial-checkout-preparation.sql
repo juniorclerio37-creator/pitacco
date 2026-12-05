@@ -140,7 +140,7 @@ grant execute on function public.pitacco_mp_commercial_dispatch_scope(uuid,uuid,
 
 -- Checkout ownership uses a separate random 256-bit bearer capability, never
 -- a phone number or a public request ID. Store only its SHA-256 digest.
-alter table pitacco_private.mp_commercial_pix_intent add column if not exists client_capability_hash text check(client_capability_hash ~ '^[0-9a-f]{64});
+alter table pitacco_private.mp_commercial_pix_intent add column if not exists client_capability_hash text check(client_capability_hash ~ '^[0-9a-f]{64}$');
 create or replace function public.pitacco_mp_commercial_prepare_bound(
  p_capability text,p_slug text,p_request uuid,p_customer text,p_phone text,p_address text,p_items jsonb,
  p_fulfillment text,p_notes text,p_expected_cents integer,p_quote uuid default null,
@@ -149,7 +149,7 @@ create or replace function public.pitacco_mp_commercial_prepare_bound(
 returns jsonb language plpgsql security definer set search_path='' as $f$
 declare s uuid; a pitacco_private.mp_commercial_pix_intent%rowtype; digest text; result jsonb; i uuid;
 begin
- if p_capability is null or p_capability !~ '^[0-9a-f]{64} or p_request is null then raise exception 'Checkout indisponível' using errcode='42501';end if;
+ if p_capability is null or p_capability !~ '^[0-9a-f]{64}$' or p_request is null then raise exception 'Checkout indisponível' using errcode='42501';end if;
  select store_id into s from public.public_menu_settings where slug=p_slug and enabled;
  if s is null then raise exception 'Checkout indisponível' using errcode='42501';end if;
  digest:=encode(sha256(convert_to(p_capability,'UTF8')),'hex');
