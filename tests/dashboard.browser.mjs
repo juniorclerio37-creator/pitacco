@@ -342,9 +342,7 @@ try {
       if(pathname==='/rest/v1/pitacco_store_payment_providers'){
         if(route.request().method()==='POST'){
           const rows=route.request().postDataJSON();
-          assert.equal(rows.length,3);
-          assert.ok(rows.every(row=>row.store_id===store.id));
-          assert.equal(rows.find(row=>row.provider==='infinitepay').requested_enabled,true);
+          assert.deepEqual(rows,[{store_id:store.id,provider:'infinitepay',requested_enabled:true}],'Saving one provider must not modify the other providers or Mercado Pago');
           return route.fulfill({headers,status:201});
         }
         return route.fulfill({headers,json:[]});
@@ -1285,7 +1283,7 @@ try {
       await providerSettings.getByRole('checkbox',{name:'Solicitar recebimento online'}).check();
       await providerSettings.getByText(/Preferência não ativa pagamentos/).waitFor();
       await providerSettings.getByRole('button',{name:'Salvar preferências de integração'}).click();
-      await providerSettings.getByText('Preferências de integração salvas. A ativação depende da homologação.').waitFor();
+      await providerSettings.getByText('Preferência de integração salva. A ativação depende da homologação.').waitFor();
       await providerSettings.getByRole('button',{name:'Fechar janela',exact:true}).click();
       await providers.getByRole('button',{name:/InfinitePay.*Solicitado/}).waitFor();
       await merchantNavigate('Cardápio','Aparência do cardápio');

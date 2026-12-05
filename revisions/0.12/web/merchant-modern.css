@@ -149,3 +149,16 @@
 [data-theme="dark"] .ps-pricing button.ps-price-choice[aria-pressed=true]{background:#442d20!important;color:#ffd0a4!important}
 [data-theme="dark"] .ps-pricing button.ps-price-type.discount[aria-pressed=true]{background:#193a2b!important;color:#9ce5ba!important}
 [data-theme="dark"] .ps-pricing button.ps-price-type.none[aria-pressed=true]{background:var(--store-bg,#30313b)!important;color:var(--store-ink,#f4f4f6)!important}
+
+/* Approved compact Mercado Pago payment-method modal. The modal already supplies the brand header. */
+.mp-payment-summary{display:grid;gap:0;min-width:0}
+.mp-payment-account{padding:5px 0 17px;border-bottom:1px solid var(--store-border,#e6e7ed)}
+.mp-payment-connected{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:650;color:var(--store-ink,#17172b)}
+.mp-payment-connected svg{flex:none;color:#22864b}
+.modern-dialog-body .mp-payment-caption{font-size:13px;color:var(--store-muted,#687082);margin:7px 0 0;line-height:1.5}
+.mp-payment-option.modern-switch-row{display:flex!important;align-items:center;gap:16px;justify-content:space-between;padding:17px 0 7px;min-width:0;border:0}
+.mp-payment-option .mp-payment-option-copy{display:grid;gap:4px;min-width:0;flex:1;line-height:1.4}
+.mp-payment-option-copy strong{font-size:14px;color:var(--store-ink,#17172b)}
+.mp-payment-option-copy small{font-size:12px;font-weight:400;color:var(--store-muted,#687082);overflow-wrap:anywhere}
+.mp-payment-option input:disabled{cursor:not-allowed;opacity:.78}
+@media(max-width:380px){.mp-payment-option.modern-switch-row{gap:10px}}
