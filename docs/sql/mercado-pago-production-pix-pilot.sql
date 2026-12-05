@@ -7,7 +7,7 @@ create table if not exists pitacco_private.mp_production_pix_attempt(
  merchant_user_id text not null check(merchant_user_id ~ '^[1-9][0-9]{0,29}$'),
  platform_revision bigint not null, credential_revision bigint not null,
  amount_cents integer not null check(amount_cents=100),
- payer_binding text not null check(payer_binding ~ '^[0-9a-f]{64}
+ payer_binding text not null check(payer_binding ~ '^[0-9a-f]{64}$'),
  authorized_at timestamptz not null default now(),
  claimed_at timestamptz,
  dispatch_state text not null default 'authorized' check(dispatch_state in ('authorized','claimed','unknown','recorded')),
@@ -28,7 +28,7 @@ declare c pitacco_private.mp_production_oauth_connection%rowtype; a pitacco_priv
 begin
  perform pg_advisory_xact_lock(51888595,1);
  perform public.pitacco_mp_production_oauth_authorize(p_store);
- if p_confirm is distinct from true or p_amount_cents is distinct from 100 or p_payer_binding is null or p_payer_binding !~ '^[0-9a-f]{64} raise exception 'Confirmação explícita de R$ 1,00 necessária' using errcode='22023';end if;
+ if p_confirm is distinct from true or p_amount_cents is distinct from 100 or p_payer_binding is null or p_payer_binding !~ '^[0-9a-f]{64}$' then raise exception 'Confirmação explícita de R$ 1,00 necessária' using errcode='22023';end if;
  select * into c from pitacco_private.mp_production_oauth_connection where store_id=p_store and expires_at>now();
  if not found or c.merchant_user_id is distinct from p_merchant_user_id or not exists(select 1 from pitacco_private.mp_production_pilot where singleton and store_id=p_store and enabled and pix_enabled and expected_merchant_user_id=c.merchant_user_id) or not exists(select 1 from pitacco_private.integration_credential_vault where provider='mercado-pago' and environment='production' and store_id=p_store and revision=c.credential_revision and revoked_at is null) or not exists(select 1 from pitacco_private.integration_credential_vault where provider='mercado-pago' and environment='production' and store_id is null and revision=c.platform_revision and revoked_at is null) then raise exception 'Piloto indisponível' using errcode='42501';end if;
  insert into pitacco_private.mp_production_pix_attempt(store_id,actor,session_id,merchant_user_id,platform_revision,credential_revision,amount_cents,payer_binding)
@@ -69,11 +69,13 @@ begin
 end $f$;
 create or replace function public.pitacco_mp_pilot_pix_status(p_store uuid)
 returns jsonb language plpgsql stable security definer set search_path='' as $f$
-declare a pitacco_private.mp_production_pix_attempt%rowtype;
+declare a pitacco_private.mp_production_pix_attempt%rowtype; c pitacco_private.mp_production_oauth_connection%rowtype; ready boolean;
 begin
  perform public.pitacco_mp_production_oauth_authorize(p_store);
+ select * into c from pitacco_private.mp_production_oauth_connection where store_id=p_store and expires_at>now();
+ select exists(select 1 from pitacco_private.mp_production_pilot where singleton and store_id=p_store and enabled and pix_enabled and expected_merchant_user_id=c.merchant_user_id) and exists(select 1 from pitacco_private.integration_credential_vault where provider='mercado-pago' and environment='production' and store_id=p_store and revision=c.credential_revision and revoked_at is null) and exists(select 1 from pitacco_private.integration_credential_vault where provider='mercado-pago' and environment='production' and store_id is null and revision=c.platform_revision and revoked_at is null) into ready;
  select * into a from pitacco_private.mp_production_pix_attempt where store_id=p_store;
- return jsonb_build_object('attempt_id',a.id,'amount_cents',a.amount_cents,'merchant_user_id',a.merchant_user_id,'dispatch_state',a.dispatch_state,'payment_id',a.payment_id,'payment_status',a.payment_status,'observed_at',a.observed_at);
+ return jsonb_build_object('attempt_id',a.id,'amount_cents',a.amount_cents,'merchant_user_id',coalesce(a.merchant_user_id,c.merchant_user_id),'ready',ready,'dispatch_state',a.dispatch_state,'payment_id',a.payment_id,'payment_status',a.payment_status,'observed_at',a.observed_at);
 end $f$;
 revoke all on function public.pitacco_mp_pilot_pix_authorize(uuid,text,integer,boolean,text),public.pitacco_mp_pilot_pix_claim(uuid,uuid,uuid,uuid,text),public.pitacco_mp_pilot_pix_record(uuid,uuid,uuid,uuid,text,text,integer,text),public.pitacco_mp_pilot_pix_status(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_mp_pilot_pix_authorize(uuid,text,integer,boolean,text),public.pitacco_mp_pilot_pix_status(uuid) to authenticated;
