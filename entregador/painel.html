@@ -301,7 +301,7 @@ import {ownReturnReasons,returnNavigation,splitCourierReturns,returnRouteReady,o
 import {arrivalProximity} from "./arrival-proximity.mjs";
 import {paymentSummaryPanel,courierCollectStep} from "./payment-ui.mjs";
 import {deliveryBucket,compactPaymentChip,safeFinishedToday,isNotificationDiagnostic} from "./compact-dashboard.mjs";
-import {pickupReminderType,showPickupReminder} from "./pickup-reminder.mjs";
+import {pickupEquipmentReminderType,showPickupReminder} from "./pickup-reminder.mjs";
 import {showArrivalConfirmation,showDeliveryFinish} from "./delivery-confirmation.mjs";
 import {isMerchantIfoodDelivery,ifoodDispatchOutcome,recordDepartureAndDispatch,dispatchBeforeArrival} from "./ifood-departure.mjs";
 const $=id=>document.getElementById(id);
@@ -994,7 +994,7 @@ async function requestCourierPickup(d){
   const current=Array.isArray(data)?data.find(x=>x.delivery_id===d.id):null;
   if(!current?.payment)throw Error("Pagamento indisponível. Confira com a loja e tente novamente.");
   const payment=current.payment;paymentCards.set(d.id,payment);
-  if(pickupReminderType(payment))
+  if(pickupEquipmentReminderType(payment))
    return await showPickupReminder(payment,()=>collectCourierOrder(d));
   if(payment.state==="unknown"&&!window.confirm("Pagamento a verificar. Confirme com a loja se precisa levar maquininha ou troco antes de coletar. Continuar?"))return false;
   return await collectCourierOrder(d);
@@ -1580,7 +1580,6 @@ async function refreshSnapshot(){
  void refreshControlNotices();
  void reportControlNativeVersion();
  // Independent, RLS-protected reads run concurrently to shorten launch time.
- await refreshOwnReturns();
  const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult]=await Promise.all([
   driver.myAllowedStores(),
   driver.myDeliveries([courier.id]),
@@ -1590,7 +1589,8 @@ async function refreshSnapshot(){
    .eq('courier_id',courier.id).maybeSingle(),
   sb.rpc("pitacco_driver_payment_cards"),
   Promise.resolve(sb.from("pitacco_delivery_incidents").select("id,delivery_id,kind,state").eq("courier_id",courier.id).in("state",["open","acknowledged"])).catch(()=>({error:true})),
-  Promise.resolve(sb.rpc("pitacco_incident_whatsapp_contacts")).catch(()=>({error:true}))
+  Promise.resolve(sb.rpc("pitacco_incident_whatsapp_contacts")).catch(()=>({error:true})),
+  refreshOwnReturns()
  ]);
  incidentContacts.clear();if(!incidentContactResult?.error)for(const c of incidentContactResult?.data||[])incidentContacts.set(c.incident_id,c);
  if(!incidentResult?.error){incidentRows.clear();for(const row of incidentResult?.data||[]){const group=incidentRows.get(row.delivery_id)||[];group.push(row);incidentRows.set(row.delivery_id,group);}}

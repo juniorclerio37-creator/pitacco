@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {pickupReminderType,voucherLabel} from "./pickup-reminder.mjs";
+import {pickupReminderType,pickupEquipmentReminderType,voucherLabel,voucherMethod} from "./pickup-reminder.mjs";
 const html=readFileSync(new URL("./painel.html",import.meta.url),"utf8");
 const css=readFileSync(new URL("./painel.css",import.meta.url),"utf8");
 const moduleCode=readFileSync(new URL("./pickup-reminder.mjs",import.meta.url),"utf8");
@@ -56,4 +56,18 @@ test("inclui todas as bandeiras de voucher e Pix na maquininha sem cobrar pagos 
  }
  assert.match(html,/if\(error\)throw Error\("Não foi possível conferir o pagamento/);
  assert.match(html,/if\(!current\?\.payment\)throw Error/);
+});
+
+test("equipamento de voucher sem confirmação financeira: alerta obrigatório, nunca autoriza cobrar",()=>{
+ for(const [method,brand] of [["Alelo","Voucher Alelo"],["Pluxee (Sodexo)","Voucher Pluxee"],["VR Benefícios","Voucher VR"],["Ticket","Voucher Ticket"],["voucher_vr","Voucher VR"],["Pix na maquininha",null],["Cartão de débito",null]]){
+  assert.equal(pickupEquipmentReminderType({state:"collect",method}),"card");
+  assert.equal(pickupEquipmentReminderType({state:"unknown",method}),"card");
+  assert.equal(pickupEquipmentReminderType({state:"paid",method}),null);
+  assert.equal(pickupEquipmentReminderType({state:"no_collect",method}),null);
+  assert.equal(pickupReminderType({state:"unknown",method}),null);
+  if(brand){assert.equal(voucherLabel(method),brand);assert.equal(voucherMethod(method),true);}
+ }
+ assert.equal(pickupEquipmentReminderType({state:"unknown",method:"Pix"}),null);
+ assert.match(moduleCode,/Não cobre o cliente sem confirmação/);
+ assert.match(html,/if\(pickupEquipmentReminderType\(payment\)\)/);
 });

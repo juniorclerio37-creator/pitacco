@@ -28,7 +28,7 @@ export function paymentChipInfo(payment){
   tone:p.state==="no_collect"?"paid":paid?"paid":collect?"collect":"unknown",
   label:p.state==="no_collect"?"Sem cobrança na entrega":paid?"Pago"+(name==="online"?" (Online)":""):collect
    ?card?(voucher?"Voucher na entrega":/pix/.test(name)?"Pix na maquininha":"Cartão na entrega"):cash?"Dinheiro na entrega":"A cobrar":"Pagamento a verificar",
-  hint:p.state==="no_collect"?"Não cobrar o cliente":collect?(card?"Leve a maquininha":cash?"Leve o troco":method):paid?method:"Confira com a loja",
+  hint:p.state==="no_collect"?"Não cobrar o cliente":collect?(card?"Leve a maquininha":cash?"Leve o troco":method):paid?method:card?"Leve a maquininha · confirme pagamento com a loja":"Confira com a loja",
   value:p.amount!=null&&Number.isFinite(Number(p.amount))?money(p.amount):null,
   icon:p.state==="no_collect"?"✓":paid?"✓":card?"▤":cash?"R$":"!"
  };

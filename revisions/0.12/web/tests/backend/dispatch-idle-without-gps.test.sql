@@ -7,6 +7,8 @@ begin
  insert into auth.users(id,email) values(u,'fixture-'||u||'@example.invalid');
  insert into public.profiles(id,email,role) values(u,'fixture-'||u||'@example.invalid','gestor') on conflict(id) do update set role='gestor';
  insert into public.store_members(store_id,user_id,role) values(s,u,'gestor');
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by)
+ select s,v.revision,'free',(now() at time zone 'America/Sao_Paulo')::date-1,x,u from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x->>'code'='free';
  insert into public.couriers(user_id,name,fleet_type,store_id,active,available) values(u,'Fixture courier','propria',s,true,true) returning id into c;
  perform set_config('request.jwt.claim.sub',u::text,true);
  perform set_config('request.jwt.claims',jsonb_build_object('sub',u,'role','authenticated')::text,true);

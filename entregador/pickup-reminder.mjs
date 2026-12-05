@@ -6,7 +6,7 @@ export function voucherLabel(method) {
  const original=String(method||"").trim();
  if(original.includes(" / "))return original.split(" / ").map(voucherLabel).join(" / ");
  const normalized=original.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[_-]/g," ");
- const brands=[[/\balelo\b/,"Alelo"],[/\bvr\b/,"VR"],[/\bsodexo\b/,"Sodexo"],[/\bpluxee\b/,"Pluxee"],[/\bticket\b/,"Ticket"]];
+ const brands=[[/\balelo\b/,"Alelo"],[/\bvr\b/,"VR"],[/\bpluxee\b/,"Pluxee"],[/\bsodexo\b/,"Sodexo"],[/\bticket\b/,"Ticket"]];
  const brand=brands.find(([pattern])=>pattern.test(normalized))?.[1];
  if(brand)return "Voucher "+brand;
  const suffix=original.replace(/^(?:meal[_ -]voucher|food[_ -]voucher|voucher|vaucher|vale[ -]?(?:alimentação|alimentacao|refeição|refeicao))\s*[:_—–-]?\s*/i,"").trim();
@@ -14,13 +14,22 @@ export function voucherLabel(method) {
 }
 export function voucherMethod(method) {
  const normalized=String(method||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[_-]/g," ");
- return /\b(voucher|vaucher|vale\s*(alimentacao|refeicao)|meal\s*voucher|food\s*voucher|alelo|sodexo|pluxee|ticket)\b/.test(normalized)||normalized.trim()==="vr";
+ return /\b(voucher|vaucher|vale\s*(alimentacao|refeicao)|meal\s*voucher|food\s*voucher|alelo|sodexo|pluxee|ticket|vr)\b/.test(normalized);
 }
 export function pickupReminderType(payment) {
  if (payment?.state !== "collect") return null;
  const method=String(payment.method||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[_-]/g," ");
  if (voucherMethod(method)||/cartao|maquininha|credit|debit|card|\bvr\b/.test(method)) return "card";
  if (/dinheiro|cash|especie/.test(method)) return "cash";
+ return null;
+}
+
+// A known terminal method with an unresolved payment is an equipment warning,
+ // not authorization to charge. Confirmed paid/no-collect orders never alert.
+export function pickupEquipmentReminderType(payment){
+ const normal=pickupReminderType(payment);
+ if(normal)return normal;
+ if(payment?.state==="unknown"&&pickupReminderType({...payment,state:"collect"})==="card")return "card";
  return null;
 }
 
@@ -42,9 +51,10 @@ function dataRow(label,value,cls){
 }
 
 export async function showPickupReminder(payment,onConfirm){
- const kind=pickupReminderType(payment);
+ const kind=pickupEquipmentReminderType(payment);
  if(!kind||activeDialog)return false;
  const isCard=kind==="card";
+ const verifyOnly=payment.state==="unknown";
  const isVoucher=isCard&&voucherMethod(payment.method);
  const isPixTerminal=isCard&&/pix.*maquininha|maquininha.*pix/i.test(String(payment.method||''));
  const dialog=el("dialog","pitacco-pickup-modal");
@@ -58,7 +68,9 @@ export async function showPickupReminder(payment,onConfirm){
  hero.innerHTML=ICONS[kind]; // Ilustrações locais fixas, sem HTML externo
  const title=el("h2","pickup-reminder-title",isCard?"Leve a maquininha":"Leve o troco");
  title.id="pitacco-pickup-title";
- const desc=el("p","pickup-reminder-description",isCard
+ const desc=el("p","pickup-reminder-description",verifyOnly
+  ?"A forma de pagamento utiliza maquininha, mas o pagamento ainda precisa ser conferido com a loja. Leve a maquininha adequada. Não cobre o cliente sem confirmação de que há valor pendente."
+  :isCard
   ?(isVoucher?"Este pedido será pago com voucher na entrega. Confira se você está com a maquininha habilitada para voucher antes de coletar o pedido.":isPixTerminal?"Este pedido será pago via Pix na maquininha. Confira se está com a maquininha antes de coletar o pedido.":"Este pedido será pago no cartão na entrega. Confira se você está com a maquininha antes de coletar o pedido.")
   :"Este pedido será pago em dinheiro na entrega.");
  desc.id="pitacco-pickup-description";
