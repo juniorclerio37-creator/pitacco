@@ -4,7 +4,7 @@ import MerchantMercadoPagoPixPilot from './MerchantMercadoPagoPixPilot.jsx';
 import {prepareMpRedirect,takeMpCallback,validMpStatus,isMpCallback,mpOAuthEndpoint} from './mercadoPagoOAuthBrowser.mjs';
 export default function MerchantMercadoPagoSetup({client,storeId,environment='sandbox',showPilot=true}){
  const endpoint=mpOAuthEndpoint(environment),production=environment==='production';
- const [status,setStatus]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[confirmed,setConfirmed]=useState(false);
+ const [status,setStatus]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const running=useRef(false),live=useRef(false);
  async function refresh(){
   if(running.current)return;running.current=true;setBusy(true);
@@ -17,7 +17,6 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
  async function confirmAccount(accept){
   const pending=status?.pending;
   if(!production||!pending?.pending_confirmation||running.current)return;
-  if(accept&&!window.confirm('Confirmar esta conta como recebedora da sua loja?'))return;
   running.current=true;setBusy(true);setMessage('');
   try{
    const r=await client.rpc('pitacco_mp_production_oauth_confirm',{p_store:storeId,p_claim:pending.claim_id,p_merchant_user_id:pending.merchant_user_id,p_accept:accept});
@@ -27,7 +26,7 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   finally{running.current=false;if(live.current)setBusy(false)}
  }
  async function connect(){
-  if(!status||status.configured||status.pending||!confirmed||running.current)return;
+  if(!status||status.configured||status.pending||running.current)return;
   running.current=true;setBusy(true);setMessage('');
   try{
    const r=await client.functions.invoke(endpoint,{body:{action:'start',store_id:storeId}});
@@ -52,11 +51,11 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
  </section>;
  return <section aria-label="Conectar Mercado Pago" className="mih-detail">
   <h4>Conecte sua conta Mercado Pago</h4><p>Receba pagamentos diretamente na conta Mercado Pago da sua loja.</p>
-  <p><strong>{production?'Conexão oficial':'Ambiente de teste'}</strong> · Split desativado</p>{production&&<p>O Pix online no cardápio será disponibilizado após a conclusão da integração. A conexão não ativa o checkout automaticamente.</p>}
+  {!production&&<p><strong>Ambiente de teste</strong></p>}{production&&<p>O Pix online no cardápio será disponibilizado após a conclusão da integração. A conexão não ativa o checkout automaticamente.</p>}
   <p role="status">{busy?'Consultando…':status?.connected?'Conta conectada':status?.configured?'Vínculo registrado; precisa de revisão':'Conta não conectada'}</p>
-  {production&&status?.pending?.pending_confirmation===true&&<section aria-label="Confirme a conta recebedora"><h4>Confirme a conta identificada</h4><p>Conta Mercado Pago: {status.pending.account_hint||'E-mail não disponibilizado'}</p><p>User ID: {status.pending.merchant_user_id}</p><p>Confira os dados antes de vincular esta conta. Nenhuma cobrança será realizada.</p><button type="button" disabled={busy} onClick={()=>void confirmAccount(true)}>Confirmar conta recebedora</button><button type="button" className="secondary" disabled={busy} onClick={()=>void confirmAccount(false)}>Usar outra conta</button></section>}
-  {status&&!status.configured&&!status.pending&&<><label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Autorizo a vinculação {production?'da conta da sua loja':'de uma conta de teste'}.</label><button type="button" disabled={busy||!confirmed} onClick={()=>void connect()}>Conectar Mercado Pago</button></>}
-  <button type="button" className="secondary" disabled={busy} onClick={()=>void refresh()}>Atualizar situação</button>
+  {production&&status?.pending?.pending_confirmation===true&&<section aria-label="Confirme a conta recebedora"><h4>É esta a sua conta?</h4><p>Conta Mercado Pago: {status.pending.account_hint||'E-mail não disponibilizado'}</p><small>Identificador da conta: {status.pending.merchant_user_id}</small><p>Confirme para vincular esta conta à sua loja. Nenhuma cobrança será realizada.</p><button type="button" disabled={busy} onClick={()=>void confirmAccount(true)}>Confirmar conta</button><button type="button" className="secondary" disabled={busy} onClick={()=>void confirmAccount(false)}>Usar outra conta</button></section>}
+  {status&&!status.configured&&!status.pending&&<><button type="button" disabled={busy} onClick={()=>void connect()}>Conectar Mercado Pago</button><small>Você será direcionado ao Mercado Pago para autorizar a conexão com segurança.</small></>}
+  {(!status||message||status.configured&&!status.connected)&&<button type="button" className="secondary" disabled={busy} onClick={()=>void refresh()}>Atualizar situação</button>}
   {message&&<p role="status">{message}</p>}
   {production&&showPilot&&status?.connected===true&&<MerchantMercadoPagoPixPilot key={storeId} client={client} storeId={storeId}/>}
  </section>
@@ -75,7 +74,7 @@ async function finish(client){
   if(session.error||!session.data?.session)return false;
   const r=await client.functions.invoke(mpOAuthEndpoint(p.environment||'sandbox'),{body:{action:'complete',store_id:p.storeId,code:p.code,state:p.state}});
   if(r.error||r.data?.environment!==(p.environment||'sandbox')||r.data?.payments_enabled!==false||r.data?.split_enabled!==false)return false;
-  if(p.environment==='production')return r.data.pending_confirmation===true&&r.data.connected===false?'pending':false;
+  if(p.environment==='production')return r.data.pending_confirmation===true&&r.data.connected===false?{pending:true,storeId:p.storeId}:false;
   return r.data?.connected===true;
  }catch{return false}
  finally{p.code='';p.state=''}
@@ -83,5 +82,5 @@ async function finish(client){
 export function MercadoPagoOAuthCallback({client}){
  const [result,setResult]=useState(null);
  useEffect(()=>{let live=true;if(!callbackTask)callbackTask=finish(client);callbackTask.then(ok=>{if(live)setResult(ok)});return()=>{live=false}},[client]);
- return <main className="mih-shell"><div className="panel"><h2>Mercado Pago</h2><p>Autorização da conta</p><p role="status">{result===null?'Confirmando autorização…':result==='pending'?'Conta identificada. Volte ao painel para conferir e confirmar a conta recebedora.':result?'Conta de teste conectada com segurança.':'Autorização não confirmada. Volte ao painel, consulte a situação e inicie uma nova conexão se necessário.'}</p><p>Pagamentos reais e Split continuam desativados.</p>{result!==null&&<a href="/app/">Voltar ao painel do lojista</a>}</div></main>
+ return <main className="mih-shell"><div className="panel"><h2>Mercado Pago</h2>{result?.pending===true?<MerchantMercadoPagoSetup key={result.storeId} client={client} storeId={result.storeId} environment="production" showPilot={false}/>:<p role="status">{result===null?'Confirmando autorização…':result?'Conta de teste conectada com segurança.':'Autorização não confirmada. Volte ao painel e inicie uma nova conexão se necessário.'}</p>}{result!==null&&<a href="/app/">Voltar ao painel do lojista</a>}</div></main>
 }
