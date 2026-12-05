@@ -38,3 +38,15 @@ export async function readProductionPilotPix(context,attempt,paymentId,{fetcher=
  if(result.payment_id!==numeric(paymentId))throw Error('payment_scope_unconfirmed');
  return result;
 }
+
+export async function recoverProductionPilotPix(context,attempt,{fetcher=fetch,now=Date.now()}={}){
+ const reference=validate(context,attempt,now);
+ if(!['claimed','unknown'].includes(attempt.dispatch_state)||attempt.payment_id!=null)throw Error('attempt_not_recoverable');
+ const url=new URL(base+'/search');url.searchParams.set('external_reference',reference);url.searchParams.set('limit','2');
+ const body=await request(url.href,context,{method:'GET'},fetcher);
+ if(!Array.isArray(body?.results)||!Number.isSafeInteger(body?.paging?.total)||body.paging.total!==body.results.length||body.results.length!==1)throw Error('payment_outcome_unknown');
+ const id=numeric(body.results[0]?.id);
+ if(!id)throw Error('payment_scope_unconfirmed');
+ // Search is discovery only; verify the full payment record through the exact ID.
+ return readProductionPilotPix(context,{...attempt,payment_id:id},id,{fetcher,now});
+}
