@@ -25,11 +25,23 @@ test('relay uses trusted origin, preserves signed fields and refuses production'
  const env={PITACCO_MP_WEBHOOK_SANDBOX_RELAY_ENABLED:'true',PITACCO_PARTNER_WEBHOOK_ORIGIN:'https://api.pitacco.com.br',PITACCO_PARTNER_WEBHOOK_RELAY_KEY:relayKey};
  const publicUrl='https://pitacco.com.br/api/integrations/webhooks/mercado-pago/';
  const receiver=createMercadoPagoSandboxReceiver({...args,record:async()=>({recorded:true})});
- const fetcher=(url,options)=>receiver(new Request(url,options));
+ const fetcher=(url,options)=>{assert.equal(options.headers['user-agent'],'Pitacco-Webhook/1.0');assert.equal(options.headers.accept,'application/json');return receiver(new Request(url,options));};
  const health=await handleIntegrationBootstrap(new Request(publicUrl+'sandbox'),env,fetcher);
  assert.equal((await health.json()).accepts_events,true);
  const publicRequest=new Request(publicUrl+'sandbox?type=payment&data.id='+dataId,{method:'POST',headers:{'x-request-id':requestId,'x-signature':signature}});
  assert.equal((await handleIntegrationBootstrap(publicRequest,env,fetcher)).status,200);
  assert.equal((await handleIntegrationBootstrap(new Request(publicUrl+'production',{method:'POST'}),env,()=>assert.fail('production relay'))).status,503);
  assert.equal((await handleIntegrationBootstrap(publicRequest,{...env,PITACCO_PARTNER_WEBHOOK_ORIGIN:'https://evil.example'},()=>assert.fail('untrusted host'))).status,503);
+});
+
+test('gateway denial is not a successful readiness receipt and never reveals upstream body',async()=>{
+ const env={PITACCO_MP_WEBHOOK_SANDBOX_RELAY_ENABLED:'true',PITACCO_PARTNER_WEBHOOK_ORIGIN:'https://api.pitacco.com.br',PITACCO_PARTNER_WEBHOOK_RELAY_KEY:relayKey};
+ const req=new Request('https://pitacco.com.br/api/integrations/webhooks/mercado-pago/sandbox',{headers:{Origin:'https://admin.pitacco.com.br'}});
+ const denied=await handleIntegrationBootstrap(req,env,async()=>new Response('error code: 1010',{status:403}));
+ assert.equal(denied.status,503);
+ assert.deepEqual(await denied.json(),{error:'receiver_gateway_response',upstream_status:403});
+ assert.equal(denied.headers.get('Access-Control-Allow-Origin'),'https://admin.pitacco.com.br');
+ const jsonDenied=await handleIntegrationBootstrap(req,env,async()=>Response.json({error:'forbidden'},{status:403}));
+ assert.equal(jsonDenied.status,503);
+ assert.deepEqual(await jsonDenied.json(),{error:'receiver_not_confirmed',upstream_status:403});
 });
