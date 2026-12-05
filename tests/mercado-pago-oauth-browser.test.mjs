@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareMpRedirect,takeMpCallback,validMpStatus,MP_CALLBACK,MP_PENDING_KEY} from '../revisions/0.12/web/mercadoPagoOAuthBrowser.mjs';
+import {prepareMpRedirect,takeMpCallback,validMpStatus,mpOAuthEndpoint,MP_CALLBACK,MP_PENDING_KEY} from '../revisions/0.12/web/mercadoPagoOAuthBrowser.mjs';
 const origin='https://app.pitacco.com.br',store='10000000-0000-4000-8000-000000000001',state='a'.repeat(43);
 const url=new URL('https://auth.mercadopago.com/authorization');
 url.search=new URLSearchParams({state,redirect_uri:origin+MP_CALLBACK,response_type:'code',code_challenge_method:'S256',code_challenge:'b'.repeat(43)});
@@ -32,4 +32,16 @@ test('reject expired or foreign state and other hosts',()=>{
 test('pilot visibility requires explicit non-production backend status',()=>{
  const s={environment:'sandbox',payments_enabled:false,split_enabled:false,connected:false,configured:false};
  assert.equal(validMpStatus(s),true);assert.equal(validMpStatus({...s,payments_enabled:true}),false);assert.equal(validMpStatus({...s,environment:'production'}),false);
+});
+
+test('production callback can only originate from a production-specific start',()=>{
+ const s=storage(),h={replaceState(){}},prod={...data,environment:'production'};
+ assert.throws(()=>prepareMpRedirect(prod,store,s,0));
+ assert.throws(()=>prepareMpRedirect(data,store,s,0,'production'));
+ prepareMpRedirect(prod,store,s,0,'production');
+ assert.deepEqual(takeMpCallback(new URL(origin+MP_CALLBACK+'?code=x&state='+state),h,s,1),{storeId:store,code:'x',state,environment:'production'});
+ assert.equal(mpOAuthEndpoint('production'),'integration-mercado-pago-production-oauth');
+ assert.equal(mpOAuthEndpoint(),'integration-mercado-pago-store-oauth');
+ assert.throws(()=>mpOAuthEndpoint('unknown'));
+ assert.equal(validMpStatus({environment:'production',payments_enabled:false,split_enabled:false,connected:true,configured:true},'production'),true);
 });
