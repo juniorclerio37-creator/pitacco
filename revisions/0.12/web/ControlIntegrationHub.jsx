@@ -9,6 +9,7 @@ import ControlPartnerInbox from './ControlPartnerInbox.jsx';
 import Control99EntregaVault from './Control99EntregaVault.jsx';
 import Control99EntregaInbox from './Control99EntregaInbox.jsx';
 import ControlIntegrationRelease from './ControlIntegrationRelease.jsx';
+import ControlIntegrationVisibility from './ControlIntegrationVisibility.jsx';
 import MerchantLalamoveSetup from './MerchantLalamoveSetup.jsx';
 import MerchantUberSetup from './MerchantUberSetup.jsx';
 import ControlDeliveryHomologation from './ControlDeliveryHomologation.jsx';
@@ -120,7 +121,7 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
       <details className="ih-advanced"><summary>Orientações do fornecedor</summary><ControlIntegrationOnboarding key={provider.id} provider={provider.id}/></details>
       {hasRelease&&provider.id!=='ifood-shipping'&&<div className="ih-detail-actions"><button type="button" onClick={()=>changeStep('release')}>Ver liberação comercial <ArrowRight size={16}/></button></div>}
     </>}
-    {step==='release'&&hasRelease&&<><ControlIntegrationRelease key={'release-'+provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/>{current.pending&&<p className="ih-info"><Info size={16}/> Confirme com a 99Entrega o vínculo individual e a responsabilidade financeira antes da liberação comercial.</p>}</>}
+    {step==='release'&&hasRelease&&<><ControlIntegrationVisibility key={'visibility-'+provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/><ControlIntegrationRelease key={'release-'+provider.id} client={client} provider={provider.id} onChanged={reloadSetup}/>{current.pending&&<p className="ih-info"><Info size={16}/> Confirme com a 99Entrega o vínculo individual e a responsabilidade financeira antes da liberação comercial.</p>}</>}
    </div>
   </dialog>}
  </section>;
