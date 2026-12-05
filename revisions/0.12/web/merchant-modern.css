@@ -162,3 +162,22 @@
 .mp-payment-option-copy small{font-size:12px;font-weight:400;color:var(--store-muted,#687082);overflow-wrap:anywhere}
 .mp-payment-option input:disabled{cursor:not-allowed;opacity:.78}
 @media(max-width:380px){.mp-payment-option.modern-switch-row{gap:10px}}
+
+/* Mercado Pago: connection card, not a credential form. */
+.mp-provider-card{display:grid;gap:14px;min-width:0;padding:16px;border:1px solid var(--store-border,#e4e5ec);border-radius:15px;background:var(--store-surface,#fff);box-shadow:0 2px 8px #10152a08}
+.mp-provider-header{display:flex;align-items:center;gap:10px;min-width:0}
+.mp-provider-header .modern-brand{width:46px;height:46px}
+.mp-provider-header .modern-row-copy strong{font-size:15px}
+.mp-provider-header .modern-status{max-width:45%;white-space:normal;text-align:center}
+.mp-connect-content,.mp-connect-copy{display:grid;gap:10px;min-width:0}
+.mp-connect-content p,.mp-connect-copy h4{margin:0;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.mp-connect-description,.mp-connect-copy small,.mp-connect-security{color:var(--store-muted,#687082)}
+.mp-connect-copy small,.mp-connect-security{font-size:12px;line-height:1.5}
+.mp-connect-security{display:flex;align-items:flex-start;gap:7px}
+.mp-connect-security svg{flex:none;margin-top:1px}
+.mp-connect-actions{display:flex;flex-wrap:wrap;gap:8px}
+.mp-connect-content button.mp-connect-primary{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:44px;border-radius:10px!important;background:#0078b9!important;color:#fff!important;border:1px solid #0078b9!important;font-weight:700}
+.mp-connect-content button.mp-connect-primary:hover:not(:disabled){background:#00679f!important}
+.mp-connect-content button:disabled{opacity:.65;cursor:wait}
+.mp-provider-card .mp-payment-caption{font-size:13px;color:var(--store-muted,#687082);margin:7px 0 0}
+@media(max-width:420px){.mp-provider-card{padding:12px;gap:12px}.mp-provider-header{flex-wrap:wrap}.mp-connect-actions{flex-direction:column}}

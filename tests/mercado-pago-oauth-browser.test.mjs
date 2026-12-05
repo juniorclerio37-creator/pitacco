@@ -45,3 +45,22 @@ test('production callback can only originate from a production-specific start',(
  assert.throws(()=>mpOAuthEndpoint('unknown'));
  assert.equal(validMpStatus({environment:'production',payments_enabled:false,split_enabled:false,connected:true,configured:true},'production'),true);
 });
+
+
+// Structural regression guard: the payment card must reuse the official OAuth
+// flow, never reintroduce a merchant token form or pilot charge.
+test('payment methods use the direct OAuth card without redundant consent or pilot form',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const settings=await readFile(new URL('../revisions/0.12/web/StorefrontSettings.jsx',import.meta.url),'utf8');
+ const component=await readFile(new URL('../revisions/0.12/web/MerchantMercadoPagoSetup.jsx',import.meta.url),'utf8');
+ assert.match(settings,/mp-provider-card/);
+ assert.match(settings,/environment="production" showPilot=\{false\}/);
+ assert.match(settings,/filter\(\(\[id\]\)=>id!=='mercado_pago'\)/);
+ assert.doesNotMatch(component,/window\.confirm\(/);
+ assert.doesNotMatch(component,/Autorizo a vinculação/);
+ assert.match(component,/prepareMpRedirect\(r\.data,storeId,window\.sessionStorage,Date\.now\(\),environment\)/);
+ assert.match(component,/window\.location\.assign\(target\)/);
+ assert.match(component,/production&&showPilot&&status\?\.connected===true&&<MerchantMercadoPagoPixPilot/);
+ assert.match(component,/p_accept:accept/);
+ assert.match(component,/Pix automático.*Disponível após a conclusão da integração comercial/);
+});
