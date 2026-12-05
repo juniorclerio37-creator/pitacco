@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {CheckCircle2} from 'lucide-react';
 import MerchantMercadoPagoPixPilot from './MerchantMercadoPagoPixPilot.jsx';
 import {prepareMpRedirect,takeMpCallback,validMpStatus,isMpCallback,mpOAuthEndpoint} from './mercadoPagoOAuthBrowser.mjs';
 export default function MerchantMercadoPagoSetup({client,storeId,environment='sandbox',showPilot=true}){
@@ -37,6 +38,18 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   }catch{if(live.current)setMessage('Não foi possível iniciar. Atualize a situação e tente novamente.')}
   finally{running.current=false;if(live.current)setBusy(false)}
  }
+ // The payment-method modal has its own brand header. Do not repeat it, or expose the pilot form.
+ // Checkout activation stays disabled until a server-backed commercial capability is implemented.
+ if(production&&!showPilot&&status?.connected===true)return <section className="mp-payment-summary" aria-label="Recebimento online Mercado Pago">
+  <div className="mp-payment-account">
+   <div className="mp-payment-connected" role="status"><CheckCircle2 size={20} aria-hidden="true"/><strong>Conta conectada</strong></div>
+   <p className="mp-payment-caption">Receba diretamente na sua conta Mercado Pago.</p>
+  </div>
+  <label className="mp-payment-option modern-switch-row">
+   <span className="mp-payment-option-copy"><strong>Pix automático</strong><small id="mp-pix-availability">Disponível após a conclusão da integração comercial.</small></span>
+   <input type="checkbox" role="switch" aria-label="Pix automático" aria-describedby="mp-pix-availability" checked={false} disabled/>
+  </label>
+ </section>;
  return <section aria-label="Conectar Mercado Pago" className="mih-detail">
   <h4>Conecte sua conta Mercado Pago</h4><p>Receba pagamentos diretamente na conta Mercado Pago da sua loja.</p>
   <p><strong>{production?'Conexão oficial':'Ambiente de teste'}</strong> · Split desativado</p>{production&&<p>O Pix online no cardápio será disponibilizado após a conclusão da integração. A conexão não ativa o checkout automaticamente.</p>}
