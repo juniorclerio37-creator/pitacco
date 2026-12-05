@@ -49,3 +49,31 @@ test('ambiguous creation never retries POST automatically',async()=>{
   await assert.rejects(createCommercialPix(c,intent,payer,{now,fetcher:async()=>assert.fail('unexpected POST')}));
  }
 });
+
+test('trusted dispatcher persists claim before POST, records QR, and recovery never posts again',async()=>{
+ const {sealCredentials}=await import('../supabase/functions/_shared/integration-credential-crypto.mjs');
+ const {dispatchCommercialPix}=await import('../supabase/functions/_shared/mercado-pago-commercial-dispatch.mjs');
+ const masterKey=new Uint8Array(32).fill(5),keyId='v1',expires_at=new Date(c.expires_at).toISOString();
+ const credential={...await sealCredentials({access_token:c.access_token,merchant_user_id:'456',live_mode:'true',expires_at},{provider:'mercado-pago',environment:'production',storeId:store,revision:1},keyId,masterKey),revision:1};
+ let claimed=false,recorded=false,posts=0,failRecord=true;
+ const deps={masterKey,keyId,now:()=>now,rpc:async(name,p)=>{
+  assert.equal(p.p_store,store);assert.equal(p.p_checkout,a.checkout_id);assert.equal(p.p_intent,a.id);
+  if(name==='pitacco_mp_commercial_dispatch_scope'){
+   if(p.p_claim){if(claimed)return null;claimed=true;}
+   return {attempt:{...a,dispatch_state:recorded?'recorded':'claimed',payment_id:recorded?'789':null},credential,expires_at};
+  }
+  assert.equal(name,'pitacco_mp_commercial_dispatch_record');assert.equal(p.p_amount,4255);assert.equal(p.p_payment,'789');
+  if(failRecord){failRecord=false;throw Error('lost db response');}recorded=true;return {payment_id:'789',payment_status:'pending'};
+ },fetcher:async(url,o)=>{
+  assert.ok(claimed);if(o.method==='POST'){posts++;return Response.json(body);}
+  if(new URL(url).pathname.endsWith('/search'))return Response.json({results:[{id:789}],paging:{total:1}});
+  return Response.json(body);
+ }};
+ const input={storeId:store,checkoutId:a.checkout_id,intentId:a.id,payer:{email:'buyer@example.invalid',identification_type:'CPF',identification_number:'12345678909'},action:'create'};
+ await assert.rejects(dispatchCommercialPix({...input,payer:{}},deps),{message:'invalid_payer'});assert.equal(claimed,false);
+ await assert.rejects(dispatchCommercialPix(input,deps),{message:'lost db response'});assert.equal(posts,1);
+ await assert.rejects(dispatchCommercialPix(input,deps),{message:'checkout_intent_not_dispatchable'});
+ const recovered=await dispatchCommercialPix({...input,action:'recover'},deps);assert.equal(recovered.qr_code,body.point_of_interaction.transaction_data.qr_code);
+ assert.equal(recorded,true);assert.equal(posts,1);
+ await dispatchCommercialPix({...input,action:'recover'},deps);assert.equal(posts,1);
+});
