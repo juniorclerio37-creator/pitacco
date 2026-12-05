@@ -19,6 +19,7 @@ export const unifiedSqlFiles=Object.freeze([
   "integration-hub-uber-token-cache.sql",
   "integration-delivery-hub-ledger.sql",
   "integration-hub-lalamove-merchant-setup.sql",
+  "integration-configuration-visibility.sql",
   "integration-lalamove-merchant-inbox.sql",
   "integration-lalamove-merchant-registration.sql",
   "integration-hub-uber-merchant-setup.sql",
