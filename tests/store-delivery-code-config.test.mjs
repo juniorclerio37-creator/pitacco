@@ -47,7 +47,10 @@ test("iFood only accepts 4-digit code with official provider confirmation; error
  assert.match(handler,/verification\?\.valid===false/);
  assert.match(handler,/provider_state:'invalid_code'/);
  assert.match(handler,/pitacco_ifood_driver_result/);
- assert.match(courier,/error\.providerState==="invalid_code"/);
+ assert.match(modal,/error\?\.providerState==="invalid_code"/);
+ assert.match(courier,/result==="invalid_code"/);
+ assert.match(modal,/readCompletion\(\)===true/);
+ assert.match(courier,/pitacco_driver_ifood_completion_status/);
  assert.match(courier,/Código incorreto/);
  assert.match(courier,/ifoodDriverAction\(d\.id,"verify",digits\)/);
  assert.match(courier,/!\s*\/\^\[0-9\]\{4\}\$\/\.test\(digits\)/);
