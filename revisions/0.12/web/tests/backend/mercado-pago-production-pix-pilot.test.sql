@@ -40,26 +40,28 @@ do $test$ begin
 end $test$;
 set local role authenticated;
 do $test$ declare s uuid:='fe720000-0000-0000-0000-000000000001';begin
- begin perform public.pitacco_mp_pilot_pix_authorize(s,'456',100,true);raise exception 'disabled pilot allowed';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_mp_pilot_pix_authorize(s,'456',100,true,repeat('a',64));raise exception 'disabled pilot allowed';exception when insufficient_privilege then null;end;
 end $test$;
 reset role;
 update pitacco_private.mp_production_pilot set pix_enabled=true;
 set local role authenticated;
 do $test$ declare s uuid:='fe720000-0000-0000-0000-000000000001';j jsonb;begin
- begin perform public.pitacco_mp_pilot_pix_authorize(s,'456',100,false);raise exception 'missing consent';exception when invalid_parameter_value then null;end;
- begin perform public.pitacco_mp_pilot_pix_authorize(s,'999',100,true);raise exception 'wrong seller';exception when insufficient_privilege then null;end;
- j:=public.pitacco_mp_pilot_pix_authorize(s,'456',100,true);
+ begin perform public.pitacco_mp_pilot_pix_authorize(s,'456',100,false,repeat('a',64));raise exception 'missing consent';exception when invalid_parameter_value then null;end;
+ begin perform public.pitacco_mp_pilot_pix_authorize(s,'999',100,true,repeat('a',64));raise exception 'wrong seller';exception when insufficient_privilege then null;end;
+ j:=public.pitacco_mp_pilot_pix_authorize(s,'456',100,true,repeat('a',64));
  perform set_config('test.mp_pix_attempt',j->>'attempt_id',true);
- begin perform public.pitacco_mp_pilot_pix_authorize(s,'456',100,true);raise exception 'duplicate attempt';exception when unique_violation then null;end;
+ begin perform public.pitacco_mp_pilot_pix_authorize(s,'456',100,true,repeat('a',64));raise exception 'duplicate attempt';exception when unique_violation then null;end;
 end $test$;
 reset role;
 set local role service_role;
 do $test$ declare s uuid:='fe720000-0000-0000-0000-000000000001';u uuid:='fe710000-0000-0000-0000-000000000001';a uuid:=current_setting('test.mp_pix_attempt')::uuid; j jsonb;begin
- j:=public.pitacco_mp_pilot_pix_claim(s,u,u,a);
+ begin perform public.pitacco_mp_pilot_pix_claim(s,u,u,a,repeat('b',64));raise exception 'payer mismatch';exception when insufficient_privilege then null;end;
+ j:=public.pitacco_mp_pilot_pix_claim(s,u,u,a,repeat('a',64));
  assert j->'attempt'->>'dispatch_state'='claimed';
- begin perform public.pitacco_mp_pilot_pix_claim(s,u,u,a);raise exception 'replay';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_mp_pilot_pix_claim(s,u,u,a,repeat('a',64));raise exception 'replay';exception when insufficient_privilege then null;end;
  assert public.pitacco_mp_pilot_pix_record(s,u,u,a,null,null,100,'456')->>'dispatch_state'='unknown';
- begin perform public.pitacco_mp_pilot_pix_claim(s,u,u,a);raise exception 'unknown retried';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_mp_pilot_pix_claim(s,u,u,a,repeat('a',64));raise exception 'unknown retried';exception when insufficient_privilege then null;end;
+ assert public.pitacco_mp_pilot_pix_read_scope(s,u,u,a)->'attempt'->>'dispatch_state'='unknown';
  assert public.pitacco_mp_pilot_pix_record(s,u,u,a,'987','approved',100,'456')->>'payment_status'='approved';
  begin perform public.pitacco_mp_pilot_pix_record(s,u,u,a,'988','approved',100,'456');raise exception 'id replaced';exception when invalid_parameter_value then null;end;
  begin perform public.pitacco_mp_pilot_pix_record(s,u,u,a,'987','pending',100,'456');raise exception 'status regressed';exception when invalid_parameter_value then null;end;
