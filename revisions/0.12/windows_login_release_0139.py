@@ -13,7 +13,7 @@ change(" const registering = authMode === 'register';",""" const registering = a
  if(nativeLogin&&!registering)nativeLogin.choose(form.get('rememberLogin')==='on',email);""")
 # Existing login fields have been preserved by all merchant overlays.
 change('<input type="email" name="email" placeholder="E-mail" required/>','<input type="email" name="email" placeholder="E-mail" autoComplete="username" defaultValue={nativeLogin?.email||\'\'} required/>')
-change('<button disabled={loading}>{authMode===\'login\'?\'Entrar\':\'Cadastrar\'}</button>',"""{nativeLogin&&authMode==='login'&&<label className="windows-remember-login"><input type="checkbox" name="rememberLogin" defaultChecked={nativeLogin.remember}/> Salvar login neste computador</label>}<button disabled={loading}>{authMode==='login'?'Entrar':'Cadastrar'}</button>""")
+change('<button disabled={loading}>{authMode===\'login\'?\'Entrar\':\'Cadastrar\'}</button>',"""{nativeLogin&&authMode==='login'&&<label className="windows-remember-login"><input type="checkbox" name="rememberLogin" defaultChecked={nativeLogin.remember}/> Salvar login (lembrar e-mail)</label>}<button disabled={loading}>{authMode==='login'?'Entrar':'Cadastrar'}</button>""")
 p.write_text(s,encoding='utf-8')
 css=Path('web/style.css')
 css.write_text(css.read_text(encoding='utf-8')+'\n.windows-remember-login{display:flex;align-items:center;gap:8px;font-size:14px;text-align:left}.windows-remember-login input{width:18px;height:18px;margin:0;flex:none}\n',encoding='utf-8')
