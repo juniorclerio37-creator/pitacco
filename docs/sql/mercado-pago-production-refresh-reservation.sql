@@ -18,7 +18,7 @@ revoke all on pitacco_private.mp_production_refresh_claim from public,anon,authe
 create or replace function pitacco_private.mp_production_refresh_reserve(p_store uuid)
 returns uuid language plpgsql security invoker set search_path='' as $f$
 declare c pitacco_private.mp_production_oauth_connection%rowtype;
-declare claim_id uuid;
+        claim_id uuid;
 begin
  -- Same transaction lock used by existing OAuth pilot.
  perform pg_catalog.pg_advisory_xact_lock(51888595,1);
