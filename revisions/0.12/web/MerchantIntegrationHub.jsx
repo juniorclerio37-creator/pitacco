@@ -42,7 +42,7 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
      client.rpc('pitacco_merchant_integration_catalog',{p_store:storeId}),
      client.rpc('pitacco_merchant_integration_capabilities',{p_store:storeId}),
      window.location.origin==='https://app.pitacco.com.br'?client.functions.invoke('integration-mercado-pago-store-oauth',{body:{action:'status',store_id:storeId}}).catch(()=>null):Promise.resolve(null),
-     client.rpc('pitacco_merchant_integration_visibility',{p_store:storeId}).catch(()=>null)
+     Promise.resolve(client.rpc('pitacco_merchant_integration_visibility',{p_store:storeId})).catch(()=>null)
     ]);
     if(!live||seq!==generation.current)return;
     if(links.error||release.error||requests.error||!Array.isArray(links.data)||!Array.isArray(requests.data)||typeof release.data!=='boolean'){
