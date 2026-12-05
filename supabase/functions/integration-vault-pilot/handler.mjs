@@ -1,6 +1,7 @@
 import {sealCredentials,openCredentials} from '../_shared/integration-credential-crypto.mjs';
 import {validatePartnerCredentialFields,probePartnerSandbox} from '../_shared/integration-partner-credential-probe.mjs';
 import {probe99Entrega} from '../_shared/integration-99entrega-auth.mjs';
+import {probeMercadoPagoToken} from '../_shared/mercado-pago-security.mjs';
 const originAllowed='https://admin.pitacco.com.br';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 async function readBounded(request){
@@ -36,12 +37,13 @@ export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,ke
     if(!response.ok)return reply(403,{error:'Autorização indisponível. Confirme o segundo fator e atualize.'});
     const claim=await response.json();
     if(!uuid.test(claim?.claim||'')||claim.environment!==environment||claim.revision!==expected_revision+1)return reply(503,{error:'Autorização indisponível.'});
+    let probe;try{probe=await probeMercadoPagoToken(fields.access_token,{fetcher})}catch{return reply(422,{error:'Access Token não confirmado pelo Mercado Pago. Confira a credencial e tente novamente.'})}
     const envelope=await sealCredentials(fields,{provider:'mercado-pago',environment,storeId:null,revision:claim.revision},keyId,masterKey);
     const committed=await rpc('pitacco_mercado_pago_vault_commit',{p_claim:claim.claim,p_key_id:envelope.key_id,p_iv:envelope.iv,p_ciphertext:envelope.ciphertext},'Bearer '+serviceKey,serviceKey);
     if(!committed.ok)return reply(409,{error:'Gravação não confirmada. Atualize a situação.'});
     const result=await committed.json();
     if(result?.configured!==true||result.environment!==environment||result.revision!==claim.revision)return reply(503,{error:'Gravação não confirmada.'});
-    return reply(200,{configured:true,environment,revision:claim.revision,homologated:false});
+    return reply(200,{configured:true,environment,revision:claim.revision,...probe});
    }catch{return reply(503,{error:'Cofre temporariamente indisponível.'})}
    finally{for(const k of keys)fields[k]=''}
   }
