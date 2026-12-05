@@ -49,14 +49,17 @@ async function forwardMercadoPago(request,env,respond,fetcher){
   const origin=new URL(env.PITACCO_PARTNER_WEBHOOK_ORIGIN);
   if(origin.origin!=='https://api.pitacco.com.br'||origin.pathname!=='/'||origin.search||origin.hash||origin.username||origin.password)return null;
   const incoming=new URL(request.url),target=new URL('/functions/v1/integration-mercado-pago-webhook/sandbox',origin);
-  const headers={'x-pitacco-relay-key':env.PITACCO_PARTNER_WEBHOOK_RELAY_KEY};
+  const headers={'x-pitacco-relay-key':env.PITACCO_PARTNER_WEBHOOK_RELAY_KEY,'user-agent':'Pitacco-Webhook/1.0','accept':'application/json'};
   if(request.method==='POST'){
    if(incoming.searchParams.getAll('type').length!==1||incoming.searchParams.get('type')!=='payment'||incoming.searchParams.getAll('data.id').length!==1||!/^\d{1,30}$/.test(incoming.searchParams.get('data.id')||'')||[...incoming.searchParams.keys()].some(k=>!['type','data.id'].includes(k)))return respond(400,{error:'unsupported_notification'});
    target.search=incoming.search;
    for(const h of ['x-signature','x-request-id']){const v=request.headers.get(h);if(!v||v.length>512)return respond(401,{error:'invalid_signature'});headers[h]=v}
   }else if(incoming.search)return respond(404,{error:'not_found'});
   const upstream=await fetcher(target.href,{method:request.method,headers,redirect:'error',signal:AbortSignal.timeout(12000)});
+  // Do not parse a gateway HTML/plain-text denial as a receiver response.
+  if(!upstream.headers.get('content-type')?.includes('application/json'))return respond(503,{error:'receiver_gateway_response',upstream_status:upstream.status});
   const d=await upstream.json();
+  if(request.method==='GET'&&(!upstream.ok||d?.protocol!=='pitacco-mp-receiver-v1'||d.environment!=='sandbox'))return respond(503,{error:'receiver_not_confirmed',upstream_status:upstream.status});
   if(request.method==='GET')return respond(200,{protocol:'pitacco-webhook-bootstrap-v1',provider:'mercado-pago',environment:'sandbox',reachable:true,accepts_events:upstream.ok&&d?.protocol==='pitacco-mp-receiver-v1'&&d.environment==='sandbox'&&d.ready===true,provider_verified:false});
   if(upstream.status===200&&d?.recorded===true)return new Response(null,{status:200,headers:{'Cache-Control':'no-store'}});
   return respond([400,401].includes(upstream.status)?upstream.status:503,{error:'event_not_acknowledged'});

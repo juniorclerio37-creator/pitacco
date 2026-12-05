@@ -14,7 +14,7 @@ export default function ControlIntegrationOnboarding({provider,webhookOnly=false
   if(!url)return;
   pending.current?.abort();
   const ctl=new AbortController();pending.current=ctl;setResult('checking');setCopied(false);
-  const timeout=setTimeout(()=>ctl.abort(),8000);
+  const timeout=setTimeout(()=>ctl.abort(),provider==='mercado-pago'?16000:8000);
   try{
    const response=await fetch(url,{method:'GET',cache:'no-store',credentials:'omit',redirect:'error',signal:ctl.signal});
    const receipt=response.ok&&response.headers.get('content-type')?.includes('application/json')?await response.json():null;
