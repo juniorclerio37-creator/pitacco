@@ -3,6 +3,7 @@ import {createProductionPilotPix,readProductionPilotPix,recoverProductionPilotPi
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
 const numeric=v=>typeof v==='string'&&/^[1-9][0-9]{0,29}$/.test(v);
 const origin='https://app.pitacco.com.br';
+const safeError=e=>typeof e?.message==='string'&&/^(provider_http_[1-5][0-9]{2}(?:_[0-9]{1,6})?|payment_not_found|payment_outcome_unknown|payment_scope_unconfirmed|confirmed_production_credential_required|invalid_authorized_pilot_attempt|invalid_scope|credential_mismatch|credential_decryption_failed|rpc_rejected|invalid_envelope|invalid_context|invalid_pilot_buyer|attempt_not_recoverable|attempt_not_dispatchable)$/.test(e.message)?e.message:'operation_unconfirmed';
 export function createPixPilotHandler({enabled=false,supabaseUrl,publicKey,serviceKey,keyId,masterKey,fetcher=fetch,now=Date.now}){
  return async request=>{
   const cors={'access-control-allow-origin':origin,'access-control-allow-methods':'POST, OPTIONS','access-control-allow-headers':'authorization, apikey, content-type, x-client-info','cache-control':'no-store','vary':'Origin'};
@@ -20,10 +21,10 @@ export function createPixPilotHandler({enabled=false,supabaseUrl,publicKey,servi
    let size=0,chunks=[];while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>8192){await reader.cancel();return reply(413,{error:'too_large'})}chunks.push(value)}
    const bytes=new Uint8Array(size);let off=0;for(const c of chunks){bytes.set(c,off);off+=c.length}input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
   }catch{return reply(400,{error:'invalid_request'})}
-  if(!input||!uuid(input.store_id)||!['status','create','reconcile'].includes(input.action))return reply(400,{error:'invalid_request'});
+  if(!input||!uuid(input.store_id)||!['status','create','reconcile','retry'].includes(input.action))return reply(400,{error:'invalid_request'});
   const keys=Object.keys(input).sort().join(',');
-  if(keys!==(input.action==='create'?'action,amount_cents,confirm,merchant_user_id,payer,store_id':input.action==='reconcile'?'action,attempt_id,store_id':'action,store_id'))return reply(400,{error:'invalid_request'});
-  if(input.action==='reconcile'&&!uuid(input.attempt_id))return reply(400,{error:'invalid_request'});
+  if(keys!==(input.action==='create'?'action,amount_cents,confirm,merchant_user_id,payer,store_id':input.action==='retry'?'action,amount_cents,attempt_id,confirm,merchant_user_id,payer,store_id':input.action==='reconcile'?'action,attempt_id,store_id':'action,store_id'))return reply(400,{error:'invalid_request'});
+  if(['reconcile','retry'].includes(input.action)&&!uuid(input.attempt_id))return reply(400,{error:'invalid_request'});
   const rpc=async(name,body,user=false)=>{
    const r=await fetcher(new URL('/rest/v1/rpc/'+name,supabaseUrl),{method:'POST',headers:{apikey:user?publicKey:serviceKey,authorization:user?auth:'Bearer '+serviceKey,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(6000)});
    if(!r.ok)throw Error('rpc_rejected');return r.json();
@@ -40,7 +41,7 @@ export function createPixPilotHandler({enabled=false,supabaseUrl,publicKey,servi
   };
   const record=(a,result)=>rpc('pitacco_mp_pilot_pix_record',{...ids,p_attempt:a.id,p_payment_id:result?.payment_id||null,p_status:result?.status||null,p_amount_cents:100,p_merchant_user_id:a.merchant_user_id});
   try{
-   if(input.action==='status')return reply(200,await rpc('pitacco_mp_pilot_pix_status',{p_store:input.store_id},true));
+   if(input.action==='status'){const status=await rpc('pitacco_mp_pilot_pix_status',{p_store:input.store_id},true);const retry=await rpc('pitacco_mp_pilot_pix_retry_status',{p_store:input.store_id},true);return reply(200,{...status,retry_available:retry===true});}
    if(input.action==='reconcile'){
     const {attempt,context}=await load(await rpc('pitacco_mp_pilot_pix_read_scope',{...ids,p_attempt:input.attempt_id}));
     const result=attempt.payment_id?await readProductionPilotPix(context,attempt,attempt.payment_id,{fetcher,now:now()}):await recoverProductionPilotPix(context,attempt,{fetcher,now:now()});
@@ -53,6 +54,26 @@ export function createPixPilotHandler({enabled=false,supabaseUrl,publicKey,servi
    const hkey=await crypto.subtle.importKey('raw',masterKey,{name:'HMAC',hash:'SHA-256'},false,['sign']);
    const mac=await crypto.subtle.sign('HMAC',hkey,new TextEncoder().encode(JSON.stringify(['pitacco-mp-pix-payer-v1',input.store_id,scope.actor,scope.session_id,payer.email,payer.identification_type,payer.identification_number])));
    const binding=Array.from(new Uint8Array(mac),v=>v.toString(16).padStart(2,'0')).join('');
+   if(input.action==='retry'){
+    const {attempt,context}=await load(await rpc('pitacco_mp_pilot_pix_read_scope',{...ids,p_attempt:input.attempt_id}));
+    if(attempt.merchant_user_id!==input.merchant_user_id)throw Error('invalid_scope');
+    try{
+     const found=await recoverProductionPilotPix(context,attempt,{fetcher,now:now()});
+     const saved=await record(attempt,found);
+     if(saved?.payment_id!==found.payment_id||saved.payment_status!==found.status)throw Error('unconfirmed');
+     return reply(200,{...found,attempt_id:attempt.id});
+    }catch(e){if(e?.message!=='payment_not_found')throw e}
+    // SQL reserves the single replay of the same immutable attempt and exact payer.
+    // No new reference, payment attempt, or idempotency key is ever allocated here.
+    const claimed=await rpc('pitacco_mp_pilot_pix_retry_claim',{...ids,p_attempt:input.attempt_id,p_payer_binding:binding});
+    try{
+     const loaded=await load(claimed);
+     const result=await createProductionPilotPix(loaded.context,loaded.attempt,payer,{fetcher,now:now()});
+     const saved=await record(loaded.attempt,result);
+     if(saved?.payment_id!==result.payment_id||saved.payment_status!==result.status)throw Error('unconfirmed');
+     return reply(200,{...result,attempt_id:attempt.id});
+    }catch(e){const reason=safeError(e);console.warn('[mp-pix-pilot] retry '+reason);try{await record(attempt,null)}catch{}return reply(409,{error:'outcome_unconfirmed',reason,attempt_id:attempt.id})}
+   }
    const authorized=await rpc('pitacco_mp_pilot_pix_authorize',{p_store:input.store_id,p_merchant_user_id:input.merchant_user_id,p_amount_cents:100,p_confirm:true,p_payer_binding:binding},true);
    if(!uuid(authorized?.attempt_id)||authorized.merchant_user_id!==input.merchant_user_id)throw Error('authorization_unconfirmed');
    const claimed=await rpc('pitacco_mp_pilot_pix_claim',{...ids,p_attempt:authorized.attempt_id,p_payer_binding:binding});
@@ -63,11 +84,12 @@ export function createPixPilotHandler({enabled=false,supabaseUrl,publicKey,servi
     const saved=await record(attempt,result);
     if(saved?.payment_id!==result.payment_id||saved.payment_status!==result.status)throw Error('record_unconfirmed');
     return reply(200,{attempt_id:attempt.id,...result});
-   }catch{
-    // Never resend after an ambiguous provider or database result.
+   }catch(e){
+    const reason=safeError(e);console.warn('[mp-pix-pilot] create '+reason);
+    // Never resend automatically after an ambiguous provider or database result.
     try{await record({id:authorized.attempt_id,merchant_user_id:input.merchant_user_id},null)}catch{/* leave claimed for reconciliation */}
-    return reply(409,{error:'outcome_unconfirmed',attempt_id:authorized.attempt_id});
+    return reply(409,{error:'outcome_unconfirmed',reason,attempt_id:authorized.attempt_id});
    }
-  }catch{return reply(409,{error:'pilot_operation_unconfirmed'})}
+  }catch(e){const reason=safeError(e);console.warn('[mp-pix-pilot] '+input.action+' '+reason);return reply(409,{error:'pilot_operation_unconfirmed',reason})}
  };
 }

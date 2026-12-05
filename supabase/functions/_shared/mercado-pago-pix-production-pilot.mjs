@@ -12,7 +12,10 @@ function validate(context,attempt,now){
 async function request(url,context,options,fetcher){
  let response;
  try{response=await fetcher(url,{...options,headers:{accept:'application/json',authorization:'Bearer '+context.access_token,...options.headers},redirect:'error',signal:AbortSignal.timeout(12000)})}catch{throw Error('payment_outcome_unknown')}
- if(!response.ok)throw Error('payment_not_confirmed');
+ if(!response.ok){
+  let code='';try{const d=await response.json();const raw=String(d?.cause?.[0]?.code??'');if(/^\d{1,6}$/.test(raw))code='_'+raw;}catch{}
+  throw Error('provider_http_'+response.status+code);
+ }
  try{return await response.json()}catch{throw Error('payment_outcome_unknown')}
 }
 function verify(body,context,attempt,reference){
@@ -27,8 +30,8 @@ export async function createProductionPilotPix(context,attempt,payer,{fetcher=fe
  if(typeof payer?.email!=='string'||payer.email.length>254||!/^\S+@\S+\.\S+$/.test(payer.email)||!['CPF','CNPJ'].includes(payer.identification_type)||typeof payer.identification_number!=='string'||!/^\d{11}$|^\d{14}$/.test(payer.identification_number)||(payer.identification_type==='CPF'?payer.identification_number.length!==11:payer.identification_number.length!==14))throw Error('invalid_pilot_buyer');
  const body=await request(base,context,{method:'POST',headers:{'content-type':'application/json','X-Idempotency-Key':attempt.id},body:JSON.stringify({transaction_amount:attempt.amount_cents/100,payment_method_id:'pix',description:'Pitacco - piloto de homologação',external_reference:reference,notification_url:'https://pitacco.com.br/api/integrations/webhooks/mercado-pago/production',payer:{email:payer.email,identification:{type:payer.identification_type,number:payer.identification_number}}})},fetcher);
  const result=verify(body,context,attempt,reference),qr=body.point_of_interaction?.transaction_data;
- if(result.status!=='pending'||typeof qr?.qr_code!=='string'||qr.qr_code.length<20||qr.qr_code.length>4096||typeof qr.qr_code_base64!=='string'||qr.qr_code_base64.length>300000||!/^[A-Za-z0-9+/]+={0,2}$/.test(qr.qr_code_base64))throw Error('pix_qr_unconfirmed');
- return {...result,qr_code:qr.qr_code,qr_code_base64:qr.qr_code_base64};
+ if(result.status==='pending'&&typeof qr?.qr_code==='string'&&qr.qr_code.length>=20&&qr.qr_code.length<=4096&&typeof qr.qr_code_base64==='string'&&qr.qr_code_base64.length<=300000&&/^[A-Za-z0-9+/]+={0,2}$/.test(qr.qr_code_base64))return {...result,qr_code:qr.qr_code,qr_code_base64:qr.qr_code_base64};
+ return result;
 }
 export async function readProductionPilotPix(context,attempt,paymentId,{fetcher=fetch,now=Date.now()}={}){
  const reference=validate(context,attempt,now);
@@ -44,8 +47,9 @@ export async function readProductionPilotPix(context,attempt,paymentId,{fetcher=
 export async function recoverProductionPilotPix(context,attempt,{fetcher=fetch,now=Date.now()}={}){
  const reference=validate(context,attempt,now);
  if(!['claimed','unknown'].includes(attempt.dispatch_state)||attempt.payment_id!=null)throw Error('attempt_not_recoverable');
- const url=new URL(base+'/search');url.searchParams.set('external_reference',reference);url.searchParams.set('limit','2');
+ const url=new URL(base+'/search');url.searchParams.set('external_reference',reference);url.searchParams.set('limit','2');url.searchParams.set('sort','date_created');url.searchParams.set('criteria','desc');url.searchParams.set('range','date_created');url.searchParams.set('begin_date','NOW-1DAYS');url.searchParams.set('end_date','NOW');
  const body=await request(url.href,context,{method:'GET'},fetcher);
+ if(Array.isArray(body?.results)&&body.results.length===0&&body.paging?.total===0)throw Error('payment_not_found');
  if(!Array.isArray(body?.results)||!Number.isSafeInteger(body?.paging?.total)||body.paging.total!==body.results.length||body.results.length!==1)throw Error('payment_outcome_unknown');
  const id=numeric(body.results[0]?.id);
  if(!id)throw Error('payment_scope_unconfirmed');
