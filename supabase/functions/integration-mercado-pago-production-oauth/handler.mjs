@@ -49,7 +49,8 @@ export function createMercadoPagoProductionOAuth({enabled,supabaseUrl,publicKey,
   try{
    if(input.action==='status'){
     const s=await rpc('pitacco_mp_production_oauth_status',{p_store:input.store_id},true);
-    return reply(200,{connected:s?.connected===true,configured:s?.configured===true,expires_at:s?.expires_at||null,environment:'production',payments_enabled:false,split_enabled:false});
+    const pending=await rpc('pitacco_mp_production_oauth_pending_status',{p_store:input.store_id},true);
+    return reply(200,{connected:s?.connected===true,configured:s?.configured===true,expires_at:s?.expires_at||null,pending:pending?.pending_confirmation===true?pending:null,environment:'production',payments_enabled:false,split_enabled:false});
    }
    if(input.action==='start'){
     const p=await platform();
@@ -74,9 +75,12 @@ export function createMercadoPagoProductionOAuth({enabled,supabaseUrl,publicKey,
    const uid=typeof user?.id==='number'&&Number.isSafeInteger(user.id)?String(user.id):user?.id;
    if(uid!==fields.merchant_user_id)throw Error('identity_mismatch');
    const e=await sealCredentials(fields,context(input.store_id,1),keyId,masterKey);
-   const saved=await rpc('pitacco_mp_production_oauth_commit',{...ids,p_claim:c.claim,p_merchant_user_id:fields.merchant_user_id,p_expires_at:fields.expires_at,p_key_id:e.key_id,p_iv:e.iv,p_ciphertext:e.ciphertext});
-   if(saved?.connected!==true)throw Error('commit_unconfirmed');
-   return reply(200,{connected:true,environment:'production',payments_enabled:false,split_enabled:false});
+   const email=typeof user?.email==='string'?user.email:'';
+   const parts=email.split('@');
+   const hint=parts.length===2&&/^[a-zA-Z0-9._+-]+$/.test(parts[0])&&/^[a-zA-Z0-9.-]+$/.test(parts[1])&&parts[1].length<200?parts[0].slice(0,2)+'***@'+parts[1]:'';
+   const saved=await rpc('pitacco_mp_production_oauth_stage',{...ids,p_claim:c.claim,p_merchant_user_id:fields.merchant_user_id,p_account_hint:hint,p_expires_at:fields.expires_at,p_key_id:e.key_id,p_iv:e.iv,p_ciphertext:e.ciphertext});
+   if(saved?.pending_confirmation!==true||saved.claim_id!==c.claim||saved.merchant_user_id!==uid)throw Error('stage_unconfirmed');
+   return reply(200,{connected:false,pending_confirmation:true,environment:'production',payments_enabled:false,split_enabled:false});
   }catch{return reply(409,{error:'oauth_operation_unconfirmed',environment:'production'})}
  };
 }

@@ -30,8 +30,8 @@ test('binds encrypted verifier to store and session; consumes once; never return
   if(n==='pitacco_mp_production_oauth_start'){assert.equal(p.p_store,store);assert.equal(p.p_actor,actor);assert.equal(p.p_session,session);saved=p;return Response.json({started:true,claim})}
   if(n==='pitacco_mp_production_oauth_consume'){if(consumed||p.p_state_hash!==saved.p_state_hash)return new Response(null,{status:403});consumed=true;return Response.json({claim,platform_revision:1,version:1,key_id:saved.p_key_id,iv:saved.p_iv,ciphertext:saved.p_ciphertext})}
   if(n==='token'){providerCalls++;assert.equal(consumed,true);assert.equal(p.test_token,'false');assert.equal(p.code,'fake-code');assert.equal(p.client_secret,'fake-secret');assert.match(p.code_verifier,/^[A-Za-z0-9_-]{43}$/);return Response.json({access_token:'APP_USR-fixture-access',refresh_token:'fake-refresh',user_id:456,expires_in:3600,scope:'read write offline_access',token_type:'bearer',live_mode:true})}
-  if(n==='me'){assert.equal(o.headers.authorization,'Bearer APP_USR-fixture-access');return Response.json({id:456})}
-  if(n==='pitacco_mp_production_oauth_commit'){assert.equal(p.p_claim,claim);assert.equal(p.p_store,store);assert.equal(p.p_merchant_user_id,'456');committed=await openCredentials({version:1,key_id:p.p_key_id,iv:p.p_iv,ciphertext:p.p_ciphertext},{...base,storeId:store,revision:1},async()=>key);return Response.json({connected:true})}
+  if(n==='me'){assert.equal(o.headers.authorization,'Bearer APP_USR-fixture-access');return Response.json({id:456,email:'merchant@example.invalid'})}
+  if(n==='pitacco_mp_production_oauth_stage'){assert.equal(p.p_claim,claim);assert.equal(p.p_store,store);assert.equal(p.p_merchant_user_id,'456');assert.equal(p.p_account_hint,'me***@example.invalid');committed=await openCredentials({version:1,key_id:p.p_key_id,iv:p.p_iv,ciphertext:p.p_ciphertext},{...base,storeId:store,revision:1},async()=>key);return Response.json({pending_confirmation:true,claim_id:claim,merchant_user_id:'456'})}
   assert.fail('unexpected call '+n)
  }});
  const start=await receiver(req({action:'start',store_id:store}));assert.equal(start.status,200);
@@ -40,7 +40,7 @@ test('binds encrypted verifier to store and session; consumes once; never return
  assert.equal(JSON.stringify(saved).includes(state),false);
  const body={action:'complete',store_id:store,code:'fake-code',state};
  const completed=await receiver(req(body));assert.equal(completed.status,200);
- assert.deepEqual(await completed.json(),{connected:true,environment:'production',payments_enabled:false,split_enabled:false});
+ assert.deepEqual(await completed.json(),{connected:false,pending_confirmation:true,environment:'production',payments_enabled:false,split_enabled:false});
  assert.equal(committed.access_token,'APP_USR-fixture-access');assert.equal(committed.refresh_token,'fake-refresh');
  assert.equal((await receiver(req(body))).status,409);assert.equal(providerCalls,1);
 });
