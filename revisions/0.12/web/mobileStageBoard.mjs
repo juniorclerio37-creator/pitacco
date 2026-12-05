@@ -41,3 +41,14 @@ export function reopenMobileStages(collapsed,stages){
  if(!stages.some(id=>collapsed[id]===true))return collapsed;
  return {...collapsed,...Object.fromEntries(stages.map(id=>[id,false]))};
 }
+
+/** Read-only presentation policy; uncertain or mixed configuration fails open to manual analysis. */
+export function tabletAcceptanceMode(rows){
+ if(!Array.isArray(rows))return 'unknown';
+ const enabled=rows.filter(r=>r?.enabled===true);
+ if(!enabled.length||enabled.some(r=>!['automatic','manual'].includes(r.mode)))return 'unknown';
+ return enabled.every(r=>r.mode==='automatic')?'automatic':enabled.every(r=>r.mode==='manual')?'manual':'mixed';
+}
+export function tabletMainStageIds(mode,wide=false){
+ return mode==='automatic'?['preparing','ready','delivery']:wide?['analysis','preparing','ready','delivery']:['analysis','preparing','ready'];
+}

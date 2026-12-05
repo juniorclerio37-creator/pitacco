@@ -4,7 +4,7 @@ import './pedidos.css';
 import PartnerDeliveryCard from './PartnerDeliveryCard.jsx';
 import {useOwnReturns,OwnReturnCard,OwnReturnDialog} from './OwnReturnBoard.jsx';
 import {partitionOwnReturns} from './ownReturnBoard.mjs';
-import {mobileStageGroups,mobileSectionExpanded,mobileAttentionSnapshot,mobileNewAttentionStages,reopenMobileStages} from './mobileStageBoard.mjs';
+import {mobileStageGroups,mobileSectionExpanded,mobileAttentionSnapshot,mobileNewAttentionStages,reopenMobileStages,tabletAcceptanceMode,tabletMainStageIds} from './mobileStageBoard.mjs';
 import {nativeIfoodCancelCandidate} from './partner-delivery-card.mjs';
 import {usePartnerDeliveryCards} from './usePartnerDeliveryCards.mjs';
 import {observeWindowsBoardHeight} from './windowsBoardHeight.mjs';
@@ -25,16 +25,16 @@ const emptyStageIcons={analysis:ClipboardList,preparing:ChefHat,ready:ShoppingBa
 function EmptyStage({id}){const Icon=emptyStageIcons[id]||ClipboardList;return <><span className="pedidos-empty-art" aria-hidden="true"><Icon size={50} strokeWidth={1.5}/></span><span>Nenhum pedido nesta etapa</span></>}
 const terminal=new Set(['completed','cancelled','rejected']);
 const tabletBoardQuery='(min-width: 600px), (min-width: 480px) and (min-height: 700px)';
-const tabletActiveStages=new Set(['analysis','preparing','ready','delivery']);
-function useTabletOrderBoard(enabled){
- const [wide,setWide]=useState(()=>enabled&&typeof window!=='undefined'&&window.matchMedia(tabletBoardQuery).matches);
+const tabletLandscapeQuery='(min-width: 900px) and (orientation: landscape)';
+function useTabletOrderBoard(enabled,queryText=tabletBoardQuery){
+ const [wide,setWide]=useState(()=>enabled&&typeof window!=='undefined'&&window.matchMedia(queryText).matches);
  useEffect(()=>{
   if(!enabled){setWide(false);return;}
-  const query=window.matchMedia(tabletBoardQuery);
+  const query=window.matchMedia(queryText);
   const update=()=>setWide(query.matches);
   update();query.addEventListener('change',update);
   return()=>query.removeEventListener('change',update);
- },[enabled]);
+ },[enabled,queryText]);
  return enabled&&wide;
 }
 const brl=n=>Number(n||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
@@ -94,6 +94,28 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const [layout,setLayout]=useState('columns');
  const [mobileCollapsed,setMobileCollapsed]=useState({});
  const tabletBoard=useTabletOrderBoard(mobileLayout);
+ const tabletWide=useTabletOrderBoard(mobileLayout,tabletLandscapeQuery);
+ const [tabletAcceptance,setTabletAcceptance]=useState(null);
+ const tabletMode=tabletAcceptance?.storeId===storeId?tabletAcceptance.mode:'unknown';
+ const tabletActiveStages=new Set(tabletMainStageIds(tabletMode,tabletWide));
+ useEffect(()=>{
+  if(!tabletBoard||!client||!storeId)return;
+  let stopped=false,running=false;
+  async function refresh(){
+   if(stopped||running)return;
+   running=true;
+   try{
+    const {data,error}=await client.from('acceptance_settings').select('source,mode,enabled').eq('store_id',storeId);
+    if(!stopped)setTabletAcceptance({storeId,mode:error?'unknown':tabletAcceptanceMode(data)});
+   }catch{if(!stopped)setTabletAcceptance({storeId,mode:'unknown'});}
+   finally{running=false;}
+  }
+  void refresh();
+  const timer=setInterval(refresh,5000);
+  const onVisible=()=>{if(document.visibilityState==='visible')void refresh()};
+  document.addEventListener('visibilitychange',onVisible);
+  return()=>{stopped=true;clearInterval(timer);document.removeEventListener('visibilitychange',onVisible)};
+ },[tabletBoard,client,storeId]);
  const [tabletHistory,setTabletHistory]=useState(null);
  const mobileSections=useRef(new Map());
  const attentionRef=useRef({store:null,entries:new Map()});
@@ -206,34 +228,38 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
 
  const boardGroups=mobileLayout?mobileStageGroups(filtered,boardStage,byPriority,returns):rawBoardGroups;
  const displayGroups=tabletBoard?boardGroups.filter(g=>tabletHistory?g.id===tabletHistory:tabletActiveStages.has(g.id)):boardGroups;
+ const tabletPendingCount=counts.analysis||0;
+ const tabletModeLabel=tabletMode==='automatic'?'Aceite automático ativado':tabletMode==='manual'?'Aceite manual':tabletMode==='mixed'?'Aceite misto':'Aceite não confirmado';
+ const tabletShortcuts=boardGroups.filter(g=>!tabletBoard||(!tabletActiveStages.has(g.id)||g.id===tabletHistory)&&!(tabletMode==='automatic'&&g.id==='analysis'&&!tabletPendingCount&&tabletHistory!=='analysis'));
  const waitingReturnCount=allReturns.active.filter(r=>r.state==='at_store').length;
  const returnVisible=mobileLayout||filter==='all'||filter==='delivery';
  const activeReturnCards=returnVisible?returns.active:[];
  return <div className={"pitacco-pedidos windows-cards-only"+(popupLayout?"":" web-compact-orders")+(mobileLayout?" mobile-order-board":"")+(tabletBoard?" mobile-tablet-board":"")} data-layout={!popupLayout&&client&&storeId?layout:"columns"}>
-  <header className="pedidos-heading"><div><h2>Pedidos</h2>{mobileLayout?<p className="mobile-order-summary">Acompanhe todas as etapas</p>:<p>Acompanhe e processe os pedidos da sua loja.</p>}</div><span>Pedidos sincronizados com a loja</span>{popupLayout&&onNewOrder&&<button type="button" className="windows-order-create" onClick={onNewOrder}><Plus size={21} aria-hidden="true"/> Novo Pedido</button>}</header>
+  <header className="pedidos-heading"><div><h2>Pedidos</h2>{mobileLayout?<p className="mobile-order-summary">Acompanhe todas as etapas</p>:<p>Acompanhe e processe os pedidos da sua loja.</p>}</div><span>Pedidos sincronizados com a loja</span>{tabletBoard&&<small className="tablet-acceptance-mode" data-mode={tabletMode}>{tabletModeLabel}</small>}{popupLayout&&onNewOrder&&<button type="button" className="windows-order-create" onClick={onNewOrder}><Plus size={21} aria-hidden="true"/> Novo Pedido</button>}</header>
   {!popupLayout&&client&&storeId&&<nav className="pedidos-layout-switch" aria-label="Visualização dos pedidos">
    <button type="button" className={layout==='columns'?'active':''} aria-pressed={layout==='columns'} onClick={()=>setLayout('columns')}>Colunas</button>
    <button type="button" className={layout==='routes'?'active':''} aria-pressed={layout==='routes'} onClick={()=>setLayout('routes')}>Roteirização</button>
   </nav>}
   {!popupLayout&&client&&storeId&&layout==='routes'&&<FleetTracking client={client} storeId={storeId} onBack={()=>setLayout('columns')}/>}
 
-  {merchantLayout?<div className="pedidos-kpis">{summary.map(([key,label,Icon])=><button key={key} className={'pedidos-kpi '+(filter===key?'selected':'')} onClick={()=>setFilter(key)}>
+  {!mobileLayout&&(merchantLayout?<div className="pedidos-kpis">{summary.map(([key,label,Icon])=><button key={key} className={'pedidos-kpi '+(filter===key?'selected':'')} onClick={()=>setFilter(key)}>
    <Icon size={23} aria-hidden="true"/><span><strong>{counts[key]}</strong>{label}</span>
   </button>)}<div className="pedidos-kpi"><TrendingUp size={23} aria-hidden="true"/><span><strong>{brl(total)}</strong>Total registrado*</span></div></div>:
-  <div className="pedidos-kpis">{stages.map(([key,label])=><button key={key} className={'pedidos-kpi '+(filter===key?'selected':'')} onClick={()=>setFilter(key)}><strong>{counts[key]}</strong><span>{label}</span></button>)}<div className="pedidos-kpi"><strong>{brl(total)}</strong><span>Total registrado*</span></div></div>}
+  <div className="pedidos-kpis">{stages.map(([key,label])=><button key={key} className={'pedidos-kpi '+(filter===key?'selected':'')} onClick={()=>setFilter(key)}><strong>{counts[key]}</strong><span>{label}</span></button>)}<div className="pedidos-kpi"><strong>{brl(total)}</strong><span>Total registrado*</span></div></div>)}
   {mobileLayout&&<div className="mobile-order-search"><label><span>Buscar pedidos</span><input aria-label="Buscar pedido, cliente ou item" placeholder="Nome, telefone ou código" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>}
-  {mobileLayout?<><nav className="pedidos-tabs mobile-stage-shortcuts" aria-label={tabletBoard?"Visualização dos pedidos":"Ir para etapa do pedido"}>{tabletBoard&&<button type="button" aria-pressed={!tabletHistory} className={!tabletHistory?'selected':''} onClick={()=>setTabletHistory(null)}>Pedidos</button>}{boardGroups.filter(g=>!tabletBoard||!tabletActiveStages.has(g.id)).map(g=><button type="button" key={g.id} aria-pressed={tabletBoard?tabletHistory===g.id:undefined} className={tabletBoard&&tabletHistory===g.id?'selected':''} onClick={()=>jumpToStage(g.id)}>{g.label} ({g.items.length+g.returns.length})</button>)}</nav></>:<div className="pedidos-tabs" aria-label="Filtrar pedidos por situação"><button type="button" aria-pressed={filter==='all'} className={filter==='all'?'selected':''} onClick={()=>setFilter('all')}>{popupLayout?'Em andamento':'Pedidos'}</button>{visibleStages.map(([key,label])=><button type="button" key={key} data-order-filter={key} aria-pressed={filter===key} className={filter===key?'selected':''} onClick={()=>setFilter(key)}>{key==='completed'?'Concluídos':label} ({counts[key]})</button>)}<button type="button" aria-pressed={filter==='returned'} className={filter==='returned'?'selected':''} onClick={()=>setFilter('returned')}>Devoluções ({returns.received.length})</button>{!mobileLayout&&<input aria-label="Buscar pedido, cliente ou item" placeholder="Buscar nome, telefone ou código…" value={search} onChange={e=>setSearch(e.target.value)}/>}</div>}
+  {mobileLayout?<><nav className="pedidos-tabs mobile-stage-shortcuts" aria-label={tabletBoard?"Visualização dos pedidos":"Ir para etapa do pedido"}>{tabletBoard&&<button type="button" aria-pressed={!tabletHistory} className={!tabletHistory?'selected':''} onClick={()=>setTabletHistory(null)}>Pedidos</button>}{tabletShortcuts.map(g=><button type="button" key={g.id} aria-pressed={tabletBoard?tabletHistory===g.id:undefined} className={tabletBoard&&tabletHistory===g.id?'selected':''} onClick={()=>jumpToStage(g.id)}>{g.label} ({g.id==='analysis'&&tabletBoard?tabletPendingCount:g.items.length+g.returns.length})</button>)}</nav></>:<div className="pedidos-tabs" aria-label="Filtrar pedidos por situação"><button type="button" aria-pressed={filter==='all'} className={filter==='all'?'selected':''} onClick={()=>setFilter('all')}>{popupLayout?'Em andamento':'Pedidos'}</button>{visibleStages.map(([key,label])=><button type="button" key={key} data-order-filter={key} aria-pressed={filter===key} className={filter===key?'selected':''} onClick={()=>setFilter(key)}>{key==='completed'?'Concluídos':label} ({counts[key]})</button>)}<button type="button" aria-pressed={filter==='returned'} className={filter==='returned'?'selected':''} onClick={()=>setFilter('returned')}>Devoluções ({returns.received.length})</button>{!mobileLayout&&<input aria-label="Buscar pedido, cliente ou item" placeholder="Buscar nome, telefone ou código…" value={search} onChange={e=>setSearch(e.target.value)}/>}</div>}
+  {tabletBoard&&tabletMode==='automatic'&&tabletPendingCount>0&&<button type="button" className="tablet-pending-banner" onClick={()=>{setSearch('');setTabletHistory('analysis')}}><strong>{tabletPendingCount} {tabletPendingCount===1?'pedido aguardando':'pedidos aguardando'} análise</strong><span>Conferir pedidos pendentes</span></button>}
   {mobileLayout&&waitingReturnCount>0&&<button type="button" className="mobile-return-banner" onClick={()=>{setSearch('');jumpToStage('delivery')}}><strong>{waitingReturnCount} {waitingReturnCount===1?'devolução aguardando':'devoluções aguardando'} conferência</strong><span>Conferir em Em entrega</span></button>}
   {!!lateOrders.length&&<div className="order-deadline-alert" role="alert"><strong>{lateOrders.length} {lateOrders.length===1?'pedido em atraso':'pedidos em atraso'}</strong> · {lateOrders.map(o=>'#'+number(o)).join(', ')}</div>}
   {groupNotice&&<p role="status" className="notice">{groupNotice}</p>}
   {groupMode&&<div className="group-order-toolbar"><strong>{groupedOrders.length} pedidos selecionados</strong><span>Marque pedidos prontos de entrega própria.</span><button type="button" className="secondary" onClick={clearGroup}>Cancelar</button><button type="button" className="primary" disabled={groupedOrders.length<2||busy} onClick={()=>setGroupOpen(true)}>Selecionar entregador</button></div>}
   {groupOpen&&<GroupDeliveryDialog key={storeId} client={client} storeId={storeId} orders={groupedOrders} deliveryIds={groupedOrders.map(o=>deliveriesByOrder.get(o.id).id)} onClose={()=>setGroupOpen(false)} onSuccess={count=>{clearGroup();setGroupNotice(count+' pedidos agrupados. Aguardando coleta e saída do entregador.')}}/>}
-  <div className="pedidos-split"><div ref={fillWindowsBoard?windowsBoardRef:undefined} className={"pedidos-list"+(showWindowsBoard&&!mobileLayout?" pedidos-kanban":mobileLayout?" mobile-order-grid":"")+(fillWindowsBoard?" windows-fill-board":"")+(tabletBoard&&!tabletHistory?" mobile-tablet-active":"")+(tabletBoard&&tabletHistory?" mobile-tablet-history":"")} aria-label={showWindowsBoard?(mobileLayout?"Quadro de pedidos":popupLayout?"Quadro de pedidos em andamento":"Quadro de pedidos"):undefined}>
+  <div className="pedidos-split"><div ref={fillWindowsBoard?windowsBoardRef:undefined} className={"pedidos-list"+(showWindowsBoard&&!mobileLayout?" pedidos-kanban":mobileLayout?" mobile-order-grid":"")+(fillWindowsBoard?" windows-fill-board":"")+(tabletBoard&&!tabletHistory?" mobile-tablet-active":"")+(tabletBoard&&tabletHistory?" mobile-tablet-history":"")} style={tabletBoard&&!tabletHistory?{'--tablet-columns':tabletActiveStages.size}:undefined} aria-label={showWindowsBoard?(mobileLayout?"Quadro de pedidos":popupLayout?"Quadro de pedidos em andamento":"Quadro de pedidos"):undefined}>
    {!mobileLayout&&!showWindowsBoard&&filtered.length===0&&!activeReturnCards.length&&filter!=='returned'&&<p className="pedidos-list-empty" role="status">{filter==='completed'?'Nenhum pedido concluído encontrado.':filter==='cancelled'?'Nenhum pedido cancelado ou recusado encontrado.':'Nenhum pedido encontrado.'}</p>}
    {displayGroups.map(group=><section className="pedidos-stage-column" data-stage={group.id} key={group.id} ref={mobileLayout?node=>{if(node)mobileSections.current.set(group.id,node);else mobileSections.current.delete(group.id)}:undefined}>
     {mobileLayout&&!tabletBoard&&<button type="button" className="mobile-stage-toggle" aria-expanded={mobileSectionExpanded(mobileCollapsed,group.id)} onClick={()=>setMobileCollapsed(prev=>({...prev,[group.id]:mobileSectionExpanded(prev,group.id)}))}><strong>{group.label}</strong>{group.id==='delivery'&&allReturns.active.length>0&&<small className="mobile-return-warning">{allReturns.active.length} em devolução</small>}<span>{group.items.length+group.returns.length}</span><ChevronDown size={18} aria-hidden="true"/></button>}
     {(!mobileLayout||tabletBoard||mobileSectionExpanded(mobileCollapsed,group.id))&&<>
-    {((showWindowsBoard&&!mobileLayout)||tabletBoard)&&<header className="pedidos-stage-title"><strong>{group.label}</strong>{tabletBoard&&group.id==='delivery'&&allReturns.active.length>0&&<small className="mobile-return-warning">{allReturns.active.length} em devolução</small>}<span>{group.items.length+(mobileLayout?group.returns.length:group.id==='delivery'?activeReturnCards.length:0)}</span></header>}
+    {((showWindowsBoard&&!mobileLayout)||tabletBoard)&&<header className="pedidos-stage-title"><strong>{tabletBoard&&tabletActiveStages.has(group.id)&&React.createElement(emptyStageIcons[group.id]||ClipboardList,{size:16,"aria-hidden":true})}{group.label}</strong>{tabletBoard&&group.id==='delivery'&&allReturns.active.length>0&&<small className="mobile-return-warning">{allReturns.active.length} em devolução</small>}<span>{group.items.length+(mobileLayout?group.returns.length:group.id==='delivery'?activeReturnCards.length:0)}</span></header>}
     {(group.id==='ready')&&client&&storeId&&!groupMode&&<button type="button" className="group-orders-start secondary" disabled={busy||groupEligible.length<2} onClick={()=>{setGroupNotice('');setGroupMode(true);setGroupIds([])}}>{popupLayout&&<Plus size={16} aria-hidden="true"/>}Agrupar pedidos</button>}
     {showWindowsBoard&&group.items.length===0&&!mobileLayout&&!(group.id==='delivery'&&activeReturnCards.length)&&<p className="pedidos-stage-empty">{popupLayout?<EmptyStage id={group.id}/>:"Nenhum pedido nesta etapa"}</p>}
     {mobileLayout?group.returns.map(r=><OwnReturnCard key={r.delivery_id} row={r} onOpen={()=>openReturn(r)}/>):((group.id==='delivery'||group.id==='all')&&returnVisible)&&activeReturnCards.map(r=><OwnReturnCard key={r.delivery_id} row={r} onOpen={()=>openReturn(r)}/>)}

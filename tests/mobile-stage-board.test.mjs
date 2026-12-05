@@ -1,3 +1,4 @@
+import {tabletAcceptanceMode,tabletMainStageIds} from '../revisions/0.12/web/mobileStageBoard.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import {mobileStageGroups,mobileSectionExpanded,mobileAttentionSnapshot,mobileNewAttentionStages,reopenMobileStages} from '../revisions/0.12/web/mobileStageBoard.mjs';
 const rows=['analysis','preparing','ready','delivery','scheduled','completed','cancelled','rejected','historical'].map((state,i)=>({id:String(i),state}));
 const returns={orderIds:new Set(['3']),active:[{delivery_id:'r',order_id:'3'}],received:[{delivery_id:'done',order_id:'old'}]};
@@ -7,3 +8,16 @@ test('empty stages remain visible and collapse is independent',()=>{assert.equal
 test('new pending order replaces one that advanced without losing attention',()=>{const r={orderIds:new Set(),active:[],received:[]};const before=mobileAttentionSnapshot([{id:'a',state:'analysis'}],o=>o.state,r);const after=mobileAttentionSnapshot([{id:'a',state:'preparing'},{id:'b',state:'analysis'}],o=>o.state,r);assert.deepEqual(mobileNewAttentionStages(before,after),['preparing','analysis']);assert.deepEqual(reopenMobileStages({analysis:true,preparing:true,ready:true},mobileNewAttentionStages(before,after)),{analysis:false,preparing:false,ready:true})});
 test('return arrival reopens delivery once and never reopens from repeated poll',()=>{const r={orderIds:new Set(['a']),active:[{delivery_id:'d',state:'returning'}]};const before=mobileAttentionSnapshot([{id:'a',state:'delivery'}],o=>o.state,r);const after=mobileAttentionSnapshot([],(o)=>o.state,{...r,active:[{delivery_id:'d',state:'at_store'}]});assert.deepEqual(mobileNewAttentionStages(before,after),['delivery']);assert.deepEqual(mobileNewAttentionStages(after,after),[]);const closed={delivery:true};assert.equal(reopenMobileStages(closed,[]),closed)});
 test('completed and cancelled orders never force operational sections open',()=>{const r={orderIds:new Set(),active:[]};const after=mobileAttentionSnapshot([{id:'a',state:'completed'},{id:'b',state:'cancelled'}],o=>o.state,r);assert.equal(after.size,0)});
+
+test('tablet lanes follow all enabled origins, never hide manual or uncertain acceptance',()=>{
+ assert.equal(tabletAcceptanceMode([{enabled:true,mode:'automatic'},{enabled:false,mode:'manual'}]),'automatic');
+ assert.equal(tabletAcceptanceMode([{enabled:true,mode:'automatic'},{enabled:true,mode:'manual'}]),'mixed');
+ assert.equal(tabletAcceptanceMode([]),'unknown');
+ assert.equal(tabletAcceptanceMode(null),'unknown');
+ assert.deepEqual(tabletMainStageIds('automatic'),['preparing','ready','delivery']);
+ assert.deepEqual(tabletMainStageIds('automatic',true),['preparing','ready','delivery']);
+ for(const mode of ['manual','mixed','unknown']){
+  assert.deepEqual(tabletMainStageIds(mode),['analysis','preparing','ready']);
+  assert.deepEqual(tabletMainStageIds(mode,true),['analysis','preparing','ready','delivery']);
+ }
+});
