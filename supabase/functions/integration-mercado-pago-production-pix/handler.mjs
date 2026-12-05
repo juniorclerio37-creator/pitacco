@@ -1,3 +1,4 @@
+import {reconcilePilotWebhook} from '../_shared/mercado-pago-pilot-webhook-confirmation.mjs';
 import {openCredentials} from '../_shared/integration-credential-crypto.mjs';
 import {createProductionPilotPix,readProductionPilotPix,recoverProductionPilotPix} from '../_shared/mercado-pago-pix-production-pilot.mjs';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
@@ -41,7 +42,12 @@ export function createPixPilotHandler({enabled=false,supabaseUrl,publicKey,servi
   };
   const record=(a,result)=>rpc('pitacco_mp_pilot_pix_record',{...ids,p_attempt:a.id,p_payment_id:result?.payment_id||null,p_status:result?.status||null,p_amount_cents:100,p_merchant_user_id:a.merchant_user_id});
   try{
-   if(input.action==='status'){const status=await rpc('pitacco_mp_pilot_pix_status',{p_store:input.store_id},true);const retry=await rpc('pitacco_mp_pilot_pix_retry_status',{p_store:input.store_id},true);return reply(200,{...status,retry_available:retry===true});}
+   if(input.action==='status'){let status=await rpc('pitacco_mp_pilot_pix_status',{p_store:input.store_id},true);
+    // Recover any receipt that arrived before the payment ID was persisted, or whose first processing failed.
+    if(status?.ready===true&&numeric(status.payment_id)&&status.dispatch_state==='recorded'){
+     try{const result=await reconcilePilotWebhook(status.payment_id,{rpc,keyId,masterKey,fetcher,now});if(result.processed)status=await rpc('pitacco_mp_pilot_pix_status',{p_store:input.store_id},true)}catch{console.warn('[mp-pix-pilot] signed receipt reconciliation deferred')}
+    }
+    const retry=await rpc('pitacco_mp_pilot_pix_retry_status',{p_store:input.store_id},true);return reply(200,{...status,retry_available:retry===true});}
    if(input.action==='reconcile'){
     const {attempt,context}=await load(await rpc('pitacco_mp_pilot_pix_read_scope',{...ids,p_attempt:input.attempt_id}));
     const result=attempt.payment_id?await readProductionPilotPix(context,attempt,attempt.payment_id,{fetcher,now:now()}):await recoverProductionPilotPix(context,attempt,{fetcher,now:now()});
