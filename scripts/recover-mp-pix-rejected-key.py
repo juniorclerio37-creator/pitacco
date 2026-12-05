@@ -67,10 +67,7 @@ def main():
     check_provider()
     print("PAGAMENTOS LOCALIZADOS: 0")
     print("Esta operacao arquiva o registro recusado, preserva seu historico e apenas disponibiliza a geracao manual de um novo Pix de R$ 1,00. Nenhum pagamento sera enviado.")
-    with open("/dev/tty","r+") as tty:
-        tty.write("Para autorizar o arquivamento da tentativa recusada, digite LIBERAR e pressione Enter: ")
-        tty.flush()
-        answer=tty.readline().strip()
+    answer=input("Para autorizar o arquivamento da tentativa recusada, digite LIBERAR e pressione Enter: ").strip()
     require(answer=="LIBERAR","operacao nao autorizada")
     check_provider()
     # Compare complete original row at the time of the transaction, not just the status.
