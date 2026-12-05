@@ -192,7 +192,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const historyBoardStages=popupLayout?[]:[['completed','Concluídos'],['cancelled','Cancelados']];
  const auxiliaryStages=[['historical','Outros']];
  const showWindowsBoard=filter==='all';
- const fillWindowsBoard=(popupLayout&&!mobileLayout&&showWindowsBoard)||(tabletBoard&&!tabletHistory);
+ const fillWindowsBoard=popupLayout&&!mobileLayout&&showWindowsBoard||tabletBoard&&!tabletHistory;
  const windowsBoardRef=useRef(null);
  // Measure after each render: alerts, wrapping tabs and grouping controls can move the board.
  useLayoutEffect(()=>{if(fillWindowsBoard&&windowsBoardRef.current)return observeWindowsBoardHeight(windowsBoardRef.current);});
