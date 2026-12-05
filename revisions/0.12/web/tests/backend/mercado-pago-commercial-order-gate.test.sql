@@ -1,5 +1,13 @@
 begin;
 insert into public.stores(id,name) values('fc820000-0000-0000-0000-000000000001','Paid checkout fixture');
+insert into auth.users(id,email,email_confirmed_at) values('fc810000-0000-0000-0000-000000000001','paid-checkout-fixture@example.invalid',now());
+insert into public.store_members(store_id,user_id,role) values('fc820000-0000-0000-0000-000000000001','fc810000-0000-0000-0000-000000000001','gestor');
+select set_config('request.jwt.claim.sub','fc810000-0000-0000-0000-000000000001',true);
+select set_config('request.jwt.claims','{"sub":"fc810000-0000-0000-0000-000000000001","role":"authenticated"}',true);
+select public.pitacco_merchant_confirm_plan_change('fc820000-0000-0000-0000-000000000001','free','2026-11-24-v4');
+select set_config('request.jwt.claim.sub','',true);
+select set_config('request.jwt.claims','{"role":"anon"}',true);
+
 insert into pitacco_private.integration_credential_vault(provider,environment,revision,key_id,iv,ciphertext) values('mercado-pago','production',1,'v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
 insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext) values('mercado-pago','production','fc820000-0000-0000-0000-000000000001',1,'v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');
 insert into pitacco_private.mp_production_oauth_connection(store_id,merchant_user_id,platform_revision,credential_revision,expires_at) values('fc820000-0000-0000-0000-000000000001','456',1,1,now()+interval '30 days');
