@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createProductionPilotPix,readProductionPilotPix} from '../supabase/functions/_shared/mercado-pago-pix-production-pilot.mjs';
+import {createProductionPilotPix,readProductionPilotPix,recoverProductionPilotPix} from '../supabase/functions/_shared/mercado-pago-pix-production-pilot.mjs';
 const store='10000000-0000-4000-8000-000000000001',id='10000000-0000-4000-8000-000000000002';
 const context={environment:'production',live_mode:'true',confirmed:true,store_id:store,merchant_user_id:'456',access_token:'APP_USR-fixture',expires_at:'2030-01-01T00:00:00Z'};
 const attempt={id,store_id:store,amount_cents:100,authorized:true,merchant_user_id:'456',dispatch_state:'claimed'};
@@ -27,4 +27,15 @@ test('read accepts only matching payment, currency, merchant, amount and referen
 });
 test('unknown result does not retry provider operation',async()=>{
  let calls=0;await assert.rejects(createProductionPilotPix(context,attempt,payer,{now,fetcher:async()=>{calls++;throw Error('network')}}),/payment_outcome_unknown/);assert.equal(calls,1);
+});
+
+test('unknown outcome recovery searches exact reference and reads matching payment, no POST',async()=>{
+ const a={...attempt,dispatch_state:'unknown'};let reads=0;
+ const result=await recoverProductionPilotPix(context,a,{now,fetcher:async(url,o)=>{
+  assert.equal(o.method,'GET');reads++;
+  if(reads===1){assert.equal(new URL(url).searchParams.get('external_reference'),valid.external_reference);return Response.json({paging:{total:1},results:[{id:987}]})}
+  assert.equal(url,'https://api.mercadopago.com/v1/payments/987');return Response.json({...valid,status:'approved'});
+ }});
+ assert.equal(result.status,'approved');assert.equal(reads,2);
+ for(const results of [[],[{id:987},{id:988}]])await assert.rejects(recoverProductionPilotPix(context,a,{now,fetcher:async()=>Response.json({paging:{total:results.length},results})}),/payment_outcome_unknown/);
 });
