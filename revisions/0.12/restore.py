@@ -284,3 +284,12 @@ assert len(matches)==1, f'Expected one legacy team workspace ({len(matches)})'
 replacement="""{tab==='Equipe'&&active&&manager&&<StaffAccessProfiles key={selected} client={supabase} storeId={selected} members={members} currentUserId={session.user.id} currentUserName={profile?.full_name||profile?.email||session.user.email} onMembersChanged={loadDetails}/>}"""
 content=content[:matches[0].start()]+replacement+content[matches[0].end():]
 ui.write_text(content,encoding='utf-8')
+
+# Isolated OAuth return screen, after legacy app overlays.
+ui=pathlib.Path('web/src.jsx')
+content=ui.read_text(encoding='utf-8')
+anchor="createRoot(document.getElementById('root')).render(<App/>);"
+assert content.count(anchor)==1, 'Merchant OAuth callback mount anchor changed'
+content="import {captureMercadoPagoCallback,MercadoPagoOAuthCallback} from './MerchantMercadoPagoSetup.jsx';\n"+content
+content=content.replace(anchor,"createRoot(document.getElementById('root')).render(captureMercadoPagoCallback()?<MercadoPagoOAuthCallback client={supabase}/>:<App/>);",1)
+ui.write_text(content,encoding='utf-8')
