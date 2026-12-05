@@ -9,7 +9,7 @@ test('review bundle matches the existing tested SQL overlay order; excludes all 
  const paths=[...block.matchAll(/(?:docs\/sql\/|")((?:integration-|own-delivery-return-|own-return-|incident-own-return-|manual-dispatch-|automatic-dispatch-)[a-z-]+\.sql)(?:'|")/g)].map(m=>m[1]);
  assert.deepEqual(paths,unifiedSqlFiles);
  const {sql,manifest}=await loadUnifiedSql({revision:rev});
- assert.equal(manifest.files.length,39);assert.equal(manifest.productionApproved,false);assert.equal(manifest.rollbackOnly,true);
+ assert.equal(manifest.files.length,40);assert.equal(manifest.productionApproved,false);assert.equal(manifest.rollbackOnly,true);
  assert.match(sql,/^-- REVIEW ONLY/);assert.match(sql,/\nROLLBACK;\n$/);
  assert.equal([...sql.matchAll(/^begin;$/gmi)].length,1);
  assert.doesNotMatch(sql,/^commit;$/gmi);

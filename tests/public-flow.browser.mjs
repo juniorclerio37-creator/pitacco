@@ -52,7 +52,7 @@ try {
     page.setDefaultNavigationTimeout(30000);
     console.log('RUN public-flow',template,width);
     const tracking = {
-      375: { status: 'accepted', delivery_status: 'cancelada', fulfillment: 'delivery', label: 'Pedido cancelado' },
+      375: { status: template==='pitacco-v2'?'accepted':'cancelled', delivery_status: null, own_delivery_notice:template==='pitacco-v2'?'delivery_cancelled':'delivery_issue', partner_delivery_notice:'delivery_issue', delivery_code:'1234', fulfillment: 'delivery', label: 'Pedido cancelado' },
       768: { status: 'accepted', delivery_status: 'retirada', preparation_status: 'ready', fulfillment: 'delivery', label: 'Saiu para entrega' },
       1440: { status: 'accepted', delivery_status: 'entregue', preparation_status: 'completed', fulfillment: 'delivery', label: 'Entregue' }
     }[width];
@@ -583,7 +583,7 @@ try {
       assert.equal(await map.isVisible(),false);
       assert.equal(await inlineMap.isVisible(),false);
     }
-    if (width === 375) assert.equal(await page.locator('#steps li').count(), 0);
+    if (width === 375) {assert.equal(await page.locator('#steps li').count(), 0);assert.match(await page.locator('#message').innerText(),/Este pedido foi cancelado/);assert.equal(await page.locator('#deliveryPinCard').isVisible(),false);assert.equal(await page.locator('#deliveryEta').isVisible(),false);assert.equal(await page.locator('#courierLiveMap').isVisible(),false);}
     if(width===375){
       await page.evaluate(()=>localStorage.setItem('pitacco-cart:loja-teste',JSON.stringify({version:1,items:[{product_id:'agua',quantity:2,options:[]}],pending_request:'60000000-0000-4000-8000-000000000001'})));
       await page.goto(origin+'/loja-teste');

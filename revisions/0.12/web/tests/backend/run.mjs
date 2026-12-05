@@ -320,4 +320,7 @@ console.log('PASS return event projection and cancellation trigger');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/own-return-compact-confirm.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('own-return-compact-confirm.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS compact return historic price and permission validation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/own-return-public-cancelled.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('own-return-public-cancelled.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS public cancellation priority and completed return privacy');
 await db.close();
