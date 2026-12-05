@@ -5,7 +5,7 @@ insert into pitacco_private.platform_owner(user_id,login_name_hash) values('fe71
 insert into public.stores(id,name) values('fe720000-0000-0000-0000-000000000001','Pilot fixture'),('fe720000-0000-0000-0000-000000000002','Other fixture');
 insert into public.store_members(store_id,user_id,role) values('fe720000-0000-0000-0000-000000000001','fe710000-0000-0000-0000-000000000001','gestor'),('fe720000-0000-0000-0000-000000000002','fe710000-0000-0000-0000-000000000001','gestor');
 select set_config('request.jwt.claim.sub','fe710000-0000-0000-0000-000000000001',true);
-select set_config('request.jwt.claims','{"aal":"aal2","session_id":"fe710000-0000-0000-0000-000000000001"}',true);
+select set_config('request.jwt.claims','{"aal":"aal1","session_id":"fe710000-0000-0000-0000-000000000001"}',true);
 set local role authenticated;
 do $test$ begin
  begin perform public.pitacco_mp_production_oauth_authorize('fe720000-0000-0000-0000-000000000001');raise exception 'default enabled';exception when insufficient_privilege then null;end;
@@ -16,9 +16,10 @@ insert into pitacco_private.integration_credential_vault(provider,environment,re
 set local role authenticated;
 select set_config('request.jwt.claims','{"aal":"aal1","session_id":"fe710000-0000-0000-0000-000000000001"}',true);
 do $test$ begin
- begin perform public.pitacco_mp_production_oauth_authorize('fe720000-0000-0000-0000-000000000001');raise exception 'MFA bypass';exception when insufficient_privilege then null;end;
+ assert public.pitacco_mp_production_oauth_authorize('fe720000-0000-0000-0000-000000000001')->>'actor'='fe710000-0000-0000-0000-000000000001';
+ begin perform public.pitacco_owner_integration_visibility('mercado-pago');raise exception 'Control Center MFA bypass';exception when insufficient_privilege then null;end;
 end $test$;
-select set_config('request.jwt.claims','{"aal":"aal2","session_id":"fe710000-0000-0000-0000-000000000001"}',true);
+select set_config('request.jwt.claims','{"aal":"aal1","session_id":"fe710000-0000-0000-0000-000000000001"}',true);
 do $test$ begin
  assert public.pitacco_mp_production_oauth_status('fe720000-0000-0000-0000-000000000001')->>'payments_enabled'='false';
  begin perform public.pitacco_mp_production_oauth_authorize('fe720000-0000-0000-0000-000000000002');raise exception 'other store bypass';exception when insufficient_privilege then null;end;
