@@ -293,3 +293,9 @@ assert content.count(anchor)==1, 'Merchant OAuth callback mount anchor changed'
 content="import {captureMercadoPagoCallback,MercadoPagoOAuthCallback} from './MerchantMercadoPagoSetup.jsx';\n"+content
 content=content.replace(anchor,".render(<WorkspaceBoundary>{captureMercadoPagoCallback()?<MercadoPagoOAuthCallback client={supabase}/>:<App/>}</WorkspaceBoundary>);",1)
 ui.write_text(content,encoding='utf-8')
+
+# Explicit sign-out from a native merchant device must not revoke other devices.
+ui=pathlib.Path('web/src.jsx')
+content=ui.read_text(encoding='utf-8')
+content=content.replace('supabase.auth.signOut()', "supabase.auth.signOut(nativeLogin?{scope:'local'}:undefined)")
+ui.write_text(content,encoding='utf-8')
