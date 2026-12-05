@@ -245,6 +245,8 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-producti
 await db.exec(await fs.readFile(new URL('mercado-pago-production-pix-recovery.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-pilot-webhook-confirmation.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('mercado-pago-pilot-webhook-confirmation.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-commercial-oauth-enrollment.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('mercado-pago-commercial-oauth-enrollment.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-99entrega-store-vault.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS 99Entrega store credential scope and global isolation');
 console.log('PASS Lalamove merchant credential enrollment and environment isolation');
