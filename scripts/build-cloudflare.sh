@@ -60,6 +60,7 @@ cp marketing/configuracao.html "$dist_dir"/configuracao/index.html
 cp marketing/produtos.html "$dist_dir"/produtos/index.html
 cp marketing/complementos.html "$dist_dir"/complementos/index.html
 cp marketing/cardapio.html "$dist_dir"/cardapio/index.html
+cp marketing/assets/commercial-pix-checkout.mjs "$dist_dir"/assets/commercial-pix-checkout.mjs
 # Fotos migradas são servidas pelo Pitacco, sem depender da CDN da plataforma anterior.
 if [[ -d marketing/assets/brendi-acai-do-linho ]]; then
   mkdir -p "$dist_dir"/assets/brendi-acai-do-linho
