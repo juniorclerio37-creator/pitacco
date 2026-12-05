@@ -6,6 +6,7 @@ on:
       - 'revisions/0.12/**'
       - '.github/workflows/windows.yml'
       - 'scripts/configure-windows-vps.py'
+      - 'docs/sql/own-return-compact-confirm.sql'
       - 'scripts/build-windows-brand-icon.py'
       - 'config/vps-public.json'
   push:
@@ -17,6 +18,7 @@ on:
       - 'updates/**'
       - '.github/workflows/windows.yml'
       - 'scripts/configure-windows-vps.py'
+      - 'docs/sql/own-return-compact-confirm.sql'
       - 'scripts/build-windows-brand-icon.py'
       - 'config/vps-public.json'
       - '.github/workflows/unified-return-validation.yml'
