@@ -5,10 +5,12 @@ import {integrationCatalog} from './integrationCatalog.mjs';
 import {merchantIntegrationCatalog} from './integrationAvailability.mjs';
 import MerchantLalamoveSetup from './MerchantLalamoveSetup.jsx';
 import MerchantUberSetup from './MerchantUberSetup.jsx';
+import MerchantMercadoPagoSetup from './MerchantMercadoPagoSetup.jsx';
+import {validMpStatus} from './mercadoPagoOAuthBrowser.mjs';
 import MerchantDeliveryRecoverySettings from './MerchantDeliveryRecoverySettings.jsx';
 import './merchant-integration-hub.css';
 
-const labels={available:'Disponível para conectar',active:'Ativa',connected:'Conectada',attention:'Precisa de atenção',paused:'Pausada',pending:'Aguardando autorização',unknown:'Status não verificado',unpublished:'Não publicado'};
+const labels={available:'Disponível para conectar',active:'Ativa',connected:'Conectada',attention:'Precisa de atenção',paused:'Pausada',pending:'Aguardando autorização',unknown:'Status não verificado',unpublished:'Não publicado',sandbox:'Ambiente de teste'};
 const categories=['Todos','Marketplaces','Logística','Pagamentos','Comunicação'];
 const capabilityLabels={'payment.pix_online':'Pix online','payment.card_online':'Cartão online','delivery.quote':'Cotação de entrega','delivery.dispatch':'Solicitação de entregador','delivery.track':'Acompanhamento','delivery.cancel':'Cancelamento de entrega','marketplace.orders':'Sincronização de pedidos','communication.messages':'Mensagens'};
 const normalize=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -16,7 +18,7 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
  const [activation,setActivation]=useState(''),[activationBusy,setActivationBusy]=useState(false);
  const [capabilities,setCapabilities]=useState([]),[rows,setRows]=useState([]),[ifood,setIfood]=useState('unknown'),[query,setQuery]=useState(''),[category,setCategory]=useState('Todos'),[selected,setSelected]=useState(''),[loading,setLoading]=useState(false),[error,setError]=useState(false);
  const generation=useRef(0),detail=useRef(null),refreshRef=useRef(null);
- const [recoveryOpen,setRecoveryOpen]=useState(false);
+ const [recoveryOpen,setRecoveryOpen]=useState(false),[mpPilot,setMpPilot]=useState(false);
  const dialogOpen=!!selected||recoveryOpen;
  function closeDialog(){setSelected('');setRecoveryOpen(false);setActivation('')}
  useEffect(()=>{
@@ -33,12 +35,13 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
    if(!manager||!live||running)return;
    running=true;const seq=++generation.current;setLoading(true);
    try{
-    const [links,release,requests,catalog,available]=await Promise.all([
+    const [links,release,requests,catalog,available,mp]=await Promise.all([
      client.rpc('pitacco_ifood_connections',{p_store:storeId}),
      client.rpc('pitacco_ifood_linking_status'),
      client.rpc('pitacco_ifood_central_requests',{p_store:storeId}),
      client.rpc('pitacco_merchant_integration_catalog',{p_store:storeId}),
-     client.rpc('pitacco_merchant_integration_capabilities',{p_store:storeId})
+     client.rpc('pitacco_merchant_integration_capabilities',{p_store:storeId}),
+     window.location.origin==='https://app.pitacco.com.br'?client.functions.invoke('integration-mercado-pago-store-oauth',{body:{action:'status',store_id:storeId}}).catch(()=>null):Promise.resolve(null)
     ]);
     if(!live||seq!==generation.current)return;
     if(links.error||release.error||requests.error||!Array.isArray(links.data)||!Array.isArray(requests.data)||typeof release.data!=='boolean'){
@@ -47,13 +50,14 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
      const production=links.data.filter(r=>!r.test_only);
      setIfood(production.some(r=>r.enabled===true)?'active':production.length?'paused':requests.data.some(r=>['pending','awaiting'].includes(r.state))?'pending':release.data?'available':'paused');setError(false);
     }
+    setMpPilot(!mp?.error&&validMpStatus(mp?.data));
     // Missing/unavailable registry means no new providers, not a fictional release.
     setRows(catalog.error?[]:merchantIntegrationCatalog(catalog.data).filter(r=>r.provider!=='ifood'));
     setCapabilities(catalog.error||available.error||!Array.isArray(available.data)?[]:available.data.filter(x=>x&&Object.hasOwn(capabilityLabels,x.capability)).map(x=>({provider:x.provider,capability:x.capability})));
-   }catch{if(live&&seq===generation.current){setRows([]);setCapabilities([]);setIfood('unknown');setError(true)}}
+   }catch{if(live&&seq===generation.current){setRows([]);setCapabilities([]);setMpPilot(false);setIfood('unknown');setError(true)}}
    finally{running=false;if(live&&seq===generation.current)setLoading(false)}
   };
-  setRows([]);setCapabilities([]);setIfood('unknown');setSelected('');setRecoveryOpen(false);setQuery('');setCategory('Todos');setError(false);refreshRef.current=refresh;
+  setRows([]);setCapabilities([]);setMpPilot(false);setIfood('unknown');setSelected('');setRecoveryOpen(false);setQuery('');setCategory('Todos');setError(false);refreshRef.current=refresh;
   if(manager)void refresh();
   const timer=manager?setInterval(()=>{if(document.visibilityState==='visible')void refresh()},30000):null;
   const focus=()=>{if(document.visibilityState==='visible')void refresh()};
@@ -62,7 +66,8 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
  },[client,storeId,manager]);
  if(!manager)return <section className="mih-shell" aria-label="Integrações da loja"><h2>Integrações</h2><p>Somente o gestor da loja pode configurar as conexões.</p></section>;
  const legacyMarketplaces=['99food','keeta'].filter(id=>!rows.some(r=>r.provider===id)).map(provider=>({provider,state:'pending',informational:true}));
- const list=[{provider:'ifood',state:ifood},...rows,...legacyMarketplaces].flatMap(r=>{const p=integrationCatalog.find(p=>p.id===r.provider);return p?[{...p,state:r.state,revision:r.revision,enabled:r.enabled,informational:r.informational===true}]:[]});
+ const list=[{provider:'ifood',state:ifood},...rows.filter(r=>!mpPilot||r.provider!=='mercado-pago'),...legacyMarketplaces].flatMap(r=>{const p=integrationCatalog.find(p=>p.id===r.provider);return p?[{...p,state:r.state,revision:r.revision,enabled:r.enabled,informational:r.informational===true}]:[]});
+ if(mpPilot)list.push({...integrationCatalog.find(p=>p.id==='mercado-pago'),state:'sandbox'});
  list.push({id:'proprio',name:'Cardápio digital',group:'Marketplaces',mark:'P',color:'#dc681b',description:'Canal próprio de vendas da loja.',state:menu==null?'unknown':menu.enabled?'active':'unpublished'});
  const visible=list.filter(p=>(category==='Todos'||p.group===category)&&normalize(p.name+' '+p.description).includes(normalize(query.trim())));
  const current=list.find(p=>p.id===selected);
@@ -82,7 +87,7 @@ export default function MerchantIntegrationHub({client,storeId,storeName,manager
   <div className="mih-filter" aria-label="Categorias de integração">{categories.map(c=><button type="button" key={c} aria-pressed={category===c} onClick={()=>{setCategory(c);setSelected('')}}>{c}</button>)}</div>
   {visible.length===0&&<p>Nenhuma integração disponível nesta categoria ou busca.</p>}
   <div className="mih-grid">{visible.map(p=><button type="button" key={p.id} className="mih-provider" aria-haspopup="dialog" aria-expanded={p.id===selected} onClick={()=>open(p.id)}><span className="mih-mark" style={{background:p.color}}>{p.mark}</span><strong>{p.name}</strong><small>{p.description}</small><span className={'mih-state '+(p.state==='active'?'mih-active':'')}>{labels[p.state]||labels.unknown}</span><span className="mih-action">{p.informational?'Ver situação':p.state==='available'?'Conectar':'Gerenciar'}<ArrowRight size={15}/></span></button>)}</div>
-  {dialogOpen&&<dialog ref={detail} className="mih-detail mih-config-dialog" aria-label={recoveryOpen?'Configurar entregas sob demanda':'Configurar '+(current?.name||'integração')} onCancel={e=>{e.preventDefault();closeDialog()}}><div className="mih-detail-heading">{current&&<span className="mih-mark" style={{background:current.color}}>{current.mark}</span>}<h3>{recoveryOpen?'Entregas sob demanda':current?.name||'Integração'}</h3><button type="button" className="secondary" autoFocus onClick={closeDialog}>Fechar</button></div><div className="mih-config-body">{recoveryOpen?<MerchantDeliveryRecoverySettings key={storeId} client={client} storeId={storeId}/>:!current?<p role="status">Esta integração não está mais disponível para a loja.</p>:current.id==='ifood'?<IfoodConnections key={storeId} client={client} storeId={storeId} canRead={manager}/>:current.id==='proprio'?<><p>Configure a publicação e as formas de atendimento e pagamento do seu cardápio.</p><button type="button" onClick={()=>{closeDialog();onMenu?.()}}>Configurar cardápio e pagamentos</button></>:current.informational?<p>Aguardando homologação e autorização oficial. Nenhuma credencial pode ser cadastrada neste momento.</p>:<>{Number.isSafeInteger(current.revision)&&(current.enabled||current.state==='connected')&&<button type="button" disabled={activationBusy||loading} onClick={()=>void activate()}>{current.enabled?'Pausar novas operações':'Ativar conexão verificada'}</button>}{activation&&<p role="status">{activation}</p>}{current.id==='lalamove'?<MerchantLalamoveSetup key={storeId} client={client} storeId={storeId} onChanged={()=>void refreshRef.current?.()}/>:current.id==='uber-direct'?<MerchantUberSetup key={storeId} client={client} storeId={storeId} onChanged={()=>void refreshRef.current?.()}/>:<p>O serviço foi informado pelo servidor. O assistente específico ainda precisa ser disponibilizado; não envie credenciais fora do fluxo oficial.</p>}{currentCapabilities.length>0&&<section aria-label="Capacidades verificadas da conexão"><h4>Recursos autorizados nesta loja</h4><ul>{currentCapabilities.map(c=><li key={c.capability}>{capabilityLabels[c.capability]}</li>)}</ul><p>As áreas de operação precisam utilizar esta mesma autorização antes de iniciar novas transações.</p></section>}</>}</div></dialog>}
+  {dialogOpen&&<dialog ref={detail} className="mih-detail mih-config-dialog" aria-label={recoveryOpen?'Configurar entregas sob demanda':'Configurar '+(current?.name||'integração')} onCancel={e=>{e.preventDefault();closeDialog()}}><div className="mih-detail-heading">{current&&<span className="mih-mark" style={{background:current.color}}>{current.mark}</span>}<h3>{recoveryOpen?'Entregas sob demanda':current?.name||'Integração'}</h3><button type="button" className="secondary" autoFocus onClick={closeDialog}>Fechar</button></div><div className="mih-config-body">{recoveryOpen?<MerchantDeliveryRecoverySettings key={storeId} client={client} storeId={storeId}/>:!current?<p role="status">Esta integração não está mais disponível para a loja.</p>:current.id==='ifood'?<IfoodConnections key={storeId} client={client} storeId={storeId} canRead={manager}/>:current.id==='proprio'?<><p>Configure a publicação e as formas de atendimento e pagamento do seu cardápio.</p><button type="button" onClick={()=>{closeDialog();onMenu?.()}}>Configurar cardápio e pagamentos</button></>:current.id==='mercado-pago'&&mpPilot?<MerchantMercadoPagoSetup key={storeId} client={client} storeId={storeId}/>:current.informational?<p>Aguardando homologação e autorização oficial. Nenhuma credencial pode ser cadastrada neste momento.</p>:<>{Number.isSafeInteger(current.revision)&&(current.enabled||current.state==='connected')&&<button type="button" disabled={activationBusy||loading} onClick={()=>void activate()}>{current.enabled?'Pausar novas operações':'Ativar conexão verificada'}</button>}{activation&&<p role="status">{activation}</p>}{current.id==='lalamove'?<MerchantLalamoveSetup key={storeId} client={client} storeId={storeId} onChanged={()=>void refreshRef.current?.()}/>:current.id==='uber-direct'?<MerchantUberSetup key={storeId} client={client} storeId={storeId} onChanged={()=>void refreshRef.current?.()}/>:<p>O serviço foi informado pelo servidor. O assistente específico ainda precisa ser disponibilizado; não envie credenciais fora do fluxo oficial.</p>}{currentCapabilities.length>0&&<section aria-label="Capacidades verificadas da conexão"><h4>Recursos autorizados nesta loja</h4><ul>{currentCapabilities.map(c=><li key={c.capability}>{capabilityLabels[c.capability]}</li>)}</ul><p>As áreas de operação precisam utilizar esta mesma autorização antes de iniciar novas transações.</p></section>}</>}</div></dialog>}
   {(category==='Todos'||category==='Logística')&&<button type="button" className="secondary mih-recovery-button" aria-haspopup="dialog" onClick={()=>{setSelected('');setRecoveryOpen(true)}}>Configurar entregas sob demanda <ArrowRight size={15}/></button>}
   {(category==='Todos'||category==='Logística')&&<div className="mih-security"><div><strong>Despache a partir do pedido.</strong><p>Os entregadores próprios continuam com prioridade. Use Selecionar entregador no card do pedido para cotar e solicitar um parceiro liberado.</p></div>{onOrders&&<button type="button" className="secondary" onClick={onOrders}>Ir para Pedidos</button>}</div>}
   <footer className="mih-security"><ShieldCheck size={20}/><div><strong>Você decide quais serviços utilizar.</strong><p>Novos serviços só podem ser conectados após a liberação oficial. Os marketplaces pendentes são apenas informativos. Suas conexões não ativam outras lojas.</p></div></footer>
