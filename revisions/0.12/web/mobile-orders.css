@@ -131,7 +131,7 @@
  .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-list.mobile-order-grid{grid-template-columns:minmax(0,1fr)}
 }
 
-/* Phone: independent vertical sections. Tablet: four operational lanes, with history on the next row. */
+/* Phone: independent vertical sections. Tablet: the same four-column work board as Windows. */
 .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-list.mobile-order-grid{display:flex;flex-direction:column;align-items:stretch;gap:14px;overflow:visible;width:100%}
 .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-list.mobile-order-grid>.pedidos-stage-column{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));align-items:start;gap:10px;padding:10px;background:var(--mobile-surface);border:1px solid var(--mobile-line);border-radius:16px;min-height:0;scroll-margin-top:12px}
 .pitacco-mobile-orders .mobile-stage-toggle{grid-column:1/-1;display:flex;align-items:center;gap:8px;min-height:44px;width:100%;text-align:left;border:0;border-radius:10px;padding:10px 12px;background:var(--mobile-quiet);color:var(--mobile-text);cursor:pointer}
@@ -139,10 +139,33 @@
 .mobile-stage-toggle .mobile-return-warning{color:#b91c1c;font-weight:700}.pitacco-theme-dark .mobile-stage-toggle .mobile-return-warning{color:#ffadad}
 .mobile-stage-empty{grid-column:1/-1;margin:4px 3px;padding:4px;color:var(--mobile-muted);font-size:13px}
 .pitacco-mobile-orders .mobile-order-grid .group-orders-start{grid-column:1/-1}
-@media(min-width:600px){
- .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-list.mobile-order-grid{display:grid;grid-template-columns:repeat(4,minmax(270px,1fr));grid-auto-flow:row;align-items:start;gap:12px;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scrollbar-width:thin;padding-bottom:8px}
- .pitacco-mobile-orders .pitacco-pedidos.mobile-order-board .pedidos-list.mobile-order-grid>.pedidos-stage-column{grid-template-columns:minmax(0,1fr);min-width:0;align-content:start}
-}
+/* Use the shared Windows stage headings, empty state and original card markup.
+   Never impose a minimum lane width: all four lanes must fit the viewport. */
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-list.mobile-tablet-active{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1.12fr) minmax(0,1fr);grid-auto-flow:row;grid-template-rows:minmax(0,1fr);align-items:stretch;gap:6px;max-width:100%;min-width:0;height:var(--windows-board-height,480px);overflow:hidden;padding:0}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-list.mobile-tablet-active>.pedidos-stage-column{display:flex;flex-direction:column;min-width:0;min-height:0;gap:7px;padding:5px;background:var(--mobile-bg);border:1px solid var(--mobile-line);border-radius:12px;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-width:thin}
+.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-active>.pedidos-stage-column>*{flex-shrink:0;min-width:0;max-width:100%}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-stage-title{position:sticky;top:0;z-index:1;flex-wrap:wrap;gap:4px;padding:8px 3px;border-bottom:1px solid var(--mobile-line);background:var(--mobile-bg);font-size:clamp(10px,1.7vw,16px);line-height:1.2}
+.pitacco-mobile-orders .mobile-tablet-board .pedidos-stage-title strong{white-space:normal;overflow-wrap:anywhere}
+.pitacco-mobile-orders .mobile-tablet-board .pedidos-stage-title span{min-width:18px;padding:2px 5px}
+.pitacco-mobile-orders .mobile-tablet-board .mobile-return-warning{font-size:10px;color:#b91c1c;flex-basis:100%}
+.pitacco-mobile-orders.pitacco-theme-dark .mobile-tablet-board .mobile-return-warning{color:#ffadad}
+.pitacco-mobile-orders .mobile-tablet-board .pedidos-stage-empty{min-height:100px;overflow-wrap:anywhere}
+.pitacco-mobile-orders .mobile-tablet-board .pedidos-empty-art{max-width:100%}
+.pitacco-mobile-orders .mobile-tablet-board .pedidos-empty-art svg{max-width:100%}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card.order-card{border-radius:12px;min-width:0;width:100%}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card-select{padding:8px 6px;min-width:0}
+.pitacco-mobile-orders .mobile-tablet-board .pedidos-compact-content{min-width:0}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-heading{gap:4px;flex-wrap:wrap}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-number{font-size:clamp(12px,1.7vw,16px)}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-total{font-size:clamp(11px,1.6vw,14px);padding:3px 5px;max-width:100%;overflow-wrap:anywhere}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board :is(.pedidos-compact-customer,.pedidos-compact-item){font-size:clamp(11px,1.6vw,14px)}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-compact-meta :is(.pedidos-payment-pill,.pedidos-delivery-badge,.store-stage){font-size:10px;padding:3px 5px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card-actions{margin:0 5px;padding:6px 0;gap:4px;min-width:0}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card-actions>button{min-width:0;max-width:100%;min-height:34px;padding:5px 4px;font-size:11px;white-space:normal;overflow-wrap:anywhere}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-card-actions>button.primary{flex:1 1 100%}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .group-orders-start{padding:5px 3px;font-size:11px;white-space:normal;min-width:0;overflow-wrap:anywhere}
+.pitacco-mobile-orders .pitacco-pedidos.mobile-order-board.mobile-tablet-board .pedidos-list.mobile-tablet-history>.pedidos-stage-column{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
+.pitacco-mobile-orders .mobile-tablet-board .mobile-tablet-history .pedidos-stage-title{grid-column:1/-1}
 
 /* Keep operational warnings visible even while searching or folding sections. */
 .pitacco-mobile-orders .mobile-return-banner{display:grid;gap:4px;width:100%;text-align:left;padding:12px 14px;border:1px solid #dc2626;border-radius:12px;background:#fee2e2;color:#991b1b;min-height:44px;cursor:pointer}
