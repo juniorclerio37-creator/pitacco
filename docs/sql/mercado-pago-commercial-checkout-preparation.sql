@@ -29,16 +29,18 @@ revoke all on function pitacco_private.mp_commercial_pix_ready(uuid) from public
 -- Add a separate online payment method without placing it into the normal
 -- PDV/public configuration arrays or altering manual Pix. Keep existing
 -- checkout behavior for every other method.
-do $migration$
-declare d text; anchor text:='select coalesce(p_payment=any(methods) or';
-begin
- d:=pg_get_functiondef('pitacco_private.checkout_channel_payment_allowed(uuid,uuid,text,text[],text[])'::regprocedure);
- if strpos(d,anchor)=0 then raise exception 'Unexpected checkout payment validation definition';end if;
- d:=replace(d,anchor,'select case when p_payment=''pix_mercado_pago'' then pitacco_private.mp_commercial_pix_ready(p_store) and not (auth.uid() is not null and public.is_store_manager(p_store) and current_setting(''pitacco.pdv_checkout_scope'',true) is not distinct from p_store::text||'':''||p_request::text) else coalesce(p_payment=any(methods) or');
- if strpos(d,'false)')=0 then raise exception 'Unexpected checkout expression';end if;
- if strpos(d,'false)'||chr(10)||' from')=0 then raise exception 'Unexpected checkout expression boundary';end if;
- execute replace(d,'false)'||chr(10)||' from','false) end'||chr(10)||' from');
-end $migration$;
+create or replace function pitacco_private.checkout_channel_payment_allowed(p_store uuid,p_request uuid,p_payment text,p_public text[],p_pdv text[])
+returns boolean language sql stable set search_path='' as $f$
+ select case when p_payment='pix_mercado_pago' then
+  pitacco_private.mp_commercial_pix_ready(p_store)
+  and not (auth.uid() is not null and public.is_store_manager(p_store) and current_setting('pitacco.pdv_checkout_scope',true) is not distinct from p_store::text||':'||p_request::text)
+ else coalesce(p_payment=any(methods) or
+ (p_payment in ('cartao_credito','cartao_debito') and 'cartao_entrega'=any(methods)),false) end
+ from (select case when auth.uid() is not null and public.is_store_manager(p_store)
+ and current_setting('pitacco.pdv_checkout_scope',true)=p_store::text||':'||p_request::text
+ then coalesce(p_pdv,p_public) else p_public end methods) s
+$f$;
+revoke all on function pitacco_private.checkout_channel_payment_allowed(uuid,uuid,text,text[],text[]) from public,anon,authenticated,service_role;
 
 -- Store the validated request privately for eventual server-side finalization.
 -- No CPF, payer email, credentials or browser-visible token is stored here.
