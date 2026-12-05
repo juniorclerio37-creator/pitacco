@@ -229,6 +229,8 @@ await db.exec(await fs.readFile(new URL('integration-delivery-hub-ledger.test.sq
 console.log('PASS unified delivery quote ledger and reservation isolation');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-hub-lalamove-merchant-setup.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-lalamove-merchant-setup.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-production-pilot-oauth.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('mercado-pago-production-pilot-oauth.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('../../../docs/sql/integration-configuration-visibility.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-configuration-visibility.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-99entrega-store-vault.test.sql',fixtureDirectory),'utf8'));
