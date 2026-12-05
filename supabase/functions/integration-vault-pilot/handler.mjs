@@ -27,6 +27,24 @@ export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,ke
   if(!auth||!/^Bearer [^\s]+$/.test(auth)||auth==='Bearer '+serviceKey)return reply(401,{error:'Sessão administrativa necessária.'});
   let input;
   try{input=await readBounded(request)}catch{return reply(400,{error:'Solicitação inválida.'})}
+  if(input?.action==='save_mercado_pago_platform'){
+   const {environment,expected_revision,fields}=input;
+   const keys=['client_id','client_secret','public_key','access_token','webhook_secret'];
+   if(Object.keys(input).sort().join(',')!=='action,environment,expected_revision,fields'||!['sandbox','production'].includes(environment)||!Number.isSafeInteger(expected_revision)||expected_revision<0||!fields||Object.getPrototypeOf(fields)!==Object.prototype||Object.keys(fields).length!==keys.length||keys.some(k=>typeof fields[k]!=='string'||!fields[k].length||fields[k].length>1024||/\\s/.test(fields[k]))||!/^\\d{1,30}$/.test(fields.client_id)||!(environment==='sandbox'?fields.public_key.startsWith('TEST-'):fields.public_key.startsWith('APP_USR-')))return reply(400,{error:'Confira as credenciais e o ambiente.'});
+   try{
+    const response=await rpc('pitacco_mercado_pago_vault_claim',{p_environment:environment,p_expected_revision:expected_revision},auth,publicKey);
+    if(!response.ok)return reply(403,{error:'Autorização indisponível. Confirme o segundo fator e atualize.'});
+    const claim=await response.json();
+    if(!uuid.test(claim?.claim||'')||claim.environment!==environment||claim.revision!==expected_revision+1)return reply(503,{error:'Autorização indisponível.'});
+    const envelope=await sealCredentials(fields,{provider:'mercado-pago',environment,storeId:null,revision:claim.revision},keyId,masterKey);
+    const committed=await rpc('pitacco_mercado_pago_vault_commit',{p_claim:claim.claim,p_key_id:envelope.key_id,p_iv:envelope.iv,p_ciphertext:envelope.ciphertext},'Bearer '+serviceKey,serviceKey);
+    if(!committed.ok)return reply(409,{error:'Gravação não confirmada. Atualize a situação.'});
+    const result=await committed.json();
+    if(result?.configured!==true||result.environment!==environment||result.revision!==claim.revision)return reply(503,{error:'Gravação não confirmada.'});
+    return reply(200,{configured:true,environment,revision:claim.revision,homologated:false});
+   }catch{return reply(503,{error:'Cofre temporariamente indisponível.'})}
+   finally{for(const k of keys)fields[k]=''}
+  }
   if(['save_partner_sandbox','retest_partner_sandbox'].includes(input?.action)){
    const {provider,expected_revision,fields}=input,save=input.action==='save_partner_sandbox';
    if(!['uber-direct','lalamove'].includes(provider)||!Number.isSafeInteger(expected_revision)||expected_revision<(save?0:1)||Object.keys(input).some(k=>!['action','provider','expected_revision',...(save?['fields']:[])].includes(k))||(save&&!validatePartnerCredentialFields(provider,fields)))return reply(400,{error:'Confira os campos de homologação.'});
