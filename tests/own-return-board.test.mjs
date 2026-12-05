@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {partitionOwnReturns,returnInspectionValid,returnCents,returnConfirmationIssue,updateReturnCondition,returnFinancialStatus,returnFinancialActions,returnRestockQuantity,beverageRecoveryQuantity} from '../revisions/0.12/web/ownReturnBoard.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {partitionOwnReturns,returnInspectionValid,returnCents,returnConfirmationIssue,updateReturnCondition,returnAutomaticCents,returnFinancialStatus,returnFinancialActions,returnRestockQuantity,beverageRecoveryQuantity} from '../revisions/0.12/web/ownReturnBoard.mjs';
 const rows=[{delivery_id:'a',order_id:'1',state:'returning',customer_name:'Ana'},{delivery_id:'b',order_id:'2',state:'at_store'},{delivery_id:'c',order_id:'3',state:'received'}];
 test('active returns stay visible and historical returns remain separate',()=>{const p=partitionOwnReturns(rows);assert.equal(p.active.length,2);assert.equal(p.active[0].delivery_id,'b');assert.equal(p.received.length,1);assert.equal(p.orderIds.size,3)});
 test('search never reopens underlying normal order',()=>{const p=partitionOwnReturns(rows,'Ana');assert.equal(p.active.length,1);assert.equal(p.orderIds.size,3)});
@@ -40,4 +40,13 @@ test('selecting apt explicitly records the line assessment without another check
  const mixed=updateReturnCondition({...original,quarantine:1},'eligible',2);
  assert.equal(returnInspectionValid([{line:1,quantity:3}],[mixed]),true);
  assert.equal(updateReturnCondition(mixed,'eligible',0).safety_checked,false);
+});
+
+test('automatic debit multiplies original inclusive unit cents only by damaged or missing quantities',()=>{
+ const lines=[{line:1,quantity:3,unit_cents:2350},{line:2,quantity:1,unit_cents:1000}];
+ const inspection=[{line:1,eligible:1,quarantine:0,damaged:1,missing:1,safety_checked:true},{line:2,eligible:1,quarantine:0,damaged:0,missing:0,safety_checked:true}];
+ assert.equal(returnAutomaticCents(lines,inspection),4700);
+ assert.equal(returnAutomaticCents([{...lines[0],unit_cents:null},lines[1]],inspection),null);
+ assert.equal(returnAutomaticCents([lines[0],{...lines[1],unit_cents:null}],inspection),4700);
+ assert.equal(returnAutomaticCents(lines,[{...inspection[0],missing:2},inspection[1]]),null);
 });

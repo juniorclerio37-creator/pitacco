@@ -67,3 +67,16 @@ export function updateReturnCondition(item,condition,quantity,single=false){
  const next=single?{...item,...Object.fromEntries(keys.map(k=>[k,k===condition?1:0]))}:{...item,[condition]:quantity};
  return {...next,safety_checked:next.eligible>0};
 }
+
+export function returnAutomaticCents(lines,inspection){
+ if(!returnInspectionValid(lines,inspection))return null;
+ let cents=0;
+ for(const line of lines){
+  const x=inspection.find(i=>i.line===line.line),qty=x.damaged+x.missing;
+  if(!qty)continue;
+  if(!Number.isSafeInteger(line.unit_cents)||line.unit_cents<0)return null;
+  cents+=line.unit_cents*qty;
+  if(!Number.isSafeInteger(cents)||cents>100000000)return null;
+ }
+ return cents;
+}
