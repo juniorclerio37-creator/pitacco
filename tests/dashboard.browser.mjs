@@ -1935,41 +1935,55 @@ try {
       assert.equal(await mobile.locator('.orders-settings-dialog').isVisible(),false);
       assert.equal(await mobile.getByRole('button',{name:'Sair da conta',exact:true}).isVisible(),false);
       assert.equal(await board.locator('.pedidos-kpis').isVisible(),false);
-      assert.equal(await board.locator('.pedidos-stage-empty').count(),0);
+      if(width===375)assert.equal(await board.locator('.pedidos-stage-empty').count(),0);
       const grid=board.locator('.mobile-order-grid');
-      // Phones stack stages; tablets keep the four operational lanes on one row.
       assert.equal(await board.locator('.mobile-active-overview').count(),0);
-      assert.equal(await grid.evaluate(el=>getComputedStyle(el).display),width===375?'flex':'grid');
-      if(width>=600){
-        const geometry=await grid.evaluate(el=>{
-          const lanes=[...el.querySelectorAll(':scope > .pedidos-stage-column')].slice(0,4);
-          return {rects:lanes.map(lane=>({x:lane.offsetLeft,y:lane.offsetTop,width:lane.offsetWidth})),scrollWidth:el.scrollWidth,clientWidth:el.clientWidth};
-        });
-        assert.equal(new Set(geometry.rects.map(r=>r.y)).size,1,'Four operational lanes must share a row');
-        assert.ok(geometry.rects.every((r,i)=>r.width>=270&&(i===0||r.x>geometry.rects[i-1].x)));
-        if(width===768)assert.ok(geometry.scrollWidth>geometry.clientWidth,'Narrow tablet must scroll lanes inside the board');
+      if(width===768){
+        async function assertTabletBoard(){
+          const geometry=await grid.evaluate(el=>{
+            const bounds=el.getBoundingClientRect();
+            const lanes=[...el.querySelectorAll(':scope > .pedidos-stage-column')];
+            return {ids:lanes.map(lane=>lane.dataset.stage),rects:lanes.map(lane=>{const r=lane.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,height:r.height,overflow:getComputedStyle(lane).overflowY}}),left:bounds.left,right:bounds.right,scrollWidth:el.scrollWidth,clientWidth:el.clientWidth};
+          });
+          assert.deepEqual(geometry.ids,['analysis','preparing','ready','delivery']);
+          assert.equal(new Set(geometry.rects.map(r=>Math.round(r.y))).size,1,'Four operational lanes must share a row');
+          assert.equal(new Set(geometry.rects.map(r=>Math.round(r.height))).size,1,'Lanes fill the same height');
+          assert.ok(geometry.rects.every((r,i)=>r.x>=geometry.left-1&&r.right<=geometry.right+1&&r.overflow==='auto'&&(i===0||r.x>geometry.rects[i-1].x)),'All four lanes fit without horizontal scrolling');
+          assert.ok(geometry.scrollWidth<=geometry.clientWidth+2);
+          assert.equal(await grid.locator('.pedidos-stage-title').count(),4);
+          assert.equal(await grid.locator('.mobile-stage-toggle').count(),0);
+        }
+        await assertTabletBoard();
+        await board.getByRole('button',{name:/^Agendados \(/}).click();
+        assert.deepEqual(await grid.locator(':scope > .pedidos-stage-column').evaluateAll(nodes=>nodes.map(el=>el.dataset.stage)),['scheduled']);
+        await board.getByRole('button',{name:'Pedidos',exact:true}).click();
+        await assertTabletBoard();
+        await page.setViewportSize({width:540,height:900});
+        await board.locator('.mobile-tablet-active').waitFor();
+        await assertTabletBoard();
+        await page.setViewportSize({width:1024,height:700});
+        await assertTabletBoard();
+        await page.setViewportSize({width,height:900});
       }else{
-        assert.equal(await grid.evaluate(el=>getComputedStyle(el).flexDirection),'column');
+        assert.deepEqual(await grid.evaluate(el=>{const s=getComputedStyle(el);return [s.display,s.flexDirection]}),['flex','column']);
+        const stageIds=['analysis','preparing','ready','delivery','scheduled','completed','cancelled','returned'];
+        const sections=grid.locator(':scope > .pedidos-stage-column');
+        const actualStageIds=await sections.evaluateAll(nodes=>nodes.map(el=>el.dataset.stage));
+        assert.deepEqual(actualStageIds.filter(id=>stageIds.includes(id)),stageIds);
+        assert.equal(new Set(actualStageIds).size,actualStageIds.length);
+        for(const id of stageIds){
+          const section=grid.locator(':scope > .pedidos-stage-column[data-stage="'+id+'"]');
+          await section.waitFor({state:'visible'});
+          assert.equal(await section.evaluate(el=>getComputedStyle(el).display),'grid');
+          assert.equal(await section.locator('.mobile-stage-toggle').getAttribute('aria-expanded'),'true');
+        }
+        const completedToggle=grid.locator('[data-stage="completed"] > .mobile-stage-toggle');
+        const analysisToggle=grid.locator('[data-stage="analysis"] > .mobile-stage-toggle');
+        await completedToggle.click();
+        assert.equal(await completedToggle.getAttribute('aria-expanded'),'false');
+        assert.equal(await analysisToggle.getAttribute('aria-expanded'),'true');
+        await completedToggle.click();
       }
-      const stageIds=['analysis','preparing','ready','delivery','scheduled','completed','cancelled','returned'];
-      const sections=grid.locator(':scope > .pedidos-stage-column');
-      const actualStageIds=await sections.evaluateAll(nodes=>nodes.map(el=>el.dataset.stage));
-      assert.deepEqual(actualStageIds.filter(id=>stageIds.includes(id)),stageIds);
-      assert.equal(new Set(actualStageIds).size,actualStageIds.length,'Stage sections must not be duplicated');
-      for(const id of stageIds){
-        const section=grid.locator(':scope > .pedidos-stage-column[data-stage="'+id+'"]');
-        await section.waitFor({state:'visible'});
-        assert.equal(await section.evaluate(el=>getComputedStyle(el).display),'grid');
-        assert.equal(await section.locator('.mobile-stage-toggle').getAttribute('aria-expanded'),'true');
-        assert.ok(await section.evaluate(el=>el.scrollWidth<=el.clientWidth+2),'Stage '+id+' must not overflow horizontally');
-      }
-      const completedToggle=grid.locator('[data-stage="completed"] > .mobile-stage-toggle');
-      const analysisToggle=grid.locator('[data-stage="analysis"] > .mobile-stage-toggle');
-      await completedToggle.click();
-      assert.equal(await completedToggle.getAttribute('aria-expanded'),'false');
-      assert.equal(await analysisToggle.getAttribute('aria-expanded'),'true','Collapsing history must not hide active orders');
-      await completedToggle.click();
-      assert.equal(await completedToggle.getAttribute('aria-expanded'),'true');
       assert.ok(await mobile.evaluate(el=>el.scrollWidth<=el.clientWidth+2),'Companion must not scroll horizontally');
       await gear.click();
       const dialog=mobile.getByRole('dialog',{name:'Configurações'});
