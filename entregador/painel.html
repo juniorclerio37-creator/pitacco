@@ -905,6 +905,23 @@ function element(tag,cls,txt){
 const incidentRows=new Map(),incidentContacts=new Map();
 let ownReturnRows=[],ownReturnsReady=false,ownReturnCourierId=null,returnWatch=null;
 const cancelledReturnSeen=new Set();
+// A return is independent of the ordinary delivery list; failed reads never erase known custody.
+async function refreshOwnReturns(){
+ const result=await Promise.resolve(sb.rpc('pitacco_own_return_list',{p_store:null})).catch(()=>({error:true}));
+ ownReturnsReady=!result?.error&&Array.isArray(result?.data);
+ if(!ownReturnsReady){renderOrderBucket();return;}
+ ownReturnRows=result.data;
+ for(const r of ownReturnRows){
+  if(r.reason!=='customer_cancelled'||r.state!=='returning'||cancelledReturnSeen.has(r.delivery_id))continue;
+  cancelledReturnSeen.add(r.delivery_id);orderBucket='andamento';
+  if(!document.hidden)switchView('pedidos');
+  message('Pedido #'+String(r.public_number||'—')+' cancelado. Não entregue este pedido. Conclua as demais entregas já coletadas e depois retorne à loja.','warning');
+  // Use the real outbox event ID so FCM and foreground detection share native deduplication.
+  if(r.return_event_id&&!document.hidden&&window.PitaccoPush?.postMessage){try{window.PitaccoPush.postMessage('return_alert:'+r.return_event_id)}catch{}}
+ }
+ renderOrderBucket();
+}
+
 const returnReasonLabels={customer_missing:'Cliente não localizado',customer_cancelled:'Pedido cancelado',damaged:'Pedido danificado'};
 const returnStateLabels={requested:'Aguardando autorização da loja',returning:'Retornando à loja',at_store:'Aguardando conferência da loja',received:'Devolução conferida'};
 async function ownReturnAction(delivery,action,reason=null){
@@ -1261,7 +1278,9 @@ function renderRouteSuggestions(deliveries){
  const target=$("routeSuggestions");
  target.replaceChildren();
  const routes=suggestedBatchRoutes(deliveries,routeOrigins,lastCompletedBatchStops);
- target.hidden=routes.length===0;
+ const pendingReturns=ownReturnRows.filter(r=>r.state!=='received');
+ target.hidden=routes.length===0&&pendingReturns.length===0;
+ for(const row of pendingReturns)target.append(ownReturnCard(row));
  for(const plan of routes){
   const box=element("section","route-plan");
   box.append(element("strong","route-plan-title",
@@ -1465,6 +1484,7 @@ function renderOrderBucket(){
  }
  const returns=splitCourierReturns(assignedDeliveries,ownReturnRows);
  const visibleReturns=orderBucket==='andamento'?returns.active:[];
+ if(!ownReturnsReady)target.append(element('p','notice','Não foi possível confirmar as devoluções. Os cartões já conhecidos permanecem nesta tela. Atualize para conferir.'));
  const selected=returns.ordinary.filter(d=>deliveryBucket(d)===orderBucket).sort((a,b)=>compareDeliveryPriority(a,b));
  if(!selected.length){
   if(visibleReturns.length){for(const row of visibleReturns)target.append(ownReturnCard(row));return;}
@@ -1472,8 +1492,8 @@ function renderOrderBucket(){
    ?"Nenhum pedido aguardando coleta.":"Nenhuma entrega em andamento."));
   return;
  }
- for(const delivery of selected.slice(0,50))target.append(card(delivery));
  for(const row of visibleReturns)target.append(ownReturnCard(row));
+ for(const delivery of selected.slice(0,50))target.append(card(delivery));
 }
 document.querySelectorAll("[data-order-bucket]").forEach(button=>button.addEventListener("click",()=>{
  const next=button.dataset.orderBucket;
@@ -1560,7 +1580,8 @@ async function refreshSnapshot(){
  void refreshControlNotices();
  void reportControlNativeVersion();
  // Independent, RLS-protected reads run concurrently to shorten launch time.
- const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,returnResult]=await Promise.all([
+ await refreshOwnReturns();
+ const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult]=await Promise.all([
   driver.myAllowedStores(),
   driver.myDeliveries([courier.id]),
   sb.rpc("pitacco_driver_card_badges"),
@@ -1569,17 +1590,8 @@ async function refreshSnapshot(){
    .eq('courier_id',courier.id).maybeSingle(),
   sb.rpc("pitacco_driver_payment_cards"),
   Promise.resolve(sb.from("pitacco_delivery_incidents").select("id,delivery_id,kind,state").eq("courier_id",courier.id).in("state",["open","acknowledged"])).catch(()=>({error:true})),
-  Promise.resolve(sb.rpc("pitacco_incident_whatsapp_contacts")).catch(()=>({error:true})),
-  Promise.resolve(sb.rpc("pitacco_own_return_list",{p_store:null})).catch(()=>({error:true}))
+  Promise.resolve(sb.rpc("pitacco_incident_whatsapp_contacts")).catch(()=>({error:true}))
  ]);
- ownReturnsReady=!returnResult?.error&&Array.isArray(returnResult?.data);
- if(ownReturnsReady){
-  ownReturnRows=returnResult.data;
-  for(const r of ownReturnRows)if(r.reason==='customer_cancelled'&&r.state==='returning'&&!cancelledReturnSeen.has(r.delivery_id)){
-   cancelledReturnSeen.add(r.delivery_id);orderBucket='andamento';
-   message('Pedido #'+String(r.public_number||'—')+' cancelado. Não entregue este pedido. Conclua as demais entregas já coletadas e depois retorne à loja.','warning');
-  }
- }
  incidentContacts.clear();if(!incidentContactResult?.error)for(const c of incidentContactResult?.data||[])incidentContacts.set(c.incident_id,c);
  if(!incidentResult?.error){incidentRows.clear();for(const row of incidentResult?.data||[]){const group=incidentRows.get(row.delivery_id)||[];group.push(row);incidentRows.set(row.delivery_id,group);}}
  permittedStores=new Map(authorized.map(row=>[row.store_id,row.store_name]));
@@ -1619,7 +1631,7 @@ async function refreshSnapshot(){
  list.sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
  const current=list.filter(d=>!["entregue","cancelada"].includes(d.status)&&!isNotificationDiagnostic(d))
   .map(d=>({...d,store_name:permittedStores.get(d.store_id)||"Loja de origem"}));
- $("active").textContent=String(current.length);
+ $("active").textContent=String(splitCourierReturns(current,ownReturnRows).ordinary.length+splitCourierReturns(current,ownReturnRows).active.length);
  // Finished deliveries are never included in the raw private order list.
  announceAssignments(current,courier);
  assignedDeliveries=current;
@@ -1800,6 +1812,7 @@ function initializeNativePush(){
  };
  native.onmessage=async event=>{
   const value=String(event.data||"");
+  if(value.startsWith("return_alert:")){if(value!=="return_alert:ready")message("Alerta de cancelamento: confira as permissões e o som de notificações do Android.","warning");return;}
   if(value.startsWith("return_test:")){
    const state=value.slice("return_test:".length);
    $("returnSoundStatus").textContent=state==="ready"?"Notificação de teste enviada pelo Android. Confirme se ouviu a voz de cancelamento. Nenhum pedido foi alterado.":state==="channel_silent"?"O canal de cancelamento está sem som. Abra as configurações.":state==="channel_disabled"?"Canal de cancelamento desativado.": "Permita notificações no Android.";

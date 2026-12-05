@@ -403,6 +403,13 @@ public class MainActivity extends Activity {
                                     "channel_disabled");
                         } else reply.postMessage(status);
                     }
+                    else if (action!=null && action.startsWith("return_alert:")) {
+                        String eventId=action.substring("return_alert:".length());
+                        if(!eventId.matches("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}") || !pushEnabled()) return;
+                        String status=AssignmentMessagingService.returnNotificationStatus(this);
+                        boolean posted=AssignmentMessagingService.showReturn(this,eventId,false);
+                        reply.postMessage("return_alert:"+(posted?status:"channel_disabled"));
+                    }
                     else if ("test_return".equals(action)) {
                         String status=AssignmentMessagingService.returnNotificationStatus(this);
                         if("ready".equals(status)||"channel_silent".equals(status)) {
