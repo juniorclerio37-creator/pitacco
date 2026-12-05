@@ -7,7 +7,7 @@ const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const numeric=v=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0?String(v):typeof v==='string'&&/^[1-9][0-9]{0,29}$/.test(v)?v:null;
 const states=new Set(['pending','in_process','approved','rejected','cancelled','refunded','charged_back']);
 function scope(c,a,now){
- if(c?.environment!=='production'||c?.live_mode!=='true'||c.confirmed!==true||c.commercial_pix_enabled!==true||!uuid(c.store_id)||!numeric(c.merchant_user_id)||typeof c.access_token!=='string'||!c.access_token.startsWith('APP_USR-')||c.access_token.length>4096||/\s/.test(c.access_token)||!Number.isFinite(Date.parse(c.expires_at))||Date.parse(c.expires_at)<=now)throw Error('commercial_credential_unavailable');
+ if(c?.environment!=='production'||c?.live_mode!=='true'||c.confirmed!==true||!uuid(c.store_id)||!numeric(c.merchant_user_id)||typeof c.access_token!=='string'||!c.access_token.startsWith('APP_USR-')||c.access_token.length>4096||/\s/.test(c.access_token)||!Number.isFinite(Date.parse(c.expires_at))||Date.parse(c.expires_at)<=now)throw Error('commercial_credential_unavailable');
  if(!uuid(a?.id)||!uuid(a.checkout_id)||a.store_id!==c.store_id||a.merchant_user_id!==numeric(c.merchant_user_id)||a.authorized!==true||!Number.isSafeInteger(a.amount_cents)||a.amount_cents<=0||a.amount_cents>99999999||a.currency!=='BRL')throw Error('invalid_checkout_intent');
  return 'pitacco-mp-checkout-'+a.id;
 }
@@ -19,7 +19,7 @@ async function request(url,c,options,fetcher){
 }
 function verified(b,c,a,reference,now){
  const id=numeric(b?.id);
- if(!id||b.live_mode!==true||numeric(b.collector_id)!==numeric(c.merchant_user_id)||b.external_reference!==reference||b.payment_method_id!=='pix'||b.currency_id!=='BRL'||typeof b.transaction_amount!=='number'||Math.abs(b.transaction_amount*100-a.amount_cents)>0.00001||!states.has(b.status))throw Error('payment_scope_unconfirmed');
+ if(!id||b.live_mode!==true||numeric(b.collector_id)!==numeric(c.merchant_user_id)||b.external_reference!==reference||b.payment_method_id!=='pix'||b.currency_id!=='BRL'||!Number.isFinite(b.transaction_amount)||Math.abs(b.transaction_amount*100-a.amount_cents)>0.00001||!states.has(b.status))throw Error('payment_scope_unconfirmed');
  const updated=Date.parse(b.date_last_updated);
  if(!Number.isFinite(updated)||updated>now+300000)throw Error('payment_timestamp_unconfirmed');
  const result={payment_id:id,status:b.status,amount_cents:a.amount_cents,external_reference:reference,provider_updated_at:new Date(updated).toISOString()};
@@ -32,6 +32,7 @@ function verified(b,c,a,reference,now){
  return result;
 }
 export async function createCommercialPix(c,a,payer,{fetcher=fetch,now=Date.now()}={}){
+ if(c?.commercial_pix_enabled!==true)throw Error('commercial_pix_disabled');
  const reference=scope(c,a,now);
  if(a.dispatch_state!=='claimed'||a.payment_id!=null)throw Error('checkout_intent_not_dispatchable');
  // Expiration is immutable and reserved in the server intent (at least 30m per provider).
