@@ -7,7 +7,7 @@ if(!globalThis.crypto)Object.defineProperty(globalThis,'crypto',{value:webcrypto
 const relayKey='a'.repeat(48),secret='fixture',ts='1742505638683',dataId='12345',requestId='req-1';
 const signature='ts='+ts+',v1='+createHmac('sha256',secret).update('id:'+dataId+';request-id:'+requestId+';ts:'+ts+';').digest('hex');
 const path='https://api.pitacco.com.br/functions/v1/integration-mercado-pago-webhook/sandbox';
-const headers={'x-pitacco-relay-key':relayKey,'x-request-id':requestId,'x-signature':signature};
+const headers={'x-pitacco-relay-key':relayKey,'x-pitacco-mp-request-id':requestId,'x-signature':signature};
 const args={loadCredential:async()=>({revision:1,secret}),relayKey,enabled:true,now:()=>Number(ts)};
 const req=(suffix='?type=payment&data.id='+dataId,overrides={})=>new Request(path+suffix,{method:'POST',headers,...overrides});
 test('signed receipt is recorded only after validation, and acknowledgement requires persistence',async()=>{
@@ -51,8 +51,8 @@ test('rejection diagnostics distinguish causes without logging credentials or ac
  const receiver=createMercadoPagoSandboxReceiver({...args,diagnostic:r=>reasons.push(r),record:async()=>assert.fail('invalid event persisted')});
  for(const [changes,reason] of [
   [{'x-signature':''},'signature_missing'],
-  [{'x-request-id':''},'request_id_missing'],
-  [{'x-request-id':'invalid id'},'request_id_format'],
+  [{'x-pitacco-mp-request-id':''},'request_id_missing'],
+  [{'x-pitacco-mp-request-id':'invalid id'},'request_id_format'],
   [{'x-signature':'ts=bad,v1=bad'},'signature_format'],
   [{'x-signature':signature.replace(ts,'1600000000000')},'timestamp_outside_window'],
   [{'x-signature':signature.replace(ts,'1900000000000')},'timestamp_future'],
@@ -76,4 +76,35 @@ test('relay passes missing signature to sandbox diagnostic without accepting it'
  const response=await handleIntegrationBootstrap(request,env,(url,options)=>receiver(new Request(url,options)));
  assert.equal(response.status,401);
  assert.deepEqual(reasons,['signature_missing']);
+});
+
+test('Envoy trace ID rewrite does not break provider HMAC and public internal header is ignored',async()=>{
+ const env={PITACCO_MP_WEBHOOK_SANDBOX_RELAY_ENABLED:'true',PITACCO_PARTNER_WEBHOOK_ORIGIN:'https://api.pitacco.com.br',PITACCO_PARTNER_WEBHOOK_RELAY_KEY:relayKey};
+ let persisted=0;
+ const receiver=createMercadoPagoSandboxReceiver({...args,record:async p=>{assert.equal(p.p_request_id,requestId);persisted++;return {recorded:true}}});
+ const url='https://pitacco.com.br/api/integrations/webhooks/mercado-pago/sandbox?type=payment&data.id='+dataId;
+ const relay=(url,options)=>{
+  assert.equal(options.redirect,'manual');
+  assert.equal(options.headers['x-pitacco-mp-request-id'],requestId);
+  assert.equal(options.headers['x-request-id'],undefined);
+  return receiver(new Request(url,{...options,headers:{...options.headers,'x-request-id':'envoy-rewritten-trace'}}));
+ };
+ const signed=new Request(url,{method:'POST',headers:{'x-request-id':requestId,'x-signature':signature,'x-pitacco-mp-request-id':'forged-public-header'}});
+ assert.equal((await handleIntegrationBootstrap(signed,env,relay)).status,200);
+ assert.equal(persisted,1);
+ const missing=new Request(url,{method:'POST',headers:{'x-signature':signature,'x-pitacco-mp-request-id':requestId}});
+ assert.equal((await handleIntegrationBootstrap(missing,env,(url,options)=>receiver(new Request(url,{...options,headers:{...options.headers,'x-request-id':requestId}})))).status,401);
+ assert.equal(persisted,1);
+ const direct=await receiver(req(undefined,{headers:{...headers,'x-pitacco-mp-request-id':'','x-request-id':requestId}}));
+ assert.equal(direct.status,401);
+});
+test('MP relay rejects upstream redirects without following or leaking headers',async()=>{
+ const env={PITACCO_MP_WEBHOOK_SANDBOX_RELAY_ENABLED:'true',PITACCO_PARTNER_WEBHOOK_ORIGIN:'https://api.pitacco.com.br',PITACCO_PARTNER_WEBHOOK_RELAY_KEY:relayKey};
+ let calls=0;
+ const response=await handleIntegrationBootstrap(new Request('https://pitacco.com.br/api/integrations/webhooks/mercado-pago/sandbox'),env,async(url,options)=>{
+  calls++;assert.equal(options.redirect,'manual');return new Response(null,{status:302,headers:{location:'https://example.invalid/'}});
+ });
+ assert.equal(calls,1);
+ assert.equal(response.status,503);
+ assert.deepEqual(await response.json(),{error:'receiver_redirect_refused'});
 });

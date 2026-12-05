@@ -24,7 +24,7 @@ export function createMercadoPagoSandboxReceiver({loadCredential,record,relayKey
    }
    const q=url.searchParams;
    if(q.getAll('data.id').length!==1||q.getAll('type').length!==1||q.get('type')!=='payment'||[...q.keys()].some(k=>!['data.id','type'].includes(k)))return reply(400,{error:'unsupported_notification'});
-   const dataId=q.get('data.id'),requestId=request.headers.get('x-request-id'),signature=request.headers.get('x-signature');
+   const dataId=q.get('data.id'),requestId=request.headers.get('x-pitacco-mp-request-id'),signature=request.headers.get('x-signature');
    if(!signature)return reject('signature_missing');
    if(!requestId)return reject('request_id_missing');
    if(!/^[A-Za-z0-9._-]{1,128}$/.test(requestId))return reject('request_id_format');
