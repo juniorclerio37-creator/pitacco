@@ -1,3 +1,4 @@
+import {reconcileCommercialWebhook} from '../_shared/mercado-pago-commercial-webhook.mjs';
 import {reconcilePilotWebhook} from '../_shared/mercado-pago-pilot-webhook-confirmation.mjs';
 import {createMercadoPagoProductionReceiver} from './handler.mjs';
 import {openCredentials} from '../_shared/integration-credential-crypto.mjs';
@@ -25,6 +26,7 @@ Deno.serve(createMercadoPagoProductionReceiver({
   if(receipt?.recorded===true){
    if(!key)throw Error('unavailable');
    await reconcilePilotWebhook(payload.p_payment_id,{rpc,keyId,masterKey:key});
+   if(env('PITACCO_MP_COMMERCIAL_WEBHOOK_ENABLED')==='true')await reconcileCommercialWebhook(payload.p_payment_id,{rpc,keyId,masterKey:key});
   }
   return receipt;
  }
