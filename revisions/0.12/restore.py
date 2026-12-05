@@ -290,7 +290,11 @@ ui=pathlib.Path('web/src.jsx')
 content=ui.read_text(encoding='utf-8')
 anchor=".render(<WorkspaceBoundary><App/></WorkspaceBoundary>);"
 assert content.count(anchor)==1, 'Merchant OAuth callback mount anchor changed'
-content="import {captureMercadoPagoCallback,MercadoPagoOAuthCallback} from './MerchantMercadoPagoSetup.jsx';\n"+content
+content="import {captureMercadoPagoCallback,MercadoPagoOAuthCallback} from './MerchantMercadoPagoSetup.jsx';\nimport {isMpCallback} from './mercadoPagoOAuthBrowser.mjs';\n"+content
+# Provider callback code must not be consumed as a Supabase auth code.
+anchor_client='detectSessionInUrl:false}}:undefined):null;'
+assert content.count(anchor_client)==1, 'Auth client callback anchor changed'
+content=content.replace(anchor_client, 'detectSessionInUrl:false}}:isMpCallback(window.location)?{auth:{detectSessionInUrl:false}}:undefined):null;',1)
 content=content.replace(anchor,".render(<WorkspaceBoundary>{captureMercadoPagoCallback()?<MercadoPagoOAuthCallback client={supabase}/>:<App/>}</WorkspaceBoundary>);",1)
 ui.write_text(content,encoding='utf-8')
 
