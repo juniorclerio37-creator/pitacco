@@ -92,6 +92,11 @@ if [[ "$VITE_PITACCO_HOMOLOGACAO" == 1 ]]; then
   exit 0
 fi
 
+# Public SEO assets are deployed only to the production site build.
+cp marketing/robots.txt marketing/sitemap.xml "$dist_dir/"
+mkdir -p "$dist_dir/solucoes"
+cp -R marketing/solucoes/. "$dist_dir/solucoes/"
+
 # Existing Cloudflare Worker serves the same asset bundle for all three domains.
 # Route the app subdomain to the already-built React dashboard at /app/,
 # while keeping pitacco.com.br and www.pitacco.com.br on the marketing home.

@@ -18,7 +18,7 @@ try{
   await page.goto('https://landing.fixture.invalid/',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>document.querySelector('[data-flex-rate]')?.textContent==='2%');
   assert.equal(await page.locator('.demo-choice').count(),6);
-  assert.equal(await page.locator('.partner-logo').count(),10);
+  assert.equal(await page.locator('.partner-logo').count(),3);
   assert.equal(await page.locator('.partner-logo img[src^="https:"]').count(),0,'production logos must not fetch external URLs');
   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
   if(overflow){const offenders=await page.evaluate(()=>[...document.querySelectorAll('body *')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.right>innerWidth+1}).slice(0,12).map(e=>({tag:e.tagName,class:String(e.className),right:e.getBoundingClientRect().right,text:e.textContent.slice(0,65)})));console.error('Overflow elements',width,offenders)}

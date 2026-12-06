@@ -1,0 +1,5 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+test('public SEO pages have unique canonicals and live links',()=>{const home=read('marketing/index.html');assert.match(home,/<title>Sistema para Delivery/);assert.equal((home.match(/<h1>/g)||[]).length,1);for(const slug of ['cardapio-digital','gestao-de-pedidos','gestao-de-entregas']){const route='/solucoes/'+slug+'/';assert.ok(home.includes('href="'+route+'"'));const html=read('marketing'+route+'index.html');assert.ok(html.includes('rel="canonical" href="https://pitacco.com.br'+route+'"'));assert.ok(read('marketing/sitemap.xml').includes('<loc>https://pitacco.com.br'+route+'</loc>'));assert.equal((html.match(/<h1>/g)||[]).length,1)}assert.match(read('marketing/robots.txt'),/Sitemap: https:\/\/pitacco\.com\.br\/sitemap\.xml/);assert.doesNotMatch(home.slice(home.indexOf('id="integracoes"'),home.indexOf('id="precos"')),/<b>(99Food|Keeta|Uber Direct|99 Entregas|Mercado Pago|PagBank \(PagSeguro\))<\/b>/)});

@@ -31,6 +31,6 @@ test('landing demo, mobile menu and pricing calculator respond correctly',async(
 test('approved modules and plan preselection are present',()=>{
  assert.equal([...html.matchAll(/class="demo-choice(?: is-active)?"/g)].length,6);
  assert.equal([...html.matchAll(/<article class="feature">/g)].length,12);
- for(const label of ['Fideliza+','Caderneta digital','Pitacco Pizza','Logística inteligente','PagBank (PagSeguro)','Mercado Pago'])assert.ok(html.includes(label),label);
+ for(const label of ['Fideliza+','Caderneta digital','Atendimento presencial','Logística inteligente','iFood','Asaas'])assert.ok(html.includes(label),label);
  assert.match(html,/href="\/cadastro\/\?plano=free"/);assert.match(html,/href="\/cadastro\/\?plano=complete"/);
 });
