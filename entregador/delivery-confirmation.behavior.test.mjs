@@ -231,3 +231,66 @@ test("iFood invalid PIN, absent terminal proof and unavailable status cannot fal
  assert.equal(await reconcileIfoodConfirmation(async()=>{throw Error("network");},async()=>{throw Error("unavailable");}),"pending");
  assert.equal(await reconcileIfoodConfirmation(async()=>({verified:true,delivered:true}),async()=>{throw Error("not needed");}),"confirmed");
 });
+
+test("own delivery without PIN requires a second confirmation and server success",async()=>{
+ const body=setup();let calls=0,pinCalls=0;
+ showDeliveryFinish({
+  delivery:order,payment:{state:"paid",method:"Pix",amount:32},
+  onVerifyCode:async()=>{pinCalls++;return true;},
+  onCompleteWithoutCode:async()=>{calls++;return true;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ const alternative=buttonWith(dlg,"Cliente não possui o código");
+ assert.ok(alternative,"The no-code option must appear below the PIN input");
+ assert.equal(calls,0);
+ await alternative.emit("click");
+ assert.match(textOf(dlg),/Concluir sem código/);
+ assert.equal(calls,0,"Opening confirmation must not complete");
+ await buttonWith(dlg,"Voltar ao código").emit("click");
+ assert.ok(find(dlg,".delivery-sheet-pin-input"),"PIN input remains available");
+ assert.equal(calls,0);
+ await buttonWith(dlg,"Cliente não possui o código").emit("click");
+ await buttonWith(dlg,"Sim, entregar sem código").emit("click");
+ assert.equal(calls,1);
+ assert.equal(pinCalls,0);
+ assert.match(textOf(dlg),/Concluído sem código!/);
+});
+test("failed server confirmation never claims a no-code delivery",async()=>{
+ const body=setup();let calls=0;
+ showDeliveryFinish({
+  delivery:order,payment:{state:"paid",method:"Pix",amount:32},
+  onVerifyCode:async()=>false,
+  onCompleteWithoutCode:async()=>{calls++;return false;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ await buttonWith(dlg,"Cliente não possui o código").emit("click");
+ await buttonWith(dlg,"Sim, entregar sem código").emit("click");
+ assert.equal(calls,1);
+ assert.doesNotMatch(textOf(dlg),/Concluído sem código!/);
+ assert.match(textOf(dlg),/O servidor não confirmou/);
+});
+test("external marketplaces never offer no-code completion even if supplied a callback",()=>{
+ for(const source of ["ifood","99food"]){
+  const body=setup();
+  showDeliveryFinish({
+   delivery:{...order,source},payment:{state:"paid",amount:32},
+   onVerifyCode:async()=>false,onCompleteWithoutCode:async()=>true
+  });
+  const dlg=find(body,"#deliveryFinishDialog");
+  assert.equal(buttonWith(dlg,"Cliente não possui o código"),undefined,source);
+ }
+});
+test("cash-on-delivery cannot bypass payment via the no-code option",async()=>{
+ const body=setup();let calls=0;
+ showDeliveryFinish({
+  delivery:order,payment:{state:"collect",method:"Dinheiro",amount:42},
+  onConfirmPayment:async()=>({state:"collect",received_by_courier:false}),
+  onVerifyCode:async()=>false,
+  onCompleteWithoutCode:async()=>{calls++;return true;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ assert.equal(buttonWith(dlg,"Cliente não possui o código"),undefined);
+ await buttonWith(dlg,"Sim, recebi").emit("click");
+ assert.equal(buttonWith(dlg,"Cliente não possui o código"),undefined);
+ assert.equal(calls,0);
+});
