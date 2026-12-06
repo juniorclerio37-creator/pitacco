@@ -298,3 +298,23 @@ test("cash-on-delivery cannot bypass payment via the no-code option",async()=>{
  assert.equal(calls,0);
  await find(dlg,".delivery-sheet-x").emit("click");
 });
+
+test("iFood ambiguous PIN reply polls official-completion evidence without resending PIN",async()=>{
+ let posts=0,reads=0,waits=0;
+ const status=await reconcileIfoodConfirmation(
+  async()=>{posts++;throw Error("Lost HTTP response");},
+  async()=>{reads++;return reads===2;},
+  {attempts:3,delayMs:0,sleep:async()=>{waits++;}}
+ );
+ assert.equal(status,"confirmed");assert.equal(posts,1);
+ assert.equal(reads,2);assert.equal(waits,1);
+});
+test("iFood ambiguous and unavailable confirmations remain pending, never fabricate completion",async()=>{
+ let posts=0,reads=0;
+ const status=await reconcileIfoodConfirmation(
+  async()=>{posts++;return {provider_state:"submitted"};},
+  async()=>{reads++;return false;},
+  {attempts:3,delayMs:0,sleep:async()=>{}}
+ );
+ assert.equal(status,"pending");assert.equal(posts,1);assert.equal(reads,3);
+});
