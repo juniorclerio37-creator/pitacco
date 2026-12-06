@@ -237,10 +237,8 @@ function successStep(ctx,delivery,withoutCode=false){
 }
 function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteWithoutCode}){
  if(!["proprio","ifood"].includes(delivery.source)){
-  header(ctx,{kind:"warning",title:"Confirmação no marketplace pendente",
-   text:delivery.source==="99food"
-    ?"A 99Food ainda não liberou a validação oficial do código nesta integração. Confira a conclusão no ambiente da 99Food; a corrida não será marcada como entregue no Pitacco sem confirmação oficial."
-    :"A verificação oficial do código desta plataforma ainda está em homologação. A corrida não será concluída manualmente.",
+  header(ctx,{kind:"warning",title:"Confirmação indisponível",
+   text:"A verificação oficial do código desta plataforma ainda está em homologação. A entrega não será concluída manualmente.",
    delivery});
   buttons(ctx,[{label:"Voltar",main:true,onClick:()=>ctx.close()}]);
   return;
