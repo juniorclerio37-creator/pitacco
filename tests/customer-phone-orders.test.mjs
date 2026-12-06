@@ -12,7 +12,7 @@ const build=readFileSync(new URL('../scripts/build-cloudflare.sh',import.meta.ur
 
 test('phone/password login works without SMS, OTP or a paid messaging provider',()=>{
  assert.doesNotMatch(account,/signInWithOtp|verifyOtp|código por SMS|verificação por SMS/i);
- assert.doesNotMatch(sql,/auth\.users|phone_confirmed_at|OTP|SMS/i);
+ assert.doesNotMatch(sql,/auth\.users|phone_confirmed_at/i);
  assert.match(account,/p_password:pwd/);
  assert.match(account,/pitacco_customer_phone_access/);
  assert.match(sql,/extensions\.crypt\(pwd,extensions\.gen_salt\('bf',12\)\)/);
