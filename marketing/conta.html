@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#55206d">
+<title>Minha conta e meus pedidos — Pitacco</title>
+<style>
+:root{font-family:Inter,system-ui,-apple-system,sans-serif;color:#24152f;background:#faf7fc}
+*{box-sizing:border-box}body{margin:0;min-height:100dvh}
+header{background:linear-gradient(110deg,#3d0a59,#712391);border-bottom:5px solid #f69d24;color:white;padding:23px 18px}
+header .wrap,main{max-width:640px;margin:auto}
+header strong{font-size:23px;letter-spacing:-.7px}header p{margin:5px 0 0;color:#f0d9fb;font-size:13px}
+main{padding:19px 15px 60px}
+.panel{border:1px solid #e8dbea;background:white;border-radius:20px;padding:23px;margin-bottom:15px;box-shadow:0 6px 16px #3b125010}
+h1{font-size:25px;letter-spacing:-.6px;margin:0 0 7px}h2{font-size:19px;margin:0 0 7px}
+p{color:#685c70;line-height:1.5;font-size:14px}label{display:grid;gap:7px;font-weight:700;font-size:13px;margin:13px 0}
+input{width:100%;border-radius:11px;border:1px solid #d7c8df;font:inherit;font-size:17px;padding:13px;color:#24152f}
+button{width:100%;min-height:46px;border:0;border-radius:12px;background:#f47812;color:white;font:inherit;font-weight:800;cursor:pointer;padding:12px}
+button:disabled{opacity:.5;cursor:wait}.ghost{background:#f3ebf7;color:#5c2579;margin-top:9px}
+a{color:#68218d;font-weight:750}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #ffad4f;outline-offset:2px}
+#feedback{font-weight:700;padding:12px;border-radius:10px;background:#f7f1fb}
+#feedback.error{color:#a1252c;background:#ffeded}#feedback:empty{display:none}
+.order{padding:17px 0;border-top:1px solid #eee2f1}.order:first-of-type{border-top:0}
+.order-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.order-head strong{font-size:18px}.order-head small{font-size:12px;color:#80718c}
+.order-status{font-size:12px;font-weight:800;color:#593170;background:#f6ebfb;border-radius:999px;padding:5px 8px}
+.order-pin{margin:12px 0;padding:13px;border-radius:12px;background:#fff4e7;border:1px solid #eebf7f}
+.order-pin strong{display:block;font-size:28px;color:#9b470a;letter-spacing:4px;font-variant-numeric:tabular-nums}
+.order-pin small{font-size:12px;color:#875f42}
+.order-details{font-size:13px;margin:8px 0;color:#6e6476}
+.order-links a{display:inline-flex;margin:10px 10px 0 0;font-size:13px}
+.muted{font-size:12px;color:#84788c}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><div class="wrap"><strong>Pitacco · Minha conta</strong><p>Seus pedidos, seus códigos e o acompanhamento das entregas.</p></div></header>
+<main>
+<section class="panel">
+ <h1>Meus pedidos</h1>
+ <p>Acesse pelo número do celular usado na compra. Para proteger seus pedidos, enviaremos um código por SMS.</p>
+ <p><a id="backLink" href="/">Voltar ao cardápio</a></p>
+</section>
+<section class="panel" id="accessPanel">
+ <form id="phoneForm">
+  <label>Celular com DDD<input id="phone" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="(21) 99999-9999" maxlength="19" required></label>
+  <button id="sendCode" type="submit">Receber código por SMS</button>
+ </form>
+ <form id="verifyForm" hidden>
+  <label>Código recebido por SMS<input id="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required></label>
+  <button id="verifyCode" type="submit">Entrar e ver meus pedidos</button>
+  <button id="changePhone" type="button" class="ghost">Alterar telefone</button>
+ </form>
+</section>
+<section class="panel" id="ordersPanel" hidden>
+ <h2>Histórico de pedidos</h2>
+ <p class="muted" id="phoneLabel"></p>
+ <div id="orderList" aria-live="polite"></div>
+ <button id="logout" type="button" class="ghost">Sair desta conta</button>
+</section>
+<p id="feedback" role="status" aria-live="polite"></p>
+</main>
+<script type="module">
+import {createClient} from '/assets/menu-supabase.mjs';
+const client=createClient('https://mdevzehqcpcgxspwbiyz.supabase.co','sb_publishable_JLIp1y5II26GrztrKDNIyQ_ryETrCuj');
+const $=id=>document.getElementById(id);
+const slug=new URLSearchParams(location.search).get('loja')||'';
+const safeSlug=/^[a-z0-9][a-z0-9-]{2,59}$/.test(slug);
+const money=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(n)||0);
+const date=n=>new Date(n).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
+let requestedPhone='',busy=false;
+$('backLink').href=safeSlug?'/'+encodeURIComponent(slug)+'/':'/';
+function message(value='',error=false){$('feedback').textContent=value;$('feedback').classList.toggle('error',error);}
+function setBusy(value){busy=Boolean(value);for(const button of document.querySelectorAll('button'))button.disabled=busy;}
+function normalize(value){
+ let v=String(value||'').replace(/\D/g,'');
+ if(v.startsWith('55')&&(v.length===12||v.length===13))v=v.slice(2);
+ return v.length>=10&&v.length<=11?'+55'+v:null;
+}
+function el(tag,text,className){
+ const n=document.createElement(tag);
+ if(text!==undefined)n.textContent=String(text);
+ if(className)n.className=className;
+ return n;
+}
+function clearOrders(){$('orderList').replaceChildren();}
+function drawOrders(orders){
+ clearOrders();
+ if(!orders.length){$('orderList').append(el('p','Não encontramos pedidos próprios associados a esse telefone nesta loja, nos últimos 180 dias.'));return;}
+ for(const o of orders){
+  const card=el('article',undefined,'order');
+  const head=el('div',undefined,'order-head');
+  const label=el('div');
+  label.append(el('strong','Pedido #'+(o.number||String(o.id).slice(0,8))),el('div',date(o.created_at)+' · '+money(o.total),'muted'));
+  head.append(label,el('span',o.delivery_status==='entregue'?'Entregue':o.status==='cancelled'?'Cancelado':'Acompanhar','order-status'));
+  card.append(head);
+  const items=Array.isArray(o.summary)?o.summary:[];
+  for(const item of items.slice(0,15))card.append(el('p',(Number(item.quantity)||1)+' × '+(item.name||'Produto'),'order-details'));
+  if(/^[0-9]{4,8}$/.test(o.delivery_code||'')){
+   const pin=el('div',undefined,'order-pin');
+   pin.append(el('small','CÓDIGO DE CONFIRMAÇÃO DA ENTREGA'),el('strong',o.delivery_code),
+     el('small','Informe ao entregador somente quando estiver recebendo o pedido.'));
+   card.append(pin);
+  }
+  if(o.tracking_token&&/^[0-9a-f-]{36}$/i.test(o.tracking_token)){
+   const links=el('div',undefined,'order-links'),a=el('a','Acompanhar pedido');
+   a.href='/acompanhar/?token='+encodeURIComponent(o.tracking_token);links.append(a);card.append(links);
+  }
+  $('orderList').append(card);
+ }
+}
+async function loadOrders(){
+ setBusy(true);message('Carregando seus pedidos…');
+ try{
+  if(!safeSlug)throw Error('Link inválido. Volte ao cardápio desta loja.');
+  const {data:who,error:userError}=await client.auth.getUser();
+  if(userError||!who?.user?.phone)throw Error('Sessão expirada. Confirme o telefone novamente.');
+  const {data,error}=await client.rpc('pitacco_customer_verified_phone_orders',{p_slug:slug});
+  if(error)throw error;
+  $('phoneLabel').textContent='Celular verificado: '+who.user.phone;
+  $('accessPanel').hidden=true;$('ordersPanel').hidden=false;
+  drawOrders(Array.isArray(data?.orders)?data.orders:[]);
+  message('');
+ }catch(e){message(e.message||'Não foi possível carregar os pedidos.',true)}
+ finally{setBusy(false)}
+}
+$('phoneForm').addEventListener('submit',async e=>{
+ e.preventDefault();if(busy)return;
+ requestedPhone=normalize($('phone').value);
+ if(!requestedPhone){message('Informe um celular válido com DDD.',true);return;}
+ setBusy(true);message('Solicitando código por SMS…');
+ try{
+  const {error}=await client.auth.signInWithOtp({phone:requestedPhone,options:{shouldCreateUser:true}});
+  if(error)throw error;
+  $('phoneForm').hidden=true;$('verifyForm').hidden=false;
+  $('otp').focus();message('Código enviado. Confira o SMS no seu telefone.');
+ }catch(e){message('Não foi possível enviar o SMS. Verifique o número ou a disponibilidade do serviço de autenticação.',true)}
+ finally{setBusy(false)}
+});
+$('verifyForm').addEventListener('submit',async e=>{
+ e.preventDefault();if(busy||!requestedPhone)return;
+ const token=$('otp').value.replace(/\D/g,'');
+ if(!/^[0-9]{6}$/.test(token)){message('Digite os seis números recebidos.',true);return;}
+ setBusy(true);message('Verificando SMS…');
+ try{
+  const {error}=await client.auth.verifyOtp({phone:requestedPhone,token,type:'sms'});
+  if(error)throw error;
+ }catch(e){message('Código inválido ou expirado. Solicite um novo SMS.',true);setBusy(false);return;}
+ setBusy(false);await loadOrders();
+});
+$('changePhone').onclick=()=>{
+ requestedPhone='';$('otp').value='';$('verifyForm').hidden=true;$('phoneForm').hidden=false;message('');
+};
+$('logout').onclick=async()=>{
+ if(busy)return;setBusy(true);
+ try{await client.auth.signOut();$('ordersPanel').hidden=true;$('accessPanel').hidden=false;$('phoneForm').hidden=false;$('verifyForm').hidden=true;clearOrders();requestedPhone='';message('Você saiu da conta.')}
+ catch{message('Não foi possível sair da conta.',true)}
+ finally{setBusy(false)}
+};
+(async()=>{
+ if(!safeSlug){$('accessPanel').hidden=true;message('Acesse sua conta pelo cardápio digital da loja.',true);return;}
+ try{const {data}=await client.auth.getSession();if(data?.session)await loadOrders()}
+ catch{message('Entre com seu telefone para consultar os pedidos.')}
+})();
+</script>
+</body></html>
