@@ -64,17 +64,25 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
  // Read-only reconciliation view: no refund or charge is initiated here.
  const [reviewRows,setReviewRows]=useState(null),[reviewBusy,setReviewBusy]=useState(false),[reviewError,setReviewError]=useState(false);
  const reviewScope=useRef(null);
+ const [cancelledRows,setCancelledRows]=useState(null),[cancelledError,setCancelledError]=useState(false);
  async function refreshReviews(scope=reviewScope.current){
-  if(!scope||scope.running)return;scope.running=true;setReviewBusy(true);setReviewError(false);
+  if(!scope||scope.running)return;scope.running=true;setReviewBusy(true);setReviewError(false);setCancelledError(false);
   try{
    const r=await scope.client.rpc('pitacco_mp_commercial_review_list',{p_store:scope.storeId});
    if(r.error||!Array.isArray(r.data))throw Error('unconfirmed');
    if(reviewScope.current===scope)setReviewRows(r.data.filter(x=>x?.payment_status==='approved'&&x.finalization_state==='review_required'&&Number.isSafeInteger(x.amount_cents)&&x.amount_cents>0&&typeof x.payment_id==='string'));
   }catch{if(reviewScope.current===scope)setReviewError(true)}
-  finally{scope.running=false;if(reviewScope.current===scope)setReviewBusy(false)}
+  finally{
+   try{
+    const r=await scope.client.rpc('pitacco_mp_cancelled_payment_review',{p_store:scope.storeId});
+    if(r.error||!Array.isArray(r.data))throw Error('unconfirmed');
+    if(reviewScope.current===scope)setCancelledRows(r.data.filter(x=>['approved','refunded','charged_back'].includes(x?.payment_status)&&Number.isSafeInteger(x.amount_cents)&&x.amount_cents>0&&typeof x.payment_id==='string'&&typeof x.order_id==='string'));
+   }catch{if(reviewScope.current===scope){setCancelledRows(null);setCancelledError(true)}}
+   finally{scope.running=false;if(reviewScope.current===scope)setReviewBusy(false)}
+  }
  }
  useEffect(()=>{
-  const scope={client,storeId,running:false};reviewScope.current=scope;setReviewRows(null);setReviewBusy(false);setReviewError(false);
+  const scope={client,storeId,running:false};reviewScope.current=scope;setCancelledRows(null);setCancelledError(false);setReviewRows(null);setReviewBusy(false);setReviewError(false);
   if(production&&!showPilot&&status?.connected===true)void refreshReviews(scope);
   return()=>{if(reviewScope.current===scope)reviewScope.current=null};
  },[client,storeId,production,showPilot,status?.connected]);
@@ -97,6 +105,12 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
    {reviewRows?.map(row=><div key={row.intent_id} className="mp-payment-caption"><strong>{(row.amount_cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</strong> · Pagamento {row.payment_id}</div>)}
    <button type="button" className="secondary" disabled={reviewBusy} onClick={()=>void refreshReviews()}>{reviewBusy?'Consultando…':'Atualizar conferência'}</button>
   </section>}
+  <section className="mp-payment-account" aria-label="Devoluções de pedidos cancelados">
+   <strong>Devoluções de pedidos cancelados</strong>
+   <p>Cancelar o pedido não devolve o Pix. Confira as devoluções na sua conta Mercado Pago antes de agir.</p>
+   {cancelledError?<small role="status">Não foi possível consultar as devoluções.</small>:cancelledRows===null?<small role="status">Consultando devoluções…</small>:cancelledRows.length===0?<small>Nenhum pagamento cancelado encontrado.</small>:cancelledRows.map(row=><div key={row.intent_id} className="mp-payment-caption"><strong>{(row.amount_cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</strong> · Pedido {row.order_id.slice(0,8)} · Pagamento {row.payment_id}<p>{row.payment_status==='refunded'?'Devolução registrada pelo Mercado Pago':row.payment_status==='charged_back'?'Contestação registrada':'Pagamento aprovado — conferir devolução no Mercado Pago'}</p></div>)}
+   <button type="button" className="secondary" disabled={reviewBusy} onClick={()=>void refreshReviews()}>{reviewBusy?'Consultando…':'Atualizar devoluções'}</button>
+  </section>
  </section>;
  if(production&&!showPilot)return <section aria-label="Conectar Mercado Pago" className="mp-connect-content">
   {status?.pending?.pending_confirmation===true?<>
