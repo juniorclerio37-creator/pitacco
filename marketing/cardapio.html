@@ -1764,6 +1764,7 @@ $('showDeliveryMap').onclick=async()=>{
  panel.hidden=false;container.hidden=false;button.disabled=true;button.setAttribute('aria-expanded','true');
  button.textContent='⌖ Recolher mapa';pendingMapPoint=deliveryPoint?[...deliveryPoint]:suggestedDeliveryPoint?[...suggestedDeliveryPoint]:null;
  $('confirmDeliveryMap').disabled=!pendingMapPoint;
+ $('confirmDeliveryMap').textContent=v2Only()&&v2CurrentStage==='address'?'Confirmar localização e continuar':'Confirmar localização';
  try{
   if(!deliveryMap){
    const {mountDeliveryMap}=await import('/assets/delivery-map.mjs');
@@ -1778,9 +1779,29 @@ $('showDeliveryMap').onclick=async()=>{
  }catch(error){deliveryMap?.remove();deliveryMap=null;closeDeliveryMap();$('deliveryPointStatus').textContent='Não foi possível abrir o mapa. Tente novamente ou use sua localização atual.';}
  finally{button.disabled=false;}
 };
-$('confirmDeliveryMap').onclick=()=>{
- if(!pendingMapPoint)return;
- selectDeliveryPoint(pendingMapPoint);closeDeliveryMap();
+// Confirming the map marker also confirms the address in Template V2.
+ // The existing address-stage handler still validates fields and obtains a
+ // valid server quote before moving to payment. Never bypass delivery coverage.
+let deliveryMapConfirmBusy=false;
+$('confirmDeliveryMap').onclick=async()=>{
+ if(deliveryMapConfirmBusy||!validDeliveryMapPoint(pendingMapPoint))return;
+ const chosenPoint=[...pendingMapPoint];
+ const shouldAdvance=v2Only()&&v2CurrentStage==='address'&&$('fulfillment').value==='delivery';
+ deliveryMapConfirmBusy=true;
+ $('confirmDeliveryMap').disabled=true;
+ try{
+  selectDeliveryPoint(chosenPoint);
+  closeDeliveryMap();
+  if(shouldAdvance){
+   $('deliveryPointStatus').textContent='Localização confirmada. Calculando a entrega e validando o endereço…';
+   await v2AdvanceCheckout();
+   if(v2CurrentStage==='address'){
+    $('deliveryPointStatus').textContent='✓ Localização confirmada. Confira o endereço e o aviso da taxa de entrega para continuar.';
+   }
+  }
+ }finally{
+  deliveryMapConfirmBusy=false;
+ }
 };
 $('locateDelivery').onclick=async()=>{
  const button=$('locateDelivery');button.disabled=true;
