@@ -180,5 +180,8 @@ jobs:
           fi
           echo "Painel publicado com o módulo exato da versão atual e V2 único. A validação de login permanece separada."
 
+      - name: Verificar sitemap, identidade visual e páginas SEO publicadas
+        run: node scripts/verify-marketing-seo.mjs
+
       - name: Verificar prévia real do WhatsApp e Facebook por loja
         run: node scripts/verify-storefront-share.mjs
