@@ -17,7 +17,7 @@ test('landing demo, mobile menu and pricing calculator respond correctly',async(
  const toggle=element(),views=['vendas','pedidos','entregas','cardapio','fideliza','financeiro'],buttons=views.map(view=>element({view})),panels=views.map(panel=>element({panel})),side=Array.from({length:6},()=>element());
  const document={getElementById:k=>ids[k],querySelector:()=>toggle,querySelectorAll:k=>k==='.demo-choice'?buttons:k==='[data-panel]'?panels:k==='[data-demo-link]'?[]:side,addEventListener(){}};
  let basis=200;const win=element();const client={rpc:async()=>({data:{plans:[{code:'free',commission_basis_points:basis,available:true}]},error:null})};
- for(const m of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi))runInNewContext(m[1].replace(/^\s*import[^\n]*\n/,''),{document,Intl,window:win,createClient:()=>client});
+ for(const m of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi))if(!m[0].startsWith('<script type="application/ld+json"'))runInNewContext(m[1].replace(/^\s*import[^\n]*\n/,''),{document,Intl,window:win,createClient:()=>client});
  await new Promise(resolve=>setImmediate(resolve));
  assert.match(ids.flexCost.textContent,/100,00/);assert.match(ids.calcHint.textContent,/40,10/);
  ids.sales.value='2995';ids.sales.events.input();assert.match(ids.calcHint.textContent,/mesmo custo/);
