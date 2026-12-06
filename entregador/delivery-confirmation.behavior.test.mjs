@@ -393,3 +393,32 @@ test("iFood pending becomes completed automatically when a CONCLUDED status arri
  assert.equal(verifyCalls,1,"The marketplace PIN must be submitted only once");
  await buttonWith(dlg,"Fechar").emit("click");
 });
+
+test("iFood officially rejects PIN: shows Código incorreto and remains on code form",async()=>{
+ const body=setup();let submissions=0;
+ showDeliveryFinish({
+  delivery:{...order,source:"ifood"},
+  payment:{state:"paid",method:"Online",amount:25},
+  onVerifyCode:async()=>{submissions++;return false;},
+  onCheckCompletion:async()=>false
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ const input=find(dlg,".delivery-sheet-pin-input");
+ input.value="9876";await input.emit("input");
+ await find(dlg,".delivery-sheet-code-form").emit("submit");
+ assert.equal(submissions,1);
+ assert.match(textOf(dlg),/Código não confirmado/);
+ assert.doesNotMatch(textOf(dlg),/Entrega concluída!/);
+ assert.ok(find(dlg,".delivery-sheet-pin-input"),"Rejected PIN keeps input available");
+ await buttonWith(dlg,"Cancelar").emit("click");
+});
+test("iFood invalid official code without terminal proof is never pending/success",async()=>{
+ let providerPosts=0,statusReads=0;
+ const result=await reconcileIfoodConfirmation(
+  async()=>{providerPosts++;return {provider_state:"invalid_code"};},
+  async()=>{statusReads++;return false;}
+ );
+ assert.equal(result,"invalid_code");
+ assert.equal(providerPosts,1);
+ assert.equal(statusReads,1);
+});
