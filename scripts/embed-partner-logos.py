@@ -10,7 +10,7 @@ path=Path(sys.argv[1])
 html=path.read_text(encoding="utf-8")
 pattern=re.compile(r'<img data-partner-logo="([a-z0-9]+)" src="(https://[^"]+)"[^>]*><span class="partner-logo-fallback" hidden>')
 matches=list(pattern.finditer(html))
-assert len(matches)==10, f"expected 10 partner rows, found {len(matches)}"
+assert len(matches)==3, f"expected 3 active partner rows, found {len(matches)}"
 sources={m[1]:m[2] for m in matches}
 allowed={'upload.wikimedia.org','d9hhrg4mnvzow.cloudfront.net','s3plus.meituan.net','saopaulo.wordcamp.org','www.asaas.com','d3m5pt7stxtnok.cloudfront.net','miro.medium.com'}
 def fetch(item):

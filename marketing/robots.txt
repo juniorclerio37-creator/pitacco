@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://pitacco.com.br/sitemap.xml
