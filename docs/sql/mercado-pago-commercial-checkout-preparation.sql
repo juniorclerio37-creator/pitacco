@@ -52,7 +52,12 @@ revoke all on function pitacco_private.mp_commercial_pix_claim(uuid) from public
 create or replace function pitacco_private.checkout_channel_payment_allowed(p_store uuid,p_request uuid,p_payment text,p_public text[],p_pdv text[])
 returns boolean language sql stable set search_path='' as $f$
  select case when p_payment='pix_mercado_pago' then
-  pitacco_private.mp_commercial_pix_ready(p_store)
+  (pitacco_private.mp_commercial_pix_ready(p_store) or exists(
+   select 1 from pitacco_private.mp_commercial_pix_intent a
+   where a.store_id=p_store and a.checkout_id=p_request and a.dispatch_state='recorded'
+    and a.payment_status='approved' and a.approved_at is not null and a.payment_id is not null
+    and a.checkout_payload is not null and a.order_id is null
+  ))
   and not (auth.uid() is not null and public.is_store_manager(p_store) and current_setting('pitacco.pdv_checkout_scope',true) is not distinct from p_store::text||':'||p_request::text)
  else coalesce(p_payment=any(methods) or
  (p_payment in ('cartao_credito','cartao_debito') and 'cartao_entrega'=any(methods)),false) end

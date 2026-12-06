@@ -91,6 +91,12 @@ begin
  assert public.pitacco_mp_commercial_webhook_scope('123456') is null;
  assert not has_function_privilege('anon','public.pitacco_mp_commercial_webhook_scope(text)','execute');
  assert not has_function_privilege('authenticated','public.pitacco_mp_commercial_webhook_apply(uuid,uuid,text,uuid,text,integer,text,timestamptz)','execute');
+ -- Turning off new payments must not strand this already dispatched checkout.
+ update pitacco_private.mp_commercial_pix_release set enabled=false where singleton;
+ update pitacco_private.mp_commercial_pix_store set enabled=false where store_id=s;
+ assert not public.pitacco_mp_commercial_public_available('commercial-pix-fixture');
+ assert not pitacco_private.checkout_channel_payment_allowed(s,gen_random_uuid(),'pix_mercado_pago',array['dinheiro'],array['dinheiro']);
+ assert public.pitacco_mp_commercial_dispatch_scope(s,q,a,false)#>>'{attempt,payment_id}'='123456';
  assert public.pitacco_mp_webhook_production_record(1,'123456','commercial-fixture-receipt','1796500000')->>'recorded'='true';
  r:=public.pitacco_mp_commercial_webhook_scope('123456');
  assert r#>>'{attempt,store_id}'=s::text;
@@ -107,6 +113,9 @@ begin
  assert public.pitacco_mp_commercial_client_status('commercial-pix-fixture',q,repeat('a',64))->>'finalization_state'='completed';
  assert (select count(*) from public.orders where store_id=s)=1;
  assert (select receipt->>'mp_payment_id'='123456' and receipt->>'payment_status'='paid' from public.orders where store_id=s);
+ assert not pitacco_private.mp_commercial_pix_ready(s);
+ update pitacco_private.mp_commercial_pix_release set enabled=true where singleton;
+ update pitacco_private.mp_commercial_pix_store set enabled=true where store_id=s;
  q:=gen_random_uuid();
  r:=pitacco_private.mp_commercial_checkout_prepare('commercial-pix-fixture',q,'Cliente','21999990002','',items,'pickup','',5100);
  a:=(r->>'intent_id')::uuid;
