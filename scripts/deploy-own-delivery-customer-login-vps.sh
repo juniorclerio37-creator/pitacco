@@ -87,12 +87,12 @@ backup="$backup_dir/pitacco-pre-own-delivery-$(date -u +%Y%m%dT%H%M%SZ).dump"
 echo "Criando backup PostgreSQL completo e consistente em $backup"
 docker exec "$container" pg_dump -U "$dbuser" -d "$database" -Fc --no-owner --no-acl > "$backup"
 test -s "$backup" || { echo "Backup vazio: implantação cancelada." >&2; exit 4; }
-if ! pg_restore -l "$backup" >/dev/null; then
+if ! docker exec -i "$container" pg_restore -l < "$backup" >/dev/null; then
   echo "Falha ao ler catálogo do backup: implantação cancelada." >&2
   exit 4
 fi
 echo "Backup validado. Aplicando ambas as migrações na MESMA transação..."
-"${psql_cmd[@]}" -1 -f "$migration_one" -f "$migration_two"
+cat "$migration_one" "$migration_two" | "${psql_cmd[@]}" -1 -f -
 echo "Migrações aplicadas. Validando funções e colunas..."
 "${psql_cmd[@]}" <<'SQL'
 DO $$
