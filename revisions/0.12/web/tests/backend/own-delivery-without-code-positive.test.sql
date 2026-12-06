@@ -1,0 +1,59 @@
+-- Positive E2E of own-courier no-code delivery on isolated PostgreSQL only.
+-- Requires migration fixtures loaded by web/tests/backend/run.mjs.
+-- Never execute on VPS/production; it creates synthetic courier, order and delivery.
+begin;
+set local statement_timeout='30s';
+do $fixture$
+declare
+ u uuid:='affff001-0000-4000-8000-000000000001';
+ s uuid:='affff001-0000-4000-8000-000000000002';
+ c uuid:='affff001-0000-4000-8000-000000000003';
+ o uuid:='affff001-0000-4000-8000-000000000004';
+ d uuid:='affff001-0000-4000-8000-000000000005';
+begin
+ insert into auth.users(id,email) values(u,'no-code-ci-courier@example.invalid');
+ insert into public.profiles(id,email,role) values(u,'no-code-ci-courier@example.invalid','entregador')
+ on conflict(id) do update set role='entregador';
+ insert into public.stores(id,name) values(s,'CI No-code Own Delivery');
+ insert into public.couriers(id,user_id,name,fleet_type,store_id,active,available)
+ values(c,u,'CI Courier','propria',s,true,true);
+ insert into public.pitacco_courier_auth_state(user_id,store_id,must_change_password,credentials_issued_at)
+ values(u,s,false,now()-interval '1 minute');
+ insert into public.orders(id,store_id,channel,gross,source,status,receipt)
+ values(o,s,'Delivery próprio',25,'proprio','accepted',
+   '{"payment_method":"pix","payment_status":"paid","sales_channel":"venda_direta","merchant_sale_mode":"entrega"}'::jsonb);
+ insert into public.deliveries(id,store_id,order_id,courier_id,
+  customer_name,address,status,source,logistics_provider,collected_at,arrived_at)
+ values(d,s,o,c,'Cliente sintético CI','Endereço fictício CI','retirada','proprio','loja',
+  now()-interval '5 minutes',now()-interval '1 minute');
+ assert exists(select 1 from public.deliveries where id=d and delivery_code_verified_at is null);
+end $fixture$;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub','affff001-0000-4000-8000-000000000001',true);
+do $test$
+declare
+ d uuid:='affff001-0000-4000-8000-000000000005';
+ o uuid:='affff001-0000-4000-8000-000000000004';
+ s uuid:='affff001-0000-4000-8000-000000000002';
+ output jsonb;
+begin
+ assert public.pitacco_courier_session_ready(), 'Courier session fixture invalid';
+ output:=public.pitacco_driver_complete_without_code(d);
+ assert output->>'delivered'='true' and output->>'confirmation_mode'='without_code',
+   'No-code completion must respond as delivered';
+ assert exists(select 1 from public.deliveries
+  where id=d and status='entregue' and completion_without_code_at is not null
+   and delivery_code_verified_at is null), 'Delivery must be completed without forged PIN proof';
+ assert exists(select 1 from pitacco_private.direct_delivery_confirmations
+  where delivery_id=d and order_id=o and store_id=s
+   and actor='affff001-0000-4000-8000-000000000001'::uuid),
+  'Courier evidence row missing';
+ assert exists(select 1 from public.operation_audit
+  where order_id=o and action='courier_delivery_completed_without_code'
+   and details->>'pin_verified'='false'), 'Audit evidence missing';
+ assert public.pitacco_driver_complete_without_code(d)->>'delivered'='true',
+   'Retried completion by same courier should be idempotent';
+end $test$;
+reset role;
+rollback;
