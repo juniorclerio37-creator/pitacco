@@ -1768,6 +1768,7 @@ function commercialPixFinish(m,data){
  if(!m.pixViewState(data).complete||!commercialPixSession)return;
  const session=commercialPixSession;
  if(!m.clearCompletedPixSession(session,data))return;
+ const inviteEligible=pendingRequest?.p_request===session.checkoutId&&pendingRequest?.p_payment==='pix_mercado_pago'&&/^[0-9]{10,11}$/.test(loyaltyPhoneDigits(pendingRequest.p_phone||''));
  commercialPixSession=null;cartRecoveryId=null;completed=true;submitting=false;
  pendingRequest??={p_request:session.checkoutId,p_payment:'pix_mercado_pago'};
  void rememberConfirmedOrder(data.order).catch(()=>{});referralCode='';try{localStorage.removeItem(referralStorageKey)}catch{}
@@ -1775,6 +1776,8 @@ function commercialPixFinish(m,data){
  $('checkout').hidden=true;$('cartReview').hidden=true;$('cartFooter').hidden=true;$('cartTitle').textContent='Pedido confirmado';$('cartAction').textContent='Ver pedido';
  $('success').hidden=false;$('success').replaceChildren(el('h2','✓ Pedido confirmado!'),el('p','Pagamento Pix confirmado.'),el('p','Total confirmado: '+money(data.amount_cents/100)));
  if(data.order.tracking_token){const a=el('a','Acompanhar meu pedido');a.href='/acompanhar/?token='+encodeURIComponent(data.order.tracking_token);$('success').append(a)}
+ // Optional registration must never interrupt a paid order or use a phone from another checkout.
+ if(inviteEligible&&data.order.tracking_token){try{showPostOrderAccountInvite(data.order)}catch{/* Tracking remains available. */}}
 }
 async function commercialPixConsult(){
  if(commercialPixBusy||!commercialPixSession)return;
