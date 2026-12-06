@@ -98,8 +98,13 @@ function applyStoreBrand(shop){
  if(Number.isInteger(d.radius)&&d.radius>=0&&d.radius<=32)document.documentElement.style.setProperty('--radius',d.radius+'px');
  const fonts={sistema:'Inter,system-ui,sans-serif',arredondada:'Trebuchet MS,system-ui,sans-serif',serifada:'Georgia,serif'};
  if(fonts[d.font])document.documentElement.style.setProperty('--design-font',fonts[d.font]);
- if(typeof shop.logo_url==='string'&&/^(https:\/\/[^\s]+|\/[^\/][^\s]*)$/.test(shop.logo_url)){
-  $('accountStoreLogo').src=shop.logo_url;$('accountStoreLogo').hidden=false;
+ const path=d.logo_path||shop.profile_logo_path;
+ let logo=shop.logo_url;
+ if(typeof path==='string'&&/^stores\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(png|jpg|webp)$/i.test(path)){
+  logo=client.storage.from('pitacco-media').getPublicUrl(path).data.publicUrl;
+ }
+ if(typeof logo==='string'&&/^(https:\/\/[^\s]+|\/[^\/][^\s]*)$/.test(logo)){
+  $('accountStoreLogo').src=logo;$('accountStoreLogo').hidden=false;
   $('accountStoreLogo').onerror=()=>{$('accountStoreLogo').hidden=true};
  }
 }
