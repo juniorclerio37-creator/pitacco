@@ -225,8 +225,9 @@ test("iFood lost response reconciles exact completed delivery without resending 
 test("iFood invalid PIN, absent terminal proof and unavailable status cannot falsely finish",async()=>{
  let reads=0;
  const invalid=Object.assign(Error("Código incorreto"),{providerState:"invalid_code"});
- assert.equal(await reconcileIfoodConfirmation(async()=>{throw invalid;},async()=>{reads++;return true;}),"invalid_code");
- assert.equal(reads,0);
+ assert.equal(await reconcileIfoodConfirmation(async()=>{throw invalid;},async()=>{reads++;return true;}),"confirmed");
+ assert.equal(reads,1,"Official CONCLUDED proof overrides a stale invalid-code response");
+ assert.equal(await reconcileIfoodConfirmation(async()=>{throw invalid;},async()=>false),"invalid_code");
  assert.equal(await reconcileIfoodConfirmation(async()=>({verified:true,delivered:false}),async()=>false),"pending");
  assert.equal(await reconcileIfoodConfirmation(async()=>{throw Error("network");},async()=>{throw Error("unavailable");}),"pending");
  assert.equal(await reconcileIfoodConfirmation(async()=>({verified:true,delivered:true}),async()=>{throw Error("not needed");}),"confirmed");
@@ -317,4 +318,38 @@ test("iFood ambiguous and unavailable confirmations remain pending, never fabric
   {attempts:3,delayMs:0,sleep:async()=>{}}
  );
  assert.equal(status,"pending");assert.equal(posts,1);assert.equal(reads,3);
+});
+
+test("official iFood CONCLUDED event closes courier PIN modal even without another code submission",async()=>{
+ const body=setup();let checks=0,reflections=0,verifications=0;
+ showDeliveryFinish({
+  delivery:{...order,source:"ifood"},
+  payment:{state:"paid",method:"Online",amount:29},
+  onVerifyCode:async()=>{verifications++;return false;},
+  onCheckCompletion:async()=>{checks++;return true;},
+  onMarketplaceConfirmed:async()=>{reflections++;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ assert.match(textOf(dlg),/Confirmar entrega/);
+ await new Promise(resolve=>setTimeout(resolve,430));
+ assert.match(textOf(dlg),/Entrega concluída!/);
+ assert.equal(checks,1);
+ assert.equal(verifications,0,"Must not send or resend PIN to reflect official event");
+ assert.equal(reflections,1);
+ await buttonWith(dlg,"Fechar").emit("click");
+});
+test("iFood PIN modal never invents completion when authoritative status is false",async()=>{
+ const body=setup();let checks=0;
+ showDeliveryFinish({
+  delivery:{...order,source:"ifood"},
+  payment:{state:"paid",method:"Online",amount:29},
+  onVerifyCode:async()=>false,
+  onCheckCompletion:async()=>{checks++;return false;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ await new Promise(resolve=>setTimeout(resolve,430));
+ assert.ok(checks>=1);
+ assert.match(textOf(dlg),/Confirmar entrega/);
+ assert.doesNotMatch(textOf(dlg),/Entrega concluída!/);
+ await buttonWith(dlg,"Cancelar").emit("click");
 });
