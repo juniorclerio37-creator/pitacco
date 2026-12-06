@@ -1734,6 +1734,7 @@ async function openCommercialPix(){
  try{
   m=await loadCommercialPixModule();
   commercialPixSession??=m.loadPixSession(slug);
+  if(!commercialPixSession){commercialPixResult=null;commercialPixError='';}
   const d=$('commercialPixDialog');if(!d.open)d.showModal();
   $('commercialPixPayer').hidden=Boolean(commercialPixSession);$('commercialPixBody').hidden=!commercialPixSession;
   if(commercialPixSession)commercialPixRender(m);
@@ -1749,6 +1750,7 @@ $('commercialPixPayer').onsubmit=async event=>{
  try{
   m=await loadCommercialPixModule();
   commercialPixSession=m.reservePixSession(slug,pendingRequest.p_request);
+  commercialPixResult=null;
   cartRecoveryId=pendingRequest.p_request;persistCartDraft();commercialPixNotice();lockCheckout(true);
   $('commercialPixPayer').reset();$('commercialPixPayer').hidden=true;commercialPixRender(m);
   const {p_slug,p_request,p_payment,...checkout}=pendingRequest;

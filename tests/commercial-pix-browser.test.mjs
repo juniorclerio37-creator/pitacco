@@ -21,3 +21,16 @@ test('browser queries same capability without payer data and never renders expir
  assert.equal(pixViewState({...pending,payment_status:'approved'},now).complete,false);
  assert.equal(pixViewState({...pending,payment_status:'approved',finalization_state:'completed',order:{order_id:id,payment_status:'paid'}},now).complete,true);
 });
+
+test('storefront routes Mercado Pago separately from normal order RPC and restores its session',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const html=readFileSync(new URL('../marketing/cardapio.html',import.meta.url),'utf8');
+ const start=html.indexOf("$('checkout').onsubmit=async event=>{");
+ const end=html.indexOf('// V2 checkout:',start);
+ const submit=html.slice(start,end);
+ assert.ok(submit.indexOf("if(pendingRequest?.p_payment==='pix_mercado_pago'){await openCommercialPix();return;}")>0);
+ assert.ok(submit.indexOf('await openCommercialPix()')<submit.indexOf("let endpoint="));
+ assert.match(html,/else \{restoreCartDraft\(\);await restoreCommercialPixSession\(\);\}/);
+ assert.match(html,/if\(commercialPixSession\)\{await openCommercialPix\(\);return;\}/);
+ assert.match(html,/commercialPixSession=m.reservePixSession\(slug,pendingRequest.p_request\);\s*commercialPixResult=null;/);
+});
