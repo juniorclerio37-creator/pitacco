@@ -7,25 +7,50 @@ alter table public.deliveries
 comment on column public.deliveries.completion_without_code_at is
   'Set only after an authenticated own-store courier confirms delivered without customer PIN; NULL for ordinary PIN verification.';
 
--- The existing proof guard accepts direct-sale orders only. Reuse its other
--- protections (arrival, authenticated courier, own source, proof actor, iFood).
--- Fail closed if production differs from the inspected guard definition.
+-- Evidence is recorded before setting the delivery to 'entregue'.
+-- The exception is considered proof ONLY if tied to the same order, courier,
+-- store, actor and exact timestamp; a forged delivery column is not enough.
+create table if not exists pitacco_private.direct_delivery_confirmations (
+ delivery_id uuid primary key references public.deliveries(id) on delete cascade,
+ store_id uuid not null references public.stores(id) on delete cascade,
+ order_id uuid not null references public.orders(id) on delete cascade,
+ courier_id uuid not null references public.couriers(id),
+ actor uuid not null,
+ confirmed_at timestamptz not null default now()
+);
+alter table pitacco_private.direct_delivery_confirmations enable row level security;
+revoke all on pitacco_private.direct_delivery_confirmations from public,anon,authenticated;
+
+-- Preserve the existing PIN guard for every normal and marketplace delivery.
+-- Replace only the inner proof condition, after checking its precise signature.
+-- This works with both the canonical PostgreSQL test migrations and live guard.
 do $migration$
 declare
   current_definition text;
-  old_clause constant text := 'and pitacco_private.is_direct_delivery_receipt(o.receipt)';
+  old_clause constant text := 'if new.arrived_at is null or new.delivery_code_verified_at is null then';
+  replacement text;
 begin
   select pg_catalog.pg_get_functiondef(
     'pitacco_private.require_courier_arrival_and_proof()'::pg_catalog.regprocedure
   ) into current_definition;
-  if current_definition is null or pg_catalog.strpos(current_definition, old_clause) = 0 then
+  if current_definition is null or pg_catalog.strpos(current_definition,old_clause)=0 then
     raise exception 'Proof guard changed: inspect before deploying the no-code feature';
   end if;
-  execute pg_catalog.replace(
-    current_definition,
-    old_clause,
-    'and o.source=''proprio'''
-  );
+  replacement:=$new$
+    if new.arrived_at is null or (
+      new.delivery_code_verified_at is null and not (
+       new.source='proprio' and new.logistics_provider='loja'
+       and new.completion_without_code_at is not null
+       and exists (
+        select 1 from pitacco_private.direct_delivery_confirmations proof
+        where proof.delivery_id=new.id and proof.store_id=new.store_id
+          and proof.order_id=new.order_id and proof.courier_id=new.courier_id
+          and proof.actor=(select auth.uid())
+          and proof.confirmed_at=new.completion_without_code_at
+       )
+      )
+    ) then$new$;
+  execute pg_catalog.replace(current_definition,old_clause,replacement);
 end $migration$;
 
 create or replace function public.pitacco_driver_complete_without_code(p_delivery uuid)
