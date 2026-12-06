@@ -269,9 +269,9 @@ test("failed server confirmation never claims a no-code delivery",async()=>{
  assert.equal(calls,1);
  assert.doesNotMatch(textOf(dlg),/Concluído sem código!/);
  assert.match(textOf(dlg),/O servidor não confirmou/);
- dlg.close();
+ await find(dlg,".delivery-sheet-x").emit("click");
 });
-test("external marketplaces never offer no-code completion even if supplied a callback",()=>{
+test("external marketplaces never offer no-code completion even if supplied a callback",async()=>{
  for(const source of ["ifood","99food"]){
   const body=setup();
   showDeliveryFinish({
@@ -280,7 +280,7 @@ test("external marketplaces never offer no-code completion even if supplied a ca
   });
   const dlg=find(body,"#deliveryFinishDialog");
   assert.equal(buttonWith(dlg,"Cliente não possui o código"),undefined,source);
- dlg.close();
+ await find(dlg,".delivery-sheet-x").emit("click");
  }
 });
 test("cash-on-delivery cannot bypass payment via the no-code option",async()=>{
@@ -296,5 +296,5 @@ test("cash-on-delivery cannot bypass payment via the no-code option",async()=>{
  await buttonWith(dlg,"Sim, recebi").emit("click");
  assert.equal(buttonWith(dlg,"Cliente não possui o código"),undefined);
  assert.equal(calls,0);
- dlg.close();
+ await find(dlg,".delivery-sheet-x").emit("click");
 });
