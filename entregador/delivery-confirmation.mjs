@@ -252,8 +252,10 @@ function watchOfficialIfoodCompletion(ctx,delivery,onCheckCompletion,onMarketpla
   if(ctx.isRunning()){timer=setTimeout(poll,1200);return;}
   if(confirmed){
    ctx.dlg.dataset.providerConfirmed="true";
-   try{await onMarketplaceConfirmed?.();}catch{/* The server proof remains authoritative. */}
-   if(!ctx.isClosed())successStep(ctx,delivery);
+   successStep(ctx,delivery);
+   // Render success immediately; dashboard refresh is best-effort and asynchronous.
+   if(typeof onMarketplaceConfirmed==="function")
+    void Promise.resolve().then(onMarketplaceConfirmed).catch(()=>{});
    return;
   }
   timer=setTimeout(poll,1500);
@@ -383,9 +385,15 @@ export async function reconcileIfoodConfirmation(verify,readCompletion,{
  try{
   const result=await verify();
   if(result?.verified===true&&result?.delivered===true)return "confirmed";
-  if(result?.provider_state==="invalid_code")return "invalid_code";
+  if(result?.provider_state==="invalid_code"){
+   try{if(await readCompletion()===true)return "confirmed";}catch{}
+   return "invalid_code";
+  }
  }catch(error){
-  if(error?.providerState==="invalid_code"||(error?.status===409&&/iFood não validou esse código|código incorreto|código inválido/i.test(String(error?.message))))return "invalid_code";
+  if(error?.providerState==="invalid_code"||(error?.status===409&&/iFood não validou esse código|código incorreto|código inválido/i.test(String(error?.message)))){
+   try{if(await readCompletion()===true)return "confirmed";}catch{}
+   return "invalid_code";
+  }
  }
  // On ambiguous HTTP outcomes, query our authoritative exact-delivery
  // completion RPC. Never post the same PIN again during reconciliation.
