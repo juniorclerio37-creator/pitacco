@@ -1673,7 +1673,32 @@ function restoreCartDraft(){
 }
 function clearPendingCart(){pendingRequest=null;cartRecoveryId=null;persistCartDraft();}
 
-let commercialPixSession=null,commercialPixModule=null,commercialPixResult=null,commercialPixBusy=false,commercialPixTimer=null,commercialPixError='';
+let commercialPixSession=null;
+async function checkPendingCart(){
+ if(commercialPixSession){await openCommercialPix();return;}
+ if(!cartRecoveryId||pendingRequest)return;
+ const id=cartRecoveryId,button=$('checkPendingCart');button.disabled=true;button.hidden=false;
+ cartDraftNotice('Conferindo o envio anterior antes de permitir outro pedido…');
+ try{
+  const {data,error}=await client.rpc('pitacco_public_checkout_recovery',{p_slug:slug,p_request:id});
+  if(error)throw error;if(id!==cartRecoveryId)return;
+  if(data?.confirmed&&data.order_id&&data.tracking_token){
+   // History is optional; it must never block recovery of a confirmed checkout.
+   void rememberConfirmedOrder(data).catch(()=>{});
+   cart=[];cartRecoveryId=null;persistCartDraft();renderCart();button.hidden=true;
+   cartDraftNotice('Seu envio anterior foi localizado. Acompanhe o pedido para conferir o aceite da loja. A sacola está pronta para uma nova compra.');
+   const link=$('recoveredOrderLink');link.href='/acompanhar/?token='+encodeURIComponent(data.tracking_token);link.hidden=false;
+  }else cartDraftNotice('O envio anterior ainda não tem confirmação. Confira novamente ou consulte a loja antes de reenviar.');
+ }catch{cartDraftNotice('Não foi possível conferir o envio anterior. Sua sacola está preservada. Tente conferir novamente antes de reenviar.');}
+ finally{button.disabled=false;}
+}
+$('checkPendingCart').onclick=()=>void checkPendingCart();
+window.addEventListener('storage',event=>{
+ if(pagbankPreviewMode||event.key!==cartStorageKey||!menu||pendingRequest||completed)return;
+ cartStoragePaused=true;
+ try{cart=[];cartRecoveryId=null;restoreCartDraft();renderCart();if(cartRecoveryId)void checkPendingCart();}finally{cartStoragePaused=false;}
+});
+let commercialPixModule=null,commercialPixResult=null,commercialPixBusy=false,commercialPixTimer=null,commercialPixError='';
 const loadCommercialPixModule=()=>commercialPixModule??=import('/assets/commercial-pix-checkout.mjs');
 function commercialPixNotice(){cartDraftNotice('Há um pagamento Pix anterior. Confira o mesmo envio antes de fazer outro pedido.');$('checkPendingCart').hidden=false;}
 async function restoreCommercialPixSession(){
@@ -1775,30 +1800,7 @@ setInterval(()=>{
  void commercialPixModule.then(m=>{const v=m.pixViewState(commercialPixResult);if(!v.payable){commercialPixRender(m);return}node.textContent='Válido por '+Math.floor(v.seconds/60)+':'+String(v.seconds%60).padStart(2,'0')});
 },1000);
 
-async function checkPendingCart(){
- if(commercialPixSession){await openCommercialPix();return;}
- if(!cartRecoveryId||pendingRequest)return;
- const id=cartRecoveryId,button=$('checkPendingCart');button.disabled=true;button.hidden=false;
- cartDraftNotice('Conferindo o envio anterior antes de permitir outro pedido…');
- try{
-  const {data,error}=await client.rpc('pitacco_public_checkout_recovery',{p_slug:slug,p_request:id});
-  if(error)throw error;if(id!==cartRecoveryId)return;
-  if(data?.confirmed&&data.order_id&&data.tracking_token){
-   // History is optional; it must never block recovery of a confirmed checkout.
-   void rememberConfirmedOrder(data).catch(()=>{});
-   cart=[];cartRecoveryId=null;persistCartDraft();renderCart();button.hidden=true;
-   cartDraftNotice('Seu envio anterior foi localizado. Acompanhe o pedido para conferir o aceite da loja. A sacola está pronta para uma nova compra.');
-   const link=$('recoveredOrderLink');link.href='/acompanhar/?token='+encodeURIComponent(data.tracking_token);link.hidden=false;
-  }else cartDraftNotice('O envio anterior ainda não tem confirmação. Confira novamente ou consulte a loja antes de reenviar.');
- }catch{cartDraftNotice('Não foi possível conferir o envio anterior. Sua sacola está preservada. Tente conferir novamente antes de reenviar.');}
- finally{button.disabled=false;}
-}
-$('checkPendingCart').onclick=()=>void checkPendingCart();
-window.addEventListener('storage',event=>{
- if(pagbankPreviewMode||event.key!==cartStorageKey||!menu||pendingRequest||completed)return;
- cartStoragePaused=true;
- try{cart=[];cartRecoveryId=null;restoreCartDraft();renderCart();if(cartRecoveryId)void checkPendingCart();}finally{cartStoragePaused=false;}
-});
+
 const addressInputs=['addressStreet','addressNumber','addressNeighborhood','addressCity','addressState'];
 function composeDeliveryAddress(event){
  const values=addressInputs.map(id=>$(id).value.trim()).filter(Boolean);
