@@ -4380,6 +4380,14 @@ async function startPublicMenu(){
   const data=await fetchPublicMenuWithRetry();
   if(!data?.store||!Array.isArray(data.products))throw Error('Cardápio inválido ou indisponível.');
   menu=data;
+  // Fail closed: only the dedicated availability RPC can expose commercial Pix.
+  menu.store.payment_methods=(menu.store.payment_methods||[]).filter(method=>method!=='pix_mercado_pago');
+  if(!studioPreviewActive&&!pagbankPreviewMode){
+   try{
+    const ready=await client.rpc('pitacco_mp_commercial_public_available',{p_slug:slug});
+    if(!ready.error&&ready.data===true)menu.store.payment_methods.push('pix_mercado_pago');
+   }catch{/* Other payment options remain available. */}
+  }
   if(!studioPreviewActive&&!pagbankPreviewMode)rememberStartupBrand(menu.store);
   if(pagbankPreviewMode){
    pagbankPreviewRestoreDraft();

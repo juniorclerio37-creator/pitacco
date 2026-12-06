@@ -7,6 +7,27 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
  const endpoint=mpOAuthEndpoint(environment),production=environment==='production';
  const [status,setStatus]=useState(()=>validMpStatus(initialStatus,environment)?initialStatus:null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const running=useRef(false),live=useRef(false);
+
+ const [pixState,setPixState]=useState(null),[pixBusy,setPixBusy]=useState(false),[pixMessage,setPixMessage]=useState('');
+ const pixScope=useRef(null);
+ useEffect(()=>{
+  const scope={storeId,client};pixScope.current=scope;setPixState(null);setPixBusy(false);setPixMessage('');
+  if(production&&!showPilot&&status?.connected===true){
+   Promise.resolve(client.rpc('pitacco_mp_commercial_store_status',{p_store:storeId})).then(r=>{if(pixScope.current===scope&&!r.error&&typeof r.data?.available==='boolean'&&typeof r.data?.enabled==='boolean'&&typeof r.data?.active==='boolean')setPixState(r.data)}).catch(()=>{});
+  }
+  return()=>{if(pixScope.current===scope)pixScope.current=null};
+ },[client,storeId,production,showPilot,status?.connected]);
+ async function changePix(enabled){
+  if(pixBusy||!pixState||(enabled&&!pixState.available))return;
+  const scope=pixScope.current;setPixBusy(true);setPixMessage('');
+  try{
+   const r=await client.rpc('pitacco_mp_commercial_store_set',{p_store:storeId,p_enabled:enabled});
+   if(r.error||r.data?.enabled!==enabled||typeof r.data?.active!=='boolean'||typeof r.data?.available!=='boolean')throw Error('unconfirmed');
+   if(pixScope.current===scope)setPixState(r.data);
+  }catch{if(pixScope.current===scope)setPixMessage('Não foi possível alterar a disponibilidade do Pix. Tente novamente.')}
+  finally{if(pixScope.current===scope)setPixBusy(false)}
+ }
+
  async function refresh(){
   if(running.current)return;running.current=true;setBusy(true);
   try{const r=await client.functions.invoke(endpoint,{body:{action:'status',store_id:storeId}});
@@ -40,16 +61,17 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   finally{running.current=false;if(live.current)setBusy(false)}
  }
  // The payment-method card supplies its own brand header. Never expose the pilot form here.
- // Checkout activation stays disabled until a server-backed commercial capability is implemented.
+ // Checkout activation requires the server-backed commercial release and current merchant eligibility.
  if(production&&!showPilot&&status?.connected===true)return <section className="mp-payment-summary" aria-label="Recebimento online Mercado Pago">
   <div className="mp-payment-account">
    <div className="mp-payment-connected" role="status"><CheckCircle2 size={20} aria-hidden="true"/><strong>Conta conectada</strong></div>
    <p className="mp-payment-caption">Conta vinculada para recebimentos online.</p>
   </div>
   <label className="mp-payment-option modern-switch-row">
-   <span className="mp-payment-option-copy"><strong>Pix automático</strong><small id="mp-pix-availability">Disponível após a conclusão da integração comercial.</small></span>
-   <input type="checkbox" role="switch" aria-label="Pix automático" aria-describedby="mp-pix-availability" checked={false} disabled/>
+   <span className="mp-payment-option-copy"><strong>Pix automático</strong><small id="mp-pix-availability">{pixState?.active?'Disponível no cardápio digital.':pixState?.available?'Ative para receber Pix pelo cardápio digital.':pixState?.enabled?'Temporariamente indisponível. Confira a conexão.':'Disponível após a conclusão da integração comercial.'}</small></span>
+   <input type="checkbox" role="switch" aria-label="Pix automático" aria-describedby="mp-pix-availability" checked={pixState?.enabled===true} disabled={pixBusy||!pixState||(!pixState.available&&!pixState.enabled)} onChange={e=>void changePix(e.target.checked)}/>
   </label>
+  {pixMessage&&<p role="status">{pixMessage}</p>}
  </section>;
  if(production&&!showPilot)return <section aria-label="Conectar Mercado Pago" className="mp-connect-content">
   {status?.pending?.pending_confirmation===true?<>
