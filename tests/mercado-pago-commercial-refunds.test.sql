@@ -139,3 +139,88 @@ begin
  assert public.pitacco_mp_commercial_refund_claim() is null;
 end $test$;
 rollback;
+
+-- Isolated compatibility stubs for the existing checkout authorization API.
+create table pitacco_private.mp_commercial_pix_store(store_id uuid primary key,enabled boolean not null);
+alter table pitacco_private.mp_commercial_pix_intent add column abandoned_at timestamptz;
+create function pitacco_private.mp_commercial_pix_eligible(uuid) returns boolean language sql stable as
+ $$ select exists(select 1 from pitacco_private.mp_production_oauth_connection where store_id=$1 and expires_at>now()) $$;
+create function public.pitacco_mp_commercial_store_set(p_store uuid,p_enabled boolean) returns jsonb
+ language plpgsql security definer set search_path='' as $f$
+begin
+ perform public.pitacco_mp_commercial_store_status(p_store);
+ insert into pitacco_private.mp_commercial_pix_store values(p_store,p_enabled)
+ on conflict(store_id) do update set enabled=excluded.enabled;
+ return public.pitacco_mp_commercial_store_status(p_store);
+end $f$;
+\ir ../docs/sql/mercado-pago-commercial-refund-release.sql
+
+begin;
+do $test$
+declare
+ s uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); actor_id uuid:=gen_random_uuid();
+ old_order uuid:=gen_random_uuid(); new_order uuid:=gen_random_uuid();
+ old_checkout uuid:=gen_random_uuid(); new_checkout uuid:=gen_random_uuid();
+ old_intent uuid; new_intent uuid;
+begin
+ insert into public.stores values(s),(b);
+ insert into public.fixture_managers values(s,actor_id,'session-a');
+ perform set_config('fixture.actor',actor_id::text,true);
+ perform set_config('fixture.session','session-a',true);
+ insert into pitacco_private.mp_production_oauth_connection values
+ (s,'11',now()+interval '1 hour',1,1),(b,'22',now()+interval '1 hour',1,1);
+ insert into pitacco_private.integration_credential_vault values
+ ('mercado-pago','production',s,1,null,'fixture','iv','ciphertext'),
+ ('mercado-pago','production',null,1,null,'fixture','iv','ciphertext');
+ insert into pitacco_private.mp_commercial_pix_store values(s,true);
+ assert not pitacco_private.mp_commercial_pix_ready(s),'release off blocks charging even with old merchant preference';
+ begin
+  perform public.pitacco_mp_commercial_store_enable_with_refunds(s);
+  raise exception 'release off accepted';
+ exception when insufficient_privilege then null; end;
+ update pitacco_private.mp_commercial_refund_release set enabled=true;
+ assert not pitacco_private.mp_commercial_pix_ready(s),'legacy enabled is not consent';
+ begin
+  perform public.pitacco_mp_commercial_store_enable_with_refunds(b);
+  raise exception 'cross-store consent accepted';
+ exception when insufficient_privilege then null; end;
+ assert (public.pitacco_mp_commercial_store_enable_with_refunds(s)->>'refund_authorized')::boolean;
+ assert pitacco_private.mp_commercial_pix_ready(s);
+ insert into public.orders values
+  (old_order,s,old_checkout,'proprio','accepted','ready','{"mp_payment_id":"123","payment_status":"paid"}',8),
+  (new_order,s,new_checkout,'proprio','accepted','ready','{"mp_payment_id":"456","payment_status":"paid"}',8);
+ insert into public.public_checkouts values
+  (old_checkout,old_order,s,gen_random_uuid(),now()+interval '1 hour'),
+  (new_checkout,new_order,s,gen_random_uuid(),now()+interval '1 hour');
+ insert into pitacco_private.mp_commercial_pix_intent
+  (store_id,checkout_id,order_id,merchant_user_id,platform_revision,credential_revision,amount_cents,
+   checkout_fingerprint,created_at,expires_at,dispatch_state,payment_id,payment_status,provider_updated_at,approved_at,finalization_state)
+ values
+  (s,old_checkout,old_order,'11',1,1,800,repeat('a',64),now()-interval '1 day',now()+interval '1 hour','recorded','123','approved',now(),now(),'completed')
+ returning id into old_intent;
+ insert into pitacco_private.mp_commercial_pix_intent
+  (store_id,checkout_id,order_id,merchant_user_id,platform_revision,credential_revision,amount_cents,
+   checkout_fingerprint,created_at,expires_at,dispatch_state,payment_id,payment_status,provider_updated_at,approved_at,finalization_state)
+ values
+  (s,new_checkout,new_order,'11',1,1,800,repeat('a',64),now(),now()+interval '1 hour','recorded','456','approved',now(),now(),'completed')
+ returning id into new_intent;
+ assert not pitacco_private.mp_commercial_refund_scope_allowed(old_intent,s,'11');
+ assert not pitacco_private.mp_commercial_refund_scope_allowed(new_intent,b,'22');
+ assert pitacco_private.mp_commercial_refund_scope_allowed(new_intent,s,'11');
+ perform public.pitacco_mp_commercial_store_set(s,false);
+ assert not pitacco_private.mp_commercial_pix_ready(s);
+ assert pitacco_private.mp_commercial_refund_scope_allowed(new_intent,s,'11'),'turning off charges preserves refund eligibility';
+ perform public.pitacco_cancel_active_order(old_order,'Pedido anterior');
+ assert not exists(select 1 from pitacco_private.mp_commercial_refund);
+ perform public.pitacco_cancel_active_order(new_order,'Pedido autorizado');
+ assert (select count(*)=1 from pitacco_private.mp_commercial_refund);
+ update pitacco_private.mp_production_oauth_connection set merchant_user_id='33' where store_id=s;
+ assert not pitacco_private.mp_commercial_refund_scope_allowed(new_intent,s,'11'),'new receiving account cannot inherit consent';
+ assert not pitacco_private.mp_commercial_pix_ready(s);
+ update pitacco_private.mp_production_oauth_connection set merchant_user_id='11' where store_id=s;
+ update pitacco_private.mp_commercial_refund_release set enabled=false;
+ assert not pitacco_private.mp_commercial_refund_scope_allowed(new_intent,s,'11');
+ assert not has_table_privilege('authenticated','pitacco_private.mp_commercial_refund_consent','insert');
+ assert not has_function_privilege('anon','public.pitacco_mp_commercial_store_enable_with_refunds(uuid)','execute');
+end $test$;
+rollback;
