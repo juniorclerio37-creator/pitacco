@@ -94,6 +94,16 @@ if(process.env.DATABASE_URL){
   throw error;
  }
 }
+// This covers both official iFood CONCLUDED event/order race orders.
+if(process.env.DATABASE_URL){
+ try{
+  await db.exec(await fs.readFile(new URL('ifood-terminal-races.test.sql',fixtureDirectory),'utf8'));
+  console.log('PASS official iFood terminal status synced for both ordering races, rollback');
+ }catch(error){
+  console.error('FAIL iFood terminal races',error.message,error.detail,error.where);
+  throw error;
+ }
+}
 // Legacy SQL fixtures intentionally insert raw stores and test their original subscription rules.
 // This switch is only used in the isolated test database, never in production.
 // The mandatory-plan integration test below explicitly enables the production default and verifies all channels.
