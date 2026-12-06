@@ -66,3 +66,7 @@ verify_jwt = false
 # Internal scheduled OAuth renewal; independent scheduler authentication.
 [functions.integration-mercado-pago-oauth-renewal]
 verify_jwt = false
+
+# Private scheduler tick. Uses its own dedicated key and accepts no input.
+[functions.integration-mercado-pago-commercial-refund]
+verify_jwt = false

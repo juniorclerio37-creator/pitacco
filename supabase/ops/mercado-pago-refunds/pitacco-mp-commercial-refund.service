@@ -1,0 +1,21 @@
+[Unit]
+Description=Pitacco Mercado Pago refund tick
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/pitacco/mp-commercial-refund.env
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/etc/pitacco/mp-commercial-refund.env
+ExecStart=/usr/local/libexec/pitacco-mp-commercial-refund-tick
+TimeoutStartSec=105
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+UMask=0077

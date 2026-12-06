@@ -1,0 +1,19 @@
+# Devolução Pix de pedidos cancelados
+
+O cancelamento pelo gestor usa `pitacco_cancel_active_order` no web, no Windows e no Android. A transação de cancelamento registra uma intenção separada quando o pagamento pertence ao checkout comercial concluído e à loja e conta autorizadas. A autorização do gestor é conferida na fila e novamente antes do envio. Cancelamentos anteriores à habilitação seguem no fluxo de conferência manual.
+
+A rotina solicita devolução integral usando a chave de idempotência da intenção. Antes do POST, confere o Pix, a conta recebedora, a referência do checkout, a moeda, os centavos e a lista de devoluções do Mercado Pago. Se houver devolução parcial anterior, encaminha para revisão financeira. A consulta do pagamento confirma a devolução integral. O painel identifica devolução em processamento e revisão financeira, e o acompanhamento público utiliza o token original do pedido.
+
+Timeout e respostas ambíguas seguem para conciliação por leitura. O direito de enviar é consumido uma única vez, inclusive se o processo cair entre registrar o envio e chamar a API. Após 24 horas sem confirmação para uma solicitação enviada, o painel indica revisão financeira. O webhook continua recebendo as confirmações posteriores. Antes de qualquer ação manual, o responsável financeiro deve verificar o pagamento e a lista de devoluções do provedor, incluindo operações em contingência.
+
+## Homologação autorizada
+
+1. Registrar o responsável pela revisão, o consentimento do lojista, a loja, a conta recebedora, o pedido de teste, o valor e a janela autorizada. Usar ambiente isolado da operação comercial. Validar web, Windows e Android com o mesmo backend.
+2. Aplicar `docs/sql/mercado-pago-commercial-refunds.sql` após os SQLs de checkout, webhook e consulta do PR #314. Conferir a tabela privada de escopo vazia, as permissões das RPCs e a contenção comercial existente.
+3. No ambiente autorizado, disponibilizar a Edge Function e o agendamento privado. O serviço e timer em `supabase/ops/mercado-pago-refunds` executam uma unidade de trabalho por chamada. Configurar o segredo exclusivo `PITACCO_MP_COMMERCIAL_REFUND_SCHEDULER_KEY` no scheduler e na função, e `PITACCO_MP_COMMERCIAL_REFUND_URL` para o gateway de homologação via loopback. O timer e a função exigem, respectivamente, `PITACCO_MP_COMMERCIAL_REFUND_TIMER_ENABLED=true` e `PITACCO_MP_COMMERCIAL_REFUND_ENABLED=true`. Usar as credenciais do cofre já configuradas para o ambiente.
+4. O responsável autorizado pode inserir apenas a loja, o ID da conta recebedora e a expiração aprovada em `pitacco_private.mp_commercial_refund_scope`. Cancelar o pedido de teste como gestor. Conferir pedido cancelado, intenção única, trilha de auditoria e valor integral confirmado no provedor. Repetir as chamadas e verificar que há uma única devolução. Validar com o provedor o resultado quando a devolução manual e a automática concorrem, incluindo o caso de devolução parcial manual durante o envio. Vínculos de outra loja e credenciais de outra conta devem ser rejeitados.
+5. Para interromper envios, remover o escopo de homologação e manter a conciliação por leitura se houver devoluções em processamento. Confirmar a situação de qualquer solicitação pendente no provedor. A liberação global exige aprovação posterior com evidências da homologação financeira.
+
+A suíte em `tests/mercado-pago-commercial-refunds.test.mjs` usa apenas respostas simuladas. A suíte SQL correspondente deve rodar em um banco vazio descartável.
+
+[Contingência Pix e identificação de devoluções em processamento](https://www.mercadopago.com.br/developers/pt/docs/checkout-api-payments/payment-management/cancellations-and-refunds/refund-pix) · [API de devolução integral](https://www.mercadopago.com.br/developers/en/reference/online-payments/checkout-api-payments/create-refund/post)

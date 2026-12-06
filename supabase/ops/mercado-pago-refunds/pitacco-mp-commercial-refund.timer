@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic Pitacco Mercado Pago refund
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=10s
+Unit=pitacco-mp-commercial-refund.service
+
+[Install]
+WantedBy=timers.target
