@@ -43,7 +43,14 @@ declare
  s uuid:='affff001-0000-4000-8000-000000000002';
  output jsonb;
 begin
- assert public.pitacco_courier_session_ready(), 'Courier session fixture invalid';
+ if not public.pitacco_courier_session_ready() then
+  raise exception 'Courier fixture invalid: uid=%, jwt=%, authsession=%, state=%, active=%, role=%',
+    auth.uid(), auth.jwt(),
+    (select count(*) from auth.sessions where user_id=auth.uid()),
+    (select count(*) from public.pitacco_courier_auth_state where user_id=auth.uid()),
+    (select count(*) from public.couriers where user_id=auth.uid() and active),
+    (select count(*) from public.profiles where id=auth.uid() and role='entregador');
+ end if;
  output:=public.pitacco_driver_complete_without_code(d);
  assert output->>'delivered'='true' and output->>'confirmation_mode'='without_code',
    'No-code completion must respond as delivered';
