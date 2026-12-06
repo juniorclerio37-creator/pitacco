@@ -34,7 +34,7 @@ begin
   'affff001-0000-4000-8000-000000000007');
  -- Separate store-created POS order has no digital checkout.
  insert into public.orders(id,store_id,channel,gross,source,status,receipt)
- values('affff001-0000-4000-8000-000000000008',s,'Balcão',25,'proprio','accepted',
+ values('affff001-0000-4000-8000-000000000008',s,'Delivery próprio',25,'proprio','accepted',
    '{"payment_method":"pix","payment_status":"paid"}'::jsonb);
  insert into public.deliveries(id,store_id,order_id,courier_id,
   customer_name,address,status,source,logistics_provider,collected_at,arrived_at)
