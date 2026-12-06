@@ -1117,6 +1117,21 @@ function inlineCodeError(deliveryId,errorText){
  if(feedback){feedback.textContent=errorText;feedback.hidden=!errorText;}
  if(input)input.setAttribute("aria-invalid",String(!!errorText));
 }
+// Only the delivery assigned to the logged-in courier may be inspected.
+async function readIfoodOfficialCompletion(d){
+ const {data,error}=await sb.rpc("pitacco_driver_ifood_completion_status",{p_delivery:d.id});
+ if(error)throw error;
+ return data===true;
+}
+async function reflectIfoodOfficialCompletion(d){
+ codeDrafts.delete(d.id);
+ orderDetails.close();
+ rememberCompletedBatchStop(d);
+ message("iFood confirmou a entrega. Corrida concluída no Pitacco.","success");
+ try{await refresh(true);}catch{
+  message("Entrega iFood confirmada. Atualize a lista para sincronizar.","warning");
+ }
+}
 async function verifyCode(d,code,manual=false){
  if(busy)return false;
  busy=true;message("");
@@ -1144,15 +1159,16 @@ async function verifyCode(d,code,manual=false){
    if(!/^[0-9]{4}$/.test(digits)){
     inlineCodeError(d.id,"Código incorreto");return false;
    }
-   const result=await reconcileIfoodConfirmation(
-    ()=>ifoodDriverAction(d.id,"verify",digits),
-    async()=>{
-     const {data,error}=await sb.rpc("pitacco_driver_ifood_completion_status",{p_delivery:d.id});
-     if(error)throw error;
-     return data;
-    });
-   if(result==="invalid_code"){inlineCodeError(d.id,"Código incorreto");return false;}
-   if(result!=="confirmed")throw Error("A confirmação do iFood ainda não foi sincronizada.");
+   // An official CONCLUDED event may arrive before this click. Avoid posting
+   // another PIN when the courier's exact delivery is already complete.
+   const alreadyConfirmed=await readIfoodOfficialCompletion(d).catch(()=>false);
+   if(!alreadyConfirmed){
+    const result=await reconcileIfoodConfirmation(
+     ()=>ifoodDriverAction(d.id,"verify",digits),
+     ()=>readIfoodOfficialCompletion(d));
+    if(result==="invalid_code"){inlineCodeError(d.id,"Código incorreto");return false;}
+    if(result!=="confirmed")throw Error("Aguardando confirmação oficial do iFood. O Pitacco continuará consultando o status automaticamente.");
+   }
   }else throw Error("A validação oficial desta plataforma ainda depende de homologação");
   codeDrafts.delete(d.id);
   orderDetails.close();
@@ -1165,7 +1181,7 @@ async function verifyCode(d,code,manual=false){
   const details=String(error?.message||"Erro ao confirmar a entrega");
   inlineCodeError(d.id,/tentativas esgotadas/i.test(details)?
    "Tentativas esgotadas. Solicite ajuda à loja.":
-   /Registre primeiro a chegada|Confirme o recebimento|A confirmação do iFood ainda não foi sincronizada/.test(details)?details:
+   /Registre primeiro a chegada|Confirme o recebimento|Aguardando confirmação oficial do iFood/.test(details)?details:
    /código incorreto|código inválido/i.test(details)?"Código incorreto":
    "Não foi possível confirmar a entrega. Verifique a conexão e tente novamente.");
   return false;
@@ -1248,6 +1264,8 @@ async function openDeliveryFinish(d){
   delivery,payment,
   onConfirmPayment:()=>confirmCourierCollection(d),
   onVerifyCode:digits=>verifyCode(d,digits,manual),
+  onCheckCompletion:d.source==="ifood"?()=>readIfoodOfficialCompletion(d):undefined,
+  onMarketplaceConfirmed:d.source==="ifood"?()=>reflectIfoodOfficialCompletion(d):undefined,
   onCompleteWithoutCode:digitalNoCodeAllowed?()=>confirmWithoutCode(d):undefined,
   onProviderRetry:d.source==="ifood"?async()=>{
    const result=await sendIfoodArrival(d);
