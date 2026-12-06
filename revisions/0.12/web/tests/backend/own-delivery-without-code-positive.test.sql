@@ -3,6 +3,11 @@
 -- Never execute on VPS/production; it creates synthetic courier, order and delivery.
 begin;
 set local statement_timeout='30s';
+-- Disposable test only: permit the synthetic order without a commercial contract.
+-- This change is inside BEGIN/ROLLBACK and never runs on the production VPS.
+update pitacco_private.commercial_billing_control
+set require_selected_plan=false where singleton;
+
 do $fixture$
 declare
  u uuid:='affff001-0000-4000-8000-000000000001';
