@@ -1724,7 +1724,7 @@ function commercialPixRender(m){
   if(data.order.tracking_token){const a=el('a','Acompanhar meu pedido');a.href='/acompanhar/?token='+encodeURIComponent(data.order.tracking_token);root.append(a)}
  }else{
   const check=el('button',commercialPixBusy?'Consultando…':'Consultar pagamento','secondary');check.type='button';check.disabled=commercialPixBusy||!commercialPixSession;check.onclick=()=>void commercialPixConsult();root.append(check);
-  if(data?.restart_allowed===true&&['cancelled','rejected'].includes(data.payment_status)&&commercialPixSession){
+  if(data?.restart_allowed===true&&commercialPixSession){
    const retry=el('button','Voltar à sacola','primary');retry.type='button';retry.onclick=()=>{
     if(commercialPixBusy||!commercialPixSession||!m.clearUnpaidPixSession(commercialPixSession,commercialPixResult))return;
     commercialPixSession=null;commercialPixResult=null;clearPendingCart();lockCheckout(false);

@@ -57,11 +57,13 @@ revoke all on function pitacco_private.mp_commercial_pix_ready(uuid) from public
 
 -- Recheck release and store eligibility when the reserved attempt is claimed.
 -- This supersedes the ledger-only claim after the readiness function exists.
+-- Permanently fence reservations that expired before dispatch.
+alter table pitacco_private.mp_commercial_pix_intent add column if not exists abandoned_at timestamptz;
 create or replace function pitacco_private.mp_commercial_pix_claim(p_intent uuid)
 returns boolean language plpgsql security invoker set search_path='' as $f$
 begin
  update pitacco_private.mp_commercial_pix_intent a set dispatch_state='claimed'
- where a.id=p_intent and pitacco_private.mp_commercial_pix_ready(a.store_id) and a.dispatch_state='reserved' and a.expires_at>now()+interval '30 minutes'
+ where a.id=p_intent and pitacco_private.mp_commercial_pix_ready(a.store_id) and a.dispatch_state='reserved' and a.abandoned_at is null and a.expires_at>now()+interval '30 minutes'
  and exists(select 1 from pitacco_private.mp_production_oauth_connection c where c.store_id=a.store_id and c.merchant_user_id=a.merchant_user_id and c.platform_revision=a.platform_revision and c.credential_revision=a.credential_revision and c.expires_at>now())
  and exists(select 1 from pitacco_private.integration_credential_vault v where v.provider='mercado-pago' and v.environment='production' and v.store_id=a.store_id and v.revision=a.credential_revision and v.revoked_at is null)
  and exists(select 1 from pitacco_private.integration_credential_vault v where v.provider='mercado-pago' and v.environment='production' and v.store_id is null and v.revision=a.platform_revision and v.revoked_at is null);
@@ -110,6 +112,7 @@ begin
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('mp-commercial-pix:'||s::text||':'||p_request::text,0));
  select * into a from pitacco_private.mp_commercial_pix_intent where store_id=s and checkout_id=p_request;
  if found then
+  if a.abandoned_at is not null then raise exception 'Reserva encerrada' using errcode='42501';end if;
   if a.checkout_payload is distinct from payload or a.amount_cents<>p_expected_cents then raise exception 'Checkout divergente' using errcode='22023';end if;
   return jsonb_build_object('intent_id',a.id,'amount_cents',a.amount_cents,'expires_at',a.expires_at);
  end if;

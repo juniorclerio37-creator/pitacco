@@ -64,7 +64,7 @@ begin
  join public.public_menu_settings m on m.store_id=i.store_id and m.slug=p_slug
  where i.checkout_id=p_request and i.client_capability_hash=encode(sha256(convert_to(p_capability,'UTF8')),'hex');
  if not found then raise exception 'Checkout indisponível' using errcode='42501';end if;
- return jsonb_build_object('intent_id',a.id,'checkout_id',a.checkout_id,'store_id',a.store_id,'amount_cents',a.amount_cents,'expires_at',a.expires_at,'dispatch_state',a.dispatch_state,'payment_status',a.payment_status,'finalization_state',a.finalization_state,'restart_allowed',(a.dispatch_state='recorded' and a.payment_status in ('cancelled','rejected') and a.approved_at is null and a.order_id is null and a.finalization_state='waiting'),'order',case when a.finalization_state='completed' and a.order_id is not null then a.checkout_result else null end);
+ return jsonb_build_object('intent_id',a.id,'checkout_id',a.checkout_id,'store_id',a.store_id,'amount_cents',a.amount_cents,'expires_at',a.expires_at,'dispatch_state',a.dispatch_state,'payment_status',a.payment_status,'finalization_state',a.finalization_state,'restart_allowed',((a.dispatch_state='recorded' and a.payment_status in ('cancelled','rejected') and a.approved_at is null and a.order_id is null and a.finalization_state='waiting') or (a.dispatch_state='reserved' and a.abandoned_at is not null and a.payment_id is null and a.payment_status is null and a.order_id is null)),'order',case when a.finalization_state='completed' and a.order_id is not null then a.checkout_result else null end);
 end $f$;
 revoke all on function public.pitacco_mp_commercial_client_status(text,uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_mp_commercial_client_status(text,uuid,text) to service_role;
@@ -84,5 +84,27 @@ begin
 end $f$;
 revoke all on function public.pitacco_mp_commercial_review_list(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_mp_commercial_review_list(uuid) to authenticated;
+
+
+-- No provider request can start after this transaction permanently fences a
+-- reservation. An already claimed or recorded attempt can never be abandoned.
+create or replace function public.pitacco_mp_commercial_close_expired_reservation(p_slug text,p_request uuid,p_capability text)
+returns boolean language plpgsql security definer set search_path='' as $f$
+declare s uuid; a pitacco_private.mp_commercial_pix_intent%rowtype;
+begin
+ if p_capability is null or p_capability !~ '^[0-9a-f]{64}$' or p_request is null then raise exception 'Checkout indisponível' using errcode='42501';end if;
+ select store_id into s from public.public_menu_settings where slug=p_slug;
+ if s is null then return false;end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('mp-commercial-renewal:'||s::text,0));
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('mp-commercial-pix:'||s::text||':'||p_request::text,0));
+ select * into a from pitacco_private.mp_commercial_pix_intent where store_id=s and checkout_id=p_request and client_capability_hash=encode(sha256(convert_to(p_capability,'UTF8')),'hex') for update;
+ if not found or a.dispatch_state<>'reserved' or a.payment_id is not null or a.payment_status is not null or a.approved_at is not null or a.order_id is not null then return false;end if;
+ if a.abandoned_at is not null then return true;end if;
+ if a.expires_at>now()+interval '30 minutes' then return false;end if;
+ update pitacco_private.mp_commercial_pix_intent set abandoned_at=now() where id=a.id;
+ return true;
+end $f$;
+revoke all on function public.pitacco_mp_commercial_close_expired_reservation(text,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_mp_commercial_close_expired_reservation(text,uuid,text) to service_role;
 
 commit;

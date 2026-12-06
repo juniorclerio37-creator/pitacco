@@ -43,3 +43,12 @@ test('only server-confirmed unpaid terminal checkout may release its browser ses
  }
  assert.equal(clearUnpaidPixSession(session,rejected,s),true);assert.equal(loadPixSession(slug,s),null);
 });
+
+test('expired undispatched reservation can restart only after explicit server fence',()=>{
+ const st=storage(),session=reservePixSession(slug,id,{storage:st,random:{getRandomValues:a=>a.fill(8)}});
+ const result={checkout_id:id,dispatch_state:'reserved',payment_status:null,finalization_state:'waiting',restart_allowed:false};
+ assert.equal(clearUnpaidPixSession(session,result,st),false);
+ assert.equal(clearUnpaidPixSession(session,{...result,restart_allowed:true,dispatch_state:'claimed'},st),false);
+ assert.equal(clearUnpaidPixSession(session,{...result,restart_allowed:true},st),true);
+ assert.equal(pixViewState({...result,restart_allowed:true}).poll,false);
+});

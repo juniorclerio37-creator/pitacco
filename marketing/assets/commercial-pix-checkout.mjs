@@ -25,7 +25,8 @@ export function clearCompletedPixSession(session,response,storage=sessionStorage
 }
 // Only an explicit server-confirmed, unpaid terminal state permits a new attempt.
 export function clearUnpaidPixSession(session,response,storage=sessionStorage){
- if(response?.checkout_id!==session.checkoutId||response.restart_allowed!==true||response.dispatch_state!=='recorded'||response.finalization_state!=='waiting'||!['cancelled','rejected'].includes(response.payment_status)||response.order)return false;
+ if(response?.checkout_id!==session.checkoutId||response.restart_allowed!==true||response.finalization_state!=='waiting'||response.order)return false;
+ if(!(response.dispatch_state==='recorded'&&['cancelled','rejected'].includes(response.payment_status))&&!(response.dispatch_state==='reserved'&&response.payment_status===null))return false;
  const saved=loadPixSession(session.slug,storage);
  if(saved?.checkoutId!==session.checkoutId||saved.capability!==session.capability)return false;
  storage.removeItem(keyFor(session.slug));return true;
@@ -44,7 +45,7 @@ export function pixViewState(data,now=Date.now()){
  const approved=data?.payment_status==='approved',complete=approved&&data.finalization_state==='completed'&&Boolean(data.order?.order_id)&&data.order.payment_status==='paid';
  const left=Math.max(0,Math.ceil((Date.parse(data?.qr_expires_at)-now)/1000)||0);
  const payable=data?.payment_status==='pending'&&data.finalization_state==='waiting'&&left>0&&typeof data.qr_code==='string'&&data.qr_code.length>=20&&data.qr_code.length<=4096&&typeof data.qr_code_base64==='string'&&data.qr_code_base64.length<=300000&&/^[A-Za-z0-9+/]+={0,2}$/.test(data.qr_code_base64);
- const terminal=['cancelled','rejected','refunded','charged_back'].includes(data?.payment_status);
+ const terminal=data?.restart_allowed===true||['cancelled','rejected','refunded','charged_back'].includes(data?.payment_status);
  const label=complete?'Pedido confirmado!':data?.finalization_state==='review_required'?'Pagamento em conferência pela loja':approved?'Pagamento recebido. Confirmando pedido…':terminal?'Pagamento não disponível':payable?'Aguardando pagamento':data?.payment_status==='pending'?'Consultando Pix e validade…':'Verificando pagamento…';
  return {complete,payable:Boolean(payable),seconds:payable?left:0,label,poll:!complete&&!terminal&&data?.finalization_state!=='review_required',...(payable?{code:data.qr_code,image:'data:image/png;base64,'+data.qr_code_base64}:{})};
 }

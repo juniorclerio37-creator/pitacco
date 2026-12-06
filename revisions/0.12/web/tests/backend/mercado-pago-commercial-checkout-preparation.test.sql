@@ -136,6 +136,17 @@ begin
  perform pitacco_private.mp_commercial_pix_record(a,s,'456',5100,'123458','rejected',now());
  assert public.pitacco_mp_commercial_client_status('commercial-pix-fixture',q,repeat('c',64))->>'restart_allowed'='true';
  assert (select count(*) from public.orders where store_id=s)=1;
+ q:=gen_random_uuid();
+ r:=public.pitacco_mp_commercial_prepare_bound(repeat('d',64),'commercial-pix-fixture',q,'Cliente','21999990004','',items,'pickup','',5100);
+ a:=(r->>'intent_id')::uuid;
+ assert not public.pitacco_mp_commercial_close_expired_reservation('commercial-pix-fixture',q,repeat('d',64));
+ update pitacco_private.mp_commercial_pix_intent set expires_at=now()+interval '29 minutes' where id=a;
+ assert not public.pitacco_mp_commercial_close_expired_reservation('commercial-pix-fixture',q,repeat('e',64));
+ assert public.pitacco_mp_commercial_close_expired_reservation('commercial-pix-fixture',q,repeat('d',64));
+ assert public.pitacco_mp_commercial_client_status('commercial-pix-fixture',q,repeat('d',64))->>'restart_allowed'='true';
+ assert not pitacco_private.mp_commercial_pix_claim(a);
+ begin perform public.pitacco_mp_commercial_prepare_bound(repeat('d',64),'commercial-pix-fixture',q,'Cliente','21999990004','',items,'pickup','',5100);raise exception 'abandoned checkout reused';exception when insufficient_privilege then null;end;
+ assert not has_function_privilege('anon','public.pitacco_mp_commercial_close_expired_reservation(text,uuid,text)','execute');
 end $test$;
 select set_config('request.jwt.claim.sub','fb810000-0000-0000-0000-000000000001',true);
 select set_config('request.jwt.claims','{"aal":"aal1","session_id":"fb810000-0000-0000-0000-000000000001"}',true);

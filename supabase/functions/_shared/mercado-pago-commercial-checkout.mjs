@@ -24,6 +24,10 @@ export async function commercialCheckout(input,deps){
   if(!uuid(prepared?.intent_id)||!uuid(prepared.store_id)||prepared.checkout_id!==checkoutId)throw Error('checkout_preparation_unconfirmed');
  }
  let s=await status(), result=null;
+ if(action==='recover'&&s.dispatch_state==='reserved'&&s.restart_allowed!==true&&Date.parse(s.expires_at)<=(deps.now||Date.now)()+1800000){
+  await rpc('pitacco_mp_commercial_close_expired_reservation',bound);
+  s=await status();
+ }
  if((action==='create'&&s.dispatch_state==='reserved')||(action==='recover'&&['claimed','unknown','recorded'].includes(s.dispatch_state)&&s.finalization_state==='waiting')){
   try{
    result=await dispatch({storeId:s.store_id,checkoutId,intentId:s.intent_id,payer,action:action==='create'?'create':'recover'},deps);
