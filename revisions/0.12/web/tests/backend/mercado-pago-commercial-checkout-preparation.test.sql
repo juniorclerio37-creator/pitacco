@@ -14,12 +14,37 @@ insert into pitacco_private.integration_credential_vault(provider,environment,st
 insert into pitacco_private.mp_production_oauth_connection(store_id,merchant_user_id,platform_revision,credential_revision,expires_at) values('fb820000-0000-0000-0000-000000000001','456',1,1,now()+interval '30 days');
 insert into pitacco_private.mp_commercial_pix_store(store_id,enabled) values('fb820000-0000-0000-0000-000000000001',true);
 insert into public.acceptance_settings(store_id,source,mode,enabled) values('fb820000-0000-0000-0000-000000000001','proprio','automatic',true);
+
+insert into auth.sessions(id,user_id) values('fb810000-0000-0000-0000-000000000001','fb810000-0000-0000-0000-000000000001') on conflict do nothing;
+select set_config('request.jwt.claims','{"aal":"aal1","session_id":"fb810000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+do $merchant$ declare s uuid:='fb820000-0000-0000-0000-000000000001';begin
+ assert public.pitacco_mp_commercial_store_status(s)->>'available'='false';
+ begin perform public.pitacco_mp_commercial_store_set(s,true);raise exception 'release bypass';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_mp_commercial_store_status(gen_random_uuid());raise exception 'cross store read';exception when insufficient_privilege then null;end;
+ assert public.pitacco_mp_commercial_store_set(s,false)->>'enabled'='false';
+ assert not public.pitacco_mp_commercial_public_available('commercial-pix-fixture');
+end $merchant$;
+reset role;
+update pitacco_private.mp_commercial_pix_release set enabled=true where singleton;
+set local role authenticated;
+do $merchant$ declare s uuid:='fb820000-0000-0000-0000-000000000001';begin
+ assert public.pitacco_mp_commercial_store_status(s)->>'available'='true';
+ assert public.pitacco_mp_commercial_store_set(s,true)->>'active'='true';
+ assert public.pitacco_mp_commercial_public_available('commercial-pix-fixture');
+ assert not public.pitacco_mp_commercial_public_available('wrong-store');
+end $merchant$;
+reset role;
+update pitacco_private.mp_commercial_pix_release set enabled=false where singleton;
+
 select set_config('request.jwt.claim.sub','',true);
 select set_config('request.jwt.claims','{"role":"anon"}',true);
 do $test$
 declare s uuid:='fb820000-0000-0000-0000-000000000001'; q uuid:=gen_random_uuid(); items jsonb:='[{"product_id":"fb830000-0000-0000-0000-000000000001","quantity":2,"options":[]}]'; r jsonb; a uuid;
 begin
  assert not pitacco_private.mp_commercial_pix_ready(s);
+ assert not public.pitacco_mp_commercial_public_available('commercial-pix-fixture');
+ assert not has_function_privilege('anon','public.pitacco_mp_commercial_store_set(uuid,boolean)','execute');
  assert not has_function_privilege('anon','pitacco_private.mp_commercial_checkout_prepare(text,uuid,text,text,text,jsonb,text,text,integer,uuid,timestamptz,text,text,text,bigint,boolean)','execute');
  begin perform pitacco_private.mp_commercial_checkout_prepare('commercial-pix-fixture',q,'Cliente','21999990001','',items,'pickup','',5100);raise exception 'release bypass';exception when insufficient_privilege then null;end;
  update pitacco_private.mp_commercial_pix_release set enabled=true where singleton;

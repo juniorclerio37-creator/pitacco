@@ -14,15 +14,21 @@ create table if not exists pitacco_private.mp_commercial_pix_store(
 alter table pitacco_private.mp_commercial_pix_release enable row level security;
 alter table pitacco_private.mp_commercial_pix_store enable row level security;
 revoke all on pitacco_private.mp_commercial_pix_release,pitacco_private.mp_commercial_pix_store from public,anon,authenticated,service_role;
-create or replace function pitacco_private.mp_commercial_pix_ready(p_store uuid)
+create or replace function pitacco_private.mp_commercial_pix_eligible(p_store uuid)
 returns boolean language sql stable set search_path='' as $f$
  select exists(select 1 from pitacco_private.mp_commercial_pix_release where singleton and enabled)
- and exists(select 1 from pitacco_private.mp_commercial_pix_store where store_id=p_store and enabled)
  and not coalesce(pitacco_private.commercial_orders_blocked(p_store),true)
  and exists(select 1 from pitacco_private.mp_production_oauth_connection c
   join pitacco_private.integration_credential_vault v on v.store_id=c.store_id and v.provider='mercado-pago' and v.environment='production' and v.revision=c.credential_revision and v.revoked_at is null
   join pitacco_private.integration_credential_vault p on p.store_id is null and p.provider='mercado-pago' and p.environment='production' and p.revision=c.platform_revision and p.revoked_at is null
   where c.store_id=p_store and c.expires_at>now()+interval '1 hour')
+$f$;
+revoke all on function pitacco_private.mp_commercial_pix_eligible(uuid) from public,anon,authenticated,service_role;
+
+create or replace function pitacco_private.mp_commercial_pix_ready(p_store uuid)
+returns boolean language sql stable set search_path='' as $f$
+ select pitacco_private.mp_commercial_pix_eligible(p_store)
+ and exists(select 1 from pitacco_private.mp_commercial_pix_store where store_id=p_store and enabled)
 $f$;
 revoke all on function pitacco_private.mp_commercial_pix_ready(uuid) from public,anon,authenticated,service_role;
 
@@ -163,5 +169,29 @@ begin
 end $f$;
 revoke all on function public.pitacco_mp_commercial_prepare_bound(text,text,uuid,text,text,text,jsonb,text,text,integer,uuid,timestamptz,text,text,text,bigint,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_mp_commercial_prepare_bound(text,text,uuid,text,text,text,jsonb,text,text,integer,uuid,timestamptz,text,text,text,bigint,boolean) to service_role;
+
+
+-- Public storefront receives a single boolean, never the merchant account or vault.
+create or replace function public.pitacco_mp_commercial_public_available(p_slug text)
+returns boolean language sql stable security definer set search_path='' as $f$
+ select exists(select 1 from public.public_menu_settings m where m.slug=p_slug and m.enabled and pitacco_private.mp_commercial_pix_ready(m.store_id))
+$f$;
+create or replace function public.pitacco_mp_commercial_store_status(p_store uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $f$
+begin
+ if auth.uid() is null or not coalesce(pitacco_private.integration_lalamove_manager_allowed(p_store,auth.uid(),auth.jwt()->>'session_id'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ return jsonb_build_object('available',pitacco_private.mp_commercial_pix_eligible(p_store),'enabled',exists(select 1 from pitacco_private.mp_commercial_pix_store where store_id=p_store and enabled),'active',pitacco_private.mp_commercial_pix_ready(p_store));
+end $f$;
+create or replace function public.pitacco_mp_commercial_store_set(p_store uuid,p_enabled boolean)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+begin
+ perform public.pitacco_mp_commercial_store_status(p_store);
+ if p_enabled is null or (p_enabled and not pitacco_private.mp_commercial_pix_eligible(p_store)) then raise exception 'Pix online indisponível' using errcode='42501';end if;
+ insert into pitacco_private.mp_commercial_pix_store(store_id,enabled) values(p_store,p_enabled) on conflict(store_id) do update set enabled=excluded.enabled;
+ return public.pitacco_mp_commercial_store_status(p_store);
+end $f$;
+revoke all on function public.pitacco_mp_commercial_public_available(text),public.pitacco_mp_commercial_store_status(uuid),public.pitacco_mp_commercial_store_set(uuid,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_mp_commercial_public_available(text) to anon,authenticated;
+grant execute on function public.pitacco_mp_commercial_store_status(uuid),public.pitacco_mp_commercial_store_set(uuid,boolean) to authenticated;
 
 commit;
