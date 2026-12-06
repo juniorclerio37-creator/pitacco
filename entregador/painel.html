@@ -1174,7 +1174,7 @@ async function verifyCode(d,code,manual=false){
 async function confirmWithoutCode(d){
  if(busy)return false;
  if(d.source!=="proprio"||d.logistics_provider!=="loja")
-  throw Error("A conclusão sem código está disponível somente para entregas próprias da loja.");
+  throw Error("A conclusão sem código está disponível somente para pedidos do cardápio digital.");
  if(!d.arrived_at)throw Error("Registre primeiro a chegada ao cliente.");
  busy=true;message("");
  try{
@@ -1233,13 +1233,22 @@ async function openDeliveryFinish(d){
    return false; // Fail closed: do not guess digit count or expose a wrong PIN form.
   }
  }
+ // The backend authorises only genuine digital-checkout orders for this exception.
+ // Never infer eligibility merely from source='proprio': POS/staff can share it.
+ let digitalNoCodeAllowed=false;
+ if(d.source==="proprio"&&!manual&&d.logistics_provider==="loja"){
+  try{
+   const {data,error}=await sb.rpc("pitacco_driver_cardapio_no_code_eligible",{p_delivery:d.id});
+   digitalNoCodeAllowed=!error&&data===true;
+  }catch{/* Fail closed when offline or the new DB migration is not installed. */}
+ }
  const delivery={...d,public_number:badge?.public_number,
   ...(d.source==="proprio"?{code_length:codeLength,confirmation_mode:manual?"manual":"code"}:{code_length:4})};
  return showDeliveryFinish({
   delivery,payment,
   onConfirmPayment:()=>confirmCourierCollection(d),
   onVerifyCode:digits=>verifyCode(d,digits,manual),
-  onCompleteWithoutCode:d.source==="proprio"&&!manual?()=>confirmWithoutCode(d):undefined,
+  onCompleteWithoutCode:digitalNoCodeAllowed?()=>confirmWithoutCode(d):undefined,
   onProviderRetry:d.source==="ifood"?async()=>{
    const result=await sendIfoodArrival(d);
    if(result.provider_state!=="submitted"&&result.provider_state!=="confirmed")
