@@ -166,5 +166,14 @@ do $renew$ declare s uuid:='fb820000-0000-0000-0000-000000000001';r jsonb;begin
  assert r->>'claim_id' is not null;
  assert public.pitacco_mp_oauth_renewal_claim(s,1) is null;
  assert (select count(*) from pitacco_private.mp_oauth_renewal_attempt where store_id=s)=1;
+ assert not pitacco_private.mp_commercial_pix_eligible(s);
+ assert not has_function_privilege('authenticated','public.pitacco_mp_oauth_renewal_commit(uuid,uuid,bigint,text,timestamptz,text,text,text)','execute');
+ begin perform public.pitacco_mp_oauth_renewal_commit((r->>'claim_id')::uuid,s,1,'999',now()+interval '30 days','v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');raise exception 'wrong merchant renewal';exception when insufficient_privilege then null;end;
+ assert public.pitacco_mp_oauth_renewal_commit((r->>'claim_id')::uuid,s,1,'456',now()+interval '30 days','v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA')->>'revision'='2';
+ assert public.pitacco_mp_oauth_renewal_commit((r->>'claim_id')::uuid,s,1,'456',now()+interval '30 days','v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA')->>'completed'='true';
+ assert (select credential_revision=2 and merchant_user_id='456' from pitacco_private.mp_production_oauth_connection where store_id=s);
+ assert (select revoked_at is not null from pitacco_private.integration_credential_vault where provider='mercado-pago' and environment='production' and store_id=s and revision=1);
+ assert pitacco_private.mp_commercial_pix_eligible(s);
+ assert public.pitacco_mp_oauth_renewal_claim(s,2) is null;
 end $renew$;
 rollback;
