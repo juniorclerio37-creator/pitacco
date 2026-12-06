@@ -211,4 +211,48 @@ do $renew$ declare s uuid:='fb820000-0000-0000-0000-000000000001';r jsonb;begin
  assert pitacco_private.mp_commercial_pix_eligible(s);
  assert public.pitacco_mp_oauth_renewal_claim(s,2) is null;
 end $renew$;
+-- A cancelled order does not itself prove a refund.
+select set_config('request.jwt.claim.sub','fb810000-0000-0000-0000-000000000001',true);
+select set_config('request.jwt.claims','{"aal":"aal1","session_id":"fb810000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+do $cancel_review$ declare s uuid:='fb820000-0000-0000-0000-000000000001';begin
+ assert jsonb_array_length(public.pitacco_mp_cancelled_payment_review(s))=0;
+ begin perform public.pitacco_mp_cancelled_payment_review(gen_random_uuid());raise exception 'cross-store cancellation review';exception when insufficient_privilege then null;end;
+ assert not has_function_privilege('anon','public.pitacco_mp_cancelled_payment_review(uuid)','execute');
+end $cancel_review$;
+reset role;
+update public.orders set status='cancelled' where store_id='fb820000-0000-0000-0000-000000000001';
+set local role authenticated;
+do $cancel_review$ declare s uuid:='fb820000-0000-0000-0000-000000000001';r jsonb;begin
+ r:=public.pitacco_mp_cancelled_payment_review(s);
+ assert jsonb_array_length(r)=1;
+ assert r#>>'{0,payment_id}'='123456' and r#>>'{0,payment_status}'='approved';
+ assert r#>>'{0,amount_cents}'='5100';
+ assert not (r->0 ? 'checkout_payload');
+end $cancel_review$;
+reset role;
+-- Public state uses the same expiring tracking token and leaks no IDs.
+do $tracking$ declare t uuid;begin
+ select c.tracking_token into strict t from public.public_checkouts c join public.orders o on o.id=c.order_id and o.store_id=c.store_id where o.store_id='fb820000-0000-0000-0000-000000000001' and o.status='cancelled';
+ assert public.pitacco_track_cancelled_pix(t)='review_required';
+ assert public.pitacco_track_cancelled_pix(gen_random_uuid()) is null;
+ assert public.pitacco_track_cancelled_pix(null) is null;
+ assert has_function_privilege('anon','public.pitacco_track_cancelled_pix(uuid)','execute');
+end $tracking$;
+-- Simulate the existing verified provider status writer, no real transaction.
+do $provider_fixture$ declare a uuid;begin
+ select id into a from pitacco_private.mp_commercial_pix_intent where payment_id='123456';
+ assert pitacco_private.mp_commercial_pix_record(a,'fb820000-0000-0000-0000-000000000001','456',5100,'123456','refunded',now()+interval '1 second')='refunded';
+end $provider_fixture$;
+do $tracking$ declare t uuid;begin
+ select c.tracking_token into strict t from public.public_checkouts c join public.orders o on o.id=c.order_id and o.store_id=c.store_id where o.store_id='fb820000-0000-0000-0000-000000000001' and o.status='cancelled';
+ assert public.pitacco_track_cancelled_pix(t)='refunded';
+ update public.public_checkouts set expires_at=now()-interval '1 second' where tracking_token=t;
+ assert public.pitacco_track_cancelled_pix(t) is null;
+end $tracking$;
+set local role authenticated;
+do $cancel_review$ declare s uuid:='fb820000-0000-0000-0000-000000000001';begin
+ assert public.pitacco_mp_cancelled_payment_review(s)#>>'{0,payment_status}'='refunded';
+end $cancel_review$;
+reset role;
 rollback;

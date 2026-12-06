@@ -132,6 +132,14 @@ async function refresh(){if(working)return;working=true;
   if(!data){hasTrackingSnapshot=false;$('content').hidden=true;$('storeWhatsApp').removeAttribute('href');renderLocation(null);$('message').textContent='Link inválido ou expirado.';retry.hidden=true;return}
   if(typeof data!=='object'||Array.isArray(data))throw Error('Invalid tracking response');
   render(data);hasTrackingSnapshot=true;retry.hidden=true;
+  // A cancellation is not evidence that a refund was requested or completed.
+  if(data.status==='cancelled'){
+   try{
+    const refund=await client.rpc('pitacco_track_cancelled_pix',{p_token:token});
+    if(!refund.error&&refund.data==='refunded')$('message').textContent='Este pedido foi cancelado. A devolução foi registrada pelo Mercado Pago.';
+    else if(!refund.error&&refund.data==='review_required')$('message').textContent='Este pedido foi cancelado. A devolução do Pix ainda precisa de conferência pela loja.';
+   }catch{/* Preserve the neutral cancellation message when payment status is unavailable. */}
+  }
  }catch{
   // Never display upstream error bodies (including HTML from a proxy).
   // Keep previously confirmed order details, but hide stale GPS.
