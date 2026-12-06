@@ -225,9 +225,200 @@ test("iFood lost response reconciles exact completed delivery without resending 
 test("iFood invalid PIN, absent terminal proof and unavailable status cannot falsely finish",async()=>{
  let reads=0;
  const invalid=Object.assign(Error("Código incorreto"),{providerState:"invalid_code"});
- assert.equal(await reconcileIfoodConfirmation(async()=>{throw invalid;},async()=>{reads++;return true;}),"invalid_code");
- assert.equal(reads,0);
+ assert.equal(await reconcileIfoodConfirmation(async()=>{throw invalid;},async()=>{reads++;return true;}),"confirmed");
+ assert.equal(reads,1,"Official CONCLUDED proof overrides a stale invalid-code response");
+ assert.equal(await reconcileIfoodConfirmation(async()=>{throw invalid;},async()=>false),"invalid_code");
  assert.equal(await reconcileIfoodConfirmation(async()=>({verified:true,delivered:false}),async()=>false),"pending");
  assert.equal(await reconcileIfoodConfirmation(async()=>{throw Error("network");},async()=>{throw Error("unavailable");}),"pending");
  assert.equal(await reconcileIfoodConfirmation(async()=>({verified:true,delivered:true}),async()=>{throw Error("not needed");}),"confirmed");
+});
+
+test("own delivery without PIN requires a second confirmation and server success",async()=>{
+ const body=setup();let calls=0,pinCalls=0;
+ showDeliveryFinish({
+  delivery:order,payment:{state:"paid",method:"Pix",amount:32},
+  onVerifyCode:async()=>{pinCalls++;return true;},
+  onCompleteWithoutCode:async()=>{calls++;return true;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ const alternative=buttonWith(dlg,"Cliente não possui o código");
+ assert.ok(alternative,"The no-code option must appear below the PIN input");
+ assert.equal(calls,0);
+ await alternative.emit("click");
+ assert.match(textOf(dlg),/Concluir sem código/);
+ assert.equal(calls,0,"Opening confirmation must not complete");
+ await buttonWith(dlg,"Voltar ao código").emit("click");
+ assert.ok(find(dlg,".delivery-sheet-pin-input"),"PIN input remains available");
+ assert.equal(calls,0);
+ await buttonWith(dlg,"Cliente não possui o código").emit("click");
+ await buttonWith(dlg,"Sim, entregar sem código").emit("click");
+ assert.equal(calls,1);
+ assert.equal(pinCalls,0);
+ assert.match(textOf(dlg),/Concluído sem código!/);
+ await buttonWith(dlg,"Fechar").emit("click");
+});
+test("failed server confirmation never claims a no-code delivery",async()=>{
+ const body=setup();let calls=0;
+ showDeliveryFinish({
+  delivery:order,payment:{state:"paid",method:"Pix",amount:32},
+  onVerifyCode:async()=>false,
+  onCompleteWithoutCode:async()=>{calls++;return false;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ await buttonWith(dlg,"Cliente não possui o código").emit("click");
+ await buttonWith(dlg,"Sim, entregar sem código").emit("click");
+ assert.equal(calls,1);
+ assert.doesNotMatch(textOf(dlg),/Concluído sem código!/);
+ assert.match(textOf(dlg),/O servidor não confirmou/);
+ await find(dlg,".delivery-sheet-x").emit("click");
+});
+test("external marketplaces never offer no-code completion even if supplied a callback",async()=>{
+ for(const source of ["ifood","99food"]){
+  const body=setup();
+  showDeliveryFinish({
+   delivery:{...order,source},payment:{state:"paid",amount:32},
+   onVerifyCode:async()=>false,onCompleteWithoutCode:async()=>true
+  });
+  const dlg=find(body,"#deliveryFinishDialog");
+  assert.equal(buttonWith(dlg,"Cliente não possui o código"),undefined,source);
+ await find(dlg,".delivery-sheet-x").emit("click");
+ }
+});
+test("cash-on-delivery cannot bypass payment via the no-code option",async()=>{
+ const body=setup();let calls=0;
+ showDeliveryFinish({
+  delivery:order,payment:{state:"collect",method:"Dinheiro",amount:42},
+  onConfirmPayment:async()=>({state:"collect",received_by_courier:false}),
+  onVerifyCode:async()=>false,
+  onCompleteWithoutCode:async()=>{calls++;return true;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ assert.equal(buttonWith(dlg,"Cliente não possui o código"),undefined);
+ await buttonWith(dlg,"Sim, recebi").emit("click");
+ assert.equal(buttonWith(dlg,"Cliente não possui o código"),undefined);
+ assert.equal(calls,0);
+ await find(dlg,".delivery-sheet-x").emit("click");
+});
+
+test("iFood ambiguous PIN reply polls official-completion evidence without resending PIN",async()=>{
+ let posts=0,reads=0,waits=0;
+ const status=await reconcileIfoodConfirmation(
+  async()=>{posts++;throw Error("Lost HTTP response");},
+  async()=>{reads++;return reads===2;},
+  {attempts:3,delayMs:0,sleep:async()=>{waits++;}}
+ );
+ assert.equal(status,"confirmed");assert.equal(posts,1);
+ assert.equal(reads,2);assert.equal(waits,1);
+});
+test("iFood ambiguous and unavailable confirmations remain pending, never fabricate completion",async()=>{
+ let posts=0,reads=0;
+ const status=await reconcileIfoodConfirmation(
+  async()=>{posts++;return {provider_state:"submitted"};},
+  async()=>{reads++;return false;},
+  {attempts:3,delayMs:0,sleep:async()=>{}}
+ );
+ assert.equal(status,"pending");assert.equal(posts,1);assert.equal(reads,3);
+});
+
+test("official iFood CONCLUDED event closes courier PIN modal even without another code submission",async()=>{
+ const body=setup();let checks=0,reflections=0,verifications=0;
+ showDeliveryFinish({
+  delivery:{...order,source:"ifood"},
+  payment:{state:"paid",method:"Online",amount:29},
+  onVerifyCode:async()=>{verifications++;return false;},
+  onCheckCompletion:async()=>{checks++;return true;},
+  onMarketplaceConfirmed:async()=>{reflections++;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ assert.match(textOf(dlg),/Confirmar entrega/);
+ await new Promise(resolve=>setTimeout(resolve,430));
+ assert.match(textOf(dlg),/Entrega concluída!/);
+ assert.equal(checks,1);
+ assert.equal(verifications,0,"Must not send or resend PIN to reflect official event");
+ assert.equal(reflections,1);
+ await buttonWith(dlg,"Fechar").emit("click");
+});
+test("iFood PIN modal never invents completion when authoritative status is false",async()=>{
+ const body=setup();let checks=0;
+ showDeliveryFinish({
+  delivery:{...order,source:"ifood"},
+  payment:{state:"paid",method:"Online",amount:29},
+  onVerifyCode:async()=>false,
+  onCheckCompletion:async()=>{checks++;return false;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ await new Promise(resolve=>setTimeout(resolve,430));
+ assert.ok(checks>=1);
+ assert.match(textOf(dlg),/Confirmar entrega/);
+ assert.doesNotMatch(textOf(dlg),/Entrega concluída!/);
+ await buttonWith(dlg,"Cancelar").emit("click");
+});
+
+test("iFood pending provider status shows neutral automatic verification, not an incorrect-PIN error",async()=>{
+ const body=setup();let verifyCalls=0,reads=0;
+ showDeliveryFinish({
+  delivery:{...order,source:"ifood"},
+  payment:{state:"paid",method:"Online",amount:32},
+  onVerifyCode:async()=>{verifyCalls++;return "pending";},
+  onCheckCompletion:async()=>{reads++;return false;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ const pin=find(dlg,".delivery-sheet-pin-input");
+ pin.value="1234";await pin.emit("input");
+ await find(dlg,".delivery-sheet-code-form").emit("submit");
+ assert.equal(verifyCalls,1);
+ assert.match(textOf(dlg),/Aguardando confirmação do iFood/);
+ assert.doesNotMatch(textOf(dlg),/Código incorreto|Erro ao confirmar/);
+ await new Promise(resolve=>setTimeout(resolve,430));
+ assert.ok(reads>=1,"App checks official completion independently");
+ await buttonWith(dlg,"Fechar").emit("click");
+});
+test("iFood pending becomes completed automatically when a CONCLUDED status arrives",async()=>{
+ const body=setup();let reads=0,verifyCalls=0,reflected=0;
+ showDeliveryFinish({
+  delivery:{...order,source:"ifood"},
+  payment:{state:"paid",method:"Online",amount:32},
+  onVerifyCode:async()=>{verifyCalls++;return "pending";},
+  onCheckCompletion:async()=>{reads++;return true;},
+  onMarketplaceConfirmed:async()=>{reflected++;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ const pin=find(dlg,".delivery-sheet-pin-input");
+ pin.value="1234";await pin.emit("input");
+ await find(dlg,".delivery-sheet-code-form").emit("submit");
+ assert.match(textOf(dlg),/Aguardando confirmação do iFood/);
+ await new Promise(resolve=>setTimeout(resolve,430));
+ assert.match(textOf(dlg),/Entrega concluída!/);
+ assert.equal(reflected,1);
+ assert.equal(verifyCalls,1,"The marketplace PIN must be submitted only once");
+ await buttonWith(dlg,"Fechar").emit("click");
+});
+
+test("iFood officially rejects PIN: shows Código incorreto and remains on code form",async()=>{
+ const body=setup();let submissions=0;
+ showDeliveryFinish({
+  delivery:{...order,source:"ifood"},
+  payment:{state:"paid",method:"Online",amount:25},
+  onVerifyCode:async()=>{submissions++;return "invalid_code";},
+  onCheckCompletion:async()=>false
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ const input=find(dlg,".delivery-sheet-pin-input");
+ input.value="9876";await input.emit("input");
+ await find(dlg,".delivery-sheet-code-form").emit("submit");
+ assert.equal(submissions,1);
+ assert.match(textOf(dlg),/Código incorreto\. Confira com o cliente/);
+ assert.doesNotMatch(textOf(dlg),/Entrega concluída!/);
+ assert.ok(find(dlg,".delivery-sheet-pin-input"),"Rejected PIN keeps input available");
+ await buttonWith(dlg,"Cancelar").emit("click");
+});
+test("iFood invalid official code without terminal proof is never pending/success",async()=>{
+ let providerPosts=0,statusReads=0;
+ const result=await reconcileIfoodConfirmation(
+  async()=>{providerPosts++;return {provider_state:"invalid_code"};},
+  async()=>{statusReads++;return false;}
+ );
+ assert.equal(result,"invalid_code");
+ assert.equal(providerPosts,1);
+ assert.equal(statusReads,1);
 });

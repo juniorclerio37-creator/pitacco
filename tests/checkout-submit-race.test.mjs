@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const html=readFileSync(new URL('../marketing/cardapio.html',import.meta.url),'utf8');
 const start=html.indexOf("$('checkout').onsubmit=async event=>{");
-const end=html.indexOf('\n\n\n// V2 checkout:',start);
+const end=html.indexOf('\n// Optional signup only after a confirmed sale',start);
 assert.ok(start>=0&&end>start);
 
 test('double submit during opening lookup reserves only one checkout and releases failed validation',async()=>{
