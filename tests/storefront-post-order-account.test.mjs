@@ -57,8 +57,8 @@ test('commercial Pix offers optional signup only after paid order with matching 
  function run({complete=true,clear=true,request=pending,tracking=true,throwInvite=false}={}){
   const events=[],nodes=new Map();
   const $=id=>{if(!nodes.has(id))nodes.set(id,{append(){events.push('tracking')},replaceChildren(){events.push('success')}});return nodes.get(id)};
-  const ctx={commercialPixSession:{checkoutId:'request-1'},pendingRequest:request,cartRecoveryId:'request-1',completed:false,submitting:true,referralCode:'',referralStorageKey:'ref',localStorage:{removeItem(){}},rememberConfirmedOrder:async()=>{},persistCartDraft(){},$,el:()=>({}),money:String,loyaltyPhoneDigits:s=>s.replace(/\\D/g,''),showPostOrderAccountInvite(o){assert.equal(o.order_id,'order-1');events.push('invite');if(throwInvite)throw Error('optional UI failed')},m:{pixViewState:()=>({complete}),clearCompletedPixSession:()=>clear},data:{order:tracking?order:{...order,tracking_token:null},amount_cents:100}};
-  runInNewContext(source+'\\ncommercialPixFinish(m,data)',ctx);
+  const ctx={commercialPixSession:{checkoutId:'request-1'},pendingRequest:request,cartRecoveryId:'request-1',completed:false,submitting:true,referralCode:'',referralStorageKey:'ref',localStorage:{removeItem(){}},rememberConfirmedOrder:async()=>{},persistCartDraft(){},$,el:()=>({}),money:String,loyaltyPhoneDigits:s=>s.replace(/[^0-9]/g,''),showPostOrderAccountInvite(o){assert.equal(o.order_id,'order-1');events.push('invite');if(throwInvite)throw Error('optional UI failed')},m:{pixViewState:()=>({complete}),clearCompletedPixSession:()=>clear},data:{order:tracking?order:{...order,tracking_token:null},amount_cents:100}};
+  runInNewContext(source+String.fromCharCode(10)+'commercialPixFinish(m,data)',ctx);
   return {events,completed:ctx.completed};
  }
  assert.deepEqual(run().events,['success','tracking','invite']);
