@@ -345,6 +345,13 @@ function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteW
   ctx.setBusy(true);ctx.clear();
   try{
    const confirmation=await onVerifyCode(digits);
+   if(confirmation==="invalid_code"&&delivery.source==="ifood"){
+    const error=ctx.content.querySelector(".verify-error");
+    if(error){error.textContent="Código incorreto. Confira com o cliente e tente novamente.";error.hidden=false;}
+    input.setAttribute("aria-invalid","true");
+    ctx.setBusy(false);
+    return;
+   }
    if(confirmation==="pending"&&delivery.source==="ifood"){
     // An uncertain network result is NOT a bad PIN. Keep the modal open
     // in a neutral waiting state and reconcile exact-delivery status.
