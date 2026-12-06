@@ -36,7 +36,7 @@ a{color:var(--brand);font-weight:750}a:focus-visible,button:focus-visible,input:
 <main>
 <section class="panel">
  <h2>Meus pedidos</h2><div class="account-benefits" id="accountBenefits" hidden></div>
- <p><a id="benefitsLink" href="/">Consultar meu Fideliza+ e benefícios disponíveis</a></p>
+ <p id="benefitsNavigation" hidden><a id="benefitsLink" href="/">Consultar meu Fideliza+ e benefícios disponíveis</a></p>
  <p>Consulte seus pedidos e o código de entrega. Entre com celular e senha, sem SMS. Seu aparelho também pode recuperar pedidos anteriores já vinculados a ele.</p>
  <p><a id="backLink" href="/">Voltar ao cardápio</a></p>
 </section>
@@ -123,6 +123,7 @@ async function loadStoreBrand(){
   if(rules.coupons_enabled||rules.campaigns_enabled)benefits.push('🏷️ Cupons e descontos');
   if(rules.referrals_enabled)benefits.push('🎁 Indique e ganhe');
   const root=$('accountBenefits');root.replaceChildren(...benefits.map(value=>el('span',value)));root.hidden=!benefits.length;
+  $('benefitsNavigation').hidden=!benefits.length;
  }catch{}
 }
 function message(value='',error=false){$('feedback').textContent=value;$('feedback').classList.toggle('error',error)}
