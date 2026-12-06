@@ -27,6 +27,20 @@ begin
  insert into public.orders(id,store_id,channel,gross,source,status,receipt)
  values(o,s,'Delivery próprio',25,'proprio','accepted',
    '{"payment_method":"pix","payment_status":"paid","sales_channel":"venda_direta","merchant_sale_mode":"entrega"}'::jsonb);
+ -- Digital menu checkout (only this order may use the no-PIN exception).
+ insert into public.public_checkouts(store_id,order_id,request_id,payload,phone,tracking_token)
+ values(s,o,'affff001-0000-4000-8000-000000000006',
+  '{"fulfillment":"delivery","customer":"CI Cliente"}'::jsonb,'21999999999',
+  'affff001-0000-4000-8000-000000000007');
+ -- Separate store-created POS order has no digital checkout.
+ insert into public.orders(id,store_id,channel,gross,source,status,receipt)
+ values('affff001-0000-4000-8000-000000000008',s,'Balcão',25,'proprio','accepted',
+   '{"payment_method":"pix","payment_status":"paid"}'::jsonb);
+ insert into public.deliveries(id,store_id,order_id,courier_id,
+  customer_name,address,status,source,logistics_provider,collected_at,arrived_at)
+ values('affff001-0000-4000-8000-000000000009',s,
+  'affff001-0000-4000-8000-000000000008',c,'POS teste','CI',
+  'retirada','proprio','loja',now()-interval '5 minutes',now()-interval '1 minute');
  insert into public.deliveries(id,store_id,order_id,courier_id,
   customer_name,address,status,source,logistics_provider,collected_at,arrived_at)
  values(d,s,o,c,'Cliente sintético CI','Endereço fictício CI','retirada','proprio','loja',
@@ -61,6 +75,16 @@ begin
   raise exception 'Courier fixture invalid: uid=%, jwt=%, diagnostic=%', auth.uid(),auth.jwt(),
    pg_temp.courier_fixture_diag('affff001-0000-4000-8000-000000000001');
  end if;
+ assert public.pitacco_driver_cardapio_no_code_eligible(d),
+   'Digital checkout must be eligible';
+ assert not public.pitacco_driver_cardapio_no_code_eligible(
+  'affff001-0000-4000-8000-000000000009'),
+   'POS order must not be eligible';
+ begin
+  perform public.pitacco_driver_complete_without_code('affff001-0000-4000-8000-000000000009');
+  raise exception 'POS delivery bypassed digital-checkout scope';
+ exception when insufficient_privilege then null;
+ end;
  output:=public.pitacco_driver_complete_without_code(d);
  assert output->>'delivered'='true' and output->>'confirmation_mode'='without_code',
    'No-code completion must respond as delivered';
