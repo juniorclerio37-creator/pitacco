@@ -64,3 +64,16 @@ test('payment methods use the direct OAuth card without redundant consent or pil
  assert.match(component,/p_accept:accept/);
  assert.match(component,/Pix automático.*Disponível após a conclusão da integração comercial/);
 });
+
+test('connected payment card stays compact and retains consent and exception handling',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const component=await readFile(new URL('../revisions/0.12/web/MerchantMercadoPagoSetup.jsx',import.meta.url),'utf8');
+ const connected=component.slice(component.indexOf('if(production&&!showPilot&&status?.connected===true)return'),component.indexOf('if(production&&!showPilot)return'));
+ assert.match(connected,/Pix automático/);
+ assert.match(connected,/Recebimentos e estornos automáticos/);
+ assert.doesNotMatch(connected,/Ao ativar o Pix|Devoluções de pedidos cancelados|Atualizar devoluções|cancelledRows\.map|reviewRows\?\.map|Conta conectada/);
+ assert.match(connected,/Há pagamentos que precisam de conferência/);
+ assert.match(component,/pitacco_mp_commercial_store_enable_with_refunds/);
+ assert.match(component,/refund_authorized!==true/);
+ assert.match(component,/x\?\.payment_status==='charged_back'\|\|\(x\?\.payment_status==='approved'&&!\['queued','processing'\]\.includes\(x\.refund_state\)\)/);
+});
