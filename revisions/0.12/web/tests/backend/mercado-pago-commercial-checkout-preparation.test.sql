@@ -27,6 +27,21 @@ do $merchant$ declare s uuid:='fb820000-0000-0000-0000-000000000001';begin
 end $merchant$;
 reset role;
 update pitacco_private.mp_commercial_pix_release set enabled=true where singleton;
+-- Even a connected, otherwise eligible store is excluded until its ID is allowlisted.
+do $scope$ declare s uuid:='fb820000-0000-0000-0000-000000000001';begin
+ assert not (select allow_all_stores from pitacco_private.mp_commercial_pix_rollout_scope where singleton);
+ assert not has_table_privilege('authenticated','pitacco_private.mp_commercial_pix_rollout_store','insert');
+ assert not has_table_privilege('service_role','pitacco_private.mp_commercial_pix_rollout_scope','update');
+ assert not pitacco_private.mp_commercial_pix_eligible(s);
+ assert not public.pitacco_mp_commercial_public_available('commercial-pix-fixture');
+end $scope$;
+set local role authenticated;
+do $denied$ declare s uuid:='fb820000-0000-0000-0000-000000000001';begin
+ assert public.pitacco_mp_commercial_store_status(s)->>'available'='false';
+ begin perform public.pitacco_mp_commercial_store_set(s,true);raise exception 'rollout scope bypass';exception when insufficient_privilege then null;end;
+end $denied$;
+reset role;
+insert into pitacco_private.mp_commercial_pix_rollout_store(store_id) values('fb820000-0000-0000-0000-000000000001');
 set local role authenticated;
 do $merchant$ declare s uuid:='fb820000-0000-0000-0000-000000000001';begin
  assert public.pitacco_mp_commercial_store_status(s)->>'available'='true';
@@ -85,6 +100,10 @@ begin
  r:=public.pitacco_mp_commercial_dispatch_scope(s,q,a,true);
  assert r#>>'{attempt,id}'=a::text and r#>>'{attempt,dispatch_state}'='claimed';
  assert public.pitacco_mp_commercial_dispatch_scope(s,q,a,true) is null;
+ delete from pitacco_private.mp_commercial_pix_rollout_store where store_id=s;
+ assert not pitacco_private.mp_commercial_pix_ready(s);
+ assert public.pitacco_mp_commercial_dispatch_scope(s,q,a,false)#>>'{attempt,dispatch_state}'='claimed';
+ insert into pitacco_private.mp_commercial_pix_rollout_store(store_id) values(s);
  assert public.pitacco_mp_commercial_dispatch_scope(s,q,a,false)#>>'{attempt,dispatch_state}'='claimed';
  assert public.pitacco_mp_commercial_dispatch_record(s,q,a,'456',5100,'123456','pending',now()-interval '1 second')->>'payment_status'='pending';
  assert public.pitacco_mp_commercial_dispatch_scope(s,q,a,false)#>>'{attempt,payment_id}'='123456';

@@ -19,3 +19,6 @@ O comando `node scripts/build-mp-commercial-rehearsal.mjs "$(git rev-parse HEAD)
 ## Bloqueios atuais
 
 Sem acesso SSH confirmado, sem inventário/backup restaurado comprovado nesta etapa, sem ensaio real de renovação e pagamento comercial, sem estorno comercial integrado. Os testes de CI são evidência de código isolado, não evidência de instalação na VPS. A execução periódica é preparada em `supabase/ops/mercado-pago-renewal/` e continua desligada.
+
+## Escopo restrito para homologação
+A migração adicional `mercado-pago-commercial-rollout-scope.sql` restringe novas cobranças por ID da loja, com escopo global desabilitado por padrão. A instalação não inclui nenhuma loja na lista e não habilita nenhum flag de cobrança. Ensaiar em cópia isolada e aprovar antes de instalar exclusivamente esse SQL quando os seis anteriores já estiverem aplicados. Não reaplicar o pacote anterior. Só o operador de banco pode alterar o escopo; o lojista mantém seu controle de ativação individual, que não contorna a lista. Recuperação de pagamentos registrados permanece independente da disponibilidade de novas cobranças. Não habilitar escopo global antes da homologação completa.

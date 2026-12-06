@@ -9,7 +9,8 @@ export const commercialSqlFiles=Object.freeze([
  'mercado-pago-commercial-order-gate.sql',
  'mercado-pago-commercial-checkout-preparation.sql',
  'mercado-pago-commercial-checkout-finalization.sql',
- 'mercado-pago-commercial-webhook.sql'
+ 'mercado-pago-commercial-webhook.sql',
+ 'mercado-pago-commercial-rollout-scope.sql'
 ]);
 const digest=s=>createHash('sha256').update(s).digest('hex');
 export async function loadCommercialRehearsal({revision,read=name=>readFile(new URL('../docs/sql/'+name,import.meta.url),'utf8')}={}){
