@@ -21,7 +21,7 @@ try{
    if(staticPages.has(path))return route.fulfill({contentType:'text/html',body:staticPages.get(path)});
    if(path==='/sistema/')return route.fulfill({contentType:'text/html',body:systemHtml});
    if(path==='/')return route.fulfill({contentType:'text/html',body:html});
-   if(path==='/assets/menu-supabase.mjs')return route.fulfill({contentType:'text/javascript',body:"export function createClient(){return {rpc:async()=>({data:{plans:[{code:'free',commission_basis_points:200,available:true}]},error:null})}};"});
+   if(path==='/assets/menu-supabase.mjs')return route.fulfill({contentType:'text/javascript',body:"export function createClient(){return {rpc:async()=>({data:{terms_version:'fixture',plans:[{code:'free',commission_basis_points:200,available:true},{code:'complete',monthly_cents:5990,trial_days:15,available:true}]},error:null})}};"});
    return route.fulfill({status:404,body:''});
   });
   await page.goto('https://landing.fixture.invalid/',{waitUntil:'domcontentloaded'});
