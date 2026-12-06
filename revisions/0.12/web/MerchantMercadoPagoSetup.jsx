@@ -1,17 +1,8 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {CheckCircle2,ExternalLink,ShieldCheck} from 'lucide-react';
+import {ExternalLink,ShieldCheck} from 'lucide-react';
 import MerchantMercadoPagoPixPilot from './MerchantMercadoPagoPixPilot.jsx';
 import './merchant-modern.css';
 import {prepareMpRedirect,takeMpCallback,validMpStatus,isMpCallback,mpOAuthEndpoint} from './mercadoPagoOAuthBrowser.mjs';
-function cancelledPixRefundLabel(row){
- if(row.payment_status==='refunded')return 'Devolução registrada pelo Mercado Pago';
- if(row.payment_status==='charged_back')return 'Contestação registrada';
- if(['queued','processing'].includes(row.refund_state))return 'Devolução em processamento';
- if(row.refund_reason==='insufficient_balance')return 'Revisão financeira necessária por saldo insuficiente';
- if(row.refund_reason==='prior_partial_refund')return 'Revisão financeira necessária por devolução parcial';
- return 'Revisão financeira necessária. Confira a devolução no Mercado Pago.';
-}
-
 export default function MerchantMercadoPagoSetup({client,storeId,environment='sandbox',showPilot=true,initialStatus=null,onConnectionChanged}){
  const endpoint=mpOAuthEndpoint(environment),production=environment==='production';
  const [status,setStatus]=useState(()=>validMpStatus(initialStatus,environment)?initialStatus:null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -88,7 +79,7 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
    try{
     const r=await scope.client.rpc('pitacco_mp_cancelled_payment_review',{p_store:scope.storeId});
     if(r.error||!Array.isArray(r.data))throw Error('unconfirmed');
-    if(reviewScope.current===scope)setCancelledRows(r.data.filter(x=>['approved','refunded','charged_back'].includes(x?.payment_status)&&Number.isSafeInteger(x.amount_cents)&&x.amount_cents>0&&typeof x.payment_id==='string'&&typeof x.order_id==='string'));
+    if(reviewScope.current===scope)setCancelledRows(r.data.filter(x=>x?.payment_status==='charged_back'||(x?.payment_status==='approved'&&!['queued','processing'].includes(x.refund_state))));
    }catch{if(reviewScope.current===scope){setCancelledRows(null);setCancelledError(true)}}
    finally{scope.running=false;if(reviewScope.current===scope)setReviewBusy(false)}
   }
@@ -101,30 +92,16 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
  // The payment-method card supplies its own brand header. Never expose the pilot form here.
  // Checkout activation requires the server-backed commercial release and current merchant eligibility.
  if(production&&!showPilot&&status?.connected===true)return <section className="mp-payment-summary" aria-label="Recebimento online Mercado Pago">
-  <div className="mp-payment-account">
-   <div className="mp-payment-connected" role="status"><CheckCircle2 size={20} aria-hidden="true"/><strong>Conta conectada</strong></div>
-   <p className="mp-payment-caption">Conta vinculada para recebimentos online.</p>
-  </div>
   <label className="mp-payment-option modern-switch-row">
-   <span className="mp-payment-option-copy"><strong>Pix automático</strong><small id="mp-pix-availability">{pixState?.active?'Disponível no cardápio digital.':pixState?.available?'Ative para receber Pix pelo cardápio digital.':pixState?.enabled?'Temporariamente indisponível. Confira a conexão.':'Disponível após a conclusão da integração comercial.'}</small></span>
+   <span className="mp-payment-option-copy"><strong>Pix automático</strong><small id="mp-pix-availability">{pixState?.active?'Recebimentos e estornos automáticos.':pixState?.available?'Recebimentos e estornos automáticos.':pixState?.enabled?'Temporariamente indisponível.':'Disponível após a conclusão da integração comercial.'}</small></span>
    <input type="checkbox" role="switch" aria-label="Pix automático" aria-describedby="mp-pix-availability" checked={pixState?.enabled===true} disabled={pixBusy||!pixState||(!pixState.available&&!pixState.enabled)} onChange={e=>void changePix(e.target.checked)}/>
   </label>
-  {pixState?.refund_consent_required===true&&<p className="mp-payment-caption">Ao ativar o Pix, você autoriza a devolução integral automática dos pagamentos de novos pedidos cancelados por um gestor. Desativar novas cobranças não interrompe a devolução de pedidos já pagos.</p>}
   {pixState?.refund_consent_required===true&&pixState?.enabled===true&&pixState?.refund_authorized!==true&&<button type="button" className="mp-connect-primary" disabled={pixBusy||!pixState.available} onClick={()=>void changePix(true)}>Ativar Pix com devolução automática</button>}
   {pixMessage&&<p role="status">{pixMessage}</p>}
-  {(reviewRows?.length>0||reviewError)&&<section className="mp-payment-account" aria-label="Pagamentos em conferência">
-   <strong>Pagamentos em conferência</strong>
-   <p>Pix recebido sem pedido confirmado. Confira o pagamento no Mercado Pago antes de tomar uma ação.</p>
-   {reviewError&&<small role="status">Não foi possível consultar os pagamentos em conferência.</small>}
-   {reviewRows?.map(row=><div key={row.intent_id} className="mp-payment-caption"><strong>{(row.amount_cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</strong> · Pagamento {row.payment_id}</div>)}
-   <button type="button" className="secondary" disabled={reviewBusy} onClick={()=>void refreshReviews()}>{reviewBusy?'Consultando…':'Atualizar conferência'}</button>
+  {(reviewRows?.length>0||cancelledRows?.length>0||reviewError||cancelledError)&&<section className="mp-payment-account" aria-label="Atenção financeira">
+   <small role="status">{reviewRows?.length>0||cancelledRows?.length>0?'Há pagamentos que precisam de conferência. Consulte o Mercado Pago.':'Não foi possível verificar pendências financeiras.'}</small>
+   <button type="button" className="secondary" disabled={reviewBusy} onClick={()=>void refreshReviews()}>{reviewBusy?'Consultando…':'Atualizar'}</button>
   </section>}
-  <section className="mp-payment-account" aria-label="Devoluções de pedidos cancelados">
-   <strong>Devoluções de pedidos cancelados</strong>
-   <p>Acompanhe o estado da devolução de cada Pix recebido.</p>
-   {cancelledError?<small role="status">Não foi possível consultar as devoluções.</small>:cancelledRows===null?<small role="status">Consultando devoluções…</small>:cancelledRows.length===0?<small>Nenhum pagamento cancelado encontrado.</small>:cancelledRows.map(row=><div key={row.intent_id} className="mp-payment-caption"><strong>{(row.amount_cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</strong> · Pedido {row.order_id.slice(0,8)} · Pagamento {row.payment_id}<p>{cancelledPixRefundLabel(row)}</p></div>)}
-   <button type="button" className="secondary" disabled={reviewBusy} onClick={()=>void refreshReviews()}>{reviewBusy?'Consultando…':'Atualizar devoluções'}</button>
-  </section>
  </section>;
  if(production&&!showPilot)return <section aria-label="Conectar Mercado Pago" className="mp-connect-content">
   {status?.pending?.pending_confirmation===true?<>
