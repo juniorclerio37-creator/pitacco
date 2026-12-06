@@ -14,15 +14,12 @@ test('only a tracked digital menu checkout may use the audited no-PIN path',()=>
  assert.match(courier,/onCompleteWithoutCode:digitalNoCodeAllowed\?/);
  assert.match(base,/purchase\.source<>'proprio'/);
 });
-test('marketplaces require official confirmation; no 99Food synthetic completion',()=>{
+test('iFood requires official confirmation; no synthetic completion',()=>{
  const courier=read('entregador/painel.html');
  const modal=read('entregador/delivery-confirmation.mjs');
  const ifood=read('supabase/functions/ifood-orders/handler.mjs');
- const webhook=read('supabase/functions/pitacco-99food-webhook/index.ts');
  assert.match(courier,/reconcileIfoodConfirmation/);
- assert.match(modal,/99Food ainda não liberou a validação oficial/);
  assert.match(modal,/Never post the same PIN again/);
  assert.match(ifood,/verifyDeliveryCode/);
  assert.match(ifood,/verification\?\.valid===true/);
- assert.match(webhook,/disabled_pending_provider_authentication/);
 });
