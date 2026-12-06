@@ -1173,9 +1173,16 @@ async function verifyCode(d,code,manual=false){
   codeDrafts.delete(d.id);
   orderDetails.close();
   rememberCompletedBatchStop(d);
-  try{await refresh(true);}
-  catch{message("Entrega validada. Atualize a lista para conferir o registro.","warning");}
-  message("Entrega concluída! Ganho registrado conforme o valor configurado pela loja.","success");
+  if(d.source==="ifood"){
+   // The official confirmation has already been persisted. Never keep the
+   // courier's PIN sheet waiting for a slow secondary dashboard refresh.
+   message("iFood confirmou a entrega. Corrida concluída!","success");
+   void refresh(true).catch(()=>message("Corrida concluída no iFood. Atualize a lista para conferir.","warning"));
+  }else{
+   try{await refresh(true);}
+   catch{message("Entrega validada. Atualize a lista para conferir o registro.","warning");}
+   message("Entrega concluída! Ganho registrado conforme o valor configurado pela loja.","success");
+  }
   return true;
  }catch(error){
   const details=String(error?.message||"Erro ao confirmar a entrega");
