@@ -31,7 +31,7 @@ async function relay(request,url,env,fetcher){
    if(env.PITACCO_MP_COMMERCIAL_PIX_ENABLED!=='true')return reply(503,{error:'commercial_pix_disabled'});
    if((await env.MP_CREATE_LIMIT.limit({key:ip})).success!==true)return reply(429,{error:'rate_limited'},{'Retry-After':'60'});
   }
-  const upstream=await fetcher(target,{method:'POST',headers:{'content-type':'application/json','x-pitacco-checkout-relay-key':key,'accept':'application/json'},body:bytes,redirect:'manual',signal:AbortSignal.timeout(45000)});
+  const upstream=await fetcher(target,{method:'POST',headers:{'content-type':'application/json','x-pitacco-checkout-relay-key':key,'accept':'application/json','user-agent':'Pitacco-Webhook/1.0'},body:bytes,redirect:'manual',signal:AbortSignal.timeout(45000)});
   if(!upstream.headers.get('content-type')?.includes('application/json')||![200,400,409,413,415,503].includes(upstream.status))return reply(503,{error:'checkout_unavailable'});
   if(upstream.status!==200)return reply(upstream.status,{error:'checkout_unconfirmed'});
   return reply(200,await upstream.json());
