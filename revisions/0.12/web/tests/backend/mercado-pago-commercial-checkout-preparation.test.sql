@@ -150,4 +150,21 @@ do $review$ declare s uuid:='fb820000-0000-0000-0000-000000000001';r jsonb;begin
  assert not has_function_privilege('anon','public.pitacco_mp_commercial_review_list(uuid)','execute');
 end $review$;
 reset role;
+-- Renewal is off by default and restricted to the trusted scheduler.
+do $renew$ declare s uuid:='fb820000-0000-0000-0000-000000000001';begin
+ assert public.pitacco_mp_oauth_renewal_claim(s,1) is null;
+ assert not has_function_privilege('anon','public.pitacco_mp_oauth_renewal_claim(uuid,bigint)','execute');
+ assert not has_function_privilege('authenticated','public.pitacco_mp_oauth_renewal_claim(uuid,bigint)','execute');
+ assert has_function_privilege('service_role','public.pitacco_mp_oauth_renewal_claim(uuid,bigint)','execute');
+end $renew$;
+update pitacco_private.mp_oauth_renewal_release set enabled=true where singleton;
+update pitacco_private.mp_production_oauth_connection set expires_at=now()+interval '2 days' where store_id='fb820000-0000-0000-0000-000000000001';
+do $renew$ declare s uuid:='fb820000-0000-0000-0000-000000000001';r jsonb;begin
+ assert public.pitacco_mp_oauth_renewal_claim(s,2) is null;
+ r:=public.pitacco_mp_oauth_renewal_claim(s,1);
+ assert r->>'store_id'=s::text;
+ assert r->>'claim_id' is not null;
+ assert public.pitacco_mp_oauth_renewal_claim(s,1) is null;
+ assert (select count(*) from pitacco_private.mp_oauth_renewal_attempt where store_id=s)=1;
+end $renew$;
 rollback;
