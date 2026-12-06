@@ -60,6 +60,24 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   }catch{if(live.current)setMessage('Não foi possível iniciar. Atualize a situação e tente novamente.')}
   finally{running.current=false;if(live.current)setBusy(false)}
  }
+
+ // Read-only reconciliation view: no refund or charge is initiated here.
+ const [reviewRows,setReviewRows]=useState(null),[reviewBusy,setReviewBusy]=useState(false),[reviewError,setReviewError]=useState(false);
+ const reviewScope=useRef(null);
+ async function refreshReviews(scope=reviewScope.current){
+  if(!scope||scope.running)return;scope.running=true;setReviewBusy(true);setReviewError(false);
+  try{
+   const r=await scope.client.rpc('pitacco_mp_commercial_review_list',{p_store:scope.storeId});
+   if(r.error||!Array.isArray(r.data))throw Error('unconfirmed');
+   if(reviewScope.current===scope)setReviewRows(r.data.filter(x=>x?.payment_status==='approved'&&x.finalization_state==='review_required'&&Number.isSafeInteger(x.amount_cents)&&x.amount_cents>0&&typeof x.payment_id==='string'));
+  }catch{if(reviewScope.current===scope)setReviewError(true)}
+  finally{scope.running=false;if(reviewScope.current===scope)setReviewBusy(false)}
+ }
+ useEffect(()=>{
+  const scope={client,storeId,running:false};reviewScope.current=scope;setReviewRows(null);setReviewBusy(false);setReviewError(false);
+  if(production&&!showPilot&&status?.connected===true)void refreshReviews(scope);
+  return()=>{if(reviewScope.current===scope)reviewScope.current=null};
+ },[client,storeId,production,showPilot,status?.connected]);
  // The payment-method card supplies its own brand header. Never expose the pilot form here.
  // Checkout activation requires the server-backed commercial release and current merchant eligibility.
  if(production&&!showPilot&&status?.connected===true)return <section className="mp-payment-summary" aria-label="Recebimento online Mercado Pago">
@@ -72,6 +90,13 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
    <input type="checkbox" role="switch" aria-label="Pix automático" aria-describedby="mp-pix-availability" checked={pixState?.enabled===true} disabled={pixBusy||!pixState||(!pixState.available&&!pixState.enabled)} onChange={e=>void changePix(e.target.checked)}/>
   </label>
   {pixMessage&&<p role="status">{pixMessage}</p>}
+  {(reviewRows?.length>0||reviewError)&&<section className="mp-payment-account" aria-label="Pagamentos em conferência">
+   <strong>Pagamentos em conferência</strong>
+   <p>Pix recebido sem pedido confirmado. Confira o pagamento no Mercado Pago antes de tomar uma ação.</p>
+   {reviewError&&<small role="status">Não foi possível consultar os pagamentos em conferência.</small>}
+   {reviewRows?.map(row=><div key={row.intent_id} className="mp-payment-caption"><strong>{(row.amount_cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</strong> · Pagamento {row.payment_id}</div>)}
+   <button type="button" className="secondary" disabled={reviewBusy} onClick={()=>void refreshReviews()}>{reviewBusy?'Consultando…':'Atualizar conferência'}</button>
+  </section>}
  </section>;
  if(production&&!showPilot)return <section aria-label="Conectar Mercado Pago" className="mp-connect-content">
   {status?.pending?.pending_confirmation===true?<>
