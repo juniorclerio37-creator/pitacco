@@ -37,7 +37,7 @@ cd web
 npm ci
 npm run build -- --outDir "${dist_dir#web/}"
 cd ..
-mkdir -p "$dist_dir"/app "$dist_dir"/cadastro "$dist_dir"/privacidade "$dist_dir"/termos "$dist_dir"/sistema "$dist_dir"/configuracao "$dist_dir"/produtos "$dist_dir"/complementos "$dist_dir"/cardapio "$dist_dir"/pedidos "$dist_dir"/aceite "$dist_dir"/acompanhar "$dist_dir"/identidade
+mkdir -p "$dist_dir"/app "$dist_dir"/cadastro "$dist_dir"/privacidade "$dist_dir"/termos "$dist_dir"/sistema "$dist_dir"/configuracao "$dist_dir"/produtos "$dist_dir"/complementos "$dist_dir"/cardapio "$dist_dir"/conta "$dist_dir"/pedidos "$dist_dir"/aceite "$dist_dir"/acompanhar "$dist_dir"/identidade
 cp "$dist_dir"/index.html "$dist_dir"/app/index.html
 # Same-origin OAuth return page. No referrer may contain the authorization code.
 mkdir -p "$dist_dir"/oauth/mercado-pago/callback
@@ -60,6 +60,7 @@ cp marketing/configuracao.html "$dist_dir"/configuracao/index.html
 cp marketing/produtos.html "$dist_dir"/produtos/index.html
 cp marketing/complementos.html "$dist_dir"/complementos/index.html
 cp marketing/cardapio.html "$dist_dir"/cardapio/index.html
+cp marketing/conta.html "$dist_dir"/conta/index.html
 # Fotos migradas são servidas pelo Pitacco, sem depender da CDN da plataforma anterior.
 if [[ -d marketing/assets/brendi-acai-do-linho ]]; then
   mkdir -p "$dist_dir"/assets/brendi-acai-do-linho
