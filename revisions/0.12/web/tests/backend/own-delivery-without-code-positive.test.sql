@@ -33,6 +33,20 @@ begin
   now()-interval '5 minutes',now()-interval '1 minute');
  assert exists(select 1 from public.deliveries where id=d and delivery_code_verified_at is null);
 end $fixture$;
+do $diagnostic$
+begin
+ assert exists(select 1 from auth.sessions where user_id='affff001-0000-4000-8000-000000000001'::uuid), 'CI auth.sessions synthetic row missing';
+ raise notice 'CI courier readiness definition: %', pg_get_functiondef('public.pitacco_courier_session_ready()'::regprocedure);
+end $diagnostic$;
+create function pg_temp.courier_fixture_diag(p_user uuid)
+returns jsonb language sql security definer set search_path='' as $diag$
+ select jsonb_build_object(
+  'session',exists(select 1 from auth.sessions where user_id=p_user),
+  'state',exists(select 1 from public.pitacco_courier_auth_state where user_id=p_user),
+  'courier',exists(select 1 from public.couriers where user_id=p_user and active),
+  'profile',exists(select 1 from public.profiles where id=p_user and role='entregador')
+ )
+$diag$;
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub','affff001-0000-4000-8000-000000000001',true);
@@ -44,12 +58,8 @@ declare
  output jsonb;
 begin
  if not public.pitacco_courier_session_ready() then
-  raise exception 'Courier fixture invalid: uid=%, jwt=%, authsession=%, state=%, active=%, role=%',
-    auth.uid(), auth.jwt(),
-    (select count(*) from auth.sessions where user_id=auth.uid()),
-    (select count(*) from public.pitacco_courier_auth_state where user_id=auth.uid()),
-    (select count(*) from public.couriers where user_id=auth.uid() and active),
-    (select count(*) from public.profiles where id=auth.uid() and role='entregador');
+  raise exception 'Courier fixture invalid: uid=%, jwt=%, diagnostic=%', auth.uid(),auth.jwt(),
+   pg_temp.courier_fixture_diag('affff001-0000-4000-8000-000000000001');
  end if;
  output:=public.pitacco_driver_complete_without_code(d);
  assert output->>'delivered'='true' and output->>'confirmation_mode'='without_code',
