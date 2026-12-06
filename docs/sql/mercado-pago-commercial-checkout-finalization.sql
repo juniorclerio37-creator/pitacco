@@ -69,4 +69,20 @@ end $f$;
 revoke all on function public.pitacco_mp_commercial_client_status(text,uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_mp_commercial_client_status(text,uuid,text) to service_role;
 
+
+-- Read-only merchant review queue. No payment or order mutation.
+create or replace function public.pitacco_mp_commercial_review_list(p_store uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $f$
+begin
+ if auth.uid() is null or not coalesce(pitacco_private.integration_lalamove_manager_allowed(p_store,auth.uid(),auth.jwt()->>'session_id'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
+ return coalesce((select jsonb_agg(to_jsonb(q) order by q.review_at desc) from (
+  select id as intent_id,checkout_id,payment_id,amount_cents,payment_status,finalization_state,review_at
+  from pitacco_private.mp_commercial_pix_intent
+  where store_id=p_store and finalization_state='review_required' and payment_status='approved' and order_id is null
+  order by review_at desc limit 100
+ ) q),'[]'::jsonb);
+end $f$;
+revoke all on function public.pitacco_mp_commercial_review_list(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_mp_commercial_review_list(uuid) to authenticated;
+
 commit;

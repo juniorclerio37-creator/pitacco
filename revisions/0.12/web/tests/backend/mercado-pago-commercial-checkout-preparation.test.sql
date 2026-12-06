@@ -119,4 +119,17 @@ begin
  update pitacco_private.mp_commercial_pix_store set enabled=false where store_id=s;
  assert not pitacco_private.mp_commercial_pix_ready(s);
 end $test$;
+select set_config('request.jwt.claim.sub','fb810000-0000-0000-0000-000000000001',true);
+select set_config('request.jwt.claims','{"aal":"aal1","session_id":"fb810000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+do $review$ declare s uuid:='fb820000-0000-0000-0000-000000000001';r jsonb;begin
+ r:=public.pitacco_mp_commercial_review_list(s);
+ assert jsonb_array_length(r)=1;
+ assert r#>>'{0,payment_id}'='123457';
+ assert r#>>'{0,amount_cents}'='5100';
+ assert not (r->0 ? 'checkout_payload');
+ begin perform public.pitacco_mp_commercial_review_list(gen_random_uuid());raise exception 'cross-store review';exception when insufficient_privilege then null;end;
+ assert not has_function_privilege('anon','public.pitacco_mp_commercial_review_list(uuid)','execute');
+end $review$;
+reset role;
 rollback;
