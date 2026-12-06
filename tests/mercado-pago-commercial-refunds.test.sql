@@ -162,6 +162,8 @@ declare
  old_order uuid:=gen_random_uuid(); new_order uuid:=gen_random_uuid();
  old_checkout uuid:=gen_random_uuid(); new_checkout uuid:=gen_random_uuid();
  old_intent uuid; new_intent uuid;
+ pre_consent_reservation uuid; post_consent_reservation uuid;
+ consent_time timestamptz;
 begin
  insert into public.stores values(s),(b);
  insert into public.fixture_managers values(s,actor_id,'session-a');
@@ -180,12 +182,25 @@ begin
  exception when insufficient_privilege then null; end;
  update pitacco_private.mp_commercial_refund_release set enabled=true;
  assert not pitacco_private.mp_commercial_pix_ready(s),'legacy enabled is not consent';
+ insert into pitacco_private.mp_commercial_pix_intent
+ (store_id,checkout_id,merchant_user_id,platform_revision,credential_revision,amount_cents,checkout_fingerprint,created_at,expires_at)
+ values(s,gen_random_uuid(),'11',1,1,800,repeat('b',64),now()-interval '1 minute',now()+interval '35 minutes') returning id into pre_consent_reservation;
+ assert not pitacco_private.mp_commercial_pix_claim(pre_consent_reservation),'legacy preference cannot dispatch';
  begin
   perform public.pitacco_mp_commercial_store_enable_with_refunds(b);
   raise exception 'cross-store consent accepted';
  exception when insufficient_privilege then null; end;
  assert (public.pitacco_mp_commercial_store_enable_with_refunds(s)->>'refund_authorized')::boolean;
  assert pitacco_private.mp_commercial_pix_ready(s);
+ select authorized_at into consent_time from pitacco_private.mp_commercial_refund_consent where store_id=s;
+ perform public.pitacco_mp_commercial_store_enable_with_refunds(s);
+ assert (select authorized_at=consent_time from pitacco_private.mp_commercial_refund_consent where store_id=s),'same-account activation must preserve consent date';
+ assert not pitacco_private.mp_commercial_pix_claim(pre_consent_reservation),'reservation before consent may never dispatch';
+ insert into pitacco_private.mp_commercial_pix_intent
+ (store_id,checkout_id,merchant_user_id,platform_revision,credential_revision,amount_cents,checkout_fingerprint,created_at,expires_at)
+ values(s,gen_random_uuid(),'11',1,1,800,repeat('c',64),now(),now()+interval '35 minutes') returning id into post_consent_reservation;
+ assert pitacco_private.mp_commercial_pix_claim(post_consent_reservation),'new reservation with consent may dispatch';
+ assert not pitacco_private.mp_commercial_pix_claim(post_consent_reservation),'payment dispatch remains single-use';
  insert into public.orders values
   (old_order,s,old_checkout,'proprio','accepted','ready','{"mp_payment_id":"123","payment_status":"paid"}',8),
   (new_order,s,new_checkout,'proprio','accepted','ready','{"mp_payment_id":"456","payment_status":"paid"}',8);
