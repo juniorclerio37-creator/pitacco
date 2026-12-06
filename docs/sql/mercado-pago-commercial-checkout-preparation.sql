@@ -255,6 +255,8 @@ grant execute on function public.pitacco_mp_oauth_renewal_claim(uuid,bigint) to 
 alter table pitacco_private.mp_production_oauth_connection drop constraint if exists mp_production_oauth_connection_credential_revision_check;
 alter table pitacco_private.mp_production_oauth_connection add constraint mp_production_oauth_connection_credential_revision_check check(credential_revision>0);
 
+alter table pitacco_private.mp_oauth_renewal_attempt add column if not exists dispatched_at timestamptz;
+
 -- Atomic publication of an already verified encrypted envelope. Only the
 -- internal service may call this after an exclusive renewal claim.
 create or replace function public.pitacco_mp_oauth_renewal_commit(p_claim uuid,p_store uuid,p_revision bigint,p_merchant text,p_expires_at timestamptz,p_key_id text,p_iv text,p_ciphertext text)
@@ -267,7 +269,7 @@ begin
  select * into c from pitacco_private.mp_production_oauth_connection where store_id=p_store and merchant_user_id=p_merchant for update;
  if not found or c.platform_revision<>a.platform_revision then raise exception 'Conexão divergente' using errcode='42501';end if;
  if a.state='completed' and c.credential_revision=p_revision+1 and c.expires_at=p_expires_at then return jsonb_build_object('completed',true,'revision',c.credential_revision);end if;
- if a.state<>'claimed' or c.credential_revision<>p_revision or p_expires_at is null or p_expires_at<=c.expires_at or p_expires_at>now()+interval '366 days' or not isfinite(p_expires_at) then raise exception 'Renovação inválida' using errcode='42501';end if;
+ if a.state<>'claimed' or a.dispatched_at is null or c.credential_revision<>p_revision or p_expires_at is null or p_expires_at<=c.expires_at or p_expires_at>now()+interval '366 days' or not isfinite(p_expires_at) then raise exception 'Renovação inválida' using errcode='42501';end if;
  if not exists(select 1 from pitacco_private.integration_credential_vault where provider='mercado-pago' and environment='production' and store_id is null and revision=c.platform_revision and revoked_at is null) then raise exception 'Plataforma alterada' using errcode='42501';end if;
  insert into pitacco_private.integration_credential_vault(provider,environment,store_id,revision,key_id,iv,ciphertext)
  values('mercado-pago','production',p_store,p_revision+1,p_key_id,p_iv,p_ciphertext);
@@ -279,5 +281,54 @@ begin
 end $f$;
 revoke all on function public.pitacco_mp_oauth_renewal_commit(uuid,uuid,bigint,text,timestamptz,text,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_mp_oauth_renewal_commit(uuid,uuid,bigint,text,timestamptz,text,text,text) to service_role;
+
+
+-- Scheduler discovery returns only store identifiers and current revision.
+create or replace function public.pitacco_mp_oauth_renewal_due(p_limit integer default 20)
+returns jsonb language sql stable security definer set search_path='' as $f$
+ select coalesce(jsonb_agg(to_jsonb(q) order by q.expires_at),'[]'::jsonb) from (
+  select c.store_id,c.credential_revision,c.expires_at
+  from pitacco_private.mp_production_oauth_connection c
+  where exists(select 1 from pitacco_private.mp_oauth_renewal_release where singleton and enabled)
+   and c.expires_at>now() and c.expires_at<=now()+interval '7 days'
+   and not exists(select 1 from pitacco_private.mp_production_pilot p where p.store_id=c.store_id)
+   and not exists(select 1 from pitacco_private.mp_oauth_renewal_attempt a where a.store_id=c.store_id and a.credential_revision=c.credential_revision)
+   and exists(select 1 from pitacco_private.integration_credential_vault v where v.provider='mercado-pago' and v.environment='production' and v.store_id=c.store_id and v.revision=c.credential_revision and v.revoked_at is null)
+   and exists(select 1 from pitacco_private.integration_credential_vault v where v.provider='mercado-pago' and v.environment='production' and v.store_id is null and v.revision=c.platform_revision and v.revoked_at is null)
+   and not exists(select 1 from pitacco_private.mp_commercial_pix_intent i where i.store_id=c.store_id and i.dispatch_state in ('reserved','claimed','unknown') and i.expires_at>now())
+  order by c.expires_at,c.store_id limit greatest(1,least(coalesce(p_limit,20),50))
+ ) q
+$f$;
+
+-- Mark the attempt before any external token exchange. Never hand out a
+-- second dispatch authorization, even if a previous response was lost.
+create or replace function public.pitacco_mp_oauth_renewal_scope(p_claim uuid,p_store uuid,p_revision bigint)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a pitacco_private.mp_oauth_renewal_attempt%rowtype; c pitacco_private.mp_production_oauth_connection%rowtype; v pitacco_private.integration_credential_vault%rowtype; p pitacco_private.integration_credential_vault%rowtype;
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('mp-commercial-renewal:'||p_store::text,0));
+ if not exists(select 1 from pitacco_private.mp_oauth_renewal_release where singleton and enabled) then return null;end if;
+ select * into a from pitacco_private.mp_oauth_renewal_attempt where id=p_claim and store_id=p_store and credential_revision=p_revision and state='claimed' and dispatched_at is null for update;
+ if not found then return null;end if;
+ select * into c from pitacco_private.mp_production_oauth_connection where store_id=p_store and credential_revision=p_revision and merchant_user_id=a.merchant_user_id and platform_revision=a.platform_revision and expires_at>now() for update;
+ if not found then return null;end if;
+ select * into v from pitacco_private.integration_credential_vault where provider='mercado-pago' and environment='production' and store_id=p_store and revision=c.credential_revision and revoked_at is null;
+ if not found then return null;end if;
+ select * into p from pitacco_private.integration_credential_vault where provider='mercado-pago' and environment='production' and store_id is null and revision=c.platform_revision and revoked_at is null;
+ if not found then return null;end if;
+ update pitacco_private.mp_oauth_renewal_attempt set dispatched_at=now() where id=p_claim;
+ return jsonb_build_object('claim_id',a.id,'store_id',a.store_id,'merchant_user_id',a.merchant_user_id,'expires_at',c.expires_at,
+ 'merchant',jsonb_build_object('version',1,'revision',v.revision,'key_id',v.key_id,'iv',v.iv,'ciphertext',v.ciphertext),
+ 'platform',jsonb_build_object('version',1,'revision',p.revision,'key_id',p.key_id,'iv',p.iv,'ciphertext',p.ciphertext));
+end $f$;
+create or replace function public.pitacco_mp_oauth_renewal_review(p_claim uuid,p_store uuid,p_revision bigint)
+returns boolean language plpgsql security definer set search_path='' as $f$
+begin
+ update pitacco_private.mp_oauth_renewal_attempt set state='review_required',resolved_at=now()
+ where id=p_claim and store_id=p_store and credential_revision=p_revision and state='claimed';
+ return found;
+end $f$;
+revoke all on function public.pitacco_mp_oauth_renewal_due(integer),public.pitacco_mp_oauth_renewal_scope(uuid,uuid,bigint),public.pitacco_mp_oauth_renewal_review(uuid,uuid,bigint) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_mp_oauth_renewal_due(integer),public.pitacco_mp_oauth_renewal_scope(uuid,uuid,bigint),public.pitacco_mp_oauth_renewal_review(uuid,uuid,bigint) to service_role;
 
 commit;

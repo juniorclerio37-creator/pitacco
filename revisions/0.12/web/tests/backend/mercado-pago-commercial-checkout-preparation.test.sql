@@ -161,12 +161,17 @@ update pitacco_private.mp_oauth_renewal_release set enabled=true where singleton
 update pitacco_private.mp_production_oauth_connection set expires_at=now()+interval '2 days' where store_id='fb820000-0000-0000-0000-000000000001';
 do $renew$ declare s uuid:='fb820000-0000-0000-0000-000000000001';r jsonb;begin
  assert public.pitacco_mp_oauth_renewal_claim(s,2) is null;
+ assert public.pitacco_mp_oauth_renewal_due(20) @> jsonb_build_array(jsonb_build_object('store_id',s,'credential_revision',1));
+ assert not has_function_privilege('authenticated','public.pitacco_mp_oauth_renewal_scope(uuid,uuid,bigint)','execute');
  r:=public.pitacco_mp_oauth_renewal_claim(s,1);
  assert r->>'store_id'=s::text;
  assert r->>'claim_id' is not null;
  assert public.pitacco_mp_oauth_renewal_claim(s,1) is null;
  assert (select count(*) from pitacco_private.mp_oauth_renewal_attempt where store_id=s)=1;
  assert not pitacco_private.mp_commercial_pix_eligible(s);
+ assert jsonb_array_length(public.pitacco_mp_oauth_renewal_due(20))=0;
+ assert public.pitacco_mp_oauth_renewal_scope((r->>'claim_id')::uuid,s,1)#>>'{merchant,revision}'='1';
+ assert public.pitacco_mp_oauth_renewal_scope((r->>'claim_id')::uuid,s,1) is null;
  assert not has_function_privilege('authenticated','public.pitacco_mp_oauth_renewal_commit(uuid,uuid,bigint,text,timestamptz,text,text,text)','execute');
  begin perform public.pitacco_mp_oauth_renewal_commit((r->>'claim_id')::uuid,s,1,'999',now()+interval '30 days','v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA');raise exception 'wrong merchant renewal';exception when insufficient_privilege then null;end;
  assert public.pitacco_mp_oauth_renewal_commit((r->>'claim_id')::uuid,s,1,'456',now()+interval '30 days','v1','AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAA')->>'revision'='2';
