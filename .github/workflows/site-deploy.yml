@@ -158,27 +158,49 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 2 \
-            --output /tmp/pitacco-site.html https://pitacco.com.br/
-          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 2 \
-            --output /tmp/pitacco-app.html https://app.pitacco.com.br/app/
-          grep -Eq '/assets/|type="module"' /tmp/pitacco-app.html
-          # Verify the exact dashboard module in the current build, not merely HTTP 200.
+          # Verify the exact dashboard module, not merely HTTP 200.
           module="$(python3 -c 'import re,pathlib; s=pathlib.Path("web/dist/app/index.html").read_text(); print(re.search(r"<script[^>]+src=\"(/assets/[^\"]+\.js)\"",s).group(1))')"
           test -n "$module"
-          grep -Fq "$module" /tmp/pitacco-app.html
-          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 2 \
-            --output /tmp/pitacco-app-module.js "https://app.pitacco.com.br${module}"
-          cmp "web/dist${module}" /tmp/pitacco-app-module.js
-          grep -Fq 'pitacco_staff_session_route' /tmp/pitacco-app-module.js
-          grep -Fq 'https://api.pitacco.com.br' /tmp/pitacco-app-module.js
-          grep -Fq "Personalização do Pitacco V2" /tmp/pitacco-app-module.js
-          grep -Fq "Cores dos cards em destaque" /tmp/pitacco-app-module.js
-          if grep -Fq "Quatro visuais, as mesmas funcionalidades atuais" /tmp/pitacco-app-module.js; then
-            echo "::error::A versão publicada ainda contém o seletor de templates antigo."
+          bundle="web/dist${module}"
+          for marker in 'pitacco_staff_session_route' 'https://api.pitacco.com.br' 'Personalização do Pitacco V2' 'Cores dos cards em destaque'; do
+            if ! grep -Fq "$marker" "$bundle"; then
+              echo "::error::Bundle local não contém marcador obrigatório: $marker"
+              exit 1
+            fi
+          done
+          if grep -Fq "Quatro visuais, as mesmas funcionalidades atuais" "$bundle"; then
+            echo "::error::Bundle local contém o seletor de templates antigo."
             exit 1
           fi
-          echo "Painel publicado com o módulo exato da versão atual e V2 único. A validação de login permanece separada."
+          # Propagation and stale HTML can return HTTP 200 with the previous bundle.
+          # Retry the complete exact-content check, never accept an older module.
+          verify_release() {
+            local attempt="$1"
+            local nonce="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${attempt}"
+            local opts=(--fail --silent --show-error --location --connect-timeout 10 --max-time 25 -H 'Cache-Control: no-cache' -H 'Pragma: no-cache')
+            curl "${opts[@]}" --output /tmp/pitacco-site.html "https://pitacco.com.br/?release_check=$nonce" || { echo "Site indisponível"; return 1; }
+            curl "${opts[@]}" --output /tmp/pitacco-app.html "https://app.pitacco.com.br/app/?release_check=$nonce" || { echo "Painel indisponível"; return 1; }
+            if ! grep -Fq "$module" /tmp/pitacco-app.html; then
+              echo "HTML oficial ainda não referencia $module"
+              return 1
+            fi
+            curl "${opts[@]}" --output /tmp/pitacco-app-module.js "https://app.pitacco.com.br${module}?release_check=$nonce" || { echo "Módulo oficial indisponível"; return 1; }
+            if ! cmp -s "$bundle" /tmp/pitacco-app-module.js; then
+              echo "Módulo oficial diverge do bundle local"
+              sha256sum "$bundle" /tmp/pitacco-app-module.js
+              return 1
+            fi
+          }
+          for attempt in $(seq 1 12); do
+            if verify_release "$attempt"; then
+              echo "Painel publicado com o módulo exato da versão atual e V2 único. A validação de login permanece separada."
+              exit 0
+            fi
+            echo "Conferência da publicação: tentativa $attempt/12"
+            if [ "$attempt" -lt 12 ]; then sleep 10; fi
+          done
+          echo "::error::A versão oficial não corresponde ao bundle esperado após 12 verificações."
+          exit 1
 
       - name: Verificar prévia real do WhatsApp e Facebook por loja
         run: node scripts/verify-storefront-share.mjs
