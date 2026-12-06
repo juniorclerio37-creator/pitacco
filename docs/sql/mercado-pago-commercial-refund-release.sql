@@ -42,7 +42,7 @@ begin
  select i.id,i.order_id,i.store_id,i.merchant_user_id,i.payment_id,i.amount_cents,actor_id,sid
  from pitacco_private.mp_commercial_cancelled_pix i
  where i.order_id=p_order and i.payment_status='approved' and pitacco_private.mp_commercial_refund_scope_allowed(i.id,i.store_id,i.merchant_user_id)
-  and pitacco_private.integration_lalamove_manager_allowed(i.store_id,actor_id,sid)
+  and coalesce(pitacco_private.integration_lalamove_manager_allowed(i.store_id,actor_id,sid),false)
  on conflict do nothing returning * into r;
  if found then
   insert into public.operation_audit(store_id,order_id,actor,action,details)
@@ -53,7 +53,7 @@ end $f$;
 create or replace function pitacco_private.mp_commercial_refund_authorized(r pitacco_private.mp_commercial_refund)
 returns boolean language sql stable set search_path='' as $f$
  select r.created_at>now()-interval '15 minutes'
-  and pitacco_private.integration_lalamove_manager_allowed(r.store_id,r.actor,r.actor_session)
+  and coalesce(pitacco_private.integration_lalamove_manager_allowed(r.store_id,r.actor,r.actor_session),false)
   and pitacco_private.mp_commercial_refund_scope_allowed(r.intent_id,r.store_id,r.merchant_user_id)
 $f$;
 
@@ -88,17 +88,17 @@ create or replace function pitacco_private.mp_commercial_pix_ready(p_store uuid)
 returns boolean language sql stable set search_path='' as $f$
  select pitacco_private.mp_commercial_pix_eligible(p_store)
  and exists(select 1 from pitacco_private.mp_commercial_pix_store where store_id=p_store and enabled)
- and (not exists(select 1 from pitacco_private.mp_commercial_refund_release where singleton and enabled)
-  or exists(select 1 from pitacco_private.mp_commercial_refund_consent a
+ and exists(select 1 from pitacco_private.mp_commercial_refund_release where singleton and enabled)
+ and exists(select 1 from pitacco_private.mp_commercial_refund_consent a
    join pitacco_private.mp_production_oauth_connection c using(store_id,merchant_user_id)
-   where a.store_id=p_store and c.expires_at>now()))
+   where a.store_id=p_store and c.expires_at>now())
 $f$;
 
 create or replace function public.pitacco_mp_commercial_store_status(p_store uuid)
 returns jsonb language plpgsql stable security definer set search_path='' as $f$
 begin
  if auth.uid() is null or not coalesce(pitacco_private.integration_lalamove_manager_allowed(p_store,auth.uid(),auth.jwt()->>'session_id'),false) then raise exception 'Sem permissão' using errcode='42501';end if;
- return jsonb_build_object('available',pitacco_private.mp_commercial_pix_eligible(p_store),
+ return jsonb_build_object('available',pitacco_private.mp_commercial_pix_eligible(p_store) and exists(select 1 from pitacco_private.mp_commercial_refund_release where singleton and enabled),
  'enabled',exists(select 1 from pitacco_private.mp_commercial_pix_store where store_id=p_store and enabled),
  'active',pitacco_private.mp_commercial_pix_ready(p_store),
  'refund_consent_required',exists(select 1 from pitacco_private.mp_commercial_refund_release where singleton and enabled),
