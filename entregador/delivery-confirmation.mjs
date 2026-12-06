@@ -134,7 +134,7 @@ function paymentDetails(ctx,payment){
  }
  ctx.content.append(wrap);
 }
-function paymentStep(ctx,delivery,payment,{onConfirmPayment,onVerifyCode,onProviderRetry,onCompleteWithoutCode}){
+function paymentStep(ctx,delivery,payment,{onConfirmPayment,onVerifyCode,onProviderRetry,onCompleteWithoutCode,onCheckCompletion,onMarketplaceConfirmed}){
  const kind=paymentVariant(payment);
  header(ctx,{kind,title:"Confirmar recebimento",
   text:kind==="card"?(voucherMethod(payment.method)?"Você recebeu o pagamento em voucher na maquininha? Confirme apenas se a transação foi realmente aprovada.":"Você recebeu o pagamento na maquininha? Confirme apenas se a transação foi realmente aprovada."):kind==="cash"
@@ -155,7 +155,7 @@ function paymentStep(ctx,delivery,payment,{onConfirmPayment,onVerifyCode,onProvi
     if(result?.state!=="paid"||result?.received_by_courier!==true)
      throw Error("O recebimento não foi confirmado no Pitacco. Tente novamente.");
     ctx.setBusy(false);
-    codeStep(ctx,delivery,result,{onVerifyCode,onProviderRetry,onCompleteWithoutCode});
+    codeStep(ctx,delivery,result,{onVerifyCode,onProviderRetry,onCompleteWithoutCode,onCheckCompletion,onMarketplaceConfirmed});
    }catch(e){ctx.setBusy(false);ctx.fail(e?.message||"Pagamento não confirmado. Tente novamente.");}
   }}
  ]);
@@ -228,6 +228,7 @@ function addIfoodFallback(ctx,onProviderRetry){
  ctx.content.append(wrap);
 }
 function successStep(ctx,delivery,withoutCode=false){
+ if(delivery.source==="ifood")ctx.dlg.dataset.providerConfirmed="true";
  header(ctx,{kind:"done",title:withoutCode?"Concluído sem código!":"Entrega concluída!",
   text:withoutCode?"Pedido concluído. A loja verá a sinalização de entrega sem código no painel e no Windows.":"Pedido finalizado com sucesso e atualizado no Pitacco. O ganho é contabilizado conforme os valores configurados pela loja.",
   delivery});
@@ -235,7 +236,32 @@ function successStep(ctx,delivery,withoutCode=false){
  ctx.content.append(yes);
  buttons(ctx,[{label:"Fechar",main:true,onClick:()=>ctx.close()}]);
 }
-function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteWithoutCode}){
+// The iFood may publish a verified CONCLUDED event while the courier is still
+// viewing the PIN modal. Observe ONLY the authenticated exact-delivery status.
+// This never writes a delivery status, guesses a PIN, or repeats provider calls.
+function watchOfficialIfoodCompletion(ctx,delivery,onCheckCompletion,onMarketplaceConfirmed){
+ if(delivery.source!=="ifood"||typeof onCheckCompletion!=="function"||ctx.ifoodWatchStarted)return;
+ ctx.ifoodWatchStarted=true;
+ let timer=null;
+ const poll=async()=>{
+  if(ctx.isClosed()||ctx.dlg.dataset.providerConfirmed==="true")return;
+  if(ctx.isRunning()){timer=setTimeout(poll,1200);return;}
+  let confirmed=false;
+  try{confirmed=(await onCheckCompletion())===true;}catch{/* Offline is not completion. */}
+  if(ctx.isClosed()||ctx.dlg.dataset.providerConfirmed==="true")return;
+  if(ctx.isRunning()){timer=setTimeout(poll,1200);return;}
+  if(confirmed){
+   ctx.dlg.dataset.providerConfirmed="true";
+   try{await onMarketplaceConfirmed?.();}catch{/* The server proof remains authoritative. */}
+   if(!ctx.isClosed())successStep(ctx,delivery);
+   return;
+  }
+  timer=setTimeout(poll,1500);
+ };
+ timer=setTimeout(poll,300);
+ ctx.dlg.addEventListener("close",()=>clearTimeout(timer),{once:true});
+}
+function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteWithoutCode,onCheckCompletion,onMarketplaceConfirmed}){
  if(!["proprio","ifood"].includes(delivery.source)){
   header(ctx,{kind:"warning",title:"Confirmação indisponível",
    text:"A verificação oficial do código desta plataforma ainda está em homologação. A entrega não será concluída manualmente.",
@@ -282,7 +308,7 @@ function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteW
     text:"Confirme somente se o pedido já foi entregue ao cliente. A loja será avisada de que a entrega foi concluída sem código.",
     delivery});
    buttons(ctx,[
-    {label:"Voltar ao código",onClick:()=>codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteWithoutCode})},
+    {label:"Voltar ao código",onClick:()=>codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteWithoutCode,onCheckCompletion,onMarketplaceConfirmed})},
     {label:"Sim, entregar sem código",main:true,onClick:async()=>{
      if(ctx.isRunning())return;
      ctx.setBusy(true);ctx.clear();
@@ -329,14 +355,17 @@ function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteW
   }
  });
  ctx.content.append(form);
- if(delivery.source==="ifood")addIfoodFallback(ctx,onProviderRetry);
+ if(delivery.source==="ifood"){
+  addIfoodFallback(ctx,onProviderRetry);
+  watchOfficialIfoodCompletion(ctx,delivery,onCheckCompletion,onMarketplaceConfirmed);
+ }
  // Open the keyboard only after the sheet is visible.
  input.focus({preventScroll:true});
 }
-export function showDeliveryFinish({delivery,payment,onConfirmPayment,onVerifyCode,onProviderRetry,onCompleteWithoutCode}){
+export function showDeliveryFinish({delivery,payment,onConfirmPayment,onVerifyCode,onProviderRetry,onCompleteWithoutCode,onCheckCompletion,onMarketplaceConfirmed}){
  const ctx=modalBase(delivery,"delivery-action-title");
  if(!ctx)return false;
- const args={onConfirmPayment,onVerifyCode,onProviderRetry,onCompleteWithoutCode};
+ const args={onConfirmPayment,onVerifyCode,onProviderRetry,onCompleteWithoutCode,onCheckCompletion,onMarketplaceConfirmed};
  if(payment?.state==="collect")paymentStep(ctx,delivery,payment,args);
  else codeStep(ctx,delivery,payment,args);
  return true;
