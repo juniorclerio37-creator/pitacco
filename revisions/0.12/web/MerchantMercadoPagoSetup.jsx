@@ -89,14 +89,14 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   if(production&&!showPilot&&status?.connected===true)void refreshReviews(scope);
   return()=>{if(reviewScope.current===scope)reviewScope.current=null};
  },[client,storeId,production,showPilot,status?.connected]);
+ const pixEnabled=pixState?.enabled===true&&(pixState.refund_consent_required!==true||pixState.refund_authorized===true);
  // The payment-method card supplies its own brand header. Never expose the pilot form here.
  // Checkout activation requires the server-backed commercial release and current merchant eligibility.
  if(production&&!showPilot&&status?.connected===true)return <section className="mp-payment-summary" aria-label="Recebimento online Mercado Pago">
   <label className="mp-payment-option modern-switch-row">
-   <span className="mp-payment-option-copy"><strong>Pix automático</strong><small id="mp-pix-availability">{pixState?.active?'Recebimentos e estornos automáticos.':pixState?.available?'Recebimentos e estornos automáticos.':pixState?.enabled?'Temporariamente indisponível.':'Disponível após a conclusão da integração comercial.'}</small></span>
-   <input type="checkbox" role="switch" aria-label="Pix automático" aria-describedby="mp-pix-availability" checked={pixState?.enabled===true} disabled={pixBusy||!pixState||(!pixState.available&&!pixState.enabled)} onChange={e=>void changePix(e.target.checked)}/>
+   <span className="mp-payment-option-copy"><strong>Pix automático</strong></span>
+   <input type="checkbox" role="switch" aria-label="Pix automático" title={pixState?.available?undefined:"Temporariamente indisponível"} checked={pixEnabled} disabled={pixBusy||!pixState||(!pixState.available&&!pixEnabled)} onChange={e=>void changePix(e.target.checked)}/>
   </label>
-  {pixState?.refund_consent_required===true&&pixState?.enabled===true&&pixState?.refund_authorized!==true&&<button type="button" className="mp-connect-primary" disabled={pixBusy||!pixState.available} onClick={()=>void changePix(true)}>Ativar Pix com devolução automática</button>}
   {pixMessage&&<p role="status">{pixMessage}</p>}
   {(reviewRows?.length>0||cancelledRows?.length>0||reviewError||cancelledError)&&<section className="mp-payment-account" aria-label="Atenção financeira">
    <small role="status">{reviewRows?.length>0||cancelledRows?.length>0?'Há pagamentos que precisam de conferência. Consulte o Mercado Pago.':'Não foi possível verificar pendências financeiras.'}</small>
