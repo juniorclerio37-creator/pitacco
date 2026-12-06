@@ -84,8 +84,14 @@ jobs:
               grep -qF 'Saldo acumulado' /tmp/pitacco-courier.html &&
               grep -qF 'pitacco_own_return_list' /tmp/pitacco-courier.html &&
               grep -qF 'return_alert:' /tmp/pitacco-courier.html &&
-              grep -qF 'pickupEquipmentReminderType' /tmp/pitacco-pickup.mjs; then
-              echo "Interface oficial do entregador confirmada."
+              grep -qF 'pickupEquipmentReminderType' /tmp/pitacco-pickup.mjs &&
+              curl -fsSL --max-time 15 "https://entregador.pitacco.com.br/delivery-confirmation.mjs?v=${GITHUB_SHA}-${attempt}" -o /tmp/pitacco-delivery-confirmation.mjs &&
+              grep -qF 'watchOfficialIfoodCompletion' /tmp/pitacco-delivery-confirmation.mjs &&
+              grep -qF 'Aguardando confirmação do iFood' /tmp/pitacco-delivery-confirmation.mjs &&
+              grep -qF 'Código incorreto. Confira com o cliente e tente novamente.' /tmp/pitacco-delivery-confirmation.mjs &&
+              grep -qF 'pitacco_driver_ifood_completion_status' /tmp/pitacco-courier.html &&
+              grep -qF 'pitacco_driver_cardapio_no_code_eligible' /tmp/pitacco-courier.html; then
+              echo "Interface oficial do entregador confirmada, incluindo PIN iFood e cardápio digital."
               exit 0
             fi
             sleep 5

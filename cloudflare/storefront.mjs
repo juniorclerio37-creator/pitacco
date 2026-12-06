@@ -1,3 +1,4 @@
+import {handleCommercialPixCheckout} from './commercial-pix-checkout.mjs';
 import {handleIntegrationBootstrap} from './integration-bootstrap.mjs';
 import {handleSalesCoach} from './sales-coach.mjs';
 import {isShareCrawler,serveSharePreview,shareSlug} from './storefront-share.mjs';
@@ -5,7 +6,7 @@ const storefrontHosts = new Set(['pitacco.com.br', 'www.pitacco.com.br']);
 const reserved = new Set([
   'www', 'app', 'entregador', 'pitacco', 'admin', 'api', 'mail', 'cadastro',
   'privacidade', 'termos', 'sistema', 'configuracao', 'produtos', 'complementos',
-  'cardapio', 'pedidos', 'aceite', 'acompanhar', 'identidade', 'assets', 'baixar-windows', 'baixar-pedidos',
+  'cardapio', 'conta', 'pedidos', 'aceite', 'acompanhar', 'identidade', 'assets', 'baixar-windows', 'baixar-pedidos',
 ]);
 
 export default {
@@ -13,6 +14,8 @@ export default {
     const {ASSETS}=env;
     if(new URL(request.url).pathname==='/api/intelligence/sales')return handleSalesCoach(request,env);
     const url = new URL(request.url);
+    const pix=handleCommercialPixCheckout(request,env);
+    if(pix)return pix;
     const integration=handleIntegrationBootstrap(request,env);
     if(integration)return integration;
     if(storefrontHosts.has(url.hostname)&&/^\/baixar-windows\/?$/.test(url.pathname)&&['GET','HEAD'].includes(request.method)){

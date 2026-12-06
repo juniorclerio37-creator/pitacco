@@ -78,7 +78,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re
-          files=['marketing/cardapio.html','marketing/acompanhar.html','marketing/identidade.html','marketing/configuracao.html']
+          files=['marketing/cardapio.html','marketing/conta.html','marketing/acompanhar.html','marketing/identidade.html','marketing/configuracao.html']
           for f in files:
               text=Path(f).read_text()
               blocks=re.findall(r'<script[^>]*>(.*?)</script>',text,re.S|re.I)
@@ -131,6 +131,7 @@ jobs:
         run: |
           test -s web/dist/index.html
           test -s web/dist/cardapio/index.html
+          test -s web/dist/conta/index.html
           test -s web/dist/acompanhar/index.html
           test -s web/dist/identidade/index.html
           test -s web/dist/configuracao/index.html

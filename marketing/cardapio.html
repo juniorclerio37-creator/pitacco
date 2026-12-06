@@ -1102,6 +1102,29 @@ body :is(.product-visual,.v2-top-photo,.product-intro)>img,body .v2-cart-thumb,b
 #cartDialog #checkout [hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){#checkout .loyalty-card-chevron{transition:none}}
 
+/* Login por SMS visível mesmo sem sessão neste aparelho. */
+.pitacco-my-account-link-wrap{display:flex;justify-content:flex-end;padding:10px 10px 0}
+.pitacco-my-account-link{display:inline-flex;align-items:center;gap:7px;color:#fff;
+ background:#ffffff24;border:1px solid #ffffff55;padding:9px 13px;
+ text-decoration:none;border-radius:999px;font-size:12px;font-weight:850;
+ box-shadow:0 2px 10px #0000000e}
+.pitacco-my-account-link:focus-visible{outline:3px solid #ffa33f;outline-offset:2px}
+<style>
+/* Post-checkout invite: own store identity, responsive and optional. */
+#success .post-order-signup{display:grid;gap:12px;margin:18px 0;padding:18px;border:1px solid color-mix(in srgb,var(--brand) 30%,var(--line));border-radius:var(--radius,20px);background:linear-gradient(145deg,color-mix(in srgb,var(--brand) 8%,var(--paper)),var(--paper));color:var(--ink)}
+#success .post-order-signup h3{margin:0;font-size:1.14rem}
+#success .post-order-signup p{margin:0;font-size:.83rem;color:var(--muted)}
+#success .post-order-signup ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;list-style:none;margin:0;padding:0}
+#success .post-order-signup li{padding:10px;border-radius:11px;border:1px solid var(--line);background:var(--paper);font-size:.78rem;font-weight:750}
+#success .post-order-signup form{display:grid;gap:8px}
+#success .post-order-signup label{display:grid;gap:4px;margin:0;font-weight:750;font-size:.8rem}
+#success .post-order-signup input{background:var(--paper);color:var(--ink)}
+#success .post-order-signup button.primary{width:100%;background:var(--brand);color:var(--on-brand);min-height:46px}
+#success .post-order-signup .skip-signup{background:transparent;color:var(--brand);border:0;padding:9px;font-weight:750}
+#success .post-order-signup .signup-error{color:#a5272d;font-size:.8rem;font-weight:750}
+#success .post-order-signup .signup-success{padding:12px;background:color-mix(in srgb,var(--brand) 9%,var(--paper));border-radius:12px}
+#success .post-order-signup a{color:var(--brand);font-weight:850}
+@media(max-width:390px){#success .post-order-signup{padding:13px}#success .post-order-signup ul{grid-template-columns:1fr}}
 </style><style>.schedule-store-action{flex-basis:100%;padding:12px;border:0;border-radius:9px;background:var(--brand,#df5a20);color:#fff;font-weight:800}.schedule-choices{display:grid;gap:9px;margin-top:9px;padding:12px;background:var(--paper,#fff);border:1px solid #dedede;border-radius:10px}.schedule-times{display:flex;gap:7px;flex-wrap:wrap}.schedule-time{border:1px solid #d3d3d3;border-radius:8px;padding:9px 14px;background:var(--paper,#fff);color:var(--ink,#24211e)}.schedule-time[aria-pressed="true"]{background:var(--brand,#df5a20);color:white;border-color:var(--brand,#df5a20)}</style></head><body>
 <section id="menuStartup" class="menu-startup" role="status" aria-label="Carregando o cardápio">
  <div class="menu-startup__content"><img id="menuStartupLogo" class="menu-startup__logo" alt="" hidden><strong id="menuStartupName">Preparando seu cardápio</strong>
@@ -1118,6 +1141,7 @@ body :is(.product-visual,.v2-top-photo,.product-intro)>img,body .v2-cart-thumb,b
    <button type="button" id="customerSessionLogout" class="secondary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5M13 8l4 4-4 4m-5-4h12"/></svg>Sair da conta</button>
   </div>
  </section>
+ <div class="shell pitacco-my-account-link-wrap"><a id="pitaccoAccountLink" class="pitacco-my-account-link" href="/conta.html">👤 Entrar / Meus pedidos</a></div>
  <div class="shell hero-content"><div class="identity"><div class="store-mark" aria-hidden="true"><span id="storeInitial">🍧</span><img id="storeLogo" alt="" hidden></div>
  <div><h1 id="storeName"></h1><p id="storeSlogan">Cardápio digital</p></div></div><div id="storeServices" class="services"></div></div>
  <div class="shell v2-hero-info"><span id="v2OpenPill" class="v2-open-pill">Consultando</span><span id="v2DeliveryText" class="v2-delivery-text"></span>
@@ -1479,6 +1503,30 @@ body[data-menu-template="pitacco-v2"][data-menu-skin="principal"] #pagbankPrevie
 .pagbank-preview-warning{padding:10px;border:1px solid #d97706;border-radius:8px}.pagbank-preview-status{font-weight:800}
 </style>
 <dialog id="pagbankPreviewDialog"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2 id="pagbankPreviewTitle">Pagamento via Pix</h2><button id="pagbankPreviewClose" type="button" class="secondary" aria-label="Fechar pagamento">Fechar</button></div><div id="pagbankPreviewBody"></div></dialog>
+<style>
+#commercialPixDialog{width:min(94vw,440px);max-height:92dvh;overflow:auto;border:0;border-radius:24px;background:var(--paper,#fff);color:var(--ink,#172033);padding:22px;box-shadow:0 20px 70px #0004}
+#commercialPixDialog::backdrop{background:#17203399}
+#commercialPixDialog header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+#commercialPixDialog h2{margin:0;font-size:1.3rem}
+#commercialPixDialog form,#commercialPixBody{display:grid;gap:12px;margin-top:16px}
+#commercialPixDialog form[hidden],#commercialPixBody[hidden]{display:none}
+#commercialPixDialog label{display:grid;gap:6px;font-weight:600}
+#commercialPixDialog input,#commercialPixDialog select,#commercialPixDialog textarea{width:100%;box-sizing:border-box}
+#commercialPixBody img{display:block;margin:auto;width:min(220px,100%);height:auto;background:#fff;padding:10px;border:1px solid #ddd;border-radius:12px}
+#commercialPixBody .mp-total{font-size:1.8rem;font-weight:800;text-align:center;margin:0}
+#commercialPixBody .mp-status{text-align:center;font-weight:700}
+</style>
+<dialog id="commercialPixDialog" aria-labelledby="commercialPixTitle">
+<header><h2 id="commercialPixTitle">Pagamento via Pix</h2><button type="button" id="commercialPixClose" class="secondary">Fechar</button></header>
+<form id="commercialPixPayer" hidden>
+<p>Informe os dados do pagador para gerar o Pix pelo Mercado Pago.</p>
+<label>E-mail<input id="commercialPixEmail" type="email" autocomplete="email" maxlength="254" required></label>
+<label>Documento<select id="commercialPixDocType"><option value="CPF">CPF</option><option value="CNPJ">CNPJ</option></select></label>
+<label>Número do documento<input id="commercialPixDoc" inputmode="numeric" maxlength="18" required></label>
+<button class="primary" type="submit">Gerar Pix</button>
+</form>
+<div id="commercialPixBody" role="status" aria-live="polite" hidden></div>
+</dialog>
 <script>
 /* Keep a readable recovery screen even if the external module cannot load. */
 document.getElementById('menuStartupRetry').onclick=()=>location.reload();
@@ -1648,7 +1696,10 @@ function restoreCartDraft(){
  $('checkPendingCart').hidden=!cartRecoveryId;
 }
 function clearPendingCart(){pendingRequest=null;cartRecoveryId=null;persistCartDraft();}
+
+let commercialPixSession=null;
 async function checkPendingCart(){
+ if(commercialPixSession){await openCommercialPix();return;}
  if(!cartRecoveryId||pendingRequest)return;
  const id=cartRecoveryId,button=$('checkPendingCart');button.disabled=true;button.hidden=false;
  cartDraftNotice('Conferindo o envio anterior antes de permitir outro pedido…');
@@ -1671,6 +1722,121 @@ window.addEventListener('storage',event=>{
  cartStoragePaused=true;
  try{cart=[];cartRecoveryId=null;restoreCartDraft();renderCart();if(cartRecoveryId)void checkPendingCart();}finally{cartStoragePaused=false;}
 });
+let commercialPixModule=null,commercialPixResult=null,commercialPixBusy=false,commercialPixTimer=null,commercialPixError='';
+const loadCommercialPixModule=()=>commercialPixModule??=import('/assets/commercial-pix-checkout.mjs');
+function commercialPixNotice(){cartDraftNotice('Há um pagamento Pix anterior. Confira o mesmo envio antes de fazer outro pedido.');$('checkPendingCart').hidden=false;}
+async function restoreCommercialPixSession(){
+ try{
+  if(!sessionStorage.getItem('pitacco-mp-checkout:'+slug))return;
+  const m=await loadCommercialPixModule(),s=m.loadPixSession(slug);
+  if(s){commercialPixSession=s;cartRecoveryId=s.checkoutId;commercialPixNotice();}
+ }catch{/* Existing cart recovery still blocks duplicate orders. */}
+}
+function commercialPixRender(m){
+ const root=$('commercialPixBody');root.hidden=false;root.replaceChildren();
+ const data=commercialPixResult,view=m.pixViewState(data);
+ root.append(el('p',view.label,'mp-status'));
+ if(data?.amount_cents)root.append(el('p',money(data.amount_cents/100),'mp-total'));
+ if(view.payable){
+  const image=el('img');image.src=view.image;image.alt='QR Code para pagamento Pix';image.width=220;image.height=220;root.append(image);
+  const countdown=el('p','Válido por '+Math.floor(view.seconds/60)+':'+String(view.seconds%60).padStart(2,'0'));countdown.id='commercialPixCountdown';root.append(countdown);
+  const code=el('textarea');code.readOnly=true;code.rows=3;code.value=view.code;code.setAttribute('aria-label','Pix Copia e Cola');root.append(code);
+  const copy=el('button','Copiar código Pix','primary');copy.type='button';copy.onclick=async()=>{if(!m.pixViewState(commercialPixResult).payable){commercialPixRender(m);return}try{await navigator.clipboard.writeText(view.code);copy.textContent='Código copiado!'}catch{code.select()}};root.append(copy);
+ }
+ if(commercialPixError)root.append(el('p',commercialPixError));
+ if(view.complete){
+  if(data.order.tracking_token){const a=el('a','Acompanhar meu pedido');a.href='/acompanhar/?token='+encodeURIComponent(data.order.tracking_token);root.append(a)}
+ }else{
+  const check=el('button',commercialPixBusy?'Consultando…':'Consultar pagamento','secondary');check.type='button';check.disabled=commercialPixBusy||!commercialPixSession;check.onclick=()=>void commercialPixConsult();root.append(check);
+  if(data?.restart_allowed===true&&commercialPixSession){
+   const retry=el('button','Voltar à sacola','primary');retry.type='button';retry.onclick=()=>{
+    if(commercialPixBusy||!commercialPixSession||!m.clearUnpaidPixSession(commercialPixSession,commercialPixResult))return;
+    commercialPixSession=null;commercialPixResult=null;clearPendingCart();lockCheckout(false);
+    $('checkPendingCart').hidden=true;$('cartDraftNotice').hidden=true;
+    deliveryQuote=null;quoteGeneration++;$('commercialPixDialog').close();renderCart();v2ScheduleDeliveryQuote(true);
+    if(!$('cartDialog').open)$('cartDialog').showModal();cartStep(false);
+    msg('O Pix anterior não foi pago. Confira sua sacola antes de iniciar outro pagamento.');
+   };root.append(retry);
+  }else root.append(el('p','Não gere outro Pix para este pedido. Se o pagamento já foi feito, aguarde a confirmação.'));
+ }
+}
+function commercialPixSchedule(m){
+ clearTimeout(commercialPixTimer);
+ if($('commercialPixDialog').open&&commercialPixSession&&m.pixViewState(commercialPixResult).poll)commercialPixTimer=setTimeout(()=>void commercialPixConsult(),12000);
+}
+function commercialPixFinish(m,data){
+ if(!m.pixViewState(data).complete||!commercialPixSession)return;
+ const session=commercialPixSession;
+ if(!m.clearCompletedPixSession(session,data))return;
+ const inviteEligible=pendingRequest?.p_request===session.checkoutId&&pendingRequest?.p_payment==='pix_mercado_pago'&&/^[0-9]{10,11}$/.test(loyaltyPhoneDigits(pendingRequest.p_phone||''));
+ commercialPixSession=null;cartRecoveryId=null;completed=true;submitting=false;
+ pendingRequest??={p_request:session.checkoutId,p_payment:'pix_mercado_pago'};
+ void rememberConfirmedOrder(data.order).catch(()=>{});referralCode='';try{localStorage.removeItem(referralStorageKey)}catch{}
+ persistCartDraft();$('cartDraftNotice').hidden=true;$('checkPendingCart').hidden=true;
+ $('checkout').hidden=true;$('cartReview').hidden=true;$('cartFooter').hidden=true;$('cartTitle').textContent='Pedido confirmado';$('cartAction').textContent='Ver pedido';
+ $('success').hidden=false;$('success').replaceChildren(el('h2','✓ Pedido confirmado!'),el('p','Pagamento Pix confirmado.'),el('p','Total confirmado: '+money(data.amount_cents/100)));
+ if(data.order.tracking_token){const a=el('a','Acompanhar meu pedido');a.href='/acompanhar/?token='+encodeURIComponent(data.order.tracking_token);$('success').append(a)}
+ // Optional registration must never interrupt a paid order or use a phone from another checkout.
+ if(inviteEligible&&data.order.tracking_token){try{showPostOrderAccountInvite(data.order)}catch{/* Tracking remains available. */}}
+}
+async function commercialPixConsult(){
+ if(commercialPixBusy||!commercialPixSession)return;
+ commercialPixBusy=true;commercialPixError='';let m;
+ try{
+  m=await loadCommercialPixModule();
+  const data=await m.requestCommercialPix(commercialPixSession,'recover');
+  commercialPixResult=data;commercialPixFinish(m,data);
+ }catch(e){commercialPixError=e.message||'Não foi possível consultar. Tente novamente.'}
+ finally{commercialPixBusy=false;if(m){commercialPixRender(m);commercialPixSchedule(m)}}
+}
+async function openCommercialPix(){
+ if(commercialPixBusy)return;
+ commercialPixBusy=true;let m;
+ try{
+  m=await loadCommercialPixModule();
+  commercialPixSession??=m.loadPixSession(slug);
+  if(!commercialPixSession){commercialPixResult=null;commercialPixError='';}
+  const d=$('commercialPixDialog');if(!d.open)d.showModal();
+  $('commercialPixPayer').hidden=Boolean(commercialPixSession);$('commercialPixBody').hidden=!commercialPixSession;
+  if(commercialPixSession)commercialPixRender(m);
+ }catch{msg('Não foi possível abrir o Pix. Tente novamente.');if(!commercialPixSession){clearPendingCart();lockCheckout(false);renderCart()}}
+ finally{commercialPixBusy=false}
+ if(m&&commercialPixSession)void commercialPixConsult();
+}
+$('commercialPixPayer').onsubmit=async event=>{
+ event.preventDefault();if(commercialPixBusy||commercialPixSession||pendingRequest?.p_payment!=='pix_mercado_pago')return;
+ const type=$('commercialPixDocType').value,number=$('commercialPixDoc').value.replace(/\D/g,''),email=$('commercialPixEmail').value.trim();
+ if(!(type==='CPF'?/^\d{11}$/:/^\d{14}$/).test(number)||!$('commercialPixEmail').checkValidity()){ $('commercialPixDoc').setCustomValidity('Confira o documento e o e-mail.');$('commercialPixDoc').reportValidity();return}
+ commercialPixBusy=true;commercialPixError='';let m;
+ try{
+  m=await loadCommercialPixModule();
+  commercialPixSession=m.reservePixSession(slug,pendingRequest.p_request);
+  commercialPixResult=null;
+  cartRecoveryId=pendingRequest.p_request;persistCartDraft();commercialPixNotice();lockCheckout(true);
+  $('commercialPixPayer').reset();$('commercialPixPayer').hidden=true;commercialPixRender(m);
+  const {p_slug,p_request,p_payment,...checkout}=pendingRequest;
+  checkout.p_expected_cents??=Math.round(v2TotalToPay()*100);checkout.p_use_loyalty=Object.hasOwn(checkout,'p_key');
+  commercialPixResult=await m.requestCommercialPix(commercialPixSession,'create',{checkout,payer:{email,identification_type:type,identification_number:number}});
+  commercialPixFinish(m,commercialPixResult);
+ }catch(e){commercialPixError=e.message||'Não foi possível gerar o Pix.';if(!commercialPixSession)msg(commercialPixError)}
+ finally{commercialPixBusy=false;if(m){if(commercialPixSession||commercialPixResult)commercialPixRender(m);commercialPixSchedule(m)}}
+};
+$('commercialPixDoc').oninput=()=>{$('commercialPixDoc').setCustomValidity('')};
+$('commercialPixDocType').onchange=()=>{$('commercialPixDoc').setCustomValidity('')};
+$('commercialPixEmail').oninput=()=>{$('commercialPixDoc').setCustomValidity('')};
+$('commercialPixClose').onclick=()=>{if(!commercialPixBusy)$('commercialPixDialog').close()};
+$('commercialPixDialog').addEventListener('cancel',e=>{if(commercialPixBusy)e.preventDefault()});
+$('commercialPixDialog').addEventListener('close',()=>{
+ clearTimeout(commercialPixTimer);$('commercialPixPayer').reset();
+ if(commercialPixSession){commercialPixNotice();renderCart()}
+ else if(!completed&&pendingRequest?.p_payment==='pix_mercado_pago'){clearPendingCart();lockCheckout(false);renderCart()}
+});
+setInterval(()=>{
+ const node=$('commercialPixCountdown');if(!node||!$('commercialPixDialog').open||!commercialPixModule)return;
+ void commercialPixModule.then(m=>{const v=m.pixViewState(commercialPixResult);if(!v.payable){commercialPixRender(m);return}node.textContent='Válido por '+Math.floor(v.seconds/60)+':'+String(v.seconds%60).padStart(2,'0')});
+},1000);
+
+
 const addressInputs=['addressStreet','addressNumber','addressNeighborhood','addressCity','addressState'];
 function composeDeliveryAddress(event){
  const values=addressInputs.map(id=>$(id).value.trim()).filter(Boolean);
@@ -1756,6 +1922,7 @@ $('showDeliveryMap').onclick=async()=>{
  panel.hidden=false;container.hidden=false;button.disabled=true;button.setAttribute('aria-expanded','true');
  button.textContent='⌖ Recolher mapa';pendingMapPoint=deliveryPoint?[...deliveryPoint]:suggestedDeliveryPoint?[...suggestedDeliveryPoint]:null;
  $('confirmDeliveryMap').disabled=!pendingMapPoint;
+ $('confirmDeliveryMap').textContent=v2Only()&&v2CurrentStage==='address'?'Confirmar localização e continuar':'Confirmar localização';
  try{
   if(!deliveryMap){
    const {mountDeliveryMap}=await import('/assets/delivery-map.mjs');
@@ -1770,9 +1937,29 @@ $('showDeliveryMap').onclick=async()=>{
  }catch(error){deliveryMap?.remove();deliveryMap=null;closeDeliveryMap();$('deliveryPointStatus').textContent='Não foi possível abrir o mapa. Tente novamente ou use sua localização atual.';}
  finally{button.disabled=false;}
 };
-$('confirmDeliveryMap').onclick=()=>{
- if(!pendingMapPoint)return;
- selectDeliveryPoint(pendingMapPoint);closeDeliveryMap();
+// Confirming the map marker also confirms the address in Template V2.
+ // The existing address-stage handler still validates fields and obtains a
+ // valid server quote before moving to payment. Never bypass delivery coverage.
+let deliveryMapConfirmBusy=false;
+$('confirmDeliveryMap').onclick=async()=>{
+ if(deliveryMapConfirmBusy||!validDeliveryMapPoint(pendingMapPoint))return;
+ const chosenPoint=[...pendingMapPoint];
+ const shouldAdvance=v2Only()&&v2CurrentStage==='address'&&$('fulfillment').value==='delivery';
+ deliveryMapConfirmBusy=true;
+ $('confirmDeliveryMap').disabled=true;
+ try{
+  selectDeliveryPoint(chosenPoint);
+  closeDeliveryMap();
+  if(shouldAdvance){
+   $('deliveryPointStatus').textContent='Localização confirmada. Calculando a entrega e validando o endereço…';
+   await v2AdvanceCheckout();
+   if(v2CurrentStage==='address'){
+    $('deliveryPointStatus').textContent='✓ Localização confirmada. Confira o endereço e o aviso da taxa de entrega para continuar.';
+   }
+  }
+ }finally{
+  deliveryMapConfirmBusy=false;
+ }
 };
 $('locateDelivery').onclick=async()=>{
  const button=$('locateDelivery');button.disabled=true;
@@ -2684,6 +2871,7 @@ function cartStep(checkout){
 }
 $('openCart').onclick=()=>{
  $('cartDialog').showModal();
+ if(commercialPixSession){void openCommercialPix();return;}
  if(!pendingRequest&&!completed)cartStep(false);
 };
 $('closeCart').onclick=()=>{if(!submitting)$('cartDialog').close()};
@@ -3395,11 +3583,11 @@ function initOptions(){
   $('fulfillment').add(new Option(label,value));
   $('storeServices').append(el('span',value==='delivery'?'Frete calculado pela área da loja':'Retirada na loja'));
  }
- const labels={dinheiro:'Dinheiro',cartao_credito:'Cartão de crédito',cartao_debito:'Cartão de débito',pix_maquininha:'Pix na maquininha',pix_manual:'Pix manual',voucher_alelo:'Alelo',voucher_pluxee:'Pluxee (Sodexo)',voucher_vr:'VR Benefícios',voucher_ticket:'Ticket',pix_online:'Pix online',cartao_online:'Cartão online'};
+ const labels={dinheiro:'Dinheiro',cartao_credito:'Cartão de crédito',cartao_debito:'Cartão de débito',pix_maquininha:'Pix na maquininha',pix_manual:'Pix manual',voucher_alelo:'Alelo',voucher_pluxee:'Pluxee (Sodexo)',voucher_vr:'VR Benefícios',voucher_ticket:'Ticket',pix_online:'Pix online',pix_mercado_pago:'Pix online · Mercado Pago',cartao_online:'Cartão online'};
  const enabledMethods=[...new Set((shop.payment_methods||[]).flatMap(v=>v==='cartao_entrega'?['cartao_credito','cartao_debito']:[v]))];
  for(const method of enabledMethods){
   if(method==='fiado')continue; // Fiado depende da autorização deste telefone.
-  const groupLabel=['pix_online','cartao_online','pix','credito_online','debito_online'].includes(method)?'Pagamento online':method==='pix_manual'?'Transferência Pix':method.startsWith('voucher_')?'Vale-refeição — na maquininha':'Pagamento no recebimento';
+  const groupLabel=['pix_online','pix_mercado_pago','cartao_online','pix','credito_online','debito_online'].includes(method)?'Pagamento online':method==='pix_manual'?'Transferência Pix':method.startsWith('voucher_')?'Vale-refeição — na maquininha':'Pagamento no recebimento';
   let group=[...$('payment').querySelectorAll('optgroup')].find(g=>g.label===groupLabel);if(!group){group=document.createElement('optgroup');group.label=groupLabel;$('payment').append(group)}group.append(new Option(labels[method]||method,method));
  }
  // A verificação ocorre quando o cliente informa o telefone e altera o carrinho.
@@ -3554,6 +3742,7 @@ $('checkout').onsubmit=async event=>{
   if(rule){pendingRequest.p_expected_cents=Math.round(v2TotalToPay()*100);pendingRequest.p_price_revision=rule.revision;}
  }
  }finally{checkoutPreparing=false;}
+ if(pendingRequest?.p_payment==='pix_mercado_pago'){await openCommercialPix();return;}
  persistCartDraft();
  submitting=true;
  $('closeCart').disabled=true;
@@ -3630,6 +3819,7 @@ $('checkout').onsubmit=async event=>{
    link.style.cssText='display:inline-block;margin:12px 0;color:#d8432d;font-weight:900';
    $('success').append(link,el('p','Guarde este link para acompanhar o pedido. As notificações do navegador serão oferecidas na página de acompanhamento.'));
   }
+  showPostOrderAccountInvite(data);
   msg('');
   $('cartBody').scrollTop=0;
  }catch(error){
@@ -3666,6 +3856,65 @@ $('checkout').onsubmit=async event=>{
 };
 
 
+
+// Optional signup only after a confirmed sale; never blocks order tracking.
+function showPostOrderAccountInvite(order){
+ if(!v2Only()||pagbankPreviewMode||studioPreviewActive||!order?.tracking_token)return;
+ const phone=loyaltyPhoneDigits(pendingRequest?.p_phone||$('phone').value);
+ if(!/^[0-9]{10,11}$/.test(phone))return;
+ const key='pitacco-customer-password-session:'+slug;
+ try{if(localStorage.getItem(key))return}catch{}
+ const invite=el('section',undefined,'post-order-signup');
+ invite.setAttribute('aria-label','Crie sua conta e desbloqueie os benefícios');
+ invite.append(el('h3','🎁 Sua conta, mais vantagens nas próximas compras'),
+  el('p','Seu pedido foi confirmado! Crie sua senha para acompanhar pedidos em qualquer celular.'));
+ const rules=loyaltyProgram?.rules||{},benefits=[];
+ if(rules.points_enabled||rules.orders_enabled)benefits.push('⭐ Pontos Fideliza+');
+ if(rules.cashback_enabled)benefits.push('💸 Cashback');
+ if(rules.coupons_enabled||rules.campaigns_enabled)benefits.push('🏷️ Cupons e descontos');
+ if(rules.referrals_enabled)benefits.push('🎁 Indique e ganhe');
+ benefits.push('📦 Histórico de pedidos','🔐 Códigos das entregas');
+ const list=el('ul');for(const item of benefits)list.append(el('li',item));invite.append(list);
+ const form=el('form');form.autocomplete='on';
+ function field(label,type,value,readonly=false){
+  const wrap=el('label',label),input=el('input');input.type=type;
+  if(value)input.value=value;
+  input.readOnly=readonly;input.required=true;
+  if(type==='password'){input.minLength=8;input.maxLength=72;input.autocomplete='new-password';}
+  wrap.append(input);form.append(wrap);return input;
+ }
+ field('Celular usado no pedido','tel',phone,true);
+ const password=field('Criar senha (mínimo de 8 caracteres)','password');
+ const confirmation=field('Confirmar senha','password');
+ const submit=button('Criar minha conta','primary');submit.type='submit';
+ const feedback=el('p','Sem SMS. Seus pedidos ficam protegidos por senha.');
+ form.append(submit,feedback);
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(password.value!==confirmation.value){feedback.textContent='As senhas não coincidem.';feedback.className='signup-error';return}
+  if(password.value.length<8){feedback.textContent='Crie uma senha com pelo menos 8 caracteres.';feedback.className='signup-error';return}
+  submit.disabled=true;feedback.textContent='Criando sua conta…';feedback.className='';
+  try{
+   const {data,error}=await client.rpc('pitacco_customer_phone_access',{
+    p_slug:slug,p_phone:phone,p_password:password.value,p_action:'register',
+    p_tracking:order.tracking_token,p_device:rememberedDevice()
+   });
+   if(error)throw error;
+   if(!data?.active||!data.session)throw Error(data?.error||'Não foi possível concluir o cadastro.');
+   try{localStorage.setItem(key,data.session)}catch{}
+   password.value='';confirmation.value='';
+   const done=el('div',undefined,'signup-success');
+   done.append(el('strong','✓ Conta criada!'),el('p','Entre com telefone e senha para acompanhar pedidos e benefícios.'));
+   const link=el('a','Acessar minha conta');link.href='/conta/?loja='+encodeURIComponent(slug);
+   done.append(link);invite.replaceChildren(done);
+  }catch(error){
+   feedback.textContent=error.message||'Não foi possível criar sua conta. Seu pedido continua confirmado.';
+   feedback.className='signup-error';submit.disabled=false;
+  }
+ });
+ const skip=button('Agora não — acompanhar meu pedido','skip-signup');skip.type='button';skip.onclick=()=>invite.remove();
+ invite.append(form,skip);$('success').append(invite);
+}
 // V2 checkout: same order engine, prices, loyalty, Fiado, delivery and payment
 // options as the existing site; these controls are ONLY presentation.
 const v2Stages=['identify','customer','address','payment','review'];
@@ -3673,6 +3922,7 @@ let v2CurrentStage='identify',v2Profile={addresses:[],name:''},v2ProfilePhone=''
 let v2FiadoPixInstructions=null,v2ProfileBusy=false;
 let customerSessionActive=false,customerSessionExpiry=0,customerSessionBusy=false,customerSessionPhone='';
 const customerDeviceKey='pitacco-v2-customer-device:'+slug,customerLinksKey='pitacco-device-order-links:'+slug;
+$('pitaccoAccountLink').href='/conta/?loja='+encodeURIComponent(slug);
 function rememberedDevice(){
  try{const d=localStorage.getItem(customerDeviceKey);return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(d||'')?d:null}catch{return null}
 }
@@ -3948,6 +4198,7 @@ function v2PaymentMetadata(method,label){
   pix_manual:['❖','Pix manual','Pague pela chave Pix cadastrada pela loja; a confirmação será feita pelo estabelecimento.'],
   pix:['❖','Pix','Pagamento via Pix.'],
   pix_online:['❖','Pix online','Pagamento instantâneo.'],
+  pix_mercado_pago:['❖','Pix online','Pague pelo QR Code ou Pix Copia e Cola. Confirmação automática via Mercado Pago.'],
   dinheiro:['💵','Dinheiro','Pagar na entrega.'],
   cartao_entrega:['▤','Cartão','Débito ou crédito.'],
   cartao_credito:['▤','Cartão de crédito','Pague na maquininha no recebimento.'],
@@ -4247,6 +4498,14 @@ async function startPublicMenu(){
   const data=await fetchPublicMenuWithRetry();
   if(!data?.store||!Array.isArray(data.products))throw Error('Cardápio inválido ou indisponível.');
   menu=data;
+  // Fail closed: only the dedicated availability RPC can expose commercial Pix.
+  menu.store.payment_methods=(menu.store.payment_methods||[]).filter(method=>method!=='pix_mercado_pago');
+  if(!studioPreviewActive&&!pagbankPreviewMode){
+   try{
+    const ready=await client.rpc('pitacco_mp_commercial_public_available',{p_slug:slug});
+    if(!ready.error&&ready.data===true)menu.store.payment_methods.push('pix_mercado_pago');
+   }catch{/* Other payment options remain available. */}
+  }
   if(!studioPreviewActive&&!pagbankPreviewMode)rememberStartupBrand(menu.store);
   if(pagbankPreviewMode){
    pagbankPreviewRestoreDraft();
@@ -4254,8 +4513,12 @@ async function startPublicMenu(){
    menu.store.appearance={...menu.store.appearance,template:'pitacco-v2'};
    document.body.prepend(el('div','AMBIENTE SANDBOX · Retirada fictícia · Não utilize dinheiro real','pagbank-preview-banner'));
   }else if(studioPreviewActive)cartStoragePaused=true;
-  else restoreCartDraft();
+  else {restoreCartDraft();await restoreCommercialPixSession();}
   initOptions();
+  // A store-scoped navigation hint; no customer authorization is inferred from URL.
+  if(!studioPreviewActive&&!pagbankPreviewMode&&new URLSearchParams(location.search).get('aba')==='fideliza'){
+   v2Go('fideliza',true);
+  }
   if(pagbankPreviewMode&&v2Only()&&pagbankPreviewItems){const resume=el('button','Retomar pagamento de teste','primary pb-v2-resume');resume.type='button';resume.onclick=openPagBankPreview;document.querySelector('.pagbank-preview-banner')?.append(resume)}
   if(studioPreviewActive){
    studioPreviewReady=true;studioPreviewReport('pitacco-studio-preview-ready');studioPreviewApply();

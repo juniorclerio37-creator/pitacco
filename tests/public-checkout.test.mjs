@@ -144,7 +144,9 @@ test('public maps are bundled with Leaflet and the checkout keeps suggestions un
  assert.match(html,/href="\/assets\/delivery-map\.css"/);
  assert.match(html,/details\?\.requires_confirmation===true&&validDeliveryMapPoint\(details.suggested_point\)/);
  assert.match(html,/suggestedDeliveryPoint=\[\.\.\.details.suggested_point\]/);
- assert.match(html,/selectDeliveryPoint\(pendingMapPoint\);closeDeliveryMap\(\)/);
+ assert.match(html,/selectDeliveryPoint\(chosenPoint\);\s*closeDeliveryMap\(\)/);
+ assert.match(html,/await v2AdvanceCheckout\(\)/);
+ assert.match(html,/Confirmar localização e continuar/);
 });
 
 test('delivery service switching retains server options and ignores stale quote responses',()=>{

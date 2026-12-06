@@ -317,3 +317,15 @@
 .delivery-dialog.dispatch-only footer{position:sticky;bottom:0;gap:8px;background:var(--store-surface,#fff);padding:12px 16px;z-index:1}
 .delivery-dialog.dispatch-only .dispatch-confirm{background:#c94b18;color:#fff}
 @media(max-width:480px){.dispatch-only .dispatch-courier-note{flex-basis:80px}.dispatch-only .dispatch-courier-icon{display:none}}
+
+
+.pitacco-without-code{
+ display:inline-flex;gap:4px;align-items:center;width:fit-content;
+ border:1px solid #f5c997;background:#fff3e4;color:#9a3412;
+ border-radius:7px;padding:5px 8px;font-size:11px;font-weight:800
+}
+.pitacco-theme-dark .pitacco-without-code{background:#482b19;color:#ffdbb5;border-color:#a65b2d}
+
+.operations-own-delivery-code{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 9px;margin:5px 0;background:#eefaf1;color:#145832;border:1px solid #b1dcc0;border-radius:8px;font-size:11px;font-weight:750}
+.operations-own-delivery-code strong{font-size:14px;letter-spacing:.09em;font-variant-numeric:tabular-nums}
+.pitacco-theme-dark .operations-own-delivery-code{background:#203d2a;color:#c9f5d7;border-color:#4d865d}

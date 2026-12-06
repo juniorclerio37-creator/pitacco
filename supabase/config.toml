@@ -58,3 +58,11 @@ verify_jwt = false
 # User JWT and live owner/manager session verified through Data API; sandbox only.
 [functions.integration-delivery-sandbox-send]
 verify_jwt = false
+
+# Private relay only; handler verifies a dedicated server-side secret before I/O.
+[functions.integration-mercado-pago-commercial-checkout]
+verify_jwt = false
+
+# Internal scheduled OAuth renewal; independent scheduler authentication.
+[functions.integration-mercado-pago-oauth-renewal]
+verify_jwt = false

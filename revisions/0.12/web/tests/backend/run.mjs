@@ -84,6 +84,26 @@ await db.exec(`
  create or replace function auth.jwt() returns jsonb language sql stable as $fixture$ select jsonb_build_object('session_id',auth.uid(),'aal','aal2')||coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb $fixture$;
  select set_config('request.jwt.claims','{"aal":"aal2"}',false);
 `);
+// Positive no-code courier proof runs ONLY in the ephemeral CI database.
+if(process.env.DATABASE_URL){
+ try{
+  await db.exec(await fs.readFile(new URL('own-delivery-without-code-positive.test.sql',fixtureDirectory),'utf8'));
+  console.log('PASS authorised own-delivery completion without PIN, audit, replay, rollback');
+ }catch(error){
+  console.error('FAIL authorised own-delivery without PIN',error.message,error.detail,error.where);
+  throw error;
+ }
+}
+// This covers both official iFood CONCLUDED event/order race orders.
+if(process.env.DATABASE_URL){
+ try{
+  await db.exec(await fs.readFile(new URL('ifood-terminal-races.test.sql',fixtureDirectory),'utf8'));
+  console.log('PASS official iFood terminal status synced for both ordering races, rollback');
+ }catch(error){
+  console.error('FAIL iFood terminal races',error.message,error.detail,error.where);
+  throw error;
+ }
+}
 // Legacy SQL fixtures intentionally insert raw stores and test their original subscription rules.
 // This switch is only used in the isolated test database, never in production.
 // The mandatory-plan integration test below explicitly enables the production default and verifies all channels.
@@ -247,6 +267,14 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-pilot-we
 await db.exec(await fs.readFile(new URL('mercado-pago-pilot-webhook-confirmation.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-commercial-oauth-enrollment.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('mercado-pago-commercial-oauth-enrollment.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-commercial-pix-intents.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('mercado-pago-commercial-pix-intents.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-commercial-order-gate.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('mercado-pago-commercial-order-gate.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-commercial-checkout-preparation.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-commercial-checkout-finalization.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/mercado-pago-commercial-webhook.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('mercado-pago-commercial-checkout-preparation.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('integration-hub-99entrega-store-vault.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS 99Entrega store credential scope and global isolation');
 console.log('PASS Lalamove merchant credential enrollment and environment isolation');

@@ -5,6 +5,11 @@ on:
       - 'supabase/functions/integration-mercado-pago-production-pix/**'
       - 'supabase/functions/_shared/mercado-pago-pix-production-pilot.mjs'
       - 'tests/mercado-pago-production-pix*.test.mjs'
+      - 'supabase/functions/_shared/mercado-pago-pix-commercial.mjs'
+      - 'supabase/functions/_shared/mercado-pago-commercial-dispatch.mjs'
+      - 'supabase/functions/_shared/mercado-pago-commercial-checkout.mjs'
+      - 'supabase/functions/integration-mercado-pago-commercial-checkout/**'
+      - 'tests/mercado-pago-commercial-pix.test.mjs'
       - 'docs/sql/mercado-pago-production-pix-pilot.sql'
       - '.github/workflows/mercado-pago-pix-pilot-validation.yml'
 permissions:
@@ -17,4 +22,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/mercado-pago-production-pix*.test.mjs
+      - run: node --test tests/mercado-pago-production-pix*.test.mjs tests/mercado-pago-commercial-pix.test.mjs
