@@ -67,6 +67,16 @@ begin
  assert exists(select 1 from public.deliveries
   where id=d and status='entregue' and completion_without_code_at is not null
    and delivery_code_verified_at is null), 'Delivery must be completed without forged PIN proof';
+ assert public.pitacco_driver_complete_without_code(d)->>'delivered'='true',
+   'Retried completion by same courier should be idempotent';
+end $test$;
+reset role;
+do $evidence$
+declare
+ d uuid:='affff001-0000-4000-8000-000000000005';
+ o uuid:='affff001-0000-4000-8000-000000000004';
+ s uuid:='affff001-0000-4000-8000-000000000002';
+begin
  assert exists(select 1 from pitacco_private.direct_delivery_confirmations
   where delivery_id=d and order_id=o and store_id=s
    and actor='affff001-0000-4000-8000-000000000001'::uuid),
@@ -74,8 +84,5 @@ begin
  assert exists(select 1 from public.operation_audit
   where order_id=o and action='courier_delivery_completed_without_code'
    and details->>'pin_verified'='false'), 'Audit evidence missing';
- assert public.pitacco_driver_complete_without_code(d)->>'delivered'='true',
-   'Retried completion by same courier should be idempotent';
-end $test$;
-reset role;
+end $evidence$;
 rollback;
