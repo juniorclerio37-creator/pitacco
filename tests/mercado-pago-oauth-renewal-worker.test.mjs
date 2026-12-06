@@ -73,3 +73,22 @@ test('renewal tick does not run concurrent requests in same instance or expose e
  assert.equal((await tick(request())).status,409);
  release();const failed=await first;assert.equal(failed.status,503);assert.deepEqual(await failed.json(),{state:'unconfirmed'});
 });
+
+test('renewal accepts proxy empty streams but refuses real payloads even with zero declared length',async()=>{
+ const {createRenewalTick}=await import('../supabase/functions/integration-mercado-pago-oauth-renewal/handler.mjs');
+ const key='a'.repeat(43),url='https://fixture.invalid/renewal';
+ let calls=0;
+ const tick=createRenewalTick({enabled:true,schedulerKey:key,renewOne:async()=>{
+  calls++;return {selected:0,completed:0,skipped:0,review:0,unconfirmed:0};
+ }});
+ const request=(body,length)=>new Request(url,{method:'POST',headers:{'x-pitacco-mp-renewal-key':key,...(length===undefined?{}:{'content-length':length})},...(body===undefined?{}:{body,duplex:'half'})});
+ for(const body of [undefined,'',new ReadableStream({start(c){c.close()}}),new ReadableStream({start(c){c.enqueue(new Uint8Array());c.close()}})]){
+  const r=await tick(request(body,'0'));assert.equal(r.status,200);assert.equal((await r.json()).state,'idle');
+ }
+ for(const [body,length] of [['{}','0'],[' ','0'],['{}',undefined],['','1']]){
+  const r=await tick(request(body,length));assert.equal(r.status,400);assert.equal((await r.json()).state,'body_not_allowed');
+ }
+ const r=await tick(request(new ReadableStream({start(){}}),'0'));
+ assert.equal(r.status,400);assert.equal((await r.json()).state,'body_not_allowed');
+ assert.equal(calls,4);
+});
