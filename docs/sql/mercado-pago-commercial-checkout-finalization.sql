@@ -64,7 +64,7 @@ begin
  join public.public_menu_settings m on m.store_id=i.store_id and m.slug=p_slug
  where i.checkout_id=p_request and i.client_capability_hash=encode(sha256(convert_to(p_capability,'UTF8')),'hex');
  if not found then raise exception 'Checkout indisponível' using errcode='42501';end if;
- return jsonb_build_object('intent_id',a.id,'checkout_id',a.checkout_id,'store_id',a.store_id,'amount_cents',a.amount_cents,'expires_at',a.expires_at,'dispatch_state',a.dispatch_state,'payment_status',a.payment_status,'finalization_state',a.finalization_state,'order',case when a.finalization_state='completed' and a.order_id is not null then a.checkout_result else null end);
+ return jsonb_build_object('intent_id',a.id,'checkout_id',a.checkout_id,'store_id',a.store_id,'amount_cents',a.amount_cents,'expires_at',a.expires_at,'dispatch_state',a.dispatch_state,'payment_status',a.payment_status,'finalization_state',a.finalization_state,'restart_allowed',(a.dispatch_state='recorded' and a.payment_status in ('cancelled','rejected') and a.approved_at is null and a.order_id is null and a.finalization_state='waiting'),'order',case when a.finalization_state='completed' and a.order_id is not null then a.checkout_result else null end);
 end $f$;
 revoke all on function public.pitacco_mp_commercial_client_status(text,uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_mp_commercial_client_status(text,uuid,text) to service_role;

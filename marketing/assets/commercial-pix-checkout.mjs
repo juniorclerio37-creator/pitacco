@@ -23,6 +23,13 @@ export function clearCompletedPixSession(session,response,storage=sessionStorage
  if(saved?.checkoutId!==session.checkoutId||saved.capability!==session.capability)return false;
  storage.removeItem(keyFor(session.slug));return true;
 }
+// Only an explicit server-confirmed, unpaid terminal state permits a new attempt.
+export function clearUnpaidPixSession(session,response,storage=sessionStorage){
+ if(response?.checkout_id!==session.checkoutId||response.restart_allowed!==true||response.dispatch_state!=='recorded'||response.finalization_state!=='waiting'||!['cancelled','rejected'].includes(response.payment_status)||response.order)return false;
+ const saved=loadPixSession(session.slug,storage);
+ if(saved?.checkoutId!==session.checkoutId||saved.capability!==session.capability)return false;
+ storage.removeItem(keyFor(session.slug));return true;
+}
 export async function requestCommercialPix(session,action,{checkout,payer,fetcher=fetch}={}){
  if(!uuid(session?.checkoutId)||!hex(session.capability)||!['create','status','recover'].includes(action))throw Error('Sessão de pagamento inválida.');
  const body={action,slug:session.slug,checkoutId:session.checkoutId,capability:session.capability};

@@ -1,7 +1,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reservePixSession,loadPixSession,clearCompletedPixSession,requestCommercialPix,pixViewState} from '../marketing/assets/commercial-pix-checkout.mjs';
+import {reservePixSession,loadPixSession,clearCompletedPixSession,clearUnpaidPixSession,requestCommercialPix,pixViewState} from '../marketing/assets/commercial-pix-checkout.mjs';
 const id='00000000-0000-4000-8000-000000000001',slug='fixture-store';
 const storage=()=>{const data=new Map();return {getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}};
 test('browser preserves one checkout capability and never stores payer data',()=>{
@@ -33,4 +33,13 @@ test('storefront routes Mercado Pago separately from normal order RPC and restor
  assert.match(html,/else \{restoreCartDraft\(\);await restoreCommercialPixSession\(\);\}/);
  assert.match(html,/if\(commercialPixSession\)\{await openCommercialPix\(\);return;\}/);
  assert.match(html,/commercialPixSession=m.reservePixSession\(slug,pendingRequest.p_request\);\s*commercialPixResult=null;/);
+});
+
+test('only server-confirmed unpaid terminal checkout may release its browser session',()=>{
+ const s=storage(),session=reservePixSession(slug,id,{storage:s,random:{getRandomValues:a=>a.fill(7)}});
+ const rejected={checkout_id:id,restart_allowed:true,dispatch_state:'recorded',finalization_state:'waiting',payment_status:'rejected'};
+ for(const patch of [{restart_allowed:false},{payment_status:'approved'},{payment_status:'pending'},{payment_status:'refunded'},{checkout_id:'wrong'},{dispatch_state:'claimed'},{order:{order_id:id}},{finalization_state:'review_required'}]){
+  assert.equal(clearUnpaidPixSession(session,{...rejected,...patch},s),false);assert.deepEqual(loadPixSession(slug,s),session);
+ }
+ assert.equal(clearUnpaidPixSession(session,rejected,s),true);assert.equal(loadPixSession(slug,s),null);
 });

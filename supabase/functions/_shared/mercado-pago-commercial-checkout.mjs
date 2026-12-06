@@ -42,5 +42,5 @@ export async function commercialCheckout(input,deps){
  return safe;
 }
 function safeStatus(s){
- return {checkout_id:s.checkout_id,amount_cents:s.amount_cents,expires_at:s.expires_at,dispatch_state:s.dispatch_state,payment_status:s.payment_status,finalization_state:s.finalization_state,...(s.finalization_state==='completed'&&s.order?{order:s.order}:{})};
+ return {checkout_id:s.checkout_id,amount_cents:s.amount_cents,expires_at:s.expires_at,dispatch_state:s.dispatch_state,payment_status:s.payment_status,finalization_state:s.finalization_state,restart_allowed:s.restart_allowed===true,...(s.finalization_state==='completed'&&s.order?{order:s.order}:{})};
 }

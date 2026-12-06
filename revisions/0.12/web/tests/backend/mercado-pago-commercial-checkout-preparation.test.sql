@@ -127,6 +127,15 @@ begin
  assert (select count(*) from public.orders where store_id=s)=1;
  update pitacco_private.mp_commercial_pix_store set enabled=false where store_id=s;
  assert not pitacco_private.mp_commercial_pix_ready(s);
+ update public.products set price=25.50 where id='fb830000-0000-0000-0000-000000000001';
+ update pitacco_private.mp_commercial_pix_store set enabled=true where store_id=s;
+ q:=gen_random_uuid();
+ r:=public.pitacco_mp_commercial_prepare_bound(repeat('c',64),'commercial-pix-fixture',q,'Cliente','21999990003','',items,'pickup','',5100);
+ a:=(r->>'intent_id')::uuid;
+ assert pitacco_private.mp_commercial_pix_claim(a);
+ perform pitacco_private.mp_commercial_pix_record(a,s,'456',5100,'123458','rejected',now());
+ assert public.pitacco_mp_commercial_client_status('commercial-pix-fixture',q,repeat('c',64))->>'restart_allowed'='true';
+ assert (select count(*) from public.orders where store_id=s)=1;
 end $test$;
 select set_config('request.jwt.claim.sub','fb810000-0000-0000-0000-000000000001',true);
 select set_config('request.jwt.claims','{"aal":"aal1","session_id":"fb810000-0000-0000-0000-000000000001"}',true);
