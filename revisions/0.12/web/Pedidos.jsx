@@ -179,6 +179,22 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const closeDetails=()=>{setSelected(null);setDecision(null)};
  useEffect(()=>{closeDetails()},[storeId]);
  const deliveriesByOrder=useMemo(()=>new Map(deliveries.map(delivery=>[delivery.order_id,delivery])),[deliveries]);
+ const [ownDeliveryCodes,setOwnDeliveryCodes]=useState({});
+ useEffect(()=>{
+  if(!client||!storeId){setOwnDeliveryCodes({});return;}
+  let live=true,running=false;
+  async function refreshCodes(){
+   if(!live||running)return;running=true;
+   try{
+    const {data,error}=await client.rpc('pitacco_merchant_active_delivery_codes',{p_store:storeId});
+    if(!error&&live)setOwnDeliveryCodes(Object.fromEntries((data||[]).map(x=>[x.order_id,x.code])));
+   }catch{}finally{running=false}
+  }
+  setOwnDeliveryCodes({});
+  void refreshCodes();
+  const interval=setInterval(refreshCodes,12000);
+  return()=>{live=false;clearInterval(interval)};
+ },[client,storeId]);
  const priorityRank=o=>{const urgent=o.source==='proprio'&&o.receipt?.delivery_service==='priority',late=orderDeadline(o,deliveriesByOrder.get(o.id),stage(o),clock)?.state==='late';return late?(urgent?0:1):urgent?2:orderDeadline(o,deliveriesByOrder.get(o.id),stage(o),clock)?.state==='warning'?3:4};
  const byPriority=(a,b)=>priorityRank(a)-priorityRank(b);
  const lateOrders=dailyOrders.filter(o=>orderDeadline(o,deliveriesByOrder.get(o.id),stage(o),clock)?.state==='late');
@@ -294,6 +310,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
        {((mobileLayout&&(!tabletBoard||tabletHistory))||!showWindowsBoard||stage(o)==='rejected')&&<span className="store-stage" data-stage={stage(o)}>{stages.find(([id])=>id===stage(o))?.[1]||'Em andamento'}</span>}
        <span className="pedidos-payment-pill" data-payment={cardPayment(o).state}>{popupLayout&&cardPayment(o).state==='paid'&&<CheckCircle2 size={15} aria-hidden="true"/>}{cardPayment(o).label}</span>
        <DeliveryBadge order={o} delivery={delivery}/>
+       {ownDeliveryCodes[o.id]&&<span className="pedidos-own-delivery-code" title="Código disponível apenas ao gestor desta loja">Código da entrega: <strong>{ownDeliveryCodes[o.id]}</strong></span>}
        {delivery?.completion_without_code_at&&<span className="pedidos-no-code-time" title="Concluído sem validação do PIN">Confirmado em {new Date(delivery.completion_without_code_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}{couriers.find(c=>c.id===delivery.courier_id)?.name?' · '+couriers.find(c=>c.id===delivery.courier_id).name:''}</span>}
       </span>
       {o.source==='proprio'&&o.receipt?.delivery_service==='priority'&&<span className="order-priority-label">⚡ Entrega prioritária</span>}
