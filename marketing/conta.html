@@ -39,24 +39,32 @@ a{color:#68218d;font-weight:750}a:focus-visible,button:focus-visible,input:focus
 <main>
 <section class="panel">
  <h1>Meus pedidos</h1>
- <p>Acesse pelo número do celular usado na compra. Para proteger seus pedidos, enviaremos um código por SMS.</p>
+ <p>Consulte seus pedidos e o código de entrega. Entre com celular e senha, sem SMS. Seu aparelho também pode recuperar pedidos anteriores já vinculados a ele.</p>
  <p><a id="backLink" href="/">Voltar ao cardápio</a></p>
 </section>
 <section class="panel" id="accessPanel">
- <form id="phoneForm">
+ <h2>Acessar minha conta</h2>
+ <form id="loginForm">
   <label>Celular com DDD<input id="phone" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="(21) 99999-9999" maxlength="19" required></label>
-  <button id="sendCode" type="submit">Receber código por SMS</button>
+  <label>Senha<input id="password" type="password" autocomplete="current-password" minlength="8" maxlength="72" required></label>
+  <button type="submit">Entrar e ver meus pedidos</button>
+  <button type="button" id="openRegister" class="ghost">Criar minha senha de acesso</button>
  </form>
- <form id="verifyForm" hidden>
-  <label>Código recebido por SMS<input id="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required></label>
-  <button id="verifyCode" type="submit">Entrar e ver meus pedidos</button>
-  <button id="changePhone" type="button" class="ghost">Alterar telefone</button>
+ <form id="registerForm" hidden>
+  <p>Para criar uma senha, você precisa de um pedido anterior neste aparelho ou do link de acompanhamento de um pedido válido.</p>
+  <label>Celular usado no pedido<input id="registerPhone" type="tel" inputmode="tel" placeholder="(21) 99999-9999" maxlength="19" required></label>
+  <label>Crie uma senha com pelo menos 8 caracteres<input id="registerPassword" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+  <label>Link de acompanhamento do seu pedido (opcional, se já usou este aparelho)<input id="trackingLink" autocomplete="off" placeholder="Cole o link recebido depois da compra"></label>
+  <button type="submit">Criar senha e entrar</button>
+  <button type="button" id="backToLogin" class="ghost">Já tenho senha</button>
  </form>
+ <button type="button" id="deviceButton" class="ghost">Ver meus pedidos neste aparelho</button>
 </section>
 <section class="panel" id="ordersPanel" hidden>
  <h2>Histórico de pedidos</h2>
  <p class="muted" id="phoneLabel"></p>
  <div id="orderList" aria-live="polite"></div>
+ <button id="setupPassword" type="button" class="ghost" hidden>Criar senha para acessar de outro aparelho</button>
  <button id="logout" type="button" class="ghost">Sair desta conta</button>
 </section>
 <p id="feedback" role="status" aria-live="polite"></p>
@@ -67,101 +75,174 @@ const client=createClient('https://mdevzehqcpcgxspwbiyz.supabase.co','sb_publish
 const $=id=>document.getElementById(id);
 const slug=new URLSearchParams(location.search).get('loja')||'';
 const safeSlug=/^[a-z0-9][a-z0-9-]{2,59}$/.test(slug);
+const savedKey='pitacco-customer-password-session:'+slug;
+const deviceKey='pitacco-v2-customer-device:'+slug;
+const linksKey='pitacco-device-order-links:'+slug;
 const money=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(n)||0);
 const date=n=>new Date(n).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
-let requestedPhone='',busy=false;
+let busy=false,loggedMode='',currentPhone='';
 $('backLink').href=safeSlug?'/'+encodeURIComponent(slug)+'/':'/';
-function message(value='',error=false){$('feedback').textContent=value;$('feedback').classList.toggle('error',error);}
-function setBusy(value){busy=Boolean(value);for(const button of document.querySelectorAll('button'))button.disabled=busy;}
-function normalize(value){
+function message(value='',error=false){$('feedback').textContent=value;$('feedback').classList.toggle('error',error)}
+function setBusy(value){busy=!!value;document.querySelectorAll('button').forEach(b=>b.disabled=busy)}
+function digits(value){
  let v=String(value||'').replace(/\D/g,'');
  if(v.startsWith('55')&&(v.length===12||v.length===13))v=v.slice(2);
- return v.length>=10&&v.length<=11?'+55'+v:null;
+ return /^(?:[0-9]{10}|[0-9]{11})$/.test(v)?v:null;
 }
-function el(tag,text,className){
- const n=document.createElement(tag);
- if(text!==undefined)n.textContent=String(text);
- if(className)n.className=className;
- return n;
+function device(){try{const v=localStorage.getItem(deviceKey);return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v||'')?v:null}catch{return null}}
+function localSession(){try{const v=localStorage.getItem(savedKey);return /^[0-9a-f-]{36}$/i.test(v||'')?v:null}catch{return null}}
+function setSession(v){try{if(v)localStorage.setItem(savedKey,v);else localStorage.removeItem(savedKey)}catch{}}
+function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);if(cls)e.className=cls;return e}
+function clearOrders(){$('orderList').replaceChildren()}
+function trackingToken(){
+ let raw=$('trackingLink').value.trim();if(!raw)return null;
+ if(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(raw))return raw;
+ try{const url=new URL(raw,location.href);const v=url.searchParams.get('token')||url.searchParams.get('tracking_token');return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v||'')?v:null}catch{return null}
 }
-function clearOrders(){$('orderList').replaceChildren();}
 function drawOrders(orders){
  clearOrders();
- if(!orders.length){$('orderList').append(el('p','Não encontramos pedidos próprios associados a esse telefone nesta loja, nos últimos 180 dias.'));return;}
+ if(!orders.length){$('orderList').append(el('p','Nenhum pedido próprio vinculado a este acesso nesta loja.'));return}
  for(const o of orders){
-  const card=el('article',undefined,'order');
-  const head=el('div',undefined,'order-head');
-  const label=el('div');
+  const card=el('article',undefined,'order'),head=el('div',undefined,'order-head'),label=el('div');
   label.append(el('strong','Pedido #'+(o.number||String(o.id).slice(0,8))),el('div',date(o.created_at)+' · '+money(o.total),'muted'));
   head.append(label,el('span',o.delivery_status==='entregue'?'Entregue':o.status==='cancelled'?'Cancelado':'Acompanhar','order-status'));
   card.append(head);
-  const items=Array.isArray(o.summary)?o.summary:[];
-  for(const item of items.slice(0,15))card.append(el('p',(Number(item.quantity)||1)+' × '+(item.name||'Produto'),'order-details'));
+  for(const item of (Array.isArray(o.summary)?o.summary:[]).slice(0,15)){
+   card.append(el('p',(Number(item.quantity)||1)+' × '+(item.name||'Produto'),'order-details'));
+  }
   if(/^[0-9]{4,8}$/.test(o.delivery_code||'')){
    const pin=el('div',undefined,'order-pin');
-   pin.append(el('small','CÓDIGO DE CONFIRMAÇÃO DA ENTREGA'),el('strong',o.delivery_code),
-     el('small','Informe ao entregador somente quando estiver recebendo o pedido.'));
+   pin.append(el('small','CÓDIGO DE CONFIRMAÇÃO DA ENTREGA'),
+     el('strong',o.delivery_code),
+     el('small','Informe ao entregador somente na chegada ao endereço.'));
    card.append(pin);
   }
-  if(o.tracking_token&&/^[0-9a-f-]{36}$/i.test(o.tracking_token)){
-   const links=el('div',undefined,'order-links'),a=el('a','Acompanhar pedido');
-   a.href='/acompanhar/?token='+encodeURIComponent(o.tracking_token);links.append(a);card.append(links);
+  if(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(o.tracking_token||'')){
+   const a=el('a','Acompanhar pedido'),links=el('div',undefined,'order-links');
+   a.href='/acompanhar/?token='+encodeURIComponent(o.tracking_token);
+   links.append(a);card.append(links);
   }
   $('orderList').append(card);
  }
 }
-async function loadOrders(){
- setBusy(true);message('Carregando seus pedidos…');
- try{
-  if(!safeSlug)throw Error('Link inválido. Volte ao cardápio desta loja.');
-  const {data:who,error:userError}=await client.auth.getUser();
-  if(userError||!who?.user?.phone)throw Error('Sessão expirada. Confirme o telefone novamente.');
-  const {data,error}=await client.rpc('pitacco_customer_verified_phone_orders',{p_slug:slug});
-  if(error)throw error;
-  $('phoneLabel').textContent='Celular verificado: '+who.user.phone;
-  $('accessPanel').hidden=true;$('ordersPanel').hidden=false;
-  drawOrders(Array.isArray(data?.orders)?data.orders:[]);
-  message('');
- }catch(e){message(e.message||'Não foi possível carregar os pedidos.',true)}
- finally{setBusy(false)}
+function showOrders(phone,orders,mode){
+ currentPhone=phone||'';loggedMode=mode;
+ $('accessPanel').hidden=true;$('ordersPanel').hidden=false;
+ $('phoneLabel').textContent=phone?'Telefone: '+phone:'Pedidos vinculados a este aparelho';
+ $('setupPassword').hidden=mode!=='device';
+ drawOrders(orders);message('');
 }
-$('phoneForm').addEventListener('submit',async e=>{
- e.preventDefault();if(busy)return;
- requestedPhone=normalize($('phone').value);
- if(!requestedPhone){message('Informe um celular válido com DDD.',true);return;}
- setBusy(true);message('Solicitando código por SMS…');
+function showLogin(){
+ $('ordersPanel').hidden=true;$('accessPanel').hidden=false;
+ $('loginForm').hidden=false;$('registerForm').hidden=true;clearOrders();
+ loggedMode='';currentPhone='';
+}
+function showRegister(){
+ $('ordersPanel').hidden=true;$('accessPanel').hidden=false;
+ $('loginForm').hidden=true;$('registerForm').hidden=false;
+ $('registerPhone').value=currentPhone||$('phone').value||'';
+ message('');
+}
+async function api(action,params={}){
+ const {data,error}=await client.rpc('pitacco_customer_phone_access',{
+  p_slug:slug,p_action:action,...params
+ });
+ if(error)throw error;
+ if(data?.error)throw Error(data.error);
+ return data;
+}
+function consumeLogin(data){
+ if(!data?.active||!data.session)throw Error('Não foi possível entrar nesta conta');
+ setSession(data.session);
+ showOrders(data.phone,Array.isArray(data.orders)?data.orders:[],'password');
+}
+async function retrieveDeviceOrders(){
+ const d=device();if(!d)throw Error('Este aparelho ainda não possui pedidos salvos.');
+ const {data:session,error:sessionError}=await client.rpc('pitacco_customer_device_session',{
+  p_slug:slug,p_device:d,p_action:'resume'
+ });
+ if(sessionError)throw sessionError;
+ if(!session?.active)throw Error('Nenhuma sessão de pedido válida neste aparelho.');
+ // Pendências geradas no checkout são vinculadas usando o token secreto recebido.
  try{
-  const {error}=await client.auth.signInWithOtp({phone:requestedPhone,options:{shouldCreateUser:true}});
-  if(error)throw error;
-  $('phoneForm').hidden=true;$('verifyForm').hidden=false;
-  $('otp').focus();message('Código enviado. Confira o SMS no seu telefone.');
- }catch(e){message('Não foi possível enviar o SMS. Verifique o número ou a disponibilidade do serviço de autenticação.',true)}
+  const pending=JSON.parse(localStorage.getItem(linksKey)||'null');
+  if(pending?.device===d&&Array.isArray(pending.tokens)){
+   const remainder=[];
+   for(const token of pending.tokens.slice(0,50)){
+    if(!/^[0-9a-f-]{36}$/i.test(token))continue;
+    const {data}=await client.rpc('pitacco_customer_device_orders',{p_slug:slug,p_device:d,p_action:'link',p_tracking:token});
+    if(!data?.linked)remainder.push(token);
+   }
+   localStorage.setItem(linksKey,JSON.stringify({device:d,tokens:remainder}));
+  }
+ }catch{}
+ const {data,error}=await client.rpc('pitacco_customer_device_orders',{
+  p_slug:slug,p_device:d,p_action:'list'
+ });
+ if(error)throw error;
+ if(!data?.active)throw Error('Este aparelho não tem acesso aos pedidos.');
+ const orders=Array.isArray(data.orders)?data.orders:[];
+ try{
+  const {data:pins,error:pinsError}=await client.rpc('pitacco_customer_device_active_pins',{
+   p_slug:slug,p_device:d
+  });
+  if(!pinsError&&Array.isArray(pins)){
+   const byOrder=new Map(pins.map(row=>[row.order_id,row.code]));
+   orders.forEach(o=>{o.delivery_code=byOrder.get(o.id)||null});
+  }
+ }catch{}
+ showOrders(session.phone,orders,'device');
+}
+$('loginForm').addEventListener('submit',async event=>{
+ event.preventDefault();if(busy)return;
+ const phone=digits($('phone').value),pwd=$('password').value;
+ if(!phone||pwd.length<8){message('Informe o celular com DDD e a senha cadastrada.',true);return}
+ setBusy(true);message('Acessando seus pedidos…');
+ try{consumeLogin(await api('login',{p_phone:phone,p_password:pwd}))}
+ catch(e){message(e.message||'Não foi possível entrar.',true)}
  finally{setBusy(false)}
 });
-$('verifyForm').addEventListener('submit',async e=>{
- e.preventDefault();if(busy||!requestedPhone)return;
- const token=$('otp').value.replace(/\D/g,'');
- if(!/^[0-9]{6}$/.test(token)){message('Digite os seis números recebidos.',true);return;}
- setBusy(true);message('Verificando SMS…');
- try{
-  const {error}=await client.auth.verifyOtp({phone:requestedPhone,token,type:'sms'});
-  if(error)throw error;
- }catch(e){message('Código inválido ou expirado. Solicite um novo SMS.',true);setBusy(false);return;}
- setBusy(false);await loadOrders();
+$('registerForm').addEventListener('submit',async event=>{
+ event.preventDefault();if(busy)return;
+ const phone=digits($('registerPhone').value),pwd=$('registerPassword').value;
+ if(!phone||pwd.length<8){message('Informe um celular e uma senha com pelo menos 8 caracteres.',true);return}
+ if($('trackingLink').value.trim()&&!trackingToken()){message('O link de acompanhamento informado é inválido.',true);return}
+ setBusy(true);message('Criando sua senha…');
+ try{consumeLogin(await api('register',{p_phone:phone,p_password:pwd,p_device:device(),p_tracking:trackingToken()}))}
+ catch(e){message(e.message||'Não foi possível criar sua senha.',true)}
+ finally{setBusy(false)}
 });
-$('changePhone').onclick=()=>{
- requestedPhone='';$('otp').value='';$('verifyForm').hidden=true;$('phoneForm').hidden=false;message('');
+$('deviceButton').onclick=async()=>{
+ if(busy)return;setBusy(true);message('Procurando pedidos deste aparelho…');
+ try{await retrieveDeviceOrders()}catch(e){message(e.message||'Nenhum pedido neste aparelho.',true)}
+ finally{setBusy(false)}
 };
+$('openRegister').onclick=showRegister;
+$('setupPassword').onclick=showRegister;
+$('backToLogin').onclick=()=>{showLogin();message('')};
 $('logout').onclick=async()=>{
  if(busy)return;setBusy(true);
- try{await client.auth.signOut();$('ordersPanel').hidden=true;$('accessPanel').hidden=false;$('phoneForm').hidden=false;$('verifyForm').hidden=true;clearOrders();requestedPhone='';message('Você saiu da conta.')}
- catch{message('Não foi possível sair da conta.',true)}
- finally{setBusy(false)}
+ try{
+  const token=localSession();
+  if(token)await api('logout',{p_session:token});
+ }catch{}finally{
+  setSession(null);setBusy(false);showLogin();message('Você saiu da conta.');
+ }
 };
 (async()=>{
- if(!safeSlug){$('accessPanel').hidden=true;message('Acesse sua conta pelo cardápio digital da loja.',true);return;}
- try{const {data}=await client.auth.getSession();if(data?.session)await loadOrders()}
- catch{message('Entre com seu telefone para consultar os pedidos.')}
+ if(!safeSlug){$('accessPanel').hidden=true;message('Acesse pelo cardápio da loja.',true);return}
+ const token=localSession();
+ if(token){
+  try{
+   const data=await api('resume',{p_session:token});
+   if(data?.active){showOrders(data.phone,Array.isArray(data.orders)?data.orders:[],'password');return}
+  }catch{}
+  setSession(null);
+ }
+ if(device()){
+  try{await retrieveDeviceOrders();return}catch{}
+ }
+ message('Entre com celular e senha ou consulte os pedidos salvos neste aparelho.');
 })();
 </script>
 </body></html>
