@@ -1166,7 +1166,7 @@ async function verifyCode(d,code,manual=false){
     const result=await reconcileIfoodConfirmation(
      ()=>ifoodDriverAction(d.id,"verify",digits),
      ()=>readIfoodOfficialCompletion(d));
-    if(result==="invalid_code"){inlineCodeError(d.id,"Código incorreto");return false;}
+    if(result==="invalid_code"){inlineCodeError(d.id,"Código incorreto");return "invalid_code";}
     if(result!=="confirmed")return "pending"; // The PIN was sent once; keep polling the official status.
    }
   }else throw Error("A validação oficial desta plataforma ainda depende de homologação");
