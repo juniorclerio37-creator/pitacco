@@ -353,3 +353,43 @@ test("iFood PIN modal never invents completion when authoritative status is fals
  assert.doesNotMatch(textOf(dlg),/Entrega concluída!/);
  await buttonWith(dlg,"Cancelar").emit("click");
 });
+
+test("iFood pending provider status shows neutral automatic verification, not an incorrect-PIN error",async()=>{
+ const body=setup();let verifyCalls=0,reads=0;
+ showDeliveryFinish({
+  delivery:{...order,source:"ifood"},
+  payment:{state:"paid",method:"Online",amount:32},
+  onVerifyCode:async()=>{verifyCalls++;return "pending";},
+  onCheckCompletion:async()=>{reads++;return false;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ const pin=find(dlg,".delivery-sheet-pin-input");
+ pin.value="1234";await pin.emit("input");
+ await find(dlg,".delivery-sheet-code-form").emit("submit");
+ assert.equal(verifyCalls,1);
+ assert.match(textOf(dlg),/Aguardando confirmação do iFood/);
+ assert.doesNotMatch(textOf(dlg),/Código incorreto|Erro ao confirmar/);
+ await new Promise(resolve=>setTimeout(resolve,430));
+ assert.ok(reads>=1,"App checks official completion independently");
+ await buttonWith(dlg,"Fechar").emit("click");
+});
+test("iFood pending becomes completed automatically when a CONCLUDED status arrives",async()=>{
+ const body=setup();let reads=0,verifyCalls=0,reflected=0;
+ showDeliveryFinish({
+  delivery:{...order,source:"ifood"},
+  payment:{state:"paid",method:"Online",amount:32},
+  onVerifyCode:async()=>{verifyCalls++;return "pending";},
+  onCheckCompletion:async()=>{reads++;return true;},
+  onMarketplaceConfirmed:async()=>{reflected++;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ const pin=find(dlg,".delivery-sheet-pin-input");
+ pin.value="1234";await pin.emit("input");
+ await find(dlg,".delivery-sheet-code-form").emit("submit");
+ assert.match(textOf(dlg),/Aguardando confirmação do iFood/);
+ await new Promise(resolve=>setTimeout(resolve,430));
+ assert.match(textOf(dlg),/Entrega concluída!/);
+ assert.equal(reflected,1);
+ assert.equal(verifyCalls,1,"The marketplace PIN must be submitted only once");
+ await buttonWith(dlg,"Fechar").emit("click");
+});
