@@ -1167,7 +1167,7 @@ async function verifyCode(d,code,manual=false){
      ()=>ifoodDriverAction(d.id,"verify",digits),
      ()=>readIfoodOfficialCompletion(d));
     if(result==="invalid_code"){inlineCodeError(d.id,"Código incorreto");return false;}
-    if(result!=="confirmed")throw Error("Aguardando confirmação oficial do iFood. O Pitacco continuará consultando o status automaticamente.");
+    if(result!=="confirmed")return "pending"; // The PIN was sent once; keep polling the official status.
    }
   }else throw Error("A validação oficial desta plataforma ainda depende de homologação");
   codeDrafts.delete(d.id);
