@@ -202,5 +202,8 @@ jobs:
           echo "::error::A versão oficial não corresponde ao bundle esperado após 12 verificações."
           exit 1
 
+      - name: Verificar sitemap, identidade visual e páginas SEO publicadas
+        run: node scripts/verify-marketing-seo.mjs
+
       - name: Verificar prévia real do WhatsApp e Facebook por loja
         run: node scripts/verify-storefront-share.mjs
