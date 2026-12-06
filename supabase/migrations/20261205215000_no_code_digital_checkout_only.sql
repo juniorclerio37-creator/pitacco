@@ -3,7 +3,7 @@
 do $scope$
 declare
  original text;
- needle constant text := 'if not found or purchase.source<>''proprio'' then';
+ needle constant text := 'if not found or purchase.source<>''proprio'' then'||E'\n    raise exception ''Esta entrega exige confirmação oficial da plataforma'' using errcode=''42501'';\n  end if;';
 begin
  select pg_get_functiondef('public.pitacco_driver_complete_without_code(uuid)'::regprocedure)
  into original;
@@ -14,7 +14,7 @@ begin
    raise exception 'Cardápio scope already installed; stop to avoid duplicate patch';
  end if;
  original:=replace(original,needle,
-   needle||E'\n  end if;\n  -- Proof of a real checkout through the public digital menu, not POS/staff/manual orders.\n  if not exists (select 1 from public.public_checkouts checkout\n    where checkout.store_id=delivery.store_id and checkout.order_id=purchase.id\n      and checkout.tracking_token is not null) then\n    raise exception ''A opção sem código é exclusiva de pedidos do cardápio digital'' using errcode=''42501'';'
+   needle||E'\n  -- Proof of a real checkout through the public digital menu, not POS/staff/manual orders.\n  if not exists (select 1 from public.public_checkouts checkout\n    where checkout.store_id=delivery.store_id and checkout.order_id=purchase.id\n      and checkout.tracking_token is not null) then\n    raise exception ''A opção sem código é exclusiva de pedidos do cardápio digital'' using errcode=''42501'';\n  end if;'
  );
  execute original;
 end $scope$;
