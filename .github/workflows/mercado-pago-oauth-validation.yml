@@ -9,6 +9,7 @@ on:
       - 'docs/sql/mercado-pago-production-pilot-oauth.sql'
       - 'supabase/functions/_shared/mercado-pago-production-oauth.mjs'
       - 'supabase/functions/_shared/mercado-pago-oauth-renewal-worker.mjs'
+      - 'supabase/functions/integration-mercado-pago-oauth-renewal/**'
       - 'supabase/functions/integration-mercado-pago-production-oauth/**'
       - 'tests/mercado-pago*oauth*.test.mjs'
       - '.github/workflows/mercado-pago-oauth-validation.yml'

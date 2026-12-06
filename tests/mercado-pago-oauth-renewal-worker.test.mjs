@@ -46,3 +46,30 @@ test('ambiguous provider outcome or mismatched merchant never dispatches again',
   await runMercadoPagoRenewals(f.deps);assert.equal(f.stats().posts,posts);
  }
 });
+
+test('private renewal tick rejects unauthorized, disabled, or user-selected requests',async()=>{
+ const {createRenewalTick}=await import('../supabase/functions/integration-mercado-pago-oauth-renewal/handler.mjs');
+ const key='a'.repeat(43),url='https://fixture.invalid/renewal';
+ let calls=0;
+ const renewOne=async()=>{calls++;return {selected:1,completed:1,skipped:0,review:0,unconfirmed:0,internal:'do not expose'}};
+ const request=(headers={},extra={})=>new Request(url,{method:'POST',headers,...extra});
+ const tick=createRenewalTick({enabled:true,schedulerKey:key,renewOne});
+ assert.equal((await createRenewalTick({schedulerKey:key,renewOne})(request())).status,503);
+ assert.equal((await tick(request())).status,403);
+ assert.equal((await tick(request({'x-pitacco-mp-renewal-key':'b'.repeat(43)}))).status,403);
+ assert.equal((await tick(request({'x-pitacco-mp-renewal-key':key},{body:'{}'}))).status,400);
+ assert.equal(calls,0);
+ const r=await tick(request({'x-pitacco-mp-renewal-key':key}));
+ assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'no-store');
+ assert.deepEqual(await r.json(),{state:'renewed',selected:1,completed:1,skipped:0,review:0,unconfirmed:0});
+ assert.equal(calls,1);
+});
+test('renewal tick does not run concurrent requests in same instance or expose exceptions',async()=>{
+ const {createRenewalTick}=await import('../supabase/functions/integration-mercado-pago-oauth-renewal/handler.mjs');
+ const key='a'.repeat(43),request=()=>new Request('https://fixture.invalid/renewal',{method:'POST',headers:{'x-pitacco-mp-renewal-key':key}});
+ let release;const waiting=new Promise(r=>{release=r});
+ const tick=createRenewalTick({enabled:true,schedulerKey:key,renewOne:async()=>{await waiting;throw Error('private fixture')}});
+ const first=tick(request());
+ assert.equal((await tick(request())).status,409);
+ release();const failed=await first;assert.equal(failed.status,503);assert.deepEqual(await failed.json(),{state:'unconfirmed'});
+});
