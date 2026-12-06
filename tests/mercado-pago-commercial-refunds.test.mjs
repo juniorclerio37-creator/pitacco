@@ -182,3 +182,19 @@ test('scheduler is default-off and refuses body, query and invalid keys',async()
  assert.deepEqual(await (await handler(new Request(url,opts))).json(),{state:'idle'});
  assert.equal(calls,1);
 });
+
+test('scheduler accepts only zero-byte proxy bodies, never financial parameters',async()=>{
+ const schedulerKey='k'.repeat(43);
+ let calls=0;
+ const handler=createRefundTick({enabled:true,schedulerKey,runOne:()=>{calls++;return 'idle'}});
+ const url='https://fixture.invalid/tick';
+ const opts={method:'POST',headers:{'x-pitacco-mp-refund-key':schedulerKey},duplex:'half'};
+ const empty=new ReadableStream({start(c){c.close()}});
+ assert.equal((await handler(new Request(url,{...opts,body:empty}))).status,200);
+ assert.equal((await handler(new Request(url,{...opts,body:''}))).status,200);
+ const nonempty=new ReadableStream({start(c){c.enqueue(new Uint8Array([32]));c.close()}});
+ assert.equal((await handler(new Request(url,{...opts,body:nonempty}))).status,400);
+ assert.equal((await handler(new Request(url,{...opts,headers:{...opts.headers,'content-length':'1'},body:''}))).status,400);
+ assert.equal((await handler(new Request(url+'?order_id=123',{...opts,body:''}))).status,400);
+ assert.equal(calls,2);
+});
