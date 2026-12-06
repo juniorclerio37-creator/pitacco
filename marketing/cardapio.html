@@ -4362,6 +4362,10 @@ async function startPublicMenu(){
   }else if(studioPreviewActive)cartStoragePaused=true;
   else restoreCartDraft();
   initOptions();
+  // A store-scoped navigation hint; no customer authorization is inferred from URL.
+  if(!studioPreviewActive&&!pagbankPreviewMode&&new URLSearchParams(location.search).get('aba')==='fideliza'){
+   v2Go('fideliza',true);
+  }
   if(pagbankPreviewMode&&v2Only()&&pagbankPreviewItems){const resume=el('button','Retomar pagamento de teste','primary pb-v2-resume');resume.type='button';resume.onclick=openPagBankPreview;document.querySelector('.pagbank-preview-banner')?.append(resume)}
   if(studioPreviewActive){
    studioPreviewReady=true;studioPreviewReport('pitacco-studio-preview-ready');studioPreviewApply();
