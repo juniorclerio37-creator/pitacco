@@ -399,7 +399,7 @@ test("iFood officially rejects PIN: shows Código incorreto and remains on code 
  showDeliveryFinish({
   delivery:{...order,source:"ifood"},
   payment:{state:"paid",method:"Online",amount:25},
-  onVerifyCode:async()=>{submissions++;return false;},
+  onVerifyCode:async()=>{submissions++;return "invalid_code";},
   onCheckCompletion:async()=>false
  });
  const dlg=find(body,"#deliveryFinishDialog");
@@ -407,7 +407,7 @@ test("iFood officially rejects PIN: shows Código incorreto and remains on code 
  input.value="9876";await input.emit("input");
  await find(dlg,".delivery-sheet-code-form").emit("submit");
  assert.equal(submissions,1);
- assert.match(textOf(dlg),/Código não confirmado/);
+ assert.match(textOf(dlg),/Código incorreto\. Confira com o cliente/);
  assert.doesNotMatch(textOf(dlg),/Entrega concluída!/);
  assert.ok(find(dlg,".delivery-sheet-pin-input"),"Rejected PIN keeps input available");
  await buttonWith(dlg,"Cancelar").emit("click");
