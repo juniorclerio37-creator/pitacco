@@ -42,14 +42,80 @@ export async function createCommercialPix(c,a,payer,{fetcher=fetch,now=Date.now(
  const b=await request(BASE,c,{method:'POST',headers:{'content-type':'application/json','X-Idempotency-Key':a.id},body:JSON.stringify({transaction_amount:a.amount_cents/100,payment_method_id:'pix',description:'Pedido Pitacco',external_reference:reference,notification_url:WEBHOOK,date_of_expiration:new Date(expiry).toISOString(),payer:{email:payer.email,identification:{type:payer.identification_type,number:payer.identification_number}}})},fetcher);
  return verified(b,c,a,reference,now);
 }
-export async function readCommercialPix(c,a,{fetcher=fetch,now=Date.now()}={}){
+async function verifiedPayment(c,a,fetcher,now){
  const reference=scope(c,a,now);
  const id=numeric(a.payment_id);
  if(!id)throw Error('payment_scope_unconfirmed');
  const b=await request(BASE+'/'+id,c,{method:'GET'},fetcher);
  const result=verified(b,c,a,reference,now);
  if(result.payment_id!==id)throw Error('payment_scope_unconfirmed');
- return result;
+ return {result,body:b};
+}
+export async function readCommercialPix(c,a,{fetcher=fetch,now=Date.now()}={}){
+ return (await verifiedPayment(c,a,fetcher,now)).result;
+}
+
+const refundHeaders={'X-Render-In-Process-Refunds':'true'};
+const toCents=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0&&
+ Math.abs(value*100-Math.round(value*100))<0.00001?Math.round(value*100):null;
+
+export async function readCommercialPixRefund(c,a,{fetcher=fetch,now=Date.now()}={}){
+ const {result,body}=await verifiedPayment(c,a,fetcher,now);
+ const refunded=toCents(body.transaction_amount_refunded);
+ if(refunded===null||refunded>a.amount_cents)throw Error('payment_scope_unconfirmed');
+ if(result.status==='refunded'){
+  if(refunded!==a.amount_cents)throw Error('payment_scope_unconfirmed');
+  return {state:'refunded',updatedAt:result.provider_updated_at};
+ }
+ if(result.status!=='approved')return {state:'not_refundable'};
+ const prior=await request(BASE+'/'+result.payment_id+'/refunds',c,{method:'GET',headers:refundHeaders},fetcher);
+ if(!Array.isArray(prior)||prior.some(r=>numeric(r?.payment_id)!==result.payment_id||
+  !numeric(r.id)||!['approved','in_process','rejected','cancelled'].includes(r.status)||
+  !(toCents(r.amount)>0)))throw Error('payment_scope_unconfirmed');
+ if(prior.some(r=>r.status==='in_process'))return {state:'processing'};
+ const approved=prior.filter(r=>r.status==='approved').reduce((sum,r)=>sum+toCents(r.amount),0);
+ if(approved>a.amount_cents)throw Error('payment_scope_unconfirmed');
+ if(refunded===a.amount_cents||approved===a.amount_cents)return {state:'processing'};
+ if(refunded>0||body.status_detail==='partially_refunded'||approved>0){
+  return {state:'prior_refund'};
+ }
+ // Only a pristine approved payment may be submitted, even if a prior
+ // external attempt is listed as rejected or cancelled.
+ return {state:prior.length?'not_refundable':'eligible'};
+}
+
+export async function submitCommercialPixFullRefund(c,a,id,{fetcher=fetch,now=Date.now()}={}){
+ scope(c,a,now);
+ const paymentId=numeric(a.payment_id);
+ if(!paymentId||!uuid(id))throw Error('payment_scope_unconfirmed');
+ let response;
+ try{
+  response=await fetcher(BASE+'/'+paymentId+'/refunds',{
+   method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
+   headers:{...refundHeaders,accept:'application/json',authorization:'Bearer '+c.access_token,
+    'content-type':'application/json','X-Idempotency-Key':id},
+   // Mercado Pago selects the full refund operation when amount is omitted.
+   body:'{}'
+  });
+ }catch{return 'outcome_unknown'}
+ if(!response.ok){
+  if([401,403].includes(response.status))return 'provider_rejected';
+  // A bare 400 can also indicate Pix contingency. Classify only documented
+  // explicit refusals and otherwise reconcile as an unknown outcome.
+  let error;
+  try{error=await response.json()}catch{return 'outcome_unknown'}
+  const code=String(error?.cause?.[0]?.code??error?.error??'');
+  if(['insufficient_balance','not_enough_money'].includes(code))return 'insufficient_balance';
+  if(['2024','2063','15016'].includes(code))return 'provider_rejected';
+  return 'outcome_unknown';
+ }
+ try{
+  const refund=await response.json();
+  if(numeric(refund.payment_id)!==paymentId||!numeric(refund.id)||toCents(refund.amount)!==a.amount_cents){
+   return 'payment_mismatch';
+  }
+  return ['approved','in_process'].includes(refund.status)?'provider_processing':'outcome_unknown';
+ }catch{return 'outcome_unknown'}
 }
 export async function recoverCommercialPix(c,a,{fetcher=fetch,now=Date.now()}={}){
  scope(c,a,now);

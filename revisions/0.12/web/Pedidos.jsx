@@ -426,7 +426,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  event.preventDefault();
  const ok=await onDecision(current.id,decision.status,decision.reason);if(ok)setDecision(null);
  }}>
- {decision.status==='cancelled'&&<><h4>Cancelar pedido da loja</h4><p>O pedido será cancelado no Pitacco. {current.receipt?.logistics==='retirada'?'A retirada será cancelada.':'A entrega própria será encerrada.'} Nenhuma solicitação de cancelamento será enviada ao iFood. Confira pagamentos e eventuais estornos separadamente. Alimentos preparados não retornam ao estoque.</p></>}
+ {decision.status==='cancelled'&&<><h4>Cancelar pedido da loja</h4><p>O pedido será cancelado no Pitacco. {current.receipt?.logistics==='retirada'?'A retirada será cancelada.':'A entrega própria será encerrada.'} Nenhuma solicitação de cancelamento será enviada ao iFood. {current.receipt?.mp_payment_id&&current.receipt?.payment_status==='paid'?'Se a loja estiver habilitada para a devolução automática, este cancelamento também solicitará a devolução integral do Pix. Acompanhe a confirmação do Mercado Pago em Configurações.':'Confira pagamentos e eventuais estornos separadamente.'} Alimentos preparados não retornam ao estoque.</p></>}
  <label>Motivo {decision.status==='rejected'?'da recusa':'do cancelamento'}
  <input required minLength={3} maxLength={240} value={decision.reason} onChange={event=>setDecision({...decision,reason:event.target.value})}/>
  </label>

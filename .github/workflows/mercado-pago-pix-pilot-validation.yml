@@ -10,6 +10,11 @@ on:
       - 'supabase/functions/_shared/mercado-pago-commercial-checkout.mjs'
       - 'supabase/functions/integration-mercado-pago-commercial-checkout/**'
       - 'tests/mercado-pago-commercial-pix.test.mjs'
+      - 'tests/mercado-pago-commercial-refunds.test.*'
+      - 'supabase/functions/_shared/mercado-pago-commercial-refund-worker.mjs'
+      - 'supabase/functions/integration-mercado-pago-commercial-refund/**'
+      - 'supabase/ops/mercado-pago-refunds/**'
+      - 'docs/sql/mercado-pago-commercial-refunds.sql'
       - 'docs/sql/mercado-pago-production-pix-pilot.sql'
       - '.github/workflows/mercado-pago-pix-pilot-validation.yml'
 permissions:
@@ -22,4 +27,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/mercado-pago-production-pix*.test.mjs tests/mercado-pago-commercial-pix.test.mjs
+      - run: node --test tests/mercado-pago-production-pix*.test.mjs tests/mercado-pago-commercial-pix.test.mjs tests/mercado-pago-commercial-refunds.test.mjs
+  refunds-database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-ci-password
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: isolated-ci-password
+    steps:
+      - uses: actions/checkout@v4
+      - run: psql -X -h localhost -U postgres -v ON_ERROR_STOP=1 -f tests/mercado-pago-commercial-refunds.test.sql

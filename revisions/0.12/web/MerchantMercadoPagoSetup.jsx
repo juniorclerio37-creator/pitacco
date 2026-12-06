@@ -3,6 +3,15 @@ import {CheckCircle2,ExternalLink,ShieldCheck} from 'lucide-react';
 import MerchantMercadoPagoPixPilot from './MerchantMercadoPagoPixPilot.jsx';
 import './merchant-modern.css';
 import {prepareMpRedirect,takeMpCallback,validMpStatus,isMpCallback,mpOAuthEndpoint} from './mercadoPagoOAuthBrowser.mjs';
+function cancelledPixRefundLabel(row){
+ if(row.payment_status==='refunded')return 'Devolução registrada pelo Mercado Pago';
+ if(row.payment_status==='charged_back')return 'Contestação registrada';
+ if(['queued','processing'].includes(row.refund_state))return 'Devolução em processamento';
+ if(row.refund_reason==='insufficient_balance')return 'Revisão financeira necessária por saldo insuficiente';
+ if(row.refund_reason==='prior_partial_refund')return 'Revisão financeira necessária por devolução parcial';
+ return 'Revisão financeira necessária. Confira a devolução no Mercado Pago.';
+}
+
 export default function MerchantMercadoPagoSetup({client,storeId,environment='sandbox',showPilot=true,initialStatus=null,onConnectionChanged}){
  const endpoint=mpOAuthEndpoint(environment),production=environment==='production';
  const [status,setStatus]=useState(()=>validMpStatus(initialStatus,environment)?initialStatus:null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -107,8 +116,8 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   </section>}
   <section className="mp-payment-account" aria-label="Devoluções de pedidos cancelados">
    <strong>Devoluções de pedidos cancelados</strong>
-   <p>Cancelar o pedido não devolve o Pix. Confira as devoluções na sua conta Mercado Pago antes de agir.</p>
-   {cancelledError?<small role="status">Não foi possível consultar as devoluções.</small>:cancelledRows===null?<small role="status">Consultando devoluções…</small>:cancelledRows.length===0?<small>Nenhum pagamento cancelado encontrado.</small>:cancelledRows.map(row=><div key={row.intent_id} className="mp-payment-caption"><strong>{(row.amount_cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</strong> · Pedido {row.order_id.slice(0,8)} · Pagamento {row.payment_id}<p>{row.payment_status==='refunded'?'Devolução registrada pelo Mercado Pago':row.payment_status==='charged_back'?'Contestação registrada':'Pagamento aprovado — conferir devolução no Mercado Pago'}</p></div>)}
+   <p>Acompanhe o estado da devolução de cada Pix recebido.</p>
+   {cancelledError?<small role="status">Não foi possível consultar as devoluções.</small>:cancelledRows===null?<small role="status">Consultando devoluções…</small>:cancelledRows.length===0?<small>Nenhum pagamento cancelado encontrado.</small>:cancelledRows.map(row=><div key={row.intent_id} className="mp-payment-caption"><strong>{(row.amount_cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</strong> · Pedido {row.order_id.slice(0,8)} · Pagamento {row.payment_id}<p>{cancelledPixRefundLabel(row)}</p></div>)}
    <button type="button" className="secondary" disabled={reviewBusy} onClick={()=>void refreshReviews()}>{reviewBusy?'Consultando…':'Atualizar devoluções'}</button>
   </section>
  </section>;

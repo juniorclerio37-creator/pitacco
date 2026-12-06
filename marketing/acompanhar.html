@@ -137,6 +137,7 @@ async function refresh(){if(working)return;working=true;
    try{
     const refund=await client.rpc('pitacco_track_cancelled_pix',{p_token:token});
     if(!refund.error&&refund.data==='refunded')$('message').textContent='Este pedido foi cancelado. A devolução foi registrada pelo Mercado Pago.';
+    else if(!refund.error&&refund.data==='processing')$('message').textContent='Este pedido foi cancelado. A devolução do Pix está em processamento.';
     else if(!refund.error&&refund.data==='review_required')$('message').textContent='Este pedido foi cancelado. A devolução do Pix ainda precisa de conferência pela loja.';
    }catch{/* Preserve the neutral cancellation message when payment status is unavailable. */}
   }
