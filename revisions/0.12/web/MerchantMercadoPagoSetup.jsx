@@ -30,8 +30,11 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
   if(pixBusy||!pixState||(enabled&&!pixState.available))return;
   const scope=pixScope.current;setPixBusy(true);setPixMessage('');
   try{
-   const r=await client.rpc('pitacco_mp_commercial_store_set',{p_store:storeId,p_enabled:enabled});
+   const r=enabled&&pixState.refund_consent_required===true
+    ?await client.rpc('pitacco_mp_commercial_store_enable_with_refunds',{p_store:storeId})
+    :await client.rpc('pitacco_mp_commercial_store_set',{p_store:storeId,p_enabled:enabled});
    if(r.error||r.data?.enabled!==enabled||typeof r.data?.active!=='boolean'||typeof r.data?.available!=='boolean')throw Error('unconfirmed');
+   if(enabled&&pixState.refund_consent_required===true&&r.data.refund_authorized!==true)throw Error('refund-consent-unconfirmed');
    if(pixScope.current===scope)setPixState(r.data);
   }catch{if(pixScope.current===scope)setPixMessage('Não foi possível alterar a disponibilidade do Pix. Tente novamente.')}
   finally{if(pixScope.current===scope)setPixBusy(false)}
@@ -106,6 +109,8 @@ export default function MerchantMercadoPagoSetup({client,storeId,environment='sa
    <span className="mp-payment-option-copy"><strong>Pix automático</strong><small id="mp-pix-availability">{pixState?.active?'Disponível no cardápio digital.':pixState?.available?'Ative para receber Pix pelo cardápio digital.':pixState?.enabled?'Temporariamente indisponível. Confira a conexão.':'Disponível após a conclusão da integração comercial.'}</small></span>
    <input type="checkbox" role="switch" aria-label="Pix automático" aria-describedby="mp-pix-availability" checked={pixState?.enabled===true} disabled={pixBusy||!pixState||(!pixState.available&&!pixState.enabled)} onChange={e=>void changePix(e.target.checked)}/>
   </label>
+  {pixState?.refund_consent_required===true&&<p className="mp-payment-caption">Ao ativar o Pix, você autoriza a devolução integral automática dos pagamentos de novos pedidos cancelados por um gestor. Desativar novas cobranças não interrompe a devolução de pedidos já pagos.</p>}
+  {pixState?.refund_consent_required===true&&pixState?.enabled===true&&pixState?.refund_authorized!==true&&<button type="button" className="mp-connect-primary" disabled={pixBusy||!pixState.available} onClick={()=>void changePix(true)}>Ativar Pix com devolução automática</button>}
   {pixMessage&&<p role="status">{pixMessage}</p>}
   {(reviewRows?.length>0||reviewError)&&<section className="mp-payment-account" aria-label="Pagamentos em conferência">
    <strong>Pagamentos em conferência</strong>
