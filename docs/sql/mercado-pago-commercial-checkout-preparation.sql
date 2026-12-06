@@ -49,6 +49,7 @@ revoke all on function pitacco_private.mp_commercial_pix_claim(uuid) from public
 -- Add a separate online payment method without placing it into the normal
 -- PDV/public configuration arrays or altering manual Pix. Keep existing
 -- checkout behavior for every other method.
+alter table pitacco_private.mp_commercial_pix_intent add column if not exists checkout_payload jsonb;
 create or replace function pitacco_private.checkout_channel_payment_allowed(p_store uuid,p_request uuid,p_payment text,p_public text[],p_pdv text[])
 returns boolean language sql stable set search_path='' as $f$
  select case when p_payment='pix_mercado_pago' then
@@ -69,7 +70,7 @@ revoke all on function pitacco_private.checkout_channel_payment_allowed(uuid,uui
 
 -- Store the validated request privately for eventual server-side finalization.
 -- No CPF, payer email, credentials or browser-visible token is stored here.
-alter table pitacco_private.mp_commercial_pix_intent add column if not exists checkout_payload jsonb;
+
 create or replace function pitacco_private.mp_commercial_checkout_prepare(
  p_slug text,p_request uuid,p_customer text,p_phone text,p_address text,p_items jsonb,
  p_fulfillment text,p_notes text,p_expected_cents integer,p_quote uuid default null,
