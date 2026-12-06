@@ -3,42 +3,39 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#55206d">
+<meta name="theme-color" content="#321d3b">
 <title>Minha conta e meus pedidos — Pitacco</title>
 <style>
-:root{font-family:Inter,system-ui,-apple-system,sans-serif;color:#24152f;background:#faf7fc}
-*{box-sizing:border-box}body{margin:0;min-height:100dvh}
-header{background:linear-gradient(110deg,#3d0a59,#712391);border-bottom:5px solid #f69d24;color:white;padding:23px 18px}
-header .wrap,main{max-width:640px;margin:auto}
-header strong{font-size:23px;letter-spacing:-.7px}header p{margin:5px 0 0;color:#f0d9fb;font-size:13px}
-main{padding:19px 15px 60px}
-.panel{border:1px solid #e8dbea;background:white;border-radius:20px;padding:23px;margin-bottom:15px;box-shadow:0 6px 16px #3b125010}
-h1{font-size:25px;letter-spacing:-.6px;margin:0 0 7px}h2{font-size:19px;margin:0 0 7px}
-p{color:#685c70;line-height:1.5;font-size:14px}label{display:grid;gap:7px;font-weight:700;font-size:13px;margin:13px 0}
-input{width:100%;border-radius:11px;border:1px solid #d7c8df;font:inherit;font-size:17px;padding:13px;color:#24152f}
-button{width:100%;min-height:46px;border:0;border-radius:12px;background:#f47812;color:white;font:inherit;font-weight:800;cursor:pointer;padding:12px}
-button:disabled{opacity:.5;cursor:wait}.ghost{background:#f3ebf7;color:#5c2579;margin-top:9px}
-a{color:#68218d;font-weight:750}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #ffad4f;outline-offset:2px}
-#feedback{font-weight:700;padding:12px;border-radius:10px;background:#f7f1fb}
-#feedback.error{color:#a1252c;background:#ffeded}#feedback:empty{display:none}
-.order{padding:17px 0;border-top:1px solid #eee2f1}.order:first-of-type{border-top:0}
-.order-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
-.order-head strong{font-size:18px}.order-head small{font-size:12px;color:#80718c}
-.order-status{font-size:12px;font-weight:800;color:#593170;background:#f6ebfb;border-radius:999px;padding:5px 8px}
-.order-pin{margin:12px 0;padding:13px;border-radius:12px;background:#fff4e7;border:1px solid #eebf7f}
-.order-pin strong{display:block;font-size:28px;color:#9b470a;letter-spacing:4px;font-variant-numeric:tabular-nums}
-.order-pin small{font-size:12px;color:#875f42}
-.order-details{font-size:13px;margin:8px 0;color:#6e6476}
-.order-links a{display:inline-flex;margin:10px 10px 0 0;font-size:13px}
-.muted{font-size:12px;color:#84788c}
-[hidden]{display:none!important}
+:root{--brand:#713f88;--on-brand:#fff;--hero:#321d3b;--surface:#f9f6fa;--paper:#fff;--ink:#271b2d;--muted:#716579;--line:#e7deeb;--radius:20px;--design-font:Inter,system-ui,sans-serif}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;min-height:100dvh;background:var(--surface);color:var(--ink);font:15px/1.5 var(--design-font)}
+header{padding:22px 17px;background:var(--hero);color:white;border-bottom:4px solid var(--brand)}
+header .wrap,main{max-width:640px;margin:auto}header .wrap{display:flex;align-items:center;gap:12px}
+header img{height:62px;width:62px;object-fit:contain;border-radius:14px;background:white;padding:5px}
+header h1{font-size:23px;margin:0;line-height:1.15}header p{color:white;opacity:.85;margin:4px 0 0;font-size:13px}
+main{padding:18px 15px 60px}.panel{border:1px solid var(--line);background:var(--paper);border-radius:var(--radius);padding:22px;margin-bottom:15px;box-shadow:0 5px 16px #29103410}
+h2{font-size:20px;margin:0 0 7px}p{color:var(--muted);line-height:1.5;font-size:14px}
+label{display:grid;gap:7px;font-weight:700;font-size:13px;margin:13px 0}
+input{width:100%;border-radius:11px;border:1px solid var(--line);font:inherit;font-size:16px;padding:13px;color:var(--ink);background:var(--paper)}
+button{width:100%;min-height:46px;border:0;border-radius:12px;background:var(--brand);color:var(--on-brand);font:inherit;font-weight:800;cursor:pointer;padding:12px}
+button:disabled{opacity:.5;cursor:wait}.ghost{background:color-mix(in srgb,var(--brand) 9%,var(--paper));color:var(--brand);margin-top:9px}
+a{color:var(--brand);font-weight:750}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+#feedback{font-weight:700;padding:12px;border-radius:10px;background:var(--paper)}#feedback.error{color:#a1252c;background:#ffeded}#feedback:empty{display:none}
+.order{padding:17px 0;border-top:1px solid var(--line)}.order:first-of-type{border-top:0}
+.order-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.order-head strong{font-size:18px}.order-head small{font-size:12px;color:var(--muted)}
+.order-status{font-size:12px;font-weight:800;color:var(--brand);background:color-mix(in srgb,var(--brand) 10%,var(--paper));border-radius:999px;padding:5px 8px}
+.order-pin{margin:12px 0;padding:13px;border-radius:12px;background:color-mix(in srgb,var(--brand) 10%,var(--paper));border:1px solid color-mix(in srgb,var(--brand) 34%,var(--paper))}
+.order-pin strong{display:block;font-size:28px;color:var(--brand);letter-spacing:4px;font-variant-numeric:tabular-nums}.order-pin small{font-size:12px;color:var(--muted)}
+.order-details{font-size:13px;margin:8px 0;color:var(--muted)}.order-links a{display:inline-flex;margin:10px 10px 0 0;font-size:13px}.muted{font-size:12px;color:var(--muted)}
+.account-benefits{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}.account-benefits span{font-size:12px;font-weight:750;padding:7px 10px;border-radius:999px;background:color-mix(in srgb,var(--brand) 9%,var(--paper));border:1px solid var(--line)}
+@media(max-width:420px){header img{width:53px;height:53px}.panel{padding:16px}.order-head{flex-wrap:wrap}}
 </style>
 </head>
 <body>
-<header><div class="wrap"><strong>Pitacco · Minha conta</strong><p>Seus pedidos, seus códigos e o acompanhamento das entregas.</p></div></header>
+<header><div class="wrap"><img id="accountStoreLogo" alt="" hidden><div><h1 id="accountStoreName">Minha conta</h1><p>Seus pedidos e benefícios desta loja</p></div></div></header>
 <main>
 <section class="panel">
- <h1>Meus pedidos</h1>
+ <h2>Meus pedidos</h2><div class="account-benefits" id="accountBenefits" hidden></div>
  <p>Consulte seus pedidos e o código de entrega. Entre com celular e senha, sem SMS. Seu aparelho também pode recuperar pedidos anteriores já vinculados a ele.</p>
  <p><a id="backLink" href="/">Voltar ao cardápio</a></p>
 </section>
@@ -82,6 +79,45 @@ const money=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).
 const date=n=>new Date(n).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
 let busy=false,loggedMode='',currentPhone='';
 $('backLink').href=safeSlug?'/'+encodeURIComponent(slug)+'/':'/';
+
+function hex(x){return /^#[0-9a-f]{6}$/i.test(x||'')?x:null}
+function contrast(x){const v=[1,3,5].map(i=>parseInt(x.slice(i,i+2),16)/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4);return v.reduce((sum,c,i)=>sum+c*[.2126,.7152,.0722][i],0)>.179?'#211b1c':'#fff'}
+function applyStoreBrand(shop){
+ if(!shop||typeof shop!=='object')return;
+ const title=typeof shop.name==='string'?shop.name.trim().slice(0,120):'';
+ if(title){$('accountStoreName').textContent=title;document.title='Minha conta · '+title}
+ const d=shop.appearance||{};
+ const colors={primary:'--brand',background:'--surface',paper:'--paper',foreground:'--ink',hero:'--hero',secondary:'--muted'};
+ for(const [key,name] of Object.entries(colors)){
+  const color=hex(d[key]||(key==='primary'?shop.primary_color:null));
+  if(color)document.documentElement.style.setProperty(name,color);
+ }
+ const primary=hex(d.primary||shop.primary_color);
+ if(primary)document.documentElement.style.setProperty('--on-brand',contrast(primary));
+ if(hex(d.hero))document.querySelector('meta[name="theme-color"]').content=d.hero;
+ if(Number.isInteger(d.radius)&&d.radius>=0&&d.radius<=32)document.documentElement.style.setProperty('--radius',d.radius+'px');
+ const fonts={sistema:'Inter,system-ui,sans-serif',arredondada:'Trebuchet MS,system-ui,sans-serif',serifada:'Georgia,serif'};
+ if(fonts[d.font])document.documentElement.style.setProperty('--design-font',fonts[d.font]);
+ if(typeof shop.logo_url==='string'&&/^(https:\/\/[^\s]+|\/[^\/][^\s]*)$/.test(shop.logo_url)){
+  $('accountStoreLogo').src=shop.logo_url;$('accountStoreLogo').hidden=false;
+  $('accountStoreLogo').onerror=()=>{$('accountStoreLogo').hidden=true};
+ }
+}
+async function loadStoreBrand(){
+ if(!safeSlug)return;
+ try{const cache=JSON.parse(localStorage.getItem('pitacco-public-brand:'+slug)||'null');if(cache?.brand)applyStoreBrand(cache.brand)}catch{}
+ try{const {data,error}=await client.rpc('get_public_menu',{p_slug:slug});if(!error&&data?.store)applyStoreBrand(data.store)}catch{}
+ try{
+  const {data,error}=await client.rpc('pitacco_loyalty_program',{p_slug:slug});
+  if(error||!data?.rules)return;
+  const rules=data.rules,benefits=[];
+  if(rules.points_enabled||rules.orders_enabled)benefits.push('⭐ Fideliza+');
+  if(rules.cashback_enabled)benefits.push('💸 Cashback');
+  if(rules.coupons_enabled||rules.campaigns_enabled)benefits.push('🏷️ Cupons e descontos');
+  if(rules.referrals_enabled)benefits.push('🎁 Indique e ganhe');
+  const root=$('accountBenefits');root.replaceChildren(...benefits.map(value=>el('span',value)));root.hidden=!benefits.length;
+ }catch{}
+}
 function message(value='',error=false){$('feedback').textContent=value;$('feedback').classList.toggle('error',error)}
 function setBusy(value){busy=!!value;document.querySelectorAll('button').forEach(b=>b.disabled=busy)}
 function digits(value){
@@ -231,6 +267,7 @@ $('logout').onclick=async()=>{
 };
 (async()=>{
  if(!safeSlug){$('accessPanel').hidden=true;message('Acesse pelo cardápio da loja.',true);return}
+ void loadStoreBrand();
  const token=localSession();
  if(token){
   try{
