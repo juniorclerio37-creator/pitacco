@@ -3681,7 +3681,7 @@ let v2CurrentStage='identify',v2Profile={addresses:[],name:''},v2ProfilePhone=''
 let v2FiadoPixInstructions=null,v2ProfileBusy=false;
 let customerSessionActive=false,customerSessionExpiry=0,customerSessionBusy=false,customerSessionPhone='';
 const customerDeviceKey='pitacco-v2-customer-device:'+slug,customerLinksKey='pitacco-device-order-links:'+slug;
-$('pitaccoAccountLink').href='/conta.html?loja='+encodeURIComponent(slug);
+$('pitaccoAccountLink').href='/conta/?loja='+encodeURIComponent(slug);
 function rememberedDevice(){
  try{const d=localStorage.getItem(customerDeviceKey);return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(d||'')?d:null}catch{return null}
 }
