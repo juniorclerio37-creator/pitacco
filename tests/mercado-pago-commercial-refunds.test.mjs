@@ -125,6 +125,19 @@ test('manual refund racing the POST is recognized by read-back even after a dupl
  assert.equal(h.outcomes[0].p_state,'refunded');
 });
 
+test('a partial manual refund arriving during dispatch routes to review after a refusal',async()=>{
+ const h=harness({submit:({update,setPrior})=>{
+  update({...approved,transaction_amount_refunded:2,status_detail:'partially_refunded'});
+  setPrior([{...refund,amount:2}]);
+  return Response.json({cause:[{code:2063}]},{status:400});
+ }});
+ await h.tick();
+ assert.equal(h.outcomes[0].p_state,'review_required');
+ assert.equal(h.outcomes[0].p_reason,'prior_partial_refund');
+ assert.equal(await h.tick(),'idle');
+ assert.equal(h.dispatches(),1);
+});
+
 test('wrong identity, value or revoked permit blocks dispatch',async()=>{
  for(const payment of [
   {...approved,id:777},{...approved,collector_id:777},{...approved,transaction_amount:9},
