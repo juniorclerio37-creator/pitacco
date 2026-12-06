@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {chromium} from '../web/node_modules/playwright/index.mjs';
 const html=await readFile(new URL('../web/dist/index.html',import.meta.url),'utf8');
+const systemHtml=await readFile(new URL('../web/dist/sistema/index.html',import.meta.url),'utf8');
 const browser=await chromium.launch({headless:true});
 try{
  for(const width of [320,390,510,640,768,900,1024,1440]){
@@ -11,6 +12,7 @@ try{
   // No access to the live offer or production credentials during CI.
   await page.route('https://landing.fixture.invalid/**',async route=>{
    const path=new URL(route.request().url()).pathname;
+   if(path==='/sistema/')return route.fulfill({contentType:'text/html',body:systemHtml});
    if(path==='/')return route.fulfill({contentType:'text/html',body:html});
    if(path==='/assets/menu-supabase.mjs')return route.fulfill({contentType:'text/javascript',body:"export function createClient(){return {rpc:async()=>({data:{plans:[{code:'free',commission_basis_points:200,available:true}]},error:null})}};"});
    return route.fulfill({status:404,body:''});
@@ -39,6 +41,21 @@ try{
   await page.locator('#sales').evaluate(e=>{e.value='2000';e.dispatchEvent(new Event('input',{bubbles:true}))});
   assert.match(await page.locator('#flexCost').textContent(),/40,00/);
   assert.match(await page.locator('#calcHint').textContent(),/Flex.*19,90/);
+  assert.equal(errors.length,0,errors.join('\n'));
+  await page.goto('https://landing.fixture.invalid/sistema/',{waitUntil:'domcontentloaded'});
+  assert.equal(await page.locator('[data-group]:visible').count(),17);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'system page overflow '+width);
+  await page.locator('[data-filter="fidelidade"]').click();
+  assert.equal(await page.locator('[data-group]:visible').count(),3);
+  await page.locator('#featureSearch').fill('cashback');
+  assert.equal(await page.locator('[data-group]:visible').count(),1);
+  await page.locator('#featureSearch').fill('zzzz-no-result');
+  assert.equal(await page.locator('#emptyResult').isVisible(),true);
+  await page.locator('#clearFilters').click();
+  assert.equal(await page.locator('[data-group]:visible').count(),17);
+  await page.locator('#featureSearch').fill('impressao');
+  assert.ok(await page.locator('#windows').isVisible(),'accent-insensitive search');
+  if(width<=800){await page.locator('.menu-toggle').click();assert.equal(await page.locator('#siteMenu').isVisible(),true);await page.keyboard.press('Escape');assert.equal(await page.locator('#siteMenu').isVisible(),false)}
   assert.equal(errors.length,0,errors.join('\n'));
   await page.close();
   console.log('PASS landing mobile/desktop interactions and dimensions: '+width+'px');
