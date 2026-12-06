@@ -254,6 +254,7 @@ test("own delivery without PIN requires a second confirmation and server success
  assert.equal(calls,1);
  assert.equal(pinCalls,0);
  assert.match(textOf(dlg),/Concluído sem código!/);
+ await buttonWith(dlg,"Fechar").emit("click");
 });
 test("failed server confirmation never claims a no-code delivery",async()=>{
  const body=setup();let calls=0;
@@ -268,6 +269,7 @@ test("failed server confirmation never claims a no-code delivery",async()=>{
  assert.equal(calls,1);
  assert.doesNotMatch(textOf(dlg),/Concluído sem código!/);
  assert.match(textOf(dlg),/O servidor não confirmou/);
+ dlg.close();
 });
 test("external marketplaces never offer no-code completion even if supplied a callback",()=>{
  for(const source of ["ifood","99food"]){
@@ -278,6 +280,7 @@ test("external marketplaces never offer no-code completion even if supplied a ca
   });
   const dlg=find(body,"#deliveryFinishDialog");
   assert.equal(buttonWith(dlg,"Cliente não possui o código"),undefined,source);
+ dlg.close();
  }
 });
 test("cash-on-delivery cannot bypass payment via the no-code option",async()=>{
@@ -293,4 +296,5 @@ test("cash-on-delivery cannot bypass payment via the no-code option",async()=>{
  await buttonWith(dlg,"Sim, recebi").emit("click");
  assert.equal(buttonWith(dlg,"Cliente não possui o código"),undefined);
  assert.equal(calls,0);
+ dlg.close();
 });
