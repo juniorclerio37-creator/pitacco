@@ -243,7 +243,7 @@ begin
  if exists(select 1 from pitacco_private.mp_production_pilot where store_id=p_store)
  or not exists(select 1 from pitacco_private.integration_credential_vault where provider='mercado-pago' and environment='production' and store_id=p_store and revision=c.credential_revision and revoked_at is null)
  or not exists(select 1 from pitacco_private.integration_credential_vault where provider='mercado-pago' and environment='production' and store_id is null and revision=c.platform_revision and revoked_at is null)
- or exists(select 1 from pitacco_private.mp_commercial_pix_intent where store_id=p_store and dispatch_state in ('reserved','claimed','unknown') and expires_at>now()) then return null;end if;
+ or exists(select 1 from pitacco_private.mp_commercial_pix_intent where store_id=p_store and dispatch_state in ('reserved','claimed','unknown') and abandoned_at is null and expires_at>now()) then return null;end if;
  insert into pitacco_private.mp_oauth_renewal_attempt(store_id,credential_revision,platform_revision,merchant_user_id)
  values(p_store,c.credential_revision,c.platform_revision,c.merchant_user_id)
  on conflict(store_id,credential_revision) do nothing returning id into a;
@@ -298,7 +298,7 @@ returns jsonb language sql stable security definer set search_path='' as $f$
    and not exists(select 1 from pitacco_private.mp_oauth_renewal_attempt a where a.store_id=c.store_id and a.credential_revision=c.credential_revision)
    and exists(select 1 from pitacco_private.integration_credential_vault v where v.provider='mercado-pago' and v.environment='production' and v.store_id=c.store_id and v.revision=c.credential_revision and v.revoked_at is null)
    and exists(select 1 from pitacco_private.integration_credential_vault v where v.provider='mercado-pago' and v.environment='production' and v.store_id is null and v.revision=c.platform_revision and v.revoked_at is null)
-   and not exists(select 1 from pitacco_private.mp_commercial_pix_intent i where i.store_id=c.store_id and i.dispatch_state in ('reserved','claimed','unknown') and i.expires_at>now())
+   and not exists(select 1 from pitacco_private.mp_commercial_pix_intent i where i.store_id=c.store_id and i.dispatch_state in ('reserved','claimed','unknown') and abandoned_at is null and i.expires_at>now())
   order by c.expires_at,c.store_id limit greatest(1,least(coalesce(p_limit,20),50))
  ) q
 $f$;
