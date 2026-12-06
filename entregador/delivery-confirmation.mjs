@@ -344,7 +344,21 @@ function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteW
   }
   ctx.setBusy(true);ctx.clear();
   try{
-   if((await onVerifyCode(digits))!==true){
+   const confirmation=await onVerifyCode(digits);
+   if(confirmation==="pending"&&delivery.source==="ifood"){
+    // An uncertain network result is NOT a bad PIN. Keep the modal open
+    // in a neutral waiting state and reconcile exact-delivery status.
+    ctx.setBusy(false);
+    header(ctx,{kind:"code",title:"Aguardando confirmação do iFood",
+     text:"O iFood pode já ter concluído este pedido. Estamos consultando a confirmação oficial automaticamente. Não digite o código novamente enquanto sincroniza.",
+     delivery});
+    buttons(ctx,[
+     {label:"Fechar",onClick:()=>ctx.close()},
+     {label:"Voltar ao código",main:true,onClick:()=>codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteWithoutCode,onCheckCompletion,onMarketplaceConfirmed})}
+    ]);
+    return;
+   }
+   if(confirmation!==true){
     const notice=ctx.content.querySelector(".verify-error");
     throw Error(notice&&!notice.hidden?notice.textContent:"Código não confirmado. Confira e tente novamente.");
    }
