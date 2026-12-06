@@ -46,6 +46,60 @@ try {
   await mapPage.waitForFunction(()=>Array.isArray(window.selected));
   await mapPage.close();
   console.log('PASS real bundled public Leaflet map and click selection');
+
+  // Exercise the real commercial checkout dialog after a lost navigation.
+  // Every provider response is a fixture, and this browser must never create a charge.
+  {
+    const page=await browser.newPage({viewport:{width:375,height:800}});
+    const requestId='30000000-0000-4000-8000-000000000099',capability='a'.repeat(64);
+    const module=await readFile(new URL('../marketing/assets/commercial-pix-checkout.mjs',import.meta.url),'utf8');
+    let calls=0,approved=false;
+    const errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.addInitScript(({requestId,capability})=>{
+      if(sessionStorage.getItem('mp-fixture-seeded'))return;
+      sessionStorage.setItem('mp-fixture-seeded','1');
+      sessionStorage.setItem('pitacco-mp-checkout:loja-teste',JSON.stringify({slug:'loja-teste',checkoutId:requestId,capability}));
+      localStorage.setItem('pitacco-cart:loja-teste',JSON.stringify({version:1,items:[{product_id:'agua',quantity:1,options:[]}],pending_request:requestId}));
+    },{requestId,capability});
+    await page.route('**/*',async route=>{
+      const u=new URL(route.request().url());
+      if(u.origin!==origin)return route.abort();
+      if(u.pathname==='/loja-teste')return route.fulfill({contentType:'text/html',body:menuPage});
+      if(u.pathname==='/assets/commercial-pix-checkout.mjs')return route.fulfill({contentType:'text/javascript',body:module});
+      if(u.pathname==='/assets/menu-supabase.mjs')return route.fulfill({contentType:'text/javascript',body:"export function createClient(){const rpc=async(name,p)=>{const r=await fetch('/fixture/'+name,{method:'POST',body:JSON.stringify(p)});return {data:await r.json(),error:null}};return {rpc,functions:{invoke:(name,o)=>rpc(name,o.body)}}}"});
+      if(u.pathname==='/api/checkout/mercado-pago'){
+        const payload=route.request().postDataJSON();
+        assert.deepEqual(payload,{action:'recover',slug:'loja-teste',checkoutId:requestId,capability});calls++;
+        const data={checkout_id:requestId,amount_cents:500,dispatch_state:'recorded',finalization_state:approved?'completed':'waiting',payment_status:approved?'approved':'pending'};
+        if(approved)data.order={order_id:orderId,tracking_token:token,payment_status:'paid'};
+        else Object.assign(data,{qr_code:'fixture-qr-code-1234567890',qr_code_base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jE1sAAAAASUVORK5CYII=',qr_expires_at:new Date(Date.now()+120000).toISOString()});
+        return route.fulfill({json:data});
+      }
+      if(u.pathname.endsWith('/get_public_menu'))return route.fulfill({json:{store:{name:'Loja de teste',appearance:{template:'pitacco-v2',primary:'#217c5a'},primary_color:'#217c5a',pickup_enabled:true,delivery_enabled:false,payment_methods:['dinheiro'],opening_hours:{open:true}},products:[{id:'agua',name:'Água',price:5,category:'Bebidas',option_groups:[]}]}});
+      if(u.pathname.endsWith('/pitacco_public_store_open'))return route.fulfill({json:{open:true,paused:false,scheduling_available:false}});
+      if(u.pathname.endsWith('/pitacco_mp_commercial_public_available'))return route.fulfill({json:false});
+      if(u.pathname.endsWith('/pitacco_public_menu_identity'))return route.fulfill({json:{name:'Loja de teste',primary_color:'#217c5a'}});
+      if(u.pathname.startsWith('/fixture/'))return route.fulfill({json:null});
+      return route.abort();
+    });
+    try{
+      await page.goto(origin+'/loja-teste');
+      await page.locator('#commercialPixDialog').waitFor({state:'visible'});
+      await page.locator('#commercialPixBody img').waitFor({state:'visible'});
+      assert.equal(await page.locator('#commercialPixBody textarea').inputValue(),'fixture-qr-code-1234567890');
+      await page.reload();
+      await page.locator('#commercialPixBody img').waitFor({state:'visible'});
+      assert.ok(calls>=2,'Reload queries the same payment');
+      approved=true;
+      await page.getByRole('button',{name:'Consultar pagamento',exact:true}).click();
+      await page.locator('#commercialPixBody').getByText('Pedido confirmado!',{exact:true}).waitFor();
+      assert.equal(await page.locator('#commercialPixBody img').count(),0);
+      assert.equal(await page.locator('#commercialPixBody a').getAttribute('href'),'/acompanhar/?token='+token);
+      assert.equal(await page.evaluate(()=>sessionStorage.getItem('pitacco-mp-checkout:loja-teste')),null);
+      assert.deepEqual(errors,[]);
+      console.log('PASS commercial Pix browser recovery, QR and paid confirmation after reload');
+    }finally{await page.close()}
+  }
   for(const template of ['pitacco-v2','essencial','editorial','urbano','classic']) for (const width of [375, 768, 1440]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     page.setDefaultTimeout(30000);
