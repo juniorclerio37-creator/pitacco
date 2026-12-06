@@ -22,4 +22,23 @@ begin
 end $f$;
 revoke all on function public.pitacco_mp_cancelled_payment_review(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_mp_cancelled_payment_review(uuid) to authenticated;
+-- Public tracking discloses only a coarse state for the same unexpired token.
+create or replace function public.pitacco_track_cancelled_pix(p_token uuid)
+returns text language sql stable security definer set search_path='' as $f$
+ select case i.payment_status when 'approved' then 'review_required'
+  when 'refunded' then 'refunded' when 'charged_back' then 'review_required' end
+ from public.public_checkouts c
+ join public.orders o on o.id=c.order_id and o.store_id=c.store_id
+ join pitacco_private.mp_commercial_pix_intent i on i.order_id=o.id and i.store_id=o.store_id and i.checkout_id=o.request_id
+ where c.tracking_token=p_token and c.expires_at>now()
+ and o.source='proprio' and o.status='cancelled'
+ and i.finalization_state='completed' and i.dispatch_state='recorded'
+ and i.approved_at is not null and i.payment_id is not null
+ and i.payment_status in ('approved','refunded','charged_back')
+ and o.receipt->>'mp_payment_id'=i.payment_id
+ limit 1
+$f$;
+revoke all on function public.pitacco_track_cancelled_pix(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_track_cancelled_pix(uuid) to anon,authenticated;
+notify pgrst,'reload schema';
 commit;
