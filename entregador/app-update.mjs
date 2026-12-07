@@ -31,7 +31,7 @@ export function latestOfficialCourierRelease(releases) {
  for(const release of releases){
   if(release.draft||release.prerelease||typeof release.tag_name!=='string')continue;
   const matched=release.tag_name.match(/^pitacco-entregador-v([0-9]+[.][0-9]+[.][0-9]+)-[0-9a-f]{12}$/);
-  if(!matched||!release.published_at)continue;
+  if(!matched||!Number.isFinite(Date.parse(release.published_at)))continue;
   const version=matched[1];
   const asset=(release.assets||[]).find(a=>a.name==='Pitacco-Entregador-'+version+'.apk'&&
    a.size>100000&&a.size<=50*1024*1024&&typeof a.digest==='string'&&

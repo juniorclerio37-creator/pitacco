@@ -1,6 +1,10 @@
 name: Pitacco Entregador — publicar interface oficial
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Pitacco Entregador APK']
+    types: [completed]
+    branches: [main]
   push:
     branches: [main]
     paths:
@@ -20,6 +24,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository))
     name: Verificar autorização de publicação
     runs-on: ubuntu-24.04
     outputs:
@@ -61,18 +66,27 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - name: Validar aplicativo e regras
         run: node --test entregador/*.test.mjs tests/courier-native-push-consent.test.mjs tests/courier-startup-performance.test.mjs
+      - name: Obter catálogo de APKs oficiais publicados
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp 'repos/${{ github.repository }}/releases?per_page=100' > /tmp/courier-releases.json
       - name: Construir e publicar interface no Worker existente
         env:
           PITACCO_VPS_ANON_KEY: ${{ vars.PITACCO_VPS_ANON_KEY }}
           CLOUDFLARE_ACCOUNT_ID: f6dc4301a05e5b950e9766e68354f1ac
           CLOUDFLARE_API_TOKEN: ${{ secrets.PITACCO_SITE_CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN || secrets.PITACCO_ADMIN_CLOUDFLARE_API_TOKEN }}
         run: |
-          node scripts/build-courier-worker.mjs
+          PITACCO_COURIER_RELEASE_JSON=/tmp/courier-releases.json node scripts/build-courier-worker.mjs
           node --check web/dist-courier/worker.mjs
           npx --yes wrangler@4.162.0 deploy --config wrangler.courier.jsonc --keep-vars
       - name: Confirmar arquivos oficiais por conteúdo

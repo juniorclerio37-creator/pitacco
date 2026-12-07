@@ -76,3 +76,7 @@ test('download público preserva APK oficial 2.0.20 como reserva e impede downgr
  assert.match(html,/pitacco-entregador-v2\.0\.20-e7225499c19f\/Pitacco-Entregador-2\.0\.20\.apk/);
  assert.match(html,/compareCourierVersions\(latest.version,installedLinkVersion\)>=0/);
 });
+
+test('official release requires a real publication date',()=>{
+ assert.equal(latestOfficialCourierRelease([{...latest,published_at:'invalid'}]),null);
+});
