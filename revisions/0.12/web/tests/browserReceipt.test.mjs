@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {browserReceiptText,browserReceiptHtml,openBrowserPrint} from '../browserReceipt.mjs';
+import {browserReceiptText,browserReceiptHtml,openBrowserPrint,openStoreBrowserPrint} from '../browserReceipt.mjs';
 
 const order={
  id:'c0000000-0000-0000-0000-000000000001',source:'proprio',gross:25,
@@ -41,4 +41,15 @@ test('explicit user click opens browser print dialog, not a backend print job',(
 });
 test('blocked browser popup reports actionable error',()=>{
  assert.throws(()=>openBrowserPrint(order,'D-52','',()=>null),/bloqueou/);
+});
+
+test('shared store setting renders the alert and opens browser popup before awaiting RPC',async()=>{
+ const events=[];let html='';
+ const preview={document:{open(){},write(s){html=s},close(){}},focus(){},setTimeout(fn){fn()},print(){events.push('print')},close(){}};
+ const client={rpc:async(name,args)=>{events.push('rpc');assert.equal(args.p_store,'store-a');return {data:true}}};
+ const delivery={...order,source:'ifood',receipt:{...order.receipt,logistics:'loja'}};
+ assert.equal(await openStoreBrowserPrint(delivery,'D-52','Loja',client,'store-a',()=>{events.push('open');return preview}),true);
+ assert.deepEqual(events,['open','rpc','print']);
+ assert.match(html,/ENTREGA PELA LOJA/);
+ assert.doesNotMatch(browserReceiptText(delivery,'D-52','Loja'),/ENTREGA PELA LOJA/);
 });

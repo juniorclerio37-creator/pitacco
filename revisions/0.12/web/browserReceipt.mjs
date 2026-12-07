@@ -1,10 +1,11 @@
 import {approvedReceipt} from './approvedReceipt.mjs';
+import {readStoreDeliveryPrintForJob} from './storeDeliveryPrintPreference.mjs';
 
 export const escapeReceiptHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({
  '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
 })[c]);
 
-export function browserReceiptText(order,displayNumber,storeName=''){
+export function browserReceiptText(order,displayNumber,storeName='',options={}){
  if(!order||!order.id||!order.receipt||!Array.isArray(order.receipt.items))throw Error('Dados do pedido indisponíveis para impressão.');
  const receipt={...order.receipt,
   scheduled_for:order.scheduled_for||order.receipt.scheduled_for,
@@ -16,7 +17,7 @@ export function browserReceiptText(order,displayNumber,storeName=''){
   total:order.receipt.total??order.gross,
   customer_name:order.receipt.customer_name||order.receipt.customer
  };
- const text=approvedReceipt({order_id:order.id,receipt},80);
+ const text=approvedReceipt({order_id:order.id,receipt},80,options);
  if(!text)throw Error('Não foi possível montar a comanda deste pedido.');
  return text;
 }
@@ -27,12 +28,12 @@ export function browserReceiptHtml(text){
   '@media screen{body{padding:12px;background:#eee}main{background:white;box-shadow:0 2px 12px #999}}'+
   '</style></head><body><main><pre>'+escapeReceiptHtml(text)+'</pre></main></body></html>';
 }
-export function openBrowserPrint(order,displayNumber,storeName='',openTab=()=>window.open('','_blank','width=500,height=800')){
+export function openBrowserPrint(order,displayNumber,storeName='',openTab=()=>window.open('','_blank','width=500,height=800'),options={}){
  // Abrir a janela durante o clique direto; não tentar localizar impressoras via JavaScript.
  const preview=openTab();
  if(!preview)throw Error('O navegador bloqueou a janela. Autorize pop-ups do Pitacco e tente novamente.');
  try{
-  const text=browserReceiptText(order,displayNumber,storeName);
+  const text=browserReceiptText(order,displayNumber,storeName,options);
   preview.document.open();
   preview.document.write(browserReceiptHtml(text));
   preview.document.close();
@@ -41,4 +42,13 @@ export function openBrowserPrint(order,displayNumber,storeName='',openTab=()=>wi
   preview.setTimeout(()=>preview.print(),200);
   return true;
  }catch(err){preview.close();throw err}
+}
+
+export async function openStoreBrowserPrint(order,displayNumber,storeName,client,storeId,openTab=()=>window.open('','_blank','width=500,height=800')){
+ // Open during the click, before the asynchronous preference lookup.
+ const preview=openTab();
+ if(!preview)throw Error('O navegador bloqueou a janela. Autorize pop-ups do Pitacco e tente novamente.');
+ const highlightStoreDelivery=await readStoreDeliveryPrintForJob(client,storeId);
+ if(preview.closed)return false;
+ return openBrowserPrint(order,displayNumber,storeName,()=>preview,{highlightStoreDelivery});
 }

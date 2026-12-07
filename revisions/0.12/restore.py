@@ -303,3 +303,15 @@ ui=pathlib.Path('web/src.jsx')
 content=ui.read_text(encoding='utf-8')
 content=content.replace('supabase.auth.signOut()', "supabase.auth.signOut(nativeLogin?{scope:'local'}:undefined)")
 ui.write_text(content,encoding='utf-8')
+
+# Apply the shared receipt preference after all historical print overlays.
+printing=pathlib.Path('web/Operations.jsx')
+content=printing.read_text(encoding='utf-8')
+content="import StoreDeliveryPrintSwitch from './StoreDeliveryPrintSwitch.jsx';\nimport {openStoreBrowserPrint} from './browserReceipt.mjs';\n"+content
+anchor='<h3>Impressão manual no navegador</h3>'
+assert content.count(anchor)==1, 'Browser receipt settings anchor changed'
+content=content.replace(anchor,anchor+'{manager&&<StoreDeliveryPrintSwitch key={storeId} client={client} storeId={storeId}/>}',1)
+anchor='if(order)printBrowserOrder(order);'
+assert content.count(anchor)==1, 'Browser print action anchor changed'
+content=content.replace(anchor,"if(order)void openStoreBrowserPrint(order,visibleOrderNo(order),storeName,client,storeId).catch(e=>setError(e.message||String(e)));",1)
+printing.write_text(content,encoding='utf-8')
