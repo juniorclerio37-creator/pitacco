@@ -86,14 +86,16 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: f6dc4301a05e5b950e9766e68354f1ac
           CLOUDFLARE_API_TOKEN: ${{ secrets.PITACCO_SITE_CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN || secrets.PITACCO_ADMIN_CLOUDFLARE_API_TOKEN }}
         run: |
-          PITACCO_COURIER_RELEASE_JSON=/tmp/courier-releases.json node scripts/build-courier-worker.mjs
+          PITACCO_COURIER_RELEASE_JSON=/tmp/courier-releases.json PITACCO_COURIER_RELEASE_EXPECTED=/tmp/courier-release-url.txt node scripts/build-courier-worker.mjs
           node --check web/dist-courier/worker.mjs
           npx --yes wrangler@4.162.0 deploy --config wrangler.courier.jsonc --keep-vars
       - name: Confirmar arquivos oficiais por conteúdo
         run: |
           set -euo pipefail
           for attempt in 1 2 3 4 5 6; do
-            if curl -fsSL --max-time 15 "https://entregador.pitacco.com.br/painel.html?v=${GITHUB_SHA}-${attempt}" -o /tmp/pitacco-courier.html &&
+            if curl -fsSL --max-time 15 "https://entregador.pitacco.com.br/?v=${GITHUB_SHA}-${attempt}" -o /tmp/pitacco-installer.html &&
+              grep -qF -f /tmp/courier-release-url.txt /tmp/pitacco-installer.html &&
+              curl -fsSL --max-time 15 "https://entregador.pitacco.com.br/painel.html?v=${GITHUB_SHA}-${attempt}" -o /tmp/pitacco-courier.html &&
               curl -fsSL --max-time 15 "https://entregador.pitacco.com.br/pickup-reminder.mjs?v=${GITHUB_SHA}-${attempt}" -o /tmp/pitacco-pickup.mjs &&
               grep -qF 'Saldo acumulado' /tmp/pitacco-courier.html &&
               grep -qF 'pitacco_own_return_list' /tmp/pitacco-courier.html &&

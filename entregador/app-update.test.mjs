@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {latestOfficialCourierRelease,discoverCourierRelease,discoverCourierReleaseWithFallback,
- compareCourierVersions,verifiedCourierApk} from './app-update.mjs';
+ compareCourierVersions,verifiedCourierApk,materializeCourierDownload} from './app-update.mjs';
 
 const prefix='https://github.com/juniorclerio37-creator/pitacco/releases/download/';
 const version='2.0.16';
@@ -79,4 +79,19 @@ test('download público preserva APK oficial 2.0.20 como reserva e impede downgr
 
 test('official release requires a real publication date',()=>{
  assert.equal(latestOfficialCourierRelease([{...latest,published_at:'invalid'}]),null);
+});
+
+test('static download page is rebuilt using the newest stable verified APK, independently of client JS',()=>{
+ const html=readFileSync(new URL('./acesso.html',import.meta.url),'utf8');
+ const fresh={...latest,tag_name:'pitacco-entregador-v2.0.21-123456789abc',published_at:'2026-12-06T21:00:00Z',
+ assets:[{...latest.assets[0],name:'Pitacco-Entregador-2.0.21.apk',browser_download_url:url.replaceAll('2.0.16','2.0.21')}]};
+ const result=materializeCourierDownload(html,[latest,fresh]);
+ assert.equal(result.release.version,'2.0.21');
+ assert.ok(result.html.includes(result.release.url));
+ assert.match(result.html,/download="Pitacco-Entregador-2\.0\.21\.apk"/);
+ assert.match(result.html,/Versão oficial 2\.0\.21/);
+ assert.match(result.html,/18:00/);
+ assert.throws(()=>materializeCourierDownload(html,[latest]),/outdated/);
+ assert.throws(()=>materializeCourierDownload(html,[{...fresh,draft:true}]),/No verified/);
+ assert.throws(()=>materializeCourierDownload(html,[{...fresh,assets:[{...fresh.assets[0],digest:null}]}]),/No verified/);
 });

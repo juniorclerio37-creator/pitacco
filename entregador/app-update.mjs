@@ -77,3 +77,17 @@ export function courierReleaseLabel(release){
  const published=Number.isFinite(date.getTime())?new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}).format(date):null;
  return 'Versão oficial '+release.version+(published?' • '+published+' (Brasília)':' • Data de publicação indisponível')+' • Android 8 ou superior';
 }
+
+/** Embed an official release in the static installer, so a failed client lookup
+ * cannot send a driver to an obsolete APK. Only strict verified URLs are used. */
+export function materializeCourierDownload(html,releases){
+ const release=latestOfficialCourierRelease(releases);
+ if(!release)throw Error('No verified official courier APK for production');
+ const link=/id="downloadAndroid" href="[^"]+" download="Pitacco-Entregador-([0-9.]+)\.apk"/;
+ const label=/(<p id="androidVersion" class="install-info">)[^<]+(<\/p>)/;
+ const previous=html.match(link)?.[1];
+ const comparison=compareCourierVersions(release.version,previous);
+ if(comparison===null||comparison<0||!label.test(html))throw Error('Invalid or outdated courier fallback');
+ return {release,html:html.replace(link,()=>`id="downloadAndroid" href="${release.url}" download="${release.filename}"`)
+ .replace(label,(_,a,b)=>a+courierReleaseLabel(release)+b)};
+}

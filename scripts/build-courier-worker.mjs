@@ -1,7 +1,7 @@
 // Publish ONLY the existing courier Worker, with its original static routes and security headers.
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {productionKey,rewritePublicConfig} from './configure-vps-release.mjs';
-import {latestOfficialCourierRelease,courierReleaseLabel,compareCourierVersions} from '../entregador/app-update.mjs';
+import {materializeCourierDownload} from '../entregador/app-update.mjs';
 const paths=["access-rules.mjs","acesso.html","app-update-ui.mjs","app-update.mjs","arrival-proximity.mjs","compact-dashboard.mjs","config.mjs","contact.mjs","delivery-confirmation.mjs","delivery-flow.mjs","dispatch-map.mjs","domain.mjs","gestao.html","identity.mjs","ifood-departure.mjs","index.html","logo-entregador.svg","navigation.mjs","order-details.mjs","painel.css","painel.html","payment-ui.mjs","pedido-detalhe.css","pickup-reminder.mjs","route-sequence.mjs","supabase-client.mjs","own-return-flow.mjs"];
 const assets={};
 const key=productionKey();
@@ -13,14 +13,9 @@ for(const name of paths){
 // Materialize the verified public release in the page itself, before any JS or CDN loads.
 if(process.env.PITACCO_COURIER_RELEASE_JSON){
  const pages=JSON.parse(readFileSync(process.env.PITACCO_COURIER_RELEASE_JSON,'utf8'));
- const release=latestOfficialCourierRelease(pages.flat());
- if(!release)throw Error('No verified official courier APK for production');
- const html=assets['/acesso.html'];
- const previous=html.match(/id="downloadAndroid" href="[^"]+" download="Pitacco-Entregador-([0-9.]+)\.apk"/)?.[1];
- if(!previous||compareCourierVersions(release.version,previous)<0)throw Error('Refusing to downgrade courier fallback');
- const label=courierReleaseLabel(release);
- assets['/acesso.html']=html.replace(/id="downloadAndroid" href="[^"]+" download="[^"]+"/,()=>`id="downloadAndroid" href="${release.url}" download="${release.filename}"`)
- .replace(/(<p id="androidVersion" class="install-info">)[^<]+(<\/p>)/,(_,a,b)=>a+label+b);
+ const {release,html}=materializeCourierDownload(assets['/acesso.html'],pages.flat());
+ assets['/acesso.html']=html;
+ if(process.env.PITACCO_COURIER_RELEASE_EXPECTED)writeFileSync(process.env.PITACCO_COURIER_RELEASE_EXPECTED,release.url+'\n');
  console.log('Official courier fallback:',release.version,release.published_at);
 }
 for(const [name,body] of Object.entries(assets)){
