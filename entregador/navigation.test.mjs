@@ -65,3 +65,13 @@ test('link Waze e lotes longos continuam navegando parada a parada',()=>{
  assert.equal(buildBatchNavigationUrl([first],'google'),null);
  assert.equal(buildBatchNavigationUrl([first,{id:'empty',address:''}],'google'),null);
 });
+
+test('iFood routes prioritize the delivery point in Google Maps and Waze even in address mode',()=>{
+ const d={...first,source:'ifood'};
+ assert.equal(new URL(buildNavigationUrl(d,'google','address')).searchParams.get('destination'),'-22.75,-43.45');
+ assert.equal(new URL(buildNavigationUrl(d,'waze','address')).searchParams.get('ll'),'-22.75,-43.45');
+ assert.equal(routeTarget({...d,latitude:0,longitude:0}).value,d.address);
+ const batch=new URL(buildBatchNavigationUrl([second,d],'google','address'));
+ assert.equal(batch.searchParams.get('destination'),'-22.75,-43.45');
+ assert.equal(batch.searchParams.get('waypoints'),second.address);
+});

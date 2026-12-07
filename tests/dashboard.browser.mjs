@@ -117,6 +117,7 @@ try {
       }
     }, { api,storeId:store.id,width,dashboard });
 
+    let highlightStoreDelivery=false;
     let storePointWrites=0;
     let mapTilesOffline=false;
     let externalMapScriptRequests=0;
@@ -286,6 +287,17 @@ try {
         assert.equal(payload.p_device,'fixture-device');
         windowsPings.push(payload);
         return route.fulfill({headers,json:{received:true,time:new Date().toISOString()}});
+      }
+      if(pathname==='/rest/v1/rpc/pitacco_store_delivery_print_status'){
+        assert.equal(route.request().postDataJSON().p_store,store.id);
+        return route.fulfill({headers,json:highlightStoreDelivery});
+      }
+      if(pathname==='/rest/v1/rpc/pitacco_set_store_delivery_print'){
+        const payload=route.request().postDataJSON();
+        assert.equal(payload.p_store,store.id);
+        assert.equal(typeof payload.p_enabled,'boolean');
+        highlightStoreDelivery=payload.p_enabled;
+        return route.fulfill({headers,json:highlightStoreDelivery});
       }
       if(pathname==='/rest/v1/rpc/pitacco_auto_print_status'){
         assert.equal(route.request().postDataJSON().p_store,store.id);
@@ -1389,6 +1401,17 @@ try {
       const manual=page.getByRole('region',{name:'Impressão manual no navegador'});
       await manual.getByRole('heading',{name:'Impressão manual no navegador'}).waitFor();
       await manual.getByText(/O teste físico da impressora/).waitFor();
+      const deliveryAlert=manual.getByRole('checkbox',{name:'Destacar entrega pela loja'});
+      const setAlert=async enabled=>{
+        const response=page.waitForResponse(r=>r.url().endsWith('/rest/v1/rpc/pitacco_set_store_delivery_print')&&r.ok());
+        await deliveryAlert.click();
+        await response;
+        await manual.locator('input[type="checkbox"]:not(:disabled)'+(enabled?':checked':':not(:checked)')).waitFor();
+        assert.equal(highlightStoreDelivery,enabled);
+      };
+      await setAlert(true);
+      await setAlert(false);
+      await setAlert(true);
       const windowsStatus=page.getByRole('region',{name:'Conexão do aplicativo Windows'});
       await windowsStatus.getByText('Pitacco Windows conectado e autenticado').waitFor();
       assert.equal(await page.getByRole('heading',{name:'Teste de impressão física'}).count(),0);
@@ -1765,10 +1788,12 @@ try {
         });
       });
       await ownCard.getByRole('button',{name:'Imprimir no navegador pedido LOJA-23'}).click();
-      const printEvidence=await page.evaluate(()=>({html:window.__browserComandas[0],count:window.__browserPrints}));
+      await page.waitForFunction(()=>window.__browserPrints===1);
+       const printEvidence=await page.evaluate(()=>({html:window.__browserComandas[0],count:window.__browserPrints}));
       assert.equal(printEvidence.count,1);
       assert.ok(printEvidence.html.includes('99Food Nº LOJA-23'));
       assert.ok(printEvidence.html.includes('PAGAMENTO A CONFERIR'));
+       assert.ok(printEvidence.html.includes('ENTREGA PELA LOJA'));
       assert.ok(!printEvidence.html.includes('*** PAGO ONLINE ***'));
       await ownCard.getByRole('button',{name:'Selecionar entregador',exact:true}).click();
       const dispatch=page.locator('dialog.dispatch-only');

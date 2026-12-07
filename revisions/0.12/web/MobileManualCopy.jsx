@@ -5,6 +5,7 @@ import {sendManualCopy} from './mobileManualCopy.mjs';
 import {loadReceiptLogo} from './receiptBranding.mjs';
 import {loadReceiptMenuUrl} from './receiptMenuQr.mjs';
 import {readPrintPreferences} from './printPreferences.mjs';
+import {readStoreDeliveryPrintForJob} from './storeDeliveryPrintPreference.mjs';
 export default function MobileManualCopy({client,storeId,storeName,storeLogoPath,target,onClose}){
  const [state,setState]=useState('idle'),[error,setError]=useState('');
  const live=useRef(true),lock=useRef(false);
@@ -12,7 +13,7 @@ export default function MobileManualCopy({client,storeId,storeName,storeLogoPath
  async function confirm(){
   if(lock.current||state!=='idle')return;lock.current=true;setState('sending');
   try{
-   const state=await sendManualCopy({client,storeId,storeName,orderId:target.id,displayNumber:target.number,requestId:crypto.randomUUID(),call:mobileCall,render:rasterReceipt,isActive:()=>live.current,prepareOptions:async()=>{const preferences=readPrintPreferences(storeId);const [logoImage,menuUrl]=await Promise.all([preferences.printLogo!==false?loadReceiptLogo(client,storeId,storeLogoPath):null,loadReceiptMenuUrl(client,storeId)]);return {...preferences,printLogo:preferences.printLogo!==false,storeName,logoImage,menuUrl}}});
+   const state=await sendManualCopy({client,storeId,storeName,orderId:target.id,displayNumber:target.number,requestId:crypto.randomUUID(),call:mobileCall,render:rasterReceipt,isActive:()=>live.current,prepareOptions:async()=>{const preferences=readPrintPreferences(storeId);const [logoImage,menuUrl]=await Promise.all([preferences.printLogo!==false?loadReceiptLogo(client,storeId,storeLogoPath):null,loadReceiptMenuUrl(client,storeId)]);const highlightStoreDelivery=await readStoreDeliveryPrintForJob(client,storeId);return {...preferences,printLogo:preferences.printLogo!==false,storeName,logoImage,menuUrl,highlightStoreDelivery}}});
    if(live.current)setState(state==='submitted'?'submitted':'uncertain');
   }catch(e){if(live.current){setError(e.message||String(e));setState('error')}}
  }

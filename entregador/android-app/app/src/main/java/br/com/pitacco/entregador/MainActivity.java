@@ -22,6 +22,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.WebChromeClient;
@@ -567,6 +568,8 @@ public class MainActivity extends Activity {
     /** Recheck orders when the driver taps a native delivery notification. */
     @Override protected void onResume() {
         super.onResume();
+        // Keep only this visible activity awake. No wake lock or OS setting changes.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(appUpdater!=null)appUpdater.onResume();
         if (CourierLocationService.isRunning() && "granted".equals(activityPermissionState())) {
             Intent refreshMotion = new Intent(this, CourierLocationService.class)
@@ -581,6 +584,11 @@ public class MainActivity extends Activity {
                 "window.PitaccoGps?.postMessage?.('background_status');" +
                 "window.PitaccoGps?.postMessage?.('tracking_status')", null);
         }
+    }
+
+    @Override protected void onPause() {
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        super.onPause();
     }
 
     @Override protected void onNewIntent(Intent intent) {

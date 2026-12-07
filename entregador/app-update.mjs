@@ -31,7 +31,7 @@ export function latestOfficialCourierRelease(releases) {
  for(const release of releases){
   if(release.draft||release.prerelease||typeof release.tag_name!=='string')continue;
   const matched=release.tag_name.match(/^pitacco-entregador-v([0-9]+[.][0-9]+[.][0-9]+)-[0-9a-f]{12}$/);
-  if(!matched||!release.published_at)continue;
+  if(!matched||!Number.isFinite(Date.parse(release.published_at)))continue;
   const version=matched[1];
   const asset=(release.assets||[]).find(a=>a.name==='Pitacco-Entregador-'+version+'.apk'&&
    a.size>100000&&a.size<=50*1024*1024&&typeof a.digest==='string'&&
@@ -68,6 +68,26 @@ export async function discoverCourierReleaseWithFallback(request=fetch,rpc=null)
   const {data, error:rpcError}=await rpc('pitacco_public_courier_apk');
   const latest=!rpcError&&verifiedCourierApk(data);
   if(!latest)throw error;
-  return latest;
+  return {...latest,published_at:data.published_at||null};
  }
+}
+
+export function courierReleaseLabel(release){
+ const date=new Date(release.published_at||'invalid');
+ const published=Number.isFinite(date.getTime())?new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}).format(date):null;
+ return 'Versão oficial '+release.version+(published?' • '+published+' (Brasília)':' • Data de publicação indisponível')+' • Android 8 ou superior';
+}
+
+/** Embed an official release in the static installer, so a failed client lookup
+ * cannot send a driver to an obsolete APK. Only strict verified URLs are used. */
+export function materializeCourierDownload(html,releases){
+ const release=latestOfficialCourierRelease(releases);
+ if(!release)throw Error('No verified official courier APK for production');
+ const link=/id="downloadAndroid" href="[^"]+" download="Pitacco-Entregador-([0-9.]+)\.apk"/;
+ const label=/(<p id="androidVersion" class="install-info">)[^<]+(<\/p>)/;
+ const previous=html.match(link)?.[1];
+ const comparison=compareCourierVersions(release.version,previous);
+ if(comparison===null||comparison<0||!label.test(html))throw Error('Invalid or outdated courier fallback');
+ return {release,html:html.replace(link,()=>`id="downloadAndroid" href="${release.url}" download="${release.filename}"`)
+ .replace(label,(_,a,b)=>a+courierReleaseLabel(release)+b)};
 }

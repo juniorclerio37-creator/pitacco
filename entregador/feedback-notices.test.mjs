@@ -29,11 +29,11 @@ test('erros verdadeiros permanecem, avisos normais têm severidade adequada',()=
  assert.match(courier,/message\("Pagamento registrado no Pitacco\. Atualize a lista quando houver conexão\.","warning"\)/);
  assert.match(courier,/message\(String\(error\?\.message\|\|"Não foi possível confirmar a coleta"\)\)/);
 });
-test('o botão Android existente oferece APK oficial 2.0.15 mesmo sem RPC',()=>{
- assert.match(access,/id="downloadAndroid" href="https:\/\/github\.com\/juniorclerio37-creator\/pitacco\/releases\/download\/pitacco-entregador-v2\.0\.16-be032d7a357c\/Pitacco-Entregador-2\.0\.16\.apk"/);
- assert.match(access,/download="Pitacco-Entregador-2\.0\.16\.apk"/);
- assert.match(access,/Versão oficial 2\.0\.16/);
- assert.match(access,/pitacco_public_courier_apk/);
+test('o botão Android existente oferece APK oficial 2.0.20 mesmo sem RPC',()=>{
+ assert.match(access,/id="downloadAndroid" href="https:\/\/github\.com\/juniorclerio37-creator\/pitacco\/releases\/download\/pitacco-entregador-v2\.0\.20-e7225499c19f\/Pitacco-Entregador-2\.0\.20\.apk"/);
+ assert.match(access,/download="Pitacco-Entregador-2\.0\.20\.apk"/);
+ assert.match(access,/Versão oficial 2\.0\.20/);
+ assert.match(access,/discoverCourierReleaseWithFallback/);
 });
 test('botão Windows existente procura o último instalador oficial sem filtro de ordenação antiga',()=>{
  assert.match(windows,/releases\?per_page=100/);

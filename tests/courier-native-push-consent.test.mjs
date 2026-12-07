@@ -42,8 +42,8 @@ test('Pitacco Android declares separate opt-in background GPS and preserves one 
  assert.match(manifest,/android:foregroundServiceType="location"/);
  assert.match(manifest,/android:stopWithTask="false"/);
  assert.match(gradle,/applicationId 'br\.com\.pitacco\.entregador'/);
- assert.match(gradle,/versionCode 40/);
- assert.match(gradle,/versionName '2\.0\.20'/);
+ assert.match(gradle,/versionCode 41/);
+ assert.match(gradle,/versionName '2\.0\.21'/);
 });
 test('Android 11+ requests all-the-time permission separately with driver disclosure',()=>{
  assert.match(main,/private void showBackgroundLocationDisclosure\(\)/);
@@ -145,4 +145,11 @@ test('motion classification is optional, shift-scoped and never treats stopped a
  assert.match(sql,/pitacco_courier_background_gps_update_motion/);
  assert.match(sql,/public\.pitacco_courier_background_gps_update\(/);
  assert.match(sql,/pitacco_can_manage_courier_store/);
+});
+
+test('screen stays awake only while courier activity is resumed',()=>{
+ const resume=main.slice(main.indexOf('protected void onResume()'),main.indexOf('protected void onPause()'));
+ const pause=main.slice(main.indexOf('protected void onPause()'),main.indexOf('protected void onNewIntent('));
+ assert.match(resume,/addFlags\(WindowManager\.LayoutParams\.FLAG_KEEP_SCREEN_ON\)/);
+ assert.match(pause,/clearFlags\(WindowManager\.LayoutParams\.FLAG_KEEP_SCREEN_ON\)/);
 });

@@ -85,3 +85,16 @@ test('kitchen artwork never renders regular receipt data even with logo and QR e
  assert.match(counter,/Voucher Alelo/);assert.match(counter,/PEDIDO PAGO/);assert.doesNotMatch(counter,/LEVAR MAQUININHA|NÃO COBRAR NA ENTREGA/);
  }
 });
+
+test('receipt artwork emphasizes store delivery only when enabled, including iFood',()=>{
+ for(const width of [58,80]){
+  const r={...receipt,source:'ifood',logistics:'loja'};
+  const opts={highlightStoreDelivery:true};
+  const text=(r,options=opts,sector)=>renderReceiptCanvas({receipt:r,sector},width,options,fake).log.map(x=>x.s).join(' ');
+  assert.match(text(r),/ENTREGA PELA LOJA/);
+  assert.match(text(r),/ATENÇÃO!/);
+  assert.doesNotMatch(text(r,{}),/ENTREGA PELA LOJA/);
+  for(const change of [{logistics:'marketplace'},{logistics:'retirada'},{logistics:null},{source:'balcao'},{merchant_sale_mode:'mesa'},{logistics_provider:'marketplace'}])assert.doesNotMatch(text({...r,...change}),/ENTREGA PELA LOJA/);
+  assert.doesNotMatch(text(r,opts,'pitacco_cozinha'),/ENTREGA PELA LOJA/);
+ }
+});

@@ -17,7 +17,10 @@ s="import {isKitchenJob,kitchenReceiptText} from './kitchenReceipt.mjs';\n"+s
 anchor='  const preferences=readPrintPreferences(job.store_id);'
 assert s.count(anchor)==1
 s=s.replace(anchor,"  const preferences=isKitchenJob(job)?{}:readPrintPreferences(job.store_id);",1)
-anchor="receipt:typeof document!=='undefined'&&job.receipt?rasterReceipt(job,job.width,{...preferences,storeName,menuUrl,logoImage}):receiptText(job)"
+anchor='  const highlightStoreDelivery=await readStoreDeliveryPrintForJob(client,job.store_id);'
 assert s.count(anchor)==1
-s=s.replace(anchor,"receipt:typeof document!=='undefined'&&job.receipt?rasterReceipt(job,job.width,{...preferences,storeName,menuUrl,logoImage}):isKitchenJob(job)?kitchenReceiptText(job,job.width):receiptText(job)",1)
+s=s.replace(anchor,"  const highlightStoreDelivery=!isKitchenJob(job)&&await readStoreDeliveryPrintForJob(client,job.store_id);",1)
+anchor="receipt:typeof document!=='undefined'&&job.receipt?rasterReceipt(job,job.width,{...preferences,storeName,menuUrl,logoImage,highlightStoreDelivery}):receiptText(job)"
+assert s.count(anchor)==1
+s=s.replace(anchor,"receipt:typeof document!=='undefined'&&job.receipt?rasterReceipt(job,job.width,{...preferences,storeName,menuUrl,logoImage,highlightStoreDelivery}):isKitchenJob(job)?kitchenReceiptText(job,job.width):receiptText(job)",1)
 p.write_text(s,encoding='utf-8')

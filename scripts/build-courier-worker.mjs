@@ -1,6 +1,7 @@
 // Publish ONLY the existing courier Worker, with its original static routes and security headers.
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {productionKey,rewritePublicConfig} from './configure-vps-release.mjs';
+import {materializeCourierDownload} from '../entregador/app-update.mjs';
 const paths=["access-rules.mjs","acesso.html","app-update-ui.mjs","app-update.mjs","arrival-proximity.mjs","compact-dashboard.mjs","config.mjs","contact.mjs","delivery-confirmation.mjs","delivery-flow.mjs","dispatch-map.mjs","domain.mjs","gestao.html","identity.mjs","ifood-departure.mjs","index.html","logo-entregador.svg","navigation.mjs","order-details.mjs","painel.css","painel.html","payment-ui.mjs","pedido-detalhe.css","pickup-reminder.mjs","route-sequence.mjs","supabase-client.mjs","own-return-flow.mjs"];
 const assets={};
 const key=productionKey();
@@ -8,6 +9,14 @@ for(const name of paths){
  const body=rewritePublicConfig(readFileSync(new URL('../entregador/'+name,import.meta.url),'utf8'),key);
  if(body.includes('mdevzehqcpcgxspwbiyz.supabase.co'))throw Error('Legacy endpoint: '+name);
  assets['/'+name]=body;
+}
+// Materialize the verified public release in the page itself, before any JS or CDN loads.
+if(process.env.PITACCO_COURIER_RELEASE_JSON){
+ const pages=JSON.parse(readFileSync(process.env.PITACCO_COURIER_RELEASE_JSON,'utf8'));
+ const {release,html}=materializeCourierDownload(assets['/acesso.html'],pages.flat());
+ assets['/acesso.html']=html;
+ if(process.env.PITACCO_COURIER_RELEASE_EXPECTED)writeFileSync(process.env.PITACCO_COURIER_RELEASE_EXPECTED,release.url+'\n');
+ console.log('Official courier fallback:',release.version,release.published_at);
 }
 for(const [name,body] of Object.entries(assets)){
  for(const match of body.matchAll(/(?:from\s*|import\s*\(\s*|src\s*=\s*|href\s*=\s*)["']\.\/([^"'?#]+)["']/g)){

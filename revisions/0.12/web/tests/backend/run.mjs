@@ -133,6 +133,10 @@ if(process.env.PITACCO_CI_STAFF_BASELINE_ONLY==='1'){
 // Legacy production regressions above remain intact during client migration.
 await db.exec(await fs.readFile(new URL('../../../docs/sql/device-print-independent.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('device-print-independent.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/store-delivery-print-preference.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('store-delivery-print-preference.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/ifood-original-delivery-point.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('ifood-original-delivery-point.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS independent per-device print routes and queues');
 // Staged staff configuration only; not a live migration until the enforcement audit is complete.
 await db.exec(await fs.readFile(new URL('../../../docs/sql/staff-access-proposals.sql',import.meta.url),'utf8'));

@@ -1,6 +1,6 @@
 # Distribuição estável do Pitacco Entregador no Android
 
-Aplicativo `br.com.pitacco.entregador`. As compilações de teste e estável têm o mesmo identificador. O Android distingue as duas pelas assinaturas. Em um aparelho de homologação que já tenha o APK de teste, será preciso desinstalá-lo antes de instalar o estável assinado com outra chave. A conta e as entregas continuam no servidor.
+Aplicativo `br.com.pitacco.entregador`. A compilação de teste utiliza o identificador separado br.com.pitacco.entregador.teste. Somente a versão estável assinada com a chave oficial é oferecida aos entregadores. A conta e as entregas continuam no servidor.
 
 ## Configurar o GitHub Actions
 
@@ -19,8 +19,9 @@ Guarde uma cópia segura do keystore e mantenha a mesma chave de distribuição 
 
 ## Publicar
 
-1. Baixe o artefato **Pitacco-Entregador-Android-estavel** do GitHub Actions. Ele contém o APK, o relatório de assinatura e o SHA-256.
-2. Em **Super Admin → Central de Aplicativos**, selecione **Pitacco Entregador Android** e **Estável**. Envie o APK com o SHA-256 correspondente.
-3. Revise o instalador e publique a versão. O botão de download do login web usa a versão Android estável vigente.
+1. Após aprovação dos testes e integração em main, compile a versão estável. A publicação exige a assinatura oficial e a conferência do hash e da identidade do APK.
+2. O workflow cria um GitHub Release estável com APK, assinatura e SHA-256. Não publicar artefatos de teste.
+3. O workflow da interface consulta os releases oficiais e grava a versão, data e link no HTML do site entregador.pitacco.com.br. Após publicar, verifica o link retornado pelo site. A consulta dinâmica permanece como redundância.
+4. Conferir a versão exibida e instalar em aparelho autorizado para homologação. A publicação Play Console é uma etapa separada. O catálogo do Super Admin pode precisar de sincronização independente; não confundir o site atualizado com atualização de todas as linhas do banco.
 
 O push de novas atribuições também exige [a ativação do envio no Supabase](ativacao-push-entregador-android.md). A assinatura oficial do Windows é independente. O workflow **Pitacco Windows** usa `PITACCO_SIGN_PFX_BASE64` e `PITACCO_SIGN_PFX_PASSWORD`.

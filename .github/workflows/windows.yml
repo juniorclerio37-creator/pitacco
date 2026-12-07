@@ -145,7 +145,7 @@ jobs:
           assert '*' not in directives['connect-src']
           assert directives['object-src'] == ["'none'"]
           assert directives['default-src'] == ["'self'"]
-          assert config['version'] == '0.12.69'
+          assert config['version'] == '0.12.70'
           print('CSP production endpoint, WebSocket and security restrictions validated.')
       - name: Instalador NSIS
         env:
@@ -391,7 +391,7 @@ jobs:
           tag=os.environ['PITACCO_TAG']
           signature=Path('release-ready/Pitacco-Windows-Setup.exe.sig').read_text(encoding='utf-8').strip()
           version=Path('release-ready/WINDOWS-VERSION.txt').read_text(encoding='ascii').strip()
-          manifest={'version':version,'notes':'Atualização Pitacco Windows: conferência com foto, valor original automático e identificação do recebedor.',
+          manifest={'version':version,'notes':'Atualização Pitacco Windows: alerta opcional de entrega pela loja na nota padrão, compartilhado entre os dispositivos.',
              'platforms':{'windows-x86_64':{
                  'url':f'https://github.com/juniorclerio37-creator/pitacco/releases/download/{tag}/Pitacco-Windows-Setup.exe',
                  'signature':signature}}}
