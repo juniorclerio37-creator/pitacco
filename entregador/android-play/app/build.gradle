@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application' version '8.10.1'
+    id 'com.google.gms.google-services' version '4.4.3' apply false
+}
+if (file('google-services.json').exists()) {
+    apply plugin: 'com.google.gms.google-services'
+}
+
+def shared = file('../../android-app/app/src/main')
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.core:core:1.15.0'
+    implementation 'com.google.firebase:firebase-messaging:24.1.2'
+    implementation 'com.google.android.gms:play-services-location:21.4.0'
+}
+android {
+    namespace 'br.com.pitacco.entregador'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'br.com.pitacco.entregador'
+        minSdk 26
+        targetSdk 36
+        versionCode 42
+        versionName '2.0.22'
+        manifestPlaceholders = [pitaccoAppLabel: 'Pitacco Entregador']
+    }
+    sourceSets {
+        main {
+            manifest.srcFile new File(shared, 'AndroidManifest.xml')
+            java.srcDirs = [new File(shared, 'java'), 'src/main/java']
+            java.exclude '**/CourierAppUpdater.java'
+            res.srcDirs = [new File(shared, 'res')]
+        }
+    }
+}
+androidComponents {
+    beforeVariants(selector().withBuildType('debug')) { variant ->
+        variant.enable = false
+    }
+}
