@@ -117,3 +117,19 @@ test('paid counter receipt retains selected payment method without delivery inst
  assert.match(s,/Voucher\s+Alelo/);assert.match(s,/PEDIDO PAGO/);assert.doesNotMatch(s,/LEVAR MAQUININHA|NAO COBRAR NA ENTREGA/);
  }
 });
+
+test('optional delivery responsibility alert is restricted to merchant logistics and never kitchen',()=>{
+ for(const width of [58,80]){
+  const opts={highlightStoreDelivery:true};
+  const receipt={source:'ifood',logistics:'loja',items:[],total:10};
+  const printed=approvedReceipt({receipt},width,opts);
+  assert.match(printed,/ENTREGA PELA LOJA/);
+  assert.ok(printed.split('\n').every(line=>line.length<=(width===58?30:44)));
+  assert.doesNotMatch(approvedReceipt({receipt},width,{}),/ENTREGA PELA LOJA/);
+  for(const change of [{logistics:'marketplace'},{logistics:'retirada'},{logistics:null},{merchant_sale_mode:'mesa'},{source:'balcao'},{order_type:'TAKEOUT'},{logistics_provider:'marketplace'}]){
+   assert.doesNotMatch(approvedReceipt({receipt:{...receipt,...change}},width,opts),/ENTREGA PELA LOJA/);
+  }
+  assert.doesNotMatch(approvedReceipt({sector:'pitacco_cozinha',receipt},width,opts),/ENTREGA PELA LOJA/);
+  assert.match(approvedReceipt({receipt:{...receipt,source:'proprio'}},width,opts),/ENTREGA PELA LOJA/);
+ }
+});

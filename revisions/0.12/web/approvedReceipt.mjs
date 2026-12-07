@@ -71,6 +71,13 @@ const nonDeliveryReceipt=receipt=>{
  const mode=[receipt.merchant_sale_mode,receipt.sale_mode,receipt.fulfillment_type,receipt.order_type,receipt.delivery_type,receipt.logistics,receipt.source,receipt.channel].map(clean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
  return /\b(balcao|mesa|comanda|counter|retirada|pickup|pick.up|takeaway|takeout|dine.in|presencial)\b/.test(mode);
 };
+// Use the authoritative logistics responsibility, never the marketplace name,
+// payment method, address or delivery fee to infer who must deliver.
+export function storeDeliveryAlert(receipt,opts={}){
+ if(!receipt||opts.highlightStoreDelivery!==true||nonDeliveryReceipt(receipt))return false;
+ const responsibility=first(receipt.logistics_provider,receipt.logistics).toLowerCase();
+ return ['loja','merchant'].includes(responsibility);
+}
 const collectionAtDelivery=(receipt,method)=>{
  if(nonDeliveryReceipt(receipt))return false;
  const timing=clean(first(receipt.payment_timing,receipt.payment_when,receipt.payment_location,receipt.payment_channel)).toLowerCase();
@@ -122,6 +129,7 @@ export function approvedReceipt(job,width=80,opts={}){
  if(local)center((r.local_service_kind==='comanda'?'COMANDA: ':'MESA: ')+clean(r.local_service_label));
  center(platform+' Nº '+(number||'Nao informado'));
  lines.push(doubleRule);
+ if(storeDeliveryAlert(r,opts)){center('ATENCAO!');center('ENTREGA PELA LOJA');center('A LOJA E RESPONSAVEL');center('PELA ENTREGA');lines.push(doubleRule);}
  if(r.created_at||r.date||job.created_at)add('Criado em: '+first(r.created_at,r.date,job.created_at));
  add('Cliente: '+first(r.customer_name,r.customer?.name,typeof r.customer==='string'?r.customer:'','Nao informado'));
  const {phone,locator}=receiptContact(r);
