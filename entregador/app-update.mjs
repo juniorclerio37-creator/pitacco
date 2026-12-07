@@ -68,6 +68,12 @@ export async function discoverCourierReleaseWithFallback(request=fetch,rpc=null)
   const {data, error:rpcError}=await rpc('pitacco_public_courier_apk');
   const latest=!rpcError&&verifiedCourierApk(data);
   if(!latest)throw error;
-  return latest;
+  return {...latest,published_at:data.published_at||null};
  }
+}
+
+export function courierReleaseLabel(release){
+ const date=new Date(release.published_at||'invalid');
+ const published=Number.isFinite(date.getTime())?new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}).format(date):null;
+ return 'Versão oficial '+release.version+(published?' • '+published+' (Brasília)':' • Data de publicação indisponível')+' • Android 8 ou superior';
 }

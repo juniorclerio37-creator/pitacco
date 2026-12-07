@@ -12,7 +12,8 @@ export function routeTarget(delivery, mode = 'address') {
     !(lat === 0 && long === 0);
   const coords = hasCoords ? {value: lat + ',' + long, kind: 'coords'} : null;
   const addr = address ? {value: address, kind: 'address'} : null;
-  return mode === 'coords' ? coords || addr : addr || coords;
+  // iFood sends the customer's map point. Never prefer a street search to a valid point.
+  return mode === 'coords' || delivery.source === 'ifood' ? coords || addr : addr || coords;
 }
 export function routeDestination(delivery, mode = 'address') {
   return routeTarget(delivery, mode)?.value ?? null;

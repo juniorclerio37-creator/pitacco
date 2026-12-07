@@ -91,7 +91,7 @@ function normalizeOrder(order,event) {
   payment_status:methods.length&&methods.every(m=>m.prepaid===true||m.type==='ONLINE'&&m.prepaid!==false)?'paid':'pending',
   ...(order.orderType==='DELIVERY'&&delivery.deliveredBy==='MERCHANT'?ifoodVoucherPayment(order.payments):{}),
   provider_delivery_due_at:iso(order.schedule?.deliveryDateTimeEnd)||iso(delivery.deliveryDateTime),
-  delivery_location:typeof address.coordinates?.latitude==='number'&&typeof address.coordinates?.longitude==='number'&&Math.abs(address.coordinates.latitude)<=90&&Math.abs(address.coordinates.longitude)<=180?{latitude:address.coordinates.latitude,longitude:address.coordinates.longitude}:null,
+  delivery_location:typeof address.coordinates?.latitude==='number'&&typeof address.coordinates?.longitude==='number'&&Number.isFinite(address.coordinates.latitude)&&Number.isFinite(address.coordinates.longitude)&&Math.abs(address.coordinates.latitude)<=90&&Math.abs(address.coordinates.longitude)<=180&&!(address.coordinates.latitude===0&&address.coordinates.longitude===0)?{latitude:address.coordinates.latitude,longitude:address.coordinates.longitude}:null,
   provider_scheduled_for:iso(order.schedule?.deliveryDateTimeStart),
  };
 }

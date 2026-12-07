@@ -70,3 +70,9 @@ test('continua encontrando o APK após 100 lançamentos Windows',async()=>{
  assert.equal(page,2);
  assert.equal(item.version,'2.0.16');
 });
+
+test('download público preserva APK oficial 2.0.20 como reserva e impede downgrade',()=>{
+ const html=readFileSync(new URL('./acesso.html',import.meta.url),'utf8');
+ assert.match(html,/pitacco-entregador-v2\.0\.20-e7225499c19f\/Pitacco-Entregador-2\.0\.20\.apk/);
+ assert.match(html,/compareCourierVersions\(latest.version,installedLinkVersion\)>=0/);
+});
