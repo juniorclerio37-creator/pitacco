@@ -8,6 +8,11 @@ on:
       - '.github/workflows/courier-google-play.yml'
       - 'entregador/play-edition.test.mjs'
   workflow_dispatch:
+    inputs:
+      approved_revision:
+        description: SHA completo da revisão APK homologada pelo proprietário
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -46,7 +51,7 @@ jobs:
           test -s "$apk"
           test -s "$aab"
           aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
-          "$aapt" dump badging "$apk" | grep -F "package: name='br.com.pitacco.entregador'" | grep -F "versionCode='42'" | grep -F "versionName='2.0.22'"
+          "$aapt" dump badging "$apk" | grep -F "package: name='br.com.pitacco.entregador'" | grep -F "versionCode='43'" | grep -F "versionName='2.0.22'"
           "$aapt" dump badging "$apk" | grep -F "targetSdkVersion:'36'"
           "$aapt" dump permissions "$apk" > /tmp/permissions.txt
           grep -F 'android.permission.ACCESS_FINE_LOCATION' /tmp/permissions.txt
@@ -84,6 +89,25 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify owner's recorded approval and exact official APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_REVISION: ${{ inputs.approved_revision }}
+        run: |
+          set -euo pipefail
+          [[ "$APPROVED_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$APPROVED_REVISION" HEAD
+          test "$(jq -r '.revision // ""' entregador/android-play/release-approval.json)" = "$APPROVED_REVISION"
+          version=$(jq -r '.version // ""' entregador/android-play/release-approval.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="pitacco-entregador-v${version}-${APPROVED_REVISION:0:12}"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/approved-apk-release.json"
+          test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$APPROVED_REVISION"
+          node entregador/android-play/approval-gate.mjs entregador/android-play/release-approval.json "$RUNNER_TEMP/approved-apk-release.json" "$APPROVED_REVISION"
+          git checkout --detach "$APPROVED_REVISION"
+          node --test entregador/play-edition.test.mjs
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
