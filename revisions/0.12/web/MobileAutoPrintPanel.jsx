@@ -3,6 +3,7 @@ import {mobileCall,mobileNative} from './mobilePrintBridge.mjs';
 import {processMobilePrintJob} from './mobileAutomaticPrint.mjs';
 import {rasterReceipt} from './receiptArtwork.mjs';
 import {readPrintPreferences} from './printPreferences.mjs';
+import {readStoreDeliveryPrintForJob} from './storeDeliveryPrintPreference.mjs';
 import {loadReceiptLogo} from './receiptBranding.mjs';
 import {loadReceiptMenuUrl} from './receiptMenuQr.mjs';
 const sectorLabels={balcao:'Impressão principal',pitacco_cozinha:'Impressão de cozinha'};
@@ -49,7 +50,8 @@ export default function MobileAutoPrintPanel({client,storeId,storeName,storeLogo
       const pref=readPrintPreferences(storeId);
       if(j.sector==='pitacco_cozinha')return rasterReceipt(j,j.width,{});
       const [logoImage,menuUrl]=await Promise.all([pref.printLogo!==false?loadReceiptLogo(client,storeId,storeLogoPath):null,loadReceiptMenuUrl(client,storeId)]);
-      return rasterReceipt(j,j.width,{...pref,storeName,logoImage,menuUrl});
+      const highlightStoreDelivery=await readStoreDeliveryPrintForJob(client,storeId);
+      return rasterReceipt(j,j.width,{...pref,storeName,logoImage,menuUrl,highlightStoreDelivery});
      }});
      if(result==='uncertain'){if(valid())setError('Impressão incerta. Confira o papel antes de solicitar outra via.');break}
     }

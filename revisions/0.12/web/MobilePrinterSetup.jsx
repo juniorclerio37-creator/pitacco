@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {mobileNative,mobileCall} from './mobilePrintBridge.mjs';
 import {rasterReceipt} from './receiptArtwork.mjs';
+import StoreDeliveryPrintSwitch from './StoreDeliveryPrintSwitch.jsx';
 
 const sectors=[['balcao','Principal'],['pitacco_cozinha','Cozinha']];
 export default function MobilePrinterSetup({storeId,client}){
@@ -12,6 +13,7 @@ export default function MobilePrinterSetup({storeId,client}){
  return <section className="panel orders-mobile-printers">
  <button type="button" className="secondary" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>Configurar impressoras</button>
  {open&&<><h3>Impressoras locais</h3><p>Configure e teste cada setor deste aparelho. A impressão dos outros dispositivos não muda. A impressora principal pode emitir uma segunda via manual.</p>
+ <StoreDeliveryPrintSwitch key={storeId} client={client} storeId={storeId}/>
  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
  <button type="button" className="secondary" disabled={busy} onClick={()=>act(async()=>{setPaired([]);const p=await mobileCall('paired');if(live.current){setPaired(Array.isArray(p)?p:[]);setNotice(p?.length?'Dispositivos encontrados. Selecione a impressora no setor desejado.':'Nenhum dispositivo pareado. Pareie a impressora nas configurações Bluetooth do Android e tente novamente.')}})}>{busy?'Aguarde a operação…':'Ativar / listar Bluetooth pareados'}</button>
  <button type="button" className="secondary" disabled={busy} onClick={()=>act(async()=>{setWifiDevices([]);const result=await mobileCall('discoverWifi');if(live.current){setWifiDevices(Array.isArray(result)?result:[]);setNotice(result?.length?'Possíveis impressoras na rede. Selecione o endereço e faça uma impressão de teste.':'Nenhuma impressora TCP 9100 encontrada. Confira se está ligada e no mesmo Wi-Fi ou informe o IP manualmente.')}})}>{busy?'Aguarde a operação…':'Buscar impressoras na rede Wi-Fi'}</button>
