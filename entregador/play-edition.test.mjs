@@ -50,7 +50,15 @@ test('official bundle requires explicit approval of an already published exact A
  assert.throws(()=>verifyApproval({...approval,apk_sha256:'c'.repeat(64)},release,revision));
  assert.throws(()=>verifyApproval(approval,{...release,prerelease:true},revision));
  assert.throws(()=>verifyApproval({...approval,approved_at:'2026-12-08T11:00:00Z'},release,revision));
- assert.equal(JSON.parse(read('./android-play/release-approval.json')).approved,false);
+ const recorded=JSON.parse(read('./android-play/release-approval.json'));
+ assert.equal(typeof recorded.approved,'boolean');
+ if(recorded.approved){
+  assert.match(recorded.revision,/^[0-9a-f]{40}$/);
+  assert.match(recorded.apk_sha256,/^[0-9a-f]{64}$/);
+  assert.match(recorded.version,/^\d+\.\d+\.\d+$/);
+  assert.ok(Number.isFinite(Date.parse(recorded.approved_at)));
+  assert.ok(recorded.approval_reference.trim());
+ }else assert.equal(recorded.revision,null);
  const workflow=read('../.github/workflows/courier-google-play.yml');
  assert.match(workflow,/git checkout --detach "\$APPROVED_REVISION"/);
  assert.ok(workflow.indexOf('approval-gate.mjs')<workflow.indexOf('Build bundle with official Firebase registration'));
