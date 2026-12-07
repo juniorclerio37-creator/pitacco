@@ -35,7 +35,7 @@ jobs:
         working-directory: entregador/android-play
         run: |
           set -euo pipefail
-          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+          bash install-sdk.sh
           gradle --no-daemon bundleRelease assembleRelease
       - name: Verify actual binary permissions, identity and bundle
         working-directory: entregador/android-play
@@ -57,3 +57,76 @@ jobs:
           unzip -tq "$aab"
           unzip -l "$aab" | grep -F 'base/manifest/AndroidManifest.xml'
           echo 'Play AAB compiled. Unsigned and not published.'
+      - name: Exercise bundle signing with isolated temporary upload key
+        working-directory: entregador/android-play
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          export PITACCO_PLAY_UPLOAD_KEYSTORE="$tmp/upload.p12"
+          export PITACCO_PLAY_UPLOAD_KEY_ALIAS=ci-upload
+          export PITACCO_PLAY_UPLOAD_KEYSTORE_PASSWORD=isolated-ci-password
+          export PITACCO_PLAY_UPLOAD_KEY_PASSWORD="$PITACCO_PLAY_UPLOAD_KEYSTORE_PASSWORD"
+          keytool -genkeypair -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10 -dname 'CN=Pitacco CI only' -keystore "$PITACCO_PLAY_UPLOAD_KEYSTORE" -alias "$PITACCO_PLAY_UPLOAD_KEY_ALIAS" -storepass:env PITACCO_PLAY_UPLOAD_KEYSTORE_PASSWORD
+          export PITACCO_PLAY_UPLOAD_CERT_SHA256
+          PITACCO_PLAY_UPLOAD_CERT_SHA256=$(keytool -exportcert -keystore "$PITACCO_PLAY_UPLOAD_KEYSTORE" -alias "$PITACCO_PLAY_UPLOAD_KEY_ALIAS" -storepass:env PITACCO_PLAY_UPLOAD_KEYSTORE_PASSWORD | sha256sum | cut -d' ' -f1)
+          bash sign-aab.sh app/build/outputs/bundle/release/app-release.aab "$tmp/signed"
+          (cd "$tmp/signed" && sha256sum -c SHA256-AAB.txt)
+          export PITACCO_PLAY_UPLOAD_CERT_SHA256=$(printf '%064d' 0)
+          if bash sign-aab.sh app/build/outputs/bundle/release/app-release.aab "$tmp/wrong"; then exit 1; fi
+          test ! -e "$tmp/wrong"
+
+  signed-bundle:
+    # No production credentials in pull requests and no Play Console submission.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build bundle with official Firebase registration
+        env:
+          PITACCO_FIREBASE_ANDROID_JSON: ${{ secrets.PITACCO_FIREBASE_ANDROID_JSON }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${PITACCO_FIREBASE_ANDROID_JSON:?Official Firebase configuration missing}"
+          trap 'rm -f entregador/android-play/app/google-services.json' EXIT
+          printf '%s' "$PITACCO_FIREBASE_ANDROID_JSON" > entregador/android-play/app/google-services.json
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+          python3 entregador/android-app/generate-alert.py
+          python3 entregador/android-app/verify-voice-alert.py
+          cd entregador/android-play
+          trap 'rm -f app/google-services.json' EXIT
+          bash install-sdk.sh
+          gradle --no-daemon bundleRelease
+      - name: Sign using dedicated Play upload key and verify certificate
+        working-directory: entregador/android-play
+        env:
+          PITACCO_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.PITACCO_PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          PITACCO_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.PITACCO_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          PITACCO_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PITACCO_PLAY_UPLOAD_KEY_PASSWORD }}
+          PITACCO_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.PITACCO_PLAY_UPLOAD_KEY_ALIAS }}
+          PITACCO_PLAY_UPLOAD_CERT_SHA256: ${{ vars.PITACCO_PLAY_UPLOAD_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${PITACCO_PLAY_UPLOAD_KEYSTORE_BASE64:?Dedicated Play upload key missing}"
+          export PITACCO_PLAY_UPLOAD_KEYSTORE=$(mktemp)
+          trap 'rm -f "$PITACCO_PLAY_UPLOAD_KEYSTORE"' EXIT
+          printf '%s' "$PITACCO_PLAY_UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$PITACCO_PLAY_UPLOAD_KEYSTORE"
+          unset PITACCO_PLAY_UPLOAD_KEYSTORE_BASE64
+          bash sign-aab.sh app/build/outputs/bundle/release/app-release.aab distribution
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pitacco-Entregador-Play-AAB-assinado
+          path: entregador/android-play/distribution/
+          if-no-files-found: error
+          retention-days: 7
