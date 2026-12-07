@@ -1,0 +1,156 @@
+name: Pitacco Entregador — validar edição Google Play
+on:
+  pull_request:
+    paths:
+      - 'entregador/android-play/**'
+      - 'entregador/android-app/**'
+      - 'entregador/app-update-ui.mjs'
+      - '.github/workflows/courier-google-play.yml'
+      - 'entregador/play-edition.test.mjs'
+  workflow_dispatch:
+    inputs:
+      approved_revision:
+        description: SHA completo da revisão APK homologada pelo proprietário
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Check channel isolation
+        run: node --test entregador/play-edition.test.mjs
+      - name: Prepare shared approved notification audio
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+          python3 entregador/android-app/generate-alert.py
+          python3 entregador/android-app/verify-voice-alert.py
+      - name: Compile API 36 AAB and inspectable APK (no official keys)
+        working-directory: entregador/android-play
+        run: |
+          set -euo pipefail
+          bash install-sdk.sh
+          gradle --no-daemon bundleRelease assembleRelease
+      - name: Verify actual binary permissions, identity and bundle
+        working-directory: entregador/android-play
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          aab=app/build/outputs/bundle/release/app-release.aab
+          test -s "$apk"
+          test -s "$aab"
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$aapt" dump badging "$apk" | grep -F "package: name='br.com.pitacco.entregador'" | grep -F "versionCode='43'" | grep -F "versionName='2.0.22'"
+          "$aapt" dump badging "$apk" | grep -F "targetSdkVersion:'36'"
+          "$aapt" dump permissions "$apk" > /tmp/permissions.txt
+          grep -F 'android.permission.ACCESS_FINE_LOCATION' /tmp/permissions.txt
+          grep -F 'android.permission.FOREGROUND_SERVICE_LOCATION' /tmp/permissions.txt
+          if grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' /tmp/permissions.txt; then exit 1; fi
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > /tmp/manifest.txt
+          if grep -F 'br.com.pitacco.entregador.updater' /tmp/manifest.txt; then exit 1; fi
+          unzip -tq "$aab"
+          unzip -l "$aab" | grep -F 'base/manifest/AndroidManifest.xml'
+          echo 'Play AAB compiled. Unsigned and not published.'
+      - name: Exercise bundle signing with isolated temporary upload key
+        working-directory: entregador/android-play
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          export PITACCO_PLAY_UPLOAD_KEYSTORE="$tmp/upload.p12"
+          export PITACCO_PLAY_UPLOAD_KEY_ALIAS=ci-upload
+          export PITACCO_PLAY_UPLOAD_KEYSTORE_PASSWORD=isolated-ci-password
+          export PITACCO_PLAY_UPLOAD_KEY_PASSWORD="$PITACCO_PLAY_UPLOAD_KEYSTORE_PASSWORD"
+          keytool -genkeypair -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10 -dname 'CN=Pitacco CI only' -keystore "$PITACCO_PLAY_UPLOAD_KEYSTORE" -alias "$PITACCO_PLAY_UPLOAD_KEY_ALIAS" -storepass:env PITACCO_PLAY_UPLOAD_KEYSTORE_PASSWORD
+          export PITACCO_PLAY_UPLOAD_CERT_SHA256
+          PITACCO_PLAY_UPLOAD_CERT_SHA256=$(keytool -exportcert -keystore "$PITACCO_PLAY_UPLOAD_KEYSTORE" -alias "$PITACCO_PLAY_UPLOAD_KEY_ALIAS" -storepass:env PITACCO_PLAY_UPLOAD_KEYSTORE_PASSWORD | sha256sum | cut -d' ' -f1)
+          bash sign-aab.sh app/build/outputs/bundle/release/app-release.aab "$tmp/signed"
+          (cd "$tmp/signed" && sha256sum -c SHA256-AAB.txt)
+          export PITACCO_PLAY_UPLOAD_CERT_SHA256=$(printf '%064d' 0)
+          if bash sign-aab.sh app/build/outputs/bundle/release/app-release.aab "$tmp/wrong"; then exit 1; fi
+          test ! -e "$tmp/wrong"
+
+  signed-bundle:
+    # No production credentials in pull requests and no Play Console submission.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify owner's recorded approval and exact official APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_REVISION: ${{ inputs.approved_revision }}
+        run: |
+          set -euo pipefail
+          [[ "$APPROVED_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$APPROVED_REVISION" HEAD
+          test "$(jq -r '.revision // ""' entregador/android-play/release-approval.json)" = "$APPROVED_REVISION"
+          version=$(jq -r '.version // ""' entregador/android-play/release-approval.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="pitacco-entregador-v${version}-${APPROVED_REVISION:0:12}"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/approved-apk-release.json"
+          test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$APPROVED_REVISION"
+          node entregador/android-play/approval-gate.mjs entregador/android-play/release-approval.json "$RUNNER_TEMP/approved-apk-release.json" "$APPROVED_REVISION"
+          git checkout --detach "$APPROVED_REVISION"
+          node --test entregador/play-edition.test.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build bundle with official Firebase registration
+        env:
+          PITACCO_FIREBASE_ANDROID_JSON: ${{ secrets.PITACCO_FIREBASE_ANDROID_JSON }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${PITACCO_FIREBASE_ANDROID_JSON:?Official Firebase configuration missing}"
+          trap 'rm -f entregador/android-play/app/google-services.json' EXIT
+          printf '%s' "$PITACCO_FIREBASE_ANDROID_JSON" > entregador/android-play/app/google-services.json
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+          python3 entregador/android-app/generate-alert.py
+          python3 entregador/android-app/verify-voice-alert.py
+          cd entregador/android-play
+          trap 'rm -f app/google-services.json' EXIT
+          bash install-sdk.sh
+          gradle --no-daemon bundleRelease
+      - name: Sign using dedicated Play upload key and verify certificate
+        working-directory: entregador/android-play
+        env:
+          PITACCO_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.PITACCO_PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          PITACCO_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.PITACCO_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          PITACCO_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PITACCO_PLAY_UPLOAD_KEY_PASSWORD }}
+          PITACCO_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.PITACCO_PLAY_UPLOAD_KEY_ALIAS }}
+          PITACCO_PLAY_UPLOAD_CERT_SHA256: ${{ vars.PITACCO_PLAY_UPLOAD_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${PITACCO_PLAY_UPLOAD_KEYSTORE_BASE64:?Dedicated Play upload key missing}"
+          export PITACCO_PLAY_UPLOAD_KEYSTORE=$(mktemp)
+          trap 'rm -f "$PITACCO_PLAY_UPLOAD_KEYSTORE"' EXIT
+          printf '%s' "$PITACCO_PLAY_UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$PITACCO_PLAY_UPLOAD_KEYSTORE"
+          unset PITACCO_PLAY_UPLOAD_KEYSTORE_BASE64
+          bash sign-aab.sh app/build/outputs/bundle/release/app-release.aab distribution
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pitacco-Entregador-Play-AAB-assinado
+          path: entregador/android-play/distribution/
+          if-no-files-found: error
+          retention-days: 7

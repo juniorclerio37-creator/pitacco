@@ -4,7 +4,7 @@ import {discoverCourierReleaseWithFallback,compareCourierVersions} from './app-u
 export function mountCourierUpdateUI({client,onOpenSettings,onVersion,request=fetch,clock=()=>Date.now()}){
  const $=id=>document.getElementById(id);
  const native=window.PitaccoUpdater?.postMessage?window.PitaccoUpdater:null;
- const state={installed:null,latest:null,lastCheck:0,checking:false};
+ const state={installed:null,latest:null,lastCheck:0,checking:false,play:false};
  const installed=$('courierInstalledVersion'),status=$('courierUpdateStatus');
  const action=$('installCourierUpdate'),hint=$('courierUpdateHint');
  const check=$('checkCourierUpdate');
@@ -30,7 +30,7 @@ export function mountCourierUpdateUI({client,onOpenSettings,onVersion,request=fe
   }
  }
  async function refresh(force=false) {
-  if(state.checking)return;
+  if(state.checking||state.play)return;
   if(native&&!state.installed){native.postMessage('version');return;}
   if(!force&&state.lastCheck&&clock()-state.lastCheck<60*60*1000)return;
   state.checking=true;check.disabled=true;
@@ -48,6 +48,16 @@ export function mountCourierUpdateUI({client,onOpenSettings,onVersion,request=fe
  if(native) {
   native.addEventListener('message',event=>{
    const data=String(event.data||'');
+   if(data.startsWith('version:play:')){
+    state.play=true;
+    state.latest=null;
+    state.installed=data.slice('version:play:'.length);
+    if(/^[0-9]+[.][0-9]+[.][0-9]+$/.test(state.installed))onVersion?.(state.installed);
+    installed.textContent='Versão instalada: '+state.installed+' • Google Play';
+    action.hidden=true;hint.hidden=true;check.hidden=true;
+    message('As atualizações deste aplicativo são distribuídas pela Google Play.','info');
+    return;
+   }
    if(data.startsWith('version:')){
     state.installed=data.slice(8);
     if(/^[0-9]+[.][0-9]+[.][0-9]+$/.test(state.installed))onVersion?.(state.installed);
@@ -82,7 +92,7 @@ export function mountCourierUpdateUI({client,onOpenSettings,onVersion,request=fe
   else void refresh(true);
  });
  action.addEventListener('click',()=>{
-  if(!native||!state.latest)return;
+  if(state.play||!native||!state.latest)return;
   action.disabled=true;
   native.postMessage('install:'+JSON.stringify({
    version:state.latest.version,url:state.latest.url,
