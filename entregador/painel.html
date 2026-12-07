@@ -1009,8 +1009,6 @@ async function collectCourierOrder(d){
   const {error}=await sb.rpc("pitacco_driver_collect",{p_delivery:d.id});
   if(error)throw Error(error.message||"Não foi possível confirmar a coleta");
   let notice="Coleta registrada no Pitacco. Confirme a saída da rota quando todos os pedidos estiverem coletados.";
-  if(isMerchantIfoodDelivery(d))
-   notice="Coleta registrada no Pitacco. O iFood será avisado quando você tocar em Sair para entrega.";
   try{await refresh(true);}catch{notice+=" Atualize a lista para conferir a coleta.";}
   message(notice,notice.includes("Atualize a lista")?"warning":"success");
   return true;
@@ -1035,7 +1033,7 @@ async function departCourierRoute(d){
  try{
   const args=d.batch_id?{p_batch:d.batch_id}:{p_delivery:d.id};
   const name=d.batch_id?"pitacco_driver_depart":"pitacco_driver_depart_single";
-  const {targets,confirmed,submitted,pending,problems}=await recordDepartureAndDispatch({
+  const {pending,problems}=await recordDepartureAndDispatch({
    selected:d,deliveries:assignedDeliveries,
    depart:async()=>{
     const {error}=await sb.rpc(name,args);
@@ -1043,16 +1041,13 @@ async function departCourierRoute(d){
    },
    dispatch:stop=>sendIfoodDispatch(stop)
   });
-  let notice="Saída para entrega registrada no Pitacco.";
-  if(targets.length){
-   const sent=confirmed+submitted;
-   notice+=sent?" Despacho iFood enviado/confirmado em "+sent+" pedido(s).":"";
-   if(submitted)notice+=" Aguarde a confirmação DISPATCHED do iFood.";
-   if(pending||problems.length)
-    notice+=" Atenção: "+(pending+problems.length)+" despacho(s) iFood pendente(s). Use Sincronizar despacho no pedido.";
-   if(problems.some(x=>/incerta|uncertain/i.test(x)))
-    notice+=" Há despacho de situação incerta: confira diretamente no iFood antes de tentar novamente.";
-  }
+  // A saída local foi registrada. Uma solicitação aceita pelo iFood ainda
+  // não confirma DISPATCHED, mas não exige ação do entregador.
+  let notice="Saída para entrega registrada.";
+  if(pending||problems.length)
+   notice+=" Atenção: não foi possível confirmar a sincronização de "+(pending+problems.length)+" pedido(s). Se necessário, use a opção de sincronização no pedido.";
+  if(problems.some(x=>/incerta|uncertain/i.test(x)))
+   notice+=" Há despacho de situação incerta: confira diretamente no iFood antes de tentar novamente.";
   try{await refresh(true);}catch{notice+=" Atualize a lista quando houver conexão.";}
   message(notice,/(Atenção:|pendente|situação incerta|aguarde|atualize a lista)/i.test(notice)?"warning":"success");
   return true;
@@ -1064,9 +1059,9 @@ async function retryIfoodDispatch(d){
  try{
   const result=await sendIfoodDispatch(d);
   const state=ifoodDispatchOutcome(result);
-  message(state==="confirmed"?"Despacho confirmado pelo iFood.":
-   state==="submitted"?"Despacho enviado ao iFood; aguardando o evento DISPATCHED.":
-   "Despacho ainda pendente no iFood. Confira a situação antes de tentar novamente.");
+  if(state==="confirmed"||state==="submitted")
+   message("Sincronização solicitada.","success");
+  else message("Não foi possível confirmar a sincronização. Confira a situação antes de tentar novamente.","warning");
  }catch(err){message("Não foi possível sincronizar o despacho iFood: "+String(err?.message||err))}
  finally{busy=false}
 }

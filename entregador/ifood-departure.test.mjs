@@ -96,3 +96,14 @@ test("backend impede despacho antes da saída; sem entrega automática nem açã
  assert.match(html,/Sincronizar despacho com iFood/);
  assert.match(html,/pitacco_driver_depart_single/);
 });
+
+test("saída registrada não exibe espera normal de confirmação do iFood",()=>{
+ const page=readFileSync(new URL("./painel.html",import.meta.url),"utf8");
+ const departure=page.slice(page.indexOf("async function departCourierRoute(d){"),page.indexOf("async function retryIfoodDispatch(d){"));
+ assert.match(departure,/Saída para entrega registrada\./);
+ assert.match(departure,/recordDepartureAndDispatch\(/);
+ assert.match(departure,/if\(pending\|\|problems\.length\)/);
+ assert.doesNotMatch(departure,/Aguarde a confirmação DISPATCHED|Despacho iFood enviado\/confirmado/);
+ const collect=page.slice(page.indexOf("async function collectCourierOrder(d){"),page.indexOf("async function sendIfoodDispatch(d){"));
+ assert.doesNotMatch(collect,/O iFood será avisado/);
+});
