@@ -1,25 +1,31 @@
+import {createIfoodShippingVaultReader} from '../_shared/ifood-shipping-vault-runtime.mjs';
 import {buildShippingRequest} from './requests.mjs';
 const root='https://merchant-api.ifood.com.br';
 const env=(k:string)=>Deno.env.get(k)||'';
 const url=env('SUPABASE_URL'),svc=env('SUPABASE_SERVICE_ROLE_KEY'),pub=env('SUPABASE_ANON_KEY');
-const clientId=env('IFOOD_CLIENT_ID'),clientSecret=env('IFOOD_CLIENT_SECRET');
+const legacyClientId=env('IFOOD_CLIENT_ID'),legacyClientSecret=env('IFOOD_CLIENT_SECRET');
+const readShippingVault=createIfoodShippingVaultReader({env,rpc});
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const origins=new Set(['https://admin.pitacco.com.br','https://app.pitacco.com.br','http://tauri.localhost','https://tauri.localhost']);
-let token='',expires=0;
+let token='',expires=0,tokenIdentity='';
+type TestCredential={clientId:string,clientSecret:string,revision:number};
 async function rpc(name:string,body:unknown){
  const r=await fetch(url+'/rest/v1/rpc/'+name,{method:'POST',headers:{apikey:svc,authorization:'Bearer '+svc,'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(6000),redirect:'error'});
  if(!r.ok)throw Error('context');
  return r.json();
 }
-async function access(force=false){
+async function access(credential:TestCredential,force=false){
+ const {clientId,clientSecret,revision}=credential;
+ const identity=clientId+':'+revision;
+ if(identity!==tokenIdentity){token='';expires=0;tokenIdentity=identity;}
  if(!force&&token&&Date.now()<expires)return token;
  const r=await fetch(root+'/authentication/v1.0/oauth/token',{method:'POST',body:new URLSearchParams({grantType:'client_credentials',clientId,clientSecret}),signal:AbortSignal.timeout(8000),redirect:'error'});
  if(!r.ok)throw Error('oauth-'+r.status);
  const d=await r.json();if(typeof d.accessToken!=='string'||!Number.isFinite(Number(d.expiresIn))||Number(d.expiresIn)<=0)throw Error('oauth-response');
  token=d.accessToken;expires=Date.now()+Math.max(0,Number(d.expiresIn)-60)*1000;return token;
 }
-async function provider(request:any){
- const a=await access();const r=await fetch(root+request.path,{method:request.method,headers:{authorization:'Bearer '+a,'content-type':'application/json'},...(request.body?{body:JSON.stringify(request.body)}:{}),signal:AbortSignal.timeout(10000),redirect:'error'});
+async function providerRequest(credential:TestCredential,request:any){
+ const a=await access(credential);const r=await fetch(root+request.path,{method:request.method,headers:{authorization:'Bearer '+a,'content-type':'application/json'},...(request.body?{body:JSON.stringify(request.body)}:{}),signal:AbortSignal.timeout(10000),redirect:'error'});
  if(r.status===401)token='';
  const d=await r.json().catch(()=>null);
  const code=typeof d?.code==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(d.code)?d.code:null;
@@ -38,7 +44,7 @@ Deno.serve(async req=>{
  if(origin&&!origins.has(origin))return reply(403,{error:'Origem não autorizada.'});
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
  if(req.method!=='POST')return reply(405,{error:'Use POST.'});
- if(!svc||!pub||!clientId||!clientSecret)return reply(503,{error:'Aplicativo de testes não configurado.'});
+ if(!svc||!pub||(!readShippingVault&&(!legacyClientId||!legacyClientSecret)))return reply(503,{error:'Aplicativo de testes não configurado.'});
  if(!/^Bearer \S+$/.test(auth))return reply(401,{error:'Faça login no Pitacco.'});
  try{
   const raw=await req.text();if(raw.length>4096)return reply(413,{error:'Solicitação inválida.'});
@@ -47,7 +53,12 @@ Deno.serve(async req=>{
   if(auth!=='Bearer '+svc){const r=await fetch(url+'/auth/v1/user',{headers:{apikey:pub,authorization:auth},signal:AbortSignal.timeout(6000),redirect:'error'});if(!r.ok)return reply(401,{error:'Sessão inválida.'});actor=(await r.json()).id;if(!uuid.test(actor??''))return reply(401,{error:'Conta inválida.'});}
   if(['inside_quote','details','booking_status','request_driver','cancel_driver'].includes(d.action)&&!uuid.test(d.order_id??''))return reply(400,{error:'Selecione um pedido de teste.'});
   let ctx:any;try{ctx=await rpc('pitacco_ifood_shipping_test_context',{p_store:d.store_id,p_actor:actor,p_order:['inside_quote','details','booking_status','request_driver','cancel_driver'].includes(d.action)?d.order_id:null})}catch{return reply(403,{error:'Apenas loja de homologação autorizada.'})}
-  if(d.action==='status')return reply(200,{environment:'test',client_id:clientId,merchant_id:ctx.merchant_id,orders:ctx.orders,has_location:ctx.store_latitude!=null&&ctx.store_longitude!=null,mutations_enabled:true,external_create_enabled:true});
+  let credential:TestCredential;
+  try{credential=readShippingVault?await readShippingVault():{clientId:legacyClientId,clientSecret:legacyClientSecret,revision:0};}
+  catch{return reply(503,{error:'Credencial de homologação ativa indisponível. Confira Client ID e revisão no servidor.'});}
+  const {clientId}=credential;
+  const provider=(request:any)=>providerRequest(credential,request);
+  if(d.action==='status')return reply(200,{environment:'test',client_id:clientId,credential_source:readShippingVault?'vault':'server',credential_revision:credential.revision,merchant_id:ctx.merchant_id,orders:ctx.orders,has_location:ctx.store_latitude!=null&&ctx.store_longitude!=null,mutations_enabled:true,external_create_enabled:true});
   if(d.action==='poll_evidence'){
    const evidence=await rpc('pitacco_ifood_shipping_test_poll_evidence',{p_merchant:ctx.merchant_id});
    return reply(200,{...evidence,environment:'test',client_id:clientId,merchant_id:ctx.merchant_id});
@@ -56,7 +67,7 @@ Deno.serve(async req=>{
    // Compare the official test application before requesting a new token. Never
    // substitute a production credential, and never return a token or secret.
    if(!uuid.test(d.expected_client_id??'')||d.expected_client_id!==clientId)return reply(409,{error:'Client ID diferente do aplicativo de teste informado.'});
-   try{await access(true);return reply(200,{authenticated:true,client_id:clientId,checked_at:new Date().toISOString()});}
+   try{await access(credential,true);return reply(200,{authenticated:true,client_id:clientId,checked_at:new Date().toISOString()});}
    catch(e){const m=e instanceof Error?e.message:'';return reply(200,{authenticated:false,client_id:clientId,checked_at:new Date().toISOString(),provider_http:/^oauth-\d{3}$/.test(m)?Number(m.slice(6)):null});}
   }
   const external=(action:string,data:unknown={})=>rpc('pitacco_ifood_shipping_external_test',{p_store:d.store_id,p_actor:actor,p_action:action,p_data:data});
