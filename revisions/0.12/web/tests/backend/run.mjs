@@ -201,6 +201,9 @@ console.log('PASS effective Flex cycle rates, invoice history and store override
 await db.exec('update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton');
 await db.exec(await fs.readFile(new URL('mandatory-plan.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS SQL regression mandatory-plan.test.sql');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/admin-store-plan-change.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('admin-store-plan-change.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS SQL regression admin-store-plan-change.test.sql');
 // Optional atomic rollback rehearsal on the same isolated PostgreSQL baseline.
 // This is never enabled for a remote or local production database.
 if(process.env.PITACCO_CI_UNIFIED_ROLLBACK==='1'){
