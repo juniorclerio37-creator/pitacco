@@ -76,4 +76,22 @@ end $f$;
 revoke all on function public.pitacco_partner_vault_status(text),public.pitacco_partner_vault_claim(text,bigint,text),public.pitacco_partner_vault_commit(uuid,text,text,text,text),public.pitacco_partner_vault_retest_read(uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_partner_vault_status(text),public.pitacco_partner_vault_claim(text,bigint,text) to authenticated;
 grant execute on function public.pitacco_partner_vault_commit(uuid,text,text,text,text),public.pitacco_partner_vault_retest_read(uuid,text) to service_role;
+-- Service-only lookup for the explicitly enabled central Shipping test runtime.
+-- Never returns production or per-store credentials. Caller decrypts using the
+-- existing authenticated envelope context and pins the expected application ID.
+create or replace function public.pitacco_ifood_shipping_vault_runtime(p_revision bigint)
+returns jsonb language plpgsql stable security definer set search_path='' as $f$
+declare v pitacco_private.integration_credential_vault%rowtype;
+begin
+ select * into v from pitacco_private.integration_credential_vault
+ where provider='ifood-shipping' and environment='sandbox' and store_id is null
+ order by revision desc limit 1;
+ if not found or v.revoked_at is not null or v.revision is distinct from p_revision then
+  raise exception 'Credencial de teste indisponível' using errcode='42501';
+ end if;
+ return jsonb_build_object('version',1,'key_id',v.key_id,'iv',v.iv,'ciphertext',v.ciphertext,'revision',v.revision);
+end $f$;
+revoke all on function public.pitacco_ifood_shipping_vault_runtime(bigint) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_ifood_shipping_vault_runtime(bigint) to service_role;
+
 commit;
