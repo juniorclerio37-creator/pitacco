@@ -73,7 +73,7 @@ export default function IfoodShippingTest({client,store}){
   {diagError&&<p role="alert">{diagError}</p>}
   {evidence&&<section aria-label="Registros reais do polling">
    <h5>Agendador existente</h5>
-   {evidence.scheduler?.available?(evidence.scheduler.jobs.length?evidence.scheduler.jobs.map((j,i)=><p key={i}>{j.active?'Ativo':'Inativo'} · Intervalo: {j.schedule} · Destino: {j.target==='pitacco_api'?'API Pitacco':j.target==='legacy_cloud'?'Supabase Cloud antigo — conferir VPS':'Outro destino — verificar'}</p>):<p>Agendador não localizado.</p>):<p>Diagnóstico do agendador indisponível.</p>}
+   {evidence.scheduler?.available?(evidence.scheduler.jobs.length?evidence.scheduler.jobs.map((j,i)=><p key={i}>{j.active?'Ativo':'Inativo'} · Intervalo: {j.schedule} · Destino: {j.target==='pitacco_internal_gateway'?'Gateway interno da VPS':j.target==='pitacco_api'?'API Pitacco':j.target==='legacy_cloud'?'Supabase Cloud antigo — conferir VPS':'Outro destino — verificar'}</p>):<p>Agendador não localizado.</p>):<p>Diagnóstico do agendador indisponível.</p>}
    <p>Consulta: {stamp(evidence.checked_at)} · Último sucesso: {stamp(evidence.last_poll_ok)}</p>
    <p>Próxima elegibilidade: {stamp(evidence.poll_after)} · Reserva ativa: {evidence.lease_active?'sim':'não'}</p>
    <p>Últimas 24 horas, até 30 registros por lista. Registros anteriores à atualização podem não possuir Client ID ou início da requisição. Confirme também no Developer Portal.</p>
