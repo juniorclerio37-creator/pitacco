@@ -26,7 +26,7 @@ grant execute on function public.pitacco_ifood_shipping_test_finish_evidence(uui
 
 -- Expose only schedule metadata, never cron command text or queue secrets.
 create or replace function pitacco_private.ifood_shipping_scheduler_summary()
-returns jsonb language plpgsql stable security invoker set search_path='' as $
+returns jsonb language plpgsql stable security invoker set search_path='' as $scheduler$
 declare result jsonb;
 begin
  if to_regclass('cron.job') is null then
@@ -44,7 +44,7 @@ begin
  return result;
 exception when insufficient_privilege or undefined_table or undefined_column then
  return jsonb_build_object('available',false,'reason','cron_metadata_unavailable');
-end $;
+end $scheduler$;
 revoke all on function pitacco_private.ifood_shipping_scheduler_summary() from public,anon,authenticated;
 
 -- Read-only diagnostics for the existing Shipping test worker; no extra polling.
