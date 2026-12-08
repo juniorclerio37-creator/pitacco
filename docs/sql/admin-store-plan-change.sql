@@ -299,6 +299,21 @@ end $fn$;
 revoke all on function public.pitacco_asaas_finish_fixo_expiry(uuid,uuid,text,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_asaas_finish_fixo_expiry(uuid,uuid,text,text,text) to service_role;
 
+
+-- Applies even before a provider reservation has been created.
+create or replace function pitacco_private.fixo_invoice_after_deadline(p_invoice uuid)
+returns boolean language sql stable security definer set search_path='' as $fn$
+ select exists(select 1 from pitacco_private.commercial_invoices i
+ join pitacco_private.commercial_contracts c on c.id=i.contract_id
+ join pitacco_private.fixo_prepaid_state f on f.contract_id=c.id
+ left join pitacco_private.subscription_admin_controls adm on adm.store_id=c.store_id
+ where i.id=p_invoice and c.plan_code='complete' and i.kind='monthly'
+ and (f.activated_at is null or i.due_at=f.paid_until)
+ and now()>=greatest(i.due_at,case when f.activated_at is not null then f.paid_until when f.first_trial_grace then greatest(f.first_due_at,adm.trial_extension_until) else f.first_due_at end)+interval '48 hours'
+ and not exists(select 1 from pitacco_private.commercial_manual_payments p where p.invoice_id=i.id))
+$fn$;
+revoke all on function pitacco_private.fixo_invoice_after_deadline(uuid) from public,anon,authenticated,service_role;
+
 -- Once external expiry is being reconciled, prevent new checkout links or
 -- payment reservations. Settlement of already-paid charges remains available.
 do $expiry_guard$
@@ -306,7 +321,7 @@ declare d text; a text:='if not found then raise exception ''Cobrança indispon�
 begin
  d:=pg_get_functiondef('public.pitacco_asaas_reserve_charge(uuid,uuid,text)'::regprocedure);
  if strpos(d,a)=0 then raise exception 'Asaas reservation guard changed';end if;
- execute replace(d,a,a||' if pitacco_private.fixo_external_expiry_eligible(p_invoice) or exists(select 1 from pitacco_private.fixo_asaas_expiry_jobs q where q.invoice_id=p_invoice and q.state<>''paid'') then raise exception ''Cobrança Fixo expirada em conciliação'';end if;');
+ execute replace(d,a,a||' if pitacco_private.fixo_invoice_after_deadline(p_invoice) or exists(select 1 from pitacco_private.fixo_asaas_expiry_jobs q where q.invoice_id=p_invoice and q.state<>''paid'') then raise exception ''Cobrança Fixo expirada em conciliação'';end if;');
  -- Put confirmed cancellation ahead of the generic deleted-webhook incident.
  d:=pg_get_functiondef('public.pitacco_commercial_invoices(uuid,integer)'::regprocedure);
  a:='case when pitacco_private.asaas_current_resolution(i.id)=''recovery_due''';
