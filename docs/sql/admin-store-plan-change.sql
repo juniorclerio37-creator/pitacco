@@ -55,10 +55,14 @@ begin
  foreach fn in array array['pitacco_private.guard_prepaid_request_cancel()'::regprocedure,'pitacco_private.guard_prepaid_plan_request()'::regprocedure] loop
   d:=pg_get_functiondef(fn);
   a:='where request_id=old.id';
-  if strpos(d,a)=0 then raise exception 'Prepaid cancellation guard changed';end if;
+  if strpos(d,a)=0 then a:='where fp.request_id=old.id';end if;
+  if strpos(d,a)=0 then raise exception 'Prepaid cancellation guard changed: %',fn;end if;
   execute replace(d,a,a||' and not exists(select 1 from pitacco_private.fixo_unpaid_cancellations z join pitacco_private.fixo_prepaid_state f on f.contract_id=z.contract_id where f.request_id=old.id)');
  end loop;
  -- Historical closed contracts must not prevent a fresh selection.
+ -- Allow a new contract on the same day after a genuinely ended contract.
+ alter table pitacco_private.commercial_contracts drop constraint if exists commercial_contracts_store_day_plan_key;
+ create unique index if not exists commercial_contracts_open_store_day_plan on pitacco_private.commercial_contracts(store_id,effective_from,plan_code) where valid_until_at is null;
  d:=pg_get_functiondef('pitacco_private.schedule_requested_contract(uuid,date,text)'::regprocedure);
  a:='if exists(select 1 from pitacco_private.commercial_contracts c where c.store_id=r.store_id) and';
  if strpos(d,a)=0 then raise exception 'Contract scheduling guard changed';end if;
@@ -67,7 +71,7 @@ begin
  d:=pg_get_functiondef('public.pitacco_commercial_invoices(uuid,integer)'::regprocedure);
  a:='pitacco_private.commercial_invoice_status(i.amount_cents,b.amount_cents,b.state,p.invoice_id is not null,i.due_at,i.grace_until) end as status';
  if strpos(d,a)=0 then raise exception 'Invoice display changed';end if;
- execute replace(d,a,'case when exists(select 1 from pitacco_private.fixo_unpaid_cancellations z where z.contract_id=i.contract_id) then ''cancelled'' else pitacco_private.commercial_invoice_status(i.amount_cents,b.amount_cents,b.state,p.invoice_id is not null,i.due_at,i.grace_until) end end as status');
+ execute replace(d,a,'case when exists(select 1 from pitacco_private.fixo_unpaid_cancellations z where z.contract_id=i.contract_id) and coalesce((b.details->>''cancelled_unpaid_fixo'')::boolean,false) then ''cancelled'' else pitacco_private.commercial_invoice_status(i.amount_cents,b.amount_cents,b.state,p.invoice_id is not null,i.due_at,i.grace_until) end end as status');
  d:=pg_get_functiondef('public.pitacco_merchant_plan_options(uuid)'::regprocedure);
  a:='fp.request_id=c.id and fp.activated_at is null';
  if strpos(d,a)=0 then raise exception 'Plan status display changed';end if;
