@@ -10,7 +10,7 @@ async function readBounded(request){
  try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>8192)throw Error('invalid_body');raw+=decoder.decode(value,{stream:true})}return JSON.parse(raw+decoder.decode())}
  finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
 }
-export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,keyId,masterKey,ifoodProductionId,ifoodDistributedId,fetcher=fetch}){
+export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,keyId,masterKey,ifoodProductionId,ifoodDistributedId,ifoodDistributedConfigured=false,fetcher=fetch}){
  const validConfig=typeof supabaseUrl==='string'&&!!publicKey&&!!serviceKey&&/^[a-zA-Z0-9_-]{1,64}$/.test(keyId||'')&&masterKey instanceof Uint8Array&&masterKey.length===32;
  async function rpc(name,body,authorization,key){
   return fetcher(new URL('/rest/v1/rpc/'+name,supabaseUrl),{method:'POST',headers:{authorization,apikey:key,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(6000)});
@@ -67,8 +67,8 @@ export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,ke
     if(provider==='ifood-shipping'){
      // This is a staged credential only. A successful OAuth probe does not
      // prove test environment; do not accept known commercial application IDs.
-     if(!ifoodProductionId||!ifoodDistributedId)return reply(503,{error:'Identidade comercial não configurada para comparação segura.'});
-     if([ifoodProductionId,ifoodDistributedId].some(id=>id.toLowerCase()===credentials.client_id.toLowerCase()))return reply(400,{error:'Aplicativo comercial não permitido no cofre de homologação.'});
+     if(!uuid.test(ifoodProductionId||'')||Boolean(ifoodDistributedId)!==ifoodDistributedConfigured||(ifoodDistributedId&&!uuid.test(ifoodDistributedId)))return reply(503,{error:'Identidade comercial não configurada para comparação segura.'});
+     if([ifoodProductionId,ifoodDistributedId].filter(Boolean).some(id=>id.toLowerCase()===credentials.client_id.toLowerCase()))return reply(400,{error:'Aplicativo comercial não permitido no cofre de homologação.'});
     }
     let probe;try{probe=await probePartnerSandbox(provider,credentials,{fetcher})}catch{return reply(422,{error:'Autenticação não confirmada pelo parceiro.'})}
     if(save){
