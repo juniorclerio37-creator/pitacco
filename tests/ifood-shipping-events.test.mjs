@@ -46,3 +46,23 @@ test('poll logs actual vault token application instead of legacy environment ide
  const p=createShippingTestPoller({clientId:legacy,rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];return true},token:async()=>({accessToken:'fixture',clientId:actual}),timeout:()=>undefined,fetcher:async(u,x)=>{assert.equal(x.headers.authorization,'Bearer fixture');return {status:204,ok:true}},enqueue:async()=>{},process:async()=>{},logger:{warn:()=>{}}});
  await p.poll();assert.equal(calls.at(-1)[1].p_client,actual);
 });
+
+test('Shipping vault reader disabled by default; pins latest exact revision and rejects commercial IDs',async()=>{
+ const {createIfoodShippingVaultReader}=await import('../supabase/functions/_shared/ifood-shipping-vault-runtime.mjs');
+ const {sealCredentials}=await import('../supabase/functions/_shared/integration-credential-crypto.mjs');
+ const id='55555555-5555-4555-8555-555555555555',prod='66666666-6666-4666-8666-666666666666',dist='77777777-7777-4777-8777-777777777777';
+ const key=new Uint8Array(32).fill(19),revision=1,keyId='fixture-key';
+ const cfg={IFOOD_SHIPPING_TEST_VAULT_CLIENT_ID:id,IFOOD_SHIPPING_TEST_VAULT_REVISION:'1',IFOOD_PRODUCTION_CLIENT_ID:prod,IFOOD_PRODUCTION_CLIENT_SECRET:'fixture-production',IFOOD_DISTRIBUTED_CLIENT_ID:dist,PITACCO_INTEGRATION_MASTER_KEY_ID:keyId,PITACCO_INTEGRATION_MASTER_KEY:btoa(String.fromCharCode(...key))};
+ const envelope={...await sealCredentials({client_id:id,client_secret:'fixture-test-secret'},{provider:'ifood-shipping',environment:'sandbox',storeId:null,revision},keyId,key),revision};
+ let reads=0;const rpc=async(n,b)=>{reads++;assert.equal(n,'pitacco_ifood_shipping_vault_runtime');assert.deepEqual(b,{p_revision:1});return envelope};
+ assert.equal(createIfoodShippingVaultReader({env:()=>'',rpc}),null);
+ const reader=createIfoodShippingVaultReader({env:k=>cfg[k],rpc});
+ assert.deepEqual(await reader(),{clientId:id,clientSecret:'fixture-test-secret',revision:1});
+ const mismatch=createIfoodShippingVaultReader({env:k=>k==='IFOOD_SHIPPING_TEST_VAULT_CLIENT_ID'?'88888888-8888-4888-8888-888888888888':cfg[k],rpc});
+ await assert.rejects(mismatch,/identity-mismatch/);
+ const commercial=createIfoodShippingVaultReader({env:k=>k==='IFOOD_SHIPPING_TEST_VAULT_CLIENT_ID'?prod:cfg[k],rpc});
+ await assert.rejects(commercial,/activation-invalid/);
+ assert.equal(reads,2);
+ const stale=createIfoodShippingVaultReader({env:k=>cfg[k],rpc:async()=>({...envelope,revision:2})});
+ await assert.rejects(stale,/revision-unavailable/);
+});
