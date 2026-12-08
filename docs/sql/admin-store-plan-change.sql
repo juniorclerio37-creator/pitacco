@@ -13,22 +13,27 @@ revoke all on pitacco_private.fixo_unpaid_cancellations from public,anon,authent
 
 create or replace function pitacco_private.cancel_unpaid_fixo_local(p_store uuid,p_actor uuid,p_reason text,p_force boolean)
 returns boolean language plpgsql security definer set search_path='' as $fn$
-declare c pitacco_private.commercial_contracts%rowtype; f pitacco_private.fixo_prepaid_state%rowtype;
+declare c pitacco_private.commercial_contracts%rowtype; f pitacco_private.fixo_prepaid_state%rowtype; expiry timestamptz;
 begin
  perform 1 from public.stores where id=p_store for update;
  select cc.* into c from pitacco_private.commercial_contracts cc join pitacco_private.fixo_prepaid_state fp on fp.contract_id=cc.id
- where cc.store_id=p_store and cc.plan_code='complete' and cc.valid_until_at is null and fp.activated_at is null
+ where cc.store_id=p_store and cc.plan_code='complete' and cc.valid_until_at is null and (fp.activated_at is null or fp.paid_until+interval '48 hours'<=now())
  order by cc.created_at desc limit 1;
  if not found then return false;end if;
  -- Serialize with charge reservation and settlement before inspecting evidence.
  perform 1 from pitacco_private.commercial_invoices where contract_id=c.id order by id for update;
  select * into f from pitacco_private.fixo_prepaid_state where contract_id=c.id for update;
- if f.activated_at is not null then return false;end if;
- if not p_force and now()<greatest(f.first_due_at,case when f.first_trial_grace then (select trial_extension_until from pitacco_private.subscription_admin_controls where store_id=p_store) end)+interval '48 hours' then return false;end if;
- if p_force and f.first_trial_grace and now()<greatest(f.first_due_at,(select trial_extension_until from pitacco_private.subscription_admin_controls where store_id=p_store)) then raise exception 'Preserve o período gratuito vigente.';end if;
- if exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=c.id and (
+ expiry:=case when f.activated_at is not null then f.paid_until else greatest(f.first_due_at,case when f.first_trial_grace then (select trial_extension_until from pitacco_private.subscription_admin_controls where store_id=p_store) end) end;
+ if (not p_force or f.activated_at is not null) and now()<expiry+interval '48 hours' then return false;end if;
+ if p_force and f.activated_at is null and f.first_trial_grace and now()<expiry then raise exception 'Preserve o período gratuito vigente.';end if;
+ -- A renewal can only end after paid coverage and the grace period expire.
+ -- Do not discard older unresolved debts or a charge for a different cycle.
+ if f.activated_at is not null and (
+  not exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=c.id and i.kind='monthly' and i.due_at=f.paid_until and not exists(select 1 from pitacco_private.commercial_manual_payments p where p.invoice_id=i.id))
+  or exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=c.id and (i.kind<>'monthly' or i.due_at is distinct from f.paid_until) and not exists(select 1 from pitacco_private.commercial_manual_payments p where p.invoice_id=i.id))
+ ) then return false;end if;
+ if exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=c.id and not exists(select 1 from pitacco_private.commercial_manual_payments p where p.invoice_id=i.id) and (
  exists(select 1 from pitacco_private.asaas_commercial_charges a where a.invoice_id=i.id)
- or exists(select 1 from pitacco_private.commercial_manual_payments a where a.invoice_id=i.id)
  or exists(select 1 from pitacco_private.commercial_payment_claims a where a.invoice_id=i.id)
  or exists(select 1 from pitacco_private.asaas_commercial_incidents a where a.invoice_id=i.id))) then
   if p_force then raise exception 'Cobrança ou comprovante existente: concilie com o provedor antes de alterar.';end if;
@@ -37,7 +42,7 @@ begin
  insert into pitacco_private.fixo_unpaid_cancellations(contract_id,store_id,actor_id,reason) values(c.id,p_store,p_actor,p_reason);
  update pitacco_private.commercial_contracts set valid_until_at=now() where id=c.id;
  -- Keep original amount and invoice identifiers for audit; do not accept payment.
- update pitacco_private.commercial_closings set state='review_required',details=details||jsonb_build_object('cancelled_unpaid_fixo',true),updated_at=now() where contract_id=c.id;
+ update pitacco_private.commercial_closings set state='review_required',details=details||jsonb_build_object('cancelled_unpaid_fixo',true),updated_at=now() where contract_id=c.id and not exists(select 1 from pitacco_private.commercial_invoices i join pitacco_private.commercial_manual_payments p on p.invoice_id=i.id where i.contract_id=commercial_closings.contract_id and i.kind=commercial_closings.kind and i.period_end=commercial_closings.period_end);
  if f.request_id is not null then
   update pitacco_private.plan_change_requests set status='cancelled',updated_at=now(),decided_by=p_actor,decision_note=p_reason where id=f.request_id and status in ('pending','in_review');
  end if;
@@ -110,10 +115,40 @@ create or replace function public.pitacco_merchant_expire_unpaid_fixo(p_store uu
 returns boolean language plpgsql security definer set search_path='' as $fn$
 begin
  if auth.uid() is null or not coalesce(public.is_store_manager(p_store),false) then raise exception 'Sem permissão' using errcode='42501';end if;
- return pitacco_private.cancel_unpaid_fixo_local(p_store,auth.uid(),'Cobrança inicial Fixo expirada após 48 horas',false);
+ return pitacco_private.cancel_unpaid_fixo_local(p_store,auth.uid(),'Cobrança Fixo expirada após 48 horas',false);
 end $fn$;
 revoke all on function public.pitacco_merchant_expire_unpaid_fixo(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_merchant_expire_unpaid_fixo(uuid) to authenticated;
+
+
+-- Reuse the commercial billing job; no separate schedule or user visit needed.
+create or replace function pitacco_private.expire_local_fixo_batch()
+returns integer language plpgsql security definer set search_path='' as $fn$
+declare s record; n integer:=0;
+begin
+ for s in select st.id from public.stores st where exists(
+  select 1 from pitacco_private.commercial_contracts c join pitacco_private.fixo_prepaid_state f on f.contract_id=c.id
+  where c.store_id=st.id and c.valid_until_at is null and
+  coalesce(f.paid_until,f.first_due_at)+interval '48 hours'<=now()
+ ) order by st.id limit 100 for update of st skip locked
+ loop
+  begin
+   if pitacco_private.cancel_unpaid_fixo_local(s.id,null,'Expiração automática de cobrança Fixo após 48 horas',false) then n:=n+1;end if;
+  exception when lock_not_available or deadlock_detected or serialization_failure then
+   -- Retry on the next existing billing cycle.
+   null;
+  end;
+ end loop;
+ return n;
+end $fn$;
+revoke all on function pitacco_private.expire_local_fixo_batch() from public,anon,authenticated,service_role;
+do $batch$
+declare d text; a text:='perform pitacco_private.refresh_commercial_closings();';
+begin
+ d:=pg_get_functiondef('pitacco_private.run_commercial_billing()'::regprocedure);
+ if strpos(d,a)=0 then raise exception 'Billing scheduler changed';end if;
+ execute replace(d,a,a||' perform pitacco_private.expire_local_fixo_batch();');
+end $batch$;
 
 notify pgrst,'reload schema';
 commit;
