@@ -9,7 +9,7 @@ export function createIfoodShippingVaultReader({env,rpc}){
  if(!enabled)return null;
  return async()=>{
   const production=env('IFOOD_PRODUCTION_CLIENT_ID'),distributed=env('IFOOD_DISTRIBUTED_CLIENT_ID');
-  if(!uuid.test(clientId)||!Number.isSafeInteger(revision)||revision<1||!uuid.test(production||'')||!uuid.test(distributed||'')||!env('IFOOD_PRODUCTION_CLIENT_SECRET')||[production,distributed].some(x=>x.toLowerCase()===clientId.toLowerCase()))throw Error('shipping-vault-activation-invalid');
+  if(!uuid.test(clientId)||!Number.isSafeInteger(revision)||revision<1||!uuid.test(production||'')||(Boolean(distributed)!==Boolean(env('IFOOD_DISTRIBUTED_CLIENT_SECRET')))||(distributed&&!uuid.test(distributed))||!env('IFOOD_PRODUCTION_CLIENT_SECRET')||[production,distributed].filter(Boolean).some(x=>x.toLowerCase()===clientId.toLowerCase()))throw Error('shipping-vault-activation-invalid');
   const keyId=env('PITACCO_INTEGRATION_MASTER_KEY_ID'),encoded=env('PITACCO_INTEGRATION_MASTER_KEY');
   if(!/^[A-Za-z0-9+/]{43}=$/.test(encoded||''))throw Error('shipping-vault-key-unavailable');
   const key=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
