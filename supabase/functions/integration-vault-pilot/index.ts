@@ -10,5 +10,6 @@ try{
 }catch{/* Missing or malformed key leaves the function unavailable. */}
 Deno.serve(createIntegrationVaultPilot({
  supabaseUrl:env('SUPABASE_URL'),publicKey:env('SUPABASE_ANON_KEY'),
- serviceKey:env('SUPABASE_SERVICE_ROLE_KEY'),keyId:env('PITACCO_INTEGRATION_MASTER_KEY_ID'),masterKey
+ serviceKey:env('SUPABASE_SERVICE_ROLE_KEY'),keyId:env('PITACCO_INTEGRATION_MASTER_KEY_ID'),masterKey,
+ ifoodProductionId:env('IFOOD_PRODUCTION_CLIENT_ID'),ifoodDistributedId:env('IFOOD_DISTRIBUTED_CLIENT_ID')
 }));
