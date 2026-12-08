@@ -27,10 +27,14 @@ export function createShippingTestPoller({rpc,token,fetcher,enqueue,process,clie
   return event.salesChannel==='POS'&&(knownTest||r?.handled===true||r?.test_merchant===true);
  }
  async function pollOne(row){
-  let status=0,count=0,acked=0,ok=false,started=null;
+  let status=0,count=0,acked=0,ok=false,started=null,usedClientId=clientId;
   const attempts=[];
   try{
-   const headers={authorization:'Bearer '+await token(),'x-polling-merchants':row.merchant_id};
+   const credential=await token();
+   const bearer=typeof credential==='string'?credential:credential?.accessToken;
+   if(typeof bearer!=='string'||!bearer)throw Error('missing test token');
+   if(typeof credential==='object')usedClientId=credential.clientId;
+   const headers={authorization:'Bearer '+bearer,'x-polling-merchants':row.merchant_id};
    started=new Date().toISOString();
    const r=await fetcher(root+'/events:polling',{headers,signal:timeout(7000),redirect:'error'});
    status=r.status;
@@ -60,8 +64,8 @@ export function createShippingTestPoller({rpc,token,fetcher,enqueue,process,clie
   }catch{logger.warn('Shipping: polling de teste pendente de nova tentativa.');}
   finally{
    const result={p_merchant:row.merchant_id,p_lease:row.lease,p_http:status,p_events:count,p_acked:acked,p_ok:ok};
-   if(uuid.test(clientId??'')){
-    try{await rpc('pitacco_ifood_shipping_test_finish_evidence',{...result,p_client:clientId,p_started:started,p_attempts:attempts});}
+   if(uuid.test(usedClientId??'')){
+    try{await rpc('pitacco_ifood_shipping_test_finish_evidence',{...result,p_client:usedClientId,p_started:started,p_attempts:attempts});}
     catch{logger.warn('Shipping: evidência indisponível; preservando liberação do lease.');await rpc('pitacco_ifood_shipping_test_finish_poll',result);}
    }else await rpc('pitacco_ifood_shipping_test_finish_poll',result);
   }
