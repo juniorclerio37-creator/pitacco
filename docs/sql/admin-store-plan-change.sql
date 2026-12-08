@@ -241,9 +241,7 @@ begin
  perform 1 from pitacco_private.commercial_invoices where id=p_invoice for update;
  select * into j from pitacco_private.fixo_asaas_expiry_jobs where invoice_id=p_invoice for update;
  if not found or j.state<>'working' or j.lease is distinct from p_lease or j.lease_until<=now() or j.delete_attempted
- or not pitacco_private.fixo_external_expiry_eligible(p_invoice) or p_payment is null or p_payment !~ '^pay_[A-Za-z0-9_-]{1,100}
-commit;
- then return false;end if;
+ or not pitacco_private.fixo_external_expiry_eligible(p_invoice) or p_payment is null or p_payment !~ '^pay_[A-Za-z0-9_-]{1,100}$' then return false;end if;
  update pitacco_private.asaas_commercial_charges set payment_id=p_payment where invoice_id=p_invoice and customer_id=p_customer and (payment_id is null or payment_id=p_payment);
  if not found then return false;end if;
  update pitacco_private.fixo_asaas_expiry_jobs set delete_attempted=true,updated_at=now() where invoice_id=p_invoice;
@@ -272,9 +270,7 @@ begin
   return 'paid';
  end if;
  if p_state in ('deleted','paid') then
-  if p_payment is null or p_payment !~ '^pay_[A-Za-z0-9_-]{1,100}
-commit;
- or not pitacco_private.fixo_external_expiry_eligible(p_invoice) then p_state:='review_required';
+  if p_payment is null or p_payment !~ '^pay_[A-Za-z0-9_-]{1,100}$' or not pitacco_private.fixo_external_expiry_eligible(p_invoice) then p_state:='review_required';
   else
    update pitacco_private.asaas_commercial_charges set payment_id=p_payment where invoice_id=p_invoice and customer_id=p_customer and (payment_id is null or payment_id=p_payment);
    if not found then p_state:='review_required';end if;
