@@ -550,7 +550,7 @@ try {
         }
         if(input.action==='poll_evidence'){
           assert.deepEqual(input,{action:'poll_evidence',store_id:store.id});
-          return route.fulfill({headers,json:{checked_at:'2026-12-08T09:45:00Z',poll_after:'2026-12-08T09:45:30Z',last_poll_ok:'2026-12-08T09:45:00Z',lease_active:false,polls:[{id:1,checked_at:'2026-12-08T09:45:00Z',http:204,events:0,acknowledged:0,ok:true}],events:[]}});
+          return route.fulfill({headers,json:{client_id:fixtureClient,scheduler:{available:true,jobs:[{active:true,schedule:'30 seconds',target:'pitacco_api'}]},checked_at:'2026-12-08T09:45:00Z',poll_after:'2026-12-08T09:45:30Z',last_poll_ok:'2026-12-08T09:45:00Z',lease_active:false,polls:[{id:1,checked_at:'2026-12-08T09:45:00Z',http:204,events:0,acknowledged:0,ok:true}],events:[]}});
         }
         assert.deepEqual(input,{action:'status',store_id:store.id});
         shippingStatusReads++;
@@ -1627,6 +1627,14 @@ try {
     await shipping.getByRole('button',{name:'Atualizar registros do polling',exact:true}).click();
     await shipping.getByRole('heading',{name:'Requisições registradas: 1',exact:true}).waitFor();
     await shipping.getByRole('cell',{name:'204',exact:true}).waitFor();
+    await shipping.getByText('Ativo · Intervalo: 30 seconds · Destino: API Pitacco',{exact:true}).waitFor();
+    await shipping.getByRole('button',{name:'Iniciar coleta de evidências',exact:true}).click();
+    await shipping.getByText(/Coleta em andamento/).waitFor();
+    assert.equal(await shipping.getByRole('button',{name:'Iniciar coleta de evidências',exact:true}).isEnabled(),false);
+    await shipping.getByRole('button',{name:'Encerrar coleta de evidências',exact:true}).click();
+    await shipping.getByText(/Coleta encerrada/).waitFor();
+    assert.equal(await shipping.getByRole('button',{name:'Encerrar coleta de evidências',exact:true}).isEnabled(),false);
+
     const stages=shipping.getByRole('navigation',{name:'Cenários oficiais Shipping',exact:true});
     assert.equal(await stages.getByRole('button').count(),5);
     const titles=['Polling de eventos','Pedido do iFood','Pedido externo','Alteração de endereço','Cancelamento'];
