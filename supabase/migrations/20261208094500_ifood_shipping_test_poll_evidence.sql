@@ -24,6 +24,29 @@ end $$;
 revoke all on function public.pitacco_ifood_shipping_test_finish_evidence(uuid,uuid,integer,integer,integer,boolean,uuid,timestamptz,jsonb) from public,anon,authenticated;
 grant execute on function public.pitacco_ifood_shipping_test_finish_evidence(uuid,uuid,integer,integer,integer,boolean,uuid,timestamptz,jsonb) to service_role;
 
+-- Expose only schedule metadata, never cron command text or queue secrets.
+create or replace function pitacco_private.ifood_shipping_scheduler_summary()
+returns jsonb language plpgsql stable security invoker set search_path='' as $
+declare result jsonb;
+begin
+ if to_regclass('cron.job') is null then
+  return jsonb_build_object('available',false,'reason','cron_unavailable');
+ end if;
+ execute $q$
+ select jsonb_build_object('available',true,'jobs',coalesce(jsonb_agg(jsonb_build_object(
+ 'active',active,'schedule',schedule,
+ 'target',case
+ when command like '%https://api.pitacco.com.br/functions/v1/ifood-orders/retry%' then 'pitacco_api'
+ when command like '%mdevzehqcpcgxspwbiyz.supabase.co%' then 'legacy_cloud'
+ else 'other' end)),'[]'::jsonb))
+ from cron.job where jobname='pitacco-ifood-orders'
+ $q$ into result;
+ return result;
+exception when insufficient_privilege or undefined_table or undefined_column then
+ return jsonb_build_object('available',false,'reason','cron_metadata_unavailable');
+end $;
+revoke all on function pitacco_private.ifood_shipping_scheduler_summary() from public,anon,authenticated;
+
 -- Read-only diagnostics for the existing Shipping test worker; no extra polling.
 create or replace function public.pitacco_ifood_shipping_test_poll_evidence(p_merchant uuid)
 returns jsonb language plpgsql stable security definer set search_path='' as $$
@@ -33,6 +56,7 @@ begin
  where merchant_id=p_merchant and test_only and enabled and credential is null;
  if not found then raise exception 'test merchant not authorized' using errcode='42501'; end if;
  return jsonb_build_object(
+ 'scheduler',pitacco_private.ifood_shipping_scheduler_summary(),
  'checked_at',now(),'last_poll_ok',m.last_poll_ok,'poll_after',m.poll_after,
  'lease_active',m.poll_lease is not null and m.poll_after>now(),
  'polls',coalesce((select jsonb_agg(to_jsonb(x) order by x.checked_at desc,x.id desc) from
