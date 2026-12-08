@@ -61,6 +61,7 @@ begin
   d:=pg_get_functiondef(fn);
   a:='where request_id=old.id';
   if strpos(d,a)=0 then a:='where fp.request_id=old.id';end if;
+  if strpos(d,a)=0 then a:='where s.request_id=old.id';end if;
   if strpos(d,a)=0 then raise exception 'Prepaid cancellation guard changed: %',fn;end if;
   execute replace(d,a,a||' and not exists(select 1 from pitacco_private.fixo_unpaid_cancellations z join pitacco_private.fixo_prepaid_state f on f.contract_id=z.contract_id where f.request_id=old.id)');
  end loop;
