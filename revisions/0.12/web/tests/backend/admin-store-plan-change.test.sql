@@ -72,3 +72,55 @@ begin
  assert (select plan_code='free' from pitacco_private.commercial_contracts where id=f);
 end $renewal$;
 rollback;
+
+-- Provider deletion requires a matching, unexpired lease and a single durable
+-- attempt; historical payments are not changed and ambiguous provider data
+-- cannot release a store to contract a new plan.
+begin;
+do $external$
+declare u uuid:=gen_random_uuid(); s uuid; c uuid; inv uuid; rev text; j jsonb; lease_id uuid; outcome text;
+begin
+ insert into auth.users(id,email,email_confirmed_at) values(u,u::text||'@example.invalid',now());
+ insert into pitacco_private.platform_owner(user_id,login_name_hash) values(u,sha256(convert_to(u::text,'UTF8')));
+ insert into public.stores(name) values('External Fixo expiry fixture') returning id into s;
+ insert into public.store_members(store_id,user_id,role) values(s,u,'gestor');
+ perform set_config('request.jwt.claim.sub',u::text,true);
+ update pitacco_private.subscription_control set asaas_environment='production';
+ rev:=public.pitacco_owner_plan_catalog()->>'terms_version';
+ c:=public.pitacco_owner_change_store_plan(s,'complete',rev,'External fixture');
+ select id into inv from pitacco_private.commercial_invoices where contract_id=c;
+ update pitacco_private.fixo_prepaid_state set first_due_at=now()-interval '49 hours' where contract_id=c;
+ update pitacco_private.commercial_invoices set due_at=now()-interval '49 hours' where id=inv;
+ assert pitacco_private.fixo_invoice_after_deadline(inv);
+ insert into pitacco_private.asaas_commercial_customers(store_id,customer_id) values(s,'cus_external_expiry_fixture');
+ insert into pitacco_private.asaas_commercial_charges(invoice_id,customer_id,payment_id,created_at) values(inv,'cus_external_expiry_fixture','pay_external_expiry_fixture',now()-interval '1 hour');
+ assert not public.pitacco_merchant_expire_unpaid_fixo(s);
+ assert pitacco_private.fixo_external_expiry_eligible(inv);
+ j:=public.pitacco_asaas_claim_fixo_expiry();
+ assert j->>'invoice_id'=inv::text;
+ lease_id:=(j->>'lease')::uuid;
+ assert public.pitacco_asaas_claim_fixo_expiry() is null;
+ assert not public.pitacco_asaas_start_fixo_delete(inv,gen_random_uuid(),'pay_external_expiry_fixture','cus_external_expiry_fixture');
+ assert not public.pitacco_asaas_start_fixo_delete(inv,lease_id,'pay_other','cus_external_expiry_fixture');
+ assert public.pitacco_asaas_start_fixo_delete(inv,lease_id,'pay_external_expiry_fixture','cus_external_expiry_fixture');
+ assert not public.pitacco_asaas_start_fixo_delete(inv,lease_id,'pay_external_expiry_fixture','cus_external_expiry_fixture');
+ assert public.pitacco_asaas_finish_fixo_expiry(inv,lease_id,'uncertain','pay_external_expiry_fixture','cus_external_expiry_fixture')='uncertain';
+ assert not public.pitacco_merchant_expire_unpaid_fixo(s);
+ update pitacco_private.fixo_asaas_expiry_jobs set next_at=now() where invoice_id=inv;
+ j:=public.pitacco_asaas_claim_fixo_expiry();
+ assert (j->>'delete_attempted')::boolean;
+ lease_id:=(j->>'lease')::uuid;
+ assert public.pitacco_asaas_record_commercial_incident(inv,'pay_external_expiry_fixture','cus_external_expiry_fixture','PAYMENT_DELETED','OVERDUE')='review_required';
+ outcome:=public.pitacco_asaas_finish_fixo_expiry(inv,lease_id,'deleted','pay_external_expiry_fixture','cus_external_expiry_fixture');
+ assert outcome='deleted',outcome;
+ assert (select valid_until_at is not null from pitacco_private.commercial_contracts where id=c);
+ assert not exists(select 1 from pitacco_private.commercial_manual_payments where invoice_id=inv);
+ assert public.pitacco_commercial_invoices(s,0)#>>'{rows,0,status}'='cancelled';
+ assert pitacco_private.commercial_plan_access(s)='selection_required';
+ perform public.pitacco_merchant_confirm_plan_change(s,'free',rev);
+ assert pitacco_private.commercial_plan_access(s)='ready';
+ assert not exists(select 1 from pitacco_private.subscription_admin_controls where store_id=s and courtesy_until is not null);
+ assert not has_function_privilege('authenticated','public.pitacco_asaas_claim_fixo_expiry()','execute');
+ assert not has_function_privilege('authenticated','public.pitacco_asaas_finish_fixo_expiry(uuid,uuid,text,text,text)','execute');
+end $external$;
+rollback;
