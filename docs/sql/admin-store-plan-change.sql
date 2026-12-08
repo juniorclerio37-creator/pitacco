@@ -26,6 +26,7 @@ begin
  expiry:=case when f.activated_at is not null then f.paid_until else greatest(f.first_due_at,case when f.first_trial_grace then (select trial_extension_until from pitacco_private.subscription_admin_controls where store_id=p_store) end) end;
  if (not p_force or f.activated_at is not null) and now()<expiry+interval '48 hours' then return false;end if;
  if p_force and f.activated_at is null and f.first_trial_grace and now()<expiry then raise exception 'Preserve o período gratuito vigente.';end if;
+ if f.activated_at is null and exists(select 1 from pitacco_private.commercial_invoices i join pitacco_private.commercial_manual_payments p on p.invoice_id=i.id where i.contract_id=c.id) then return false;end if;
  -- A renewal can only end after paid coverage and the grace period expire.
  -- Do not discard older unresolved debts or a charge for a different cycle.
  if f.activated_at is not null and (
@@ -94,6 +95,7 @@ begin
  perform 1 from public.stores where id=p_store for update;
  -- Use the same current catalog exposed by the owner UI (including rate overlays).
  if public.pitacco_owner_plan_catalog()->>'terms_version' is distinct from p_terms then raise exception 'Catálogo atualizado; recarregue as condições';end if;
+ perform pitacco_private.cancel_unpaid_fixo_local(p_store,actor,'Cobrança Fixo expirada após 48 horas',false);
  if exists(select 1 from pitacco_private.commercial_contracts c left join pitacco_private.fixo_prepaid_state f on f.contract_id=c.id where c.store_id=p_store and c.plan_code=p_plan and (c.valid_until_at is null or c.valid_until_at>now()) and (f.contract_id is null or f.activated_at is not null or f.first_trial_grace)) then raise exception 'Plano já ativo ou programado';end if;
  if not exists(select 1 from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision=p_terms and x->>'code'=p_plan and coalesce((x->>'available')::boolean,true)) then raise exception 'Plano indisponível';end if;
  if not exists(select 1 from pitacco_private.commercial_contracts c where c.store_id=p_store) and
@@ -151,5 +153,13 @@ begin
  execute replace(d,a,a||' perform pitacco_private.expire_local_fixo_batch();');
 end $batch$;
 
+-- The server checks expiration even when a stale client calls the plan-change RPC.
+do $self_service$
+declare d text; a text:='-- An already scheduled contract or a paid contract is not a new purchase.';
+begin
+ d:=pg_get_functiondef('public.pitacco_merchant_confirm_plan_change(uuid,text,text)'::regprocedure);
+ if strpos(d,a)=0 then raise exception 'Merchant confirmation guard changed';end if;
+ execute replace(d,a,'perform pitacco_private.cancel_unpaid_fixo_local(p_store,auth.uid(),''Cobrança Fixo expirada após 48 horas'',false);'||chr(10)||a);
+end $self_service$;
 notify pgrst,'reload schema';
 commit;
