@@ -52,6 +52,7 @@ PYMP
 
 cp marketing/index.html "$dist_dir"/index.html
 cp marketing/assets/marketing-brand.css marketing/assets/pitacco-mark.svg "$dist_dir/assets/"
+cp marketing/assets/public-plan-display.mjs "$dist_dir/assets/"
 python3 scripts/embed-partner-logos.py "$dist_dir"/index.html
 cp marketing/cadastro.html "$dist_dir"/cadastro/index.html
 cp marketing/privacidade.html "$dist_dir"/privacidade/index.html

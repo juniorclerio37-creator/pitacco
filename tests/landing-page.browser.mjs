@@ -6,6 +6,7 @@ const systemHtml=await readFile(new URL('../web/dist/sistema/index.html',import.
 const asset=path=>readFile(new URL('../web/dist'+path,import.meta.url),'utf8');
 const solutionPaths=['cardapio-digital','gestao-de-pedidos','gestao-de-entregas','sistema-para-acaiteria','sistema-para-hamburgueria','sistema-para-pizzaria','delivery-sem-mensalidade'].map(x=>'/solucoes/'+x+'/');
 const staticPages=new Map(await Promise.all([...solutionPaths,'/privacidade/','/termos/'].map(async path=>[path,await asset(path+'index.html')])));
+const offerDisplay=await asset('/assets/public-plan-display.mjs');
 const css=await asset('/assets/marketing-brand.css'),mark=await asset('/assets/pitacco-mark.svg');
 const browser=await chromium.launch({headless:true});
 try{
@@ -16,12 +17,13 @@ try{
   // No access to the live offer or production credentials during CI.
   await page.route('https://landing.fixture.invalid/**',async route=>{
    const path=new URL(route.request().url()).pathname;
+   if(path==='/assets/public-plan-display.mjs')return route.fulfill({contentType:'text/javascript',body:offerDisplay});
    if(path==='/assets/marketing-brand.css')return route.fulfill({contentType:'text/css',body:css});
    if(path==='/assets/pitacco-mark.svg')return route.fulfill({contentType:'image/svg+xml',body:mark});
    if(staticPages.has(path))return route.fulfill({contentType:'text/html',body:staticPages.get(path)});
    if(path==='/sistema/')return route.fulfill({contentType:'text/html',body:systemHtml});
    if(path==='/')return route.fulfill({contentType:'text/html',body:html});
-   if(path==='/assets/menu-supabase.mjs')return route.fulfill({contentType:'text/javascript',body:"export function createClient(){return {rpc:async()=>({data:{plans:[{code:'free',commission_basis_points:200,available:true}]},error:null})}};"});
+   if(path==='/assets/menu-supabase.mjs')return route.fulfill({contentType:'text/javascript',body:"export function createClient(){return {rpc:async()=>({data:{terms_version:'fixture',plans:[{code:'free',commission_basis_points:200,available:true},{code:'complete',monthly_cents:5990,trial_days:15,available:true}]},error:null})}};"});
    return route.fulfill({status:404,body:''});
   });
   await page.goto('https://landing.fixture.invalid/',{waitUntil:'domcontentloaded'});
@@ -50,6 +52,7 @@ try{
   assert.match(await page.locator('#calcHint').textContent(),/Flex.*19,90/);
   assert.equal(errors.length,0,errors.join('\n'));
   await page.goto('https://landing.fixture.invalid/sistema/',{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.querySelector('[data-fixed-price]')?.textContent.includes('59,90'));
   assert.equal(await page.locator('[data-group]:visible').count(),17);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'system page overflow '+width);
   await page.locator('[data-filter="fidelidade"]').click();
@@ -66,6 +69,7 @@ try{
   assert.equal(errors.length,0,errors.join('\n'));
   for(const route of [...solutionPaths,'/privacidade/','/termos/']){
    await page.goto('https://landing.fixture.invalid'+route,{waitUntil:'load'});
+   if(route.startsWith('/solucoes/'))await page.waitForFunction(()=>document.querySelector('[data-fixed-price]')?.textContent.includes('59,90'));
    assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--brand').trim()),'#c91d3d',route);
    assert.ok(await page.locator('header .pitacco-mark').evaluate(e=>e.complete&&e.naturalWidth>0),'brand mark '+route);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'marketing page overflow '+route+' at '+width);

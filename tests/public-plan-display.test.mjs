@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const source=readFileSync(new URL('../marketing/assets/public-plan-display.mjs',import.meta.url),'utf8').replace(/^import[^\n]*\n/,'');
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+test('shared public offer reflects new fixed price, trial, flex and unavailable data',async()=>{
+ const elements=Object.fromEntries(['[data-fixed-price]','[data-fixed-trial]','[data-flex-rate]'].map(k=>[k,[{textContent:''}]]));
+ let offer={data:{terms_version:'a',plans:[{code:'complete',monthly_cents:8990,trial_days:21},{code:'free',commission_basis_points:175}]}};
+ let refresh;
+ vm.runInNewContext(source,{createClient:()=>({rpc:async()=>offer}),document:{querySelectorAll:k=>elements[k]},window:{addEventListener:(event,fn)=>{if(event==='focus')refresh=fn}},Intl});
+ await tick();
+ assert.match(elements['[data-fixed-price]'][0].textContent,/89,90/);
+ assert.equal(elements['[data-fixed-trial]'][0].textContent,'21 dias de teste');
+ assert.equal(elements['[data-flex-rate]'][0].textContent,'1,75%');
+ offer={data:{terms_version:'b',plans:[{code:'complete',monthly_cents:10990,trial_days:0},{code:'free',commission_basis_points:200}]}};
+ refresh();await tick();
+ assert.match(elements['[data-fixed-price]'][0].textContent,/109,90/);
+ assert.equal(elements['[data-fixed-trial]'][0].textContent,'Sem período de teste');
+ offer={error:{message:'offline'}};refresh();await tick();
+ assert.equal(elements['[data-fixed-price]'][0].textContent,'valor em consulta');
+ assert.equal(elements['[data-flex-rate]'][0].textContent,'taxa vigente');
+});
