@@ -65,9 +65,9 @@ begin
  execute replace(d,a,'if exists(select 1 from pitacco_private.commercial_contracts c where c.store_id=r.store_id and (c.valid_until_at is null or c.valid_until_at>now())) and');
  -- Preserve paid and provider-linked invoices; show canceled local charges as canceled.
  d:=pg_get_functiondef('public.pitacco_commercial_invoices(uuid,integer)'::regprocedure);
- a:='pitacco_private.commercial_invoice_status(i.amount_cents,b.amount_cents,b.state,p.invoice_id is not null,i.due_at,i.grace_until) as status';
+ a:='pitacco_private.commercial_invoice_status(i.amount_cents,b.amount_cents,b.state,p.invoice_id is not null,i.due_at,i.grace_until) end as status';
  if strpos(d,a)=0 then raise exception 'Invoice display changed';end if;
- execute replace(d,a,'case when exists(select 1 from pitacco_private.fixo_unpaid_cancellations z where z.contract_id=i.contract_id) then ''cancelled'' else '||replace(a,' as status','')||' end as status');
+ execute replace(d,a,'case when exists(select 1 from pitacco_private.fixo_unpaid_cancellations z where z.contract_id=i.contract_id) then ''cancelled'' else pitacco_private.commercial_invoice_status(i.amount_cents,b.amount_cents,b.state,p.invoice_id is not null,i.due_at,i.grace_until) end end as status');
  d:=pg_get_functiondef('public.pitacco_merchant_plan_options(uuid)'::regprocedure);
  a:='fp.request_id=c.id and fp.activated_at is null';
  if strpos(d,a)=0 then raise exception 'Plan status display changed';end if;
@@ -85,6 +85,11 @@ begin
  -- Use the same current catalog exposed by the owner UI (including rate overlays).
  if public.pitacco_owner_plan_catalog()->>'terms_version' is distinct from p_terms then raise exception 'Catálogo atualizado; recarregue as condições';end if;
  if exists(select 1 from pitacco_private.commercial_contracts c left join pitacco_private.fixo_prepaid_state f on f.contract_id=c.id where c.store_id=p_store and c.plan_code=p_plan and (c.valid_until_at is null or c.valid_until_at>now()) and (f.contract_id is null or f.activated_at is not null or f.first_trial_grace)) then raise exception 'Plano já ativo ou programado';end if;
+ if not exists(select 1 from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision=p_terms and x->>'code'=p_plan and coalesce((x->>'available')::boolean,true)) then raise exception 'Plano indisponível';end if;
+ if not exists(select 1 from pitacco_private.commercial_contracts c where c.store_id=p_store) and
+ (exists(select 1 from pitacco_private.subscription_payments sp where sp.store_id=p_store and sp.paid_until>now()) or exists(select 1 from public.subscriptions su where su.store_id=p_store and su.due_date>today and su.monthly_amount>0)) then
+  raise exception 'Existe cobertura anterior a preservar. Concilie antes de migrar.';
+ end if;
  if p_plan='free' then perform pitacco_private.cancel_unpaid_fixo_local(p_store,actor,btrim(p_reason),true);end if;
  select id into req from pitacco_private.plan_change_requests where store_id=p_store and status in ('pending','in_review') for update;
  if found then raise exception 'Existe solicitação pendente; concilie antes de alterar';end if;
