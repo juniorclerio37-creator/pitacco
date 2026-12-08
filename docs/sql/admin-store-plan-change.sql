@@ -34,9 +34,12 @@ begin
   or exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=c.id and (i.kind<>'monthly' or i.due_at is distinct from f.paid_until) and not exists(select 1 from pitacco_private.commercial_manual_payments p where p.invoice_id=i.id))
  ) then return false;end if;
  if exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=c.id and not exists(select 1 from pitacco_private.commercial_manual_payments p where p.invoice_id=i.id) and (
- exists(select 1 from pitacco_private.asaas_commercial_charges a where a.invoice_id=i.id)
+ (exists(select 1 from pitacco_private.asaas_commercial_charges a where a.invoice_id=i.id)
+  and not exists(select 1 from pitacco_private.fixo_asaas_expiry_jobs q join pitacco_private.asaas_commercial_charges a on a.invoice_id=q.invoice_id
+    where q.invoice_id=i.id and q.state='deleted' and q.verified_at is not null and q.verified_payment_id=a.payment_id and q.verified_customer_id=a.customer_id))
  or exists(select 1 from pitacco_private.commercial_payment_claims a where a.invoice_id=i.id)
- or exists(select 1 from pitacco_private.asaas_commercial_incidents a where a.invoice_id=i.id))) then
+ or exists(select 1 from pitacco_private.asaas_commercial_incidents a where a.invoice_id=i.id and (a.event_type<>'PAYMENT_DELETED' or not exists(select 1 from pitacco_private.fixo_asaas_expiry_jobs q where q.invoice_id=i.id and q.state='deleted' and q.verified_at is not null)))
+ or exists(select 1 from pitacco_private.asaas_commercial_resolutions a where a.invoice_id=i.id))) then
   if p_force then raise exception 'Cobrança ou comprovante existente: concilie com o provedor antes de alterar.';end if;
   return false;
  end if;
@@ -161,5 +164,155 @@ begin
  if strpos(d,a)=0 then raise exception 'Merchant confirmation guard changed';end if;
  execute replace(d,a,'perform pitacco_private.cancel_unpaid_fixo_local(p_store,auth.uid(),''Cobrança Fixo expirada após 48 horas'',false);'||chr(10)||a);
 end $self_service$;
+
+-- Provider expiry state is durable and writable only by the server-side worker.
+create table if not exists pitacco_private.fixo_asaas_expiry_jobs(
+ invoice_id uuid primary key references pitacco_private.commercial_invoices(id),
+ state text not null default 'pending' check(state in ('pending','working','uncertain','review_required','deleted','paid')),
+ lease uuid, lease_until timestamptz, next_at timestamptz not null default now(),
+ delete_attempted boolean not null default false,
+ verified_payment_id text, verified_customer_id text, verified_at timestamptz,
+ updated_at timestamptz not null default now()
+);
+alter table pitacco_private.fixo_asaas_expiry_jobs enable row level security;
+revoke all on pitacco_private.fixo_asaas_expiry_jobs from public,anon,authenticated,service_role;
+
+-- This helper is the single definition of external expiry eligibility.
+-- Paid cycles, Flex commission, disputed invoices and any manual proofs are excluded.
+create or replace function pitacco_private.fixo_external_expiry_eligible(p_invoice uuid)
+returns boolean language sql stable security definer set search_path='' as $fn$
+ select exists(
+ select 1 from pitacco_private.commercial_invoices i
+ join pitacco_private.commercial_contracts c on c.id=i.contract_id
+ join pitacco_private.fixo_prepaid_state f on f.contract_id=c.id
+ join pitacco_private.asaas_commercial_charges a on a.invoice_id=i.id
+ join pitacco_private.commercial_closings b on b.contract_id=i.contract_id and b.kind=i.kind and b.period_end=i.period_end
+ left join pitacco_private.subscription_admin_controls adm on adm.store_id=c.store_id
+ where i.id=p_invoice and c.plan_code='complete' and c.valid_until_at is null
+ and i.kind='monthly' and b.state='calculated' and i.amount_cents=b.amount_cents
+ and now()>=greatest(i.due_at,case when f.activated_at is not null then f.paid_until
+   when f.first_trial_grace then greatest(f.first_due_at,adm.trial_extension_until) else f.first_due_at end)+interval '48 hours'
+ and (f.activated_at is null or i.due_at=f.paid_until)
+ and (f.activated_at is not null or not exists(select 1 from pitacco_private.commercial_manual_payments p join pitacco_private.commercial_invoices pi on pi.id=p.invoice_id where pi.contract_id=c.id))
+ and not exists(select 1 from pitacco_private.commercial_manual_payments p where p.invoice_id=i.id)
+ and not exists(select 1 from pitacco_private.commercial_payment_claims p where p.invoice_id=i.id)
+ and not exists(select 1 from pitacco_private.asaas_commercial_incidents x where x.invoice_id=i.id and x.event_type<>'PAYMENT_DELETED')
+ and not exists(select 1 from pitacco_private.asaas_commercial_resolutions x where x.invoice_id=i.id)
+ and not exists(select 1 from pitacco_private.commercial_invoices other where other.contract_id=c.id and other.id<>i.id
+   and not exists(select 1 from pitacco_private.commercial_manual_payments p where p.invoice_id=other.id))
+ and a.confirmed_at is null
+ )
+$fn$;
+revoke all on function pitacco_private.fixo_external_expiry_eligible(uuid) from public,anon,authenticated,service_role;
+
+-- Recover a reserved charge only by its exact external reference. A recent
+-- reservation may still be in flight, so do not claim it immediately.
+create or replace function public.pitacco_asaas_claim_fixo_expiry()
+returns jsonb language plpgsql security definer set search_path='' as $fn$
+declare i record; token uuid:=gen_random_uuid(); j pitacco_private.fixo_asaas_expiry_jobs%rowtype;
+begin
+ if not exists(select 1 from pitacco_private.subscription_control where asaas_environment='production') then return null;end if;
+ select ci.id,ci.amount_cents,a.customer_id,a.payment_id into i
+ from pitacco_private.commercial_invoices ci join pitacco_private.asaas_commercial_charges a on a.invoice_id=ci.id
+ left join pitacco_private.fixo_asaas_expiry_jobs q on q.invoice_id=ci.id
+ where (q.invoice_id is null or (q.state in ('pending','working','uncertain','review_required') and q.next_at<=now() and (q.lease_until is null or q.lease_until<=now())))
+ and a.created_at<=now()-interval '2 minutes' and pitacco_private.fixo_external_expiry_eligible(ci.id)
+ order by coalesce(q.next_at,ci.due_at),ci.id limit 1 for update of ci skip locked;
+ if not found then return null;end if;
+ -- Recheck after obtaining invoice lock, which also serializes settlement.
+ if not pitacco_private.fixo_external_expiry_eligible(i.id) then return null;end if;
+ insert into pitacco_private.fixo_asaas_expiry_jobs(invoice_id,state,lease,lease_until,next_at)
+ values(i.id,'working',token,now()+interval '3 minutes',now())
+ on conflict(invoice_id) do update set state='working',lease=excluded.lease,lease_until=excluded.lease_until,updated_at=now()
+ where fixo_asaas_expiry_jobs.state in ('pending','working','uncertain','review_required')
+ and (fixo_asaas_expiry_jobs.lease_until is null or fixo_asaas_expiry_jobs.lease_until<=now())
+ returning * into j;
+ if not found then return null;end if;
+ return jsonb_build_object('invoice_id',i.id,'amount_cents',i.amount_cents,'customer_id',i.customer_id,'payment_id',i.payment_id,'lease',token,'delete_attempted',j.delete_attempted);
+end $fn$;
+revoke all on function public.pitacco_asaas_claim_fixo_expiry() from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_asaas_claim_fixo_expiry() to service_role;
+
+-- Persist the single permitted DELETE attempt before the network request.
+create or replace function public.pitacco_asaas_start_fixo_delete(p_invoice uuid,p_lease uuid,p_payment text,p_customer text)
+returns boolean language plpgsql security definer set search_path='' as $fn$
+declare j pitacco_private.fixo_asaas_expiry_jobs%rowtype;
+begin
+ perform 1 from pitacco_private.commercial_invoices where id=p_invoice for update;
+ select * into j from pitacco_private.fixo_asaas_expiry_jobs where invoice_id=p_invoice for update;
+ if not found or j.state<>'working' or j.lease is distinct from p_lease or j.lease_until<=now() or j.delete_attempted
+ or not pitacco_private.fixo_external_expiry_eligible(p_invoice) or p_payment is null or p_payment !~ '^pay_[A-Za-z0-9_-]{1,100}
+commit;
+ then return false;end if;
+ update pitacco_private.asaas_commercial_charges set payment_id=p_payment where invoice_id=p_invoice and customer_id=p_customer and (payment_id is null or payment_id=p_payment);
+ if not found then return false;end if;
+ update pitacco_private.fixo_asaas_expiry_jobs set delete_attempted=true,updated_at=now() where invoice_id=p_invoice;
+ return true;
+end $fn$;
+revoke all on function public.pitacco_asaas_start_fixo_delete(uuid,uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_asaas_start_fixo_delete(uuid,uuid,text,text) to service_role;
+
+-- The local cancellation path accepts an existing Asaas reservation only
+-- with durable, matched provider deletion evidence. A PAYMENT_DELETED webhook
+-- alone is insufficient; all other incidents still block cancellation.
+
+create or replace function public.pitacco_asaas_finish_fixo_expiry(p_invoice uuid,p_lease uuid,p_state text,p_payment text,p_customer text)
+returns text language plpgsql security definer set search_path='' as $fn$
+declare j pitacco_private.fixo_asaas_expiry_jobs%rowtype; s uuid; cents bigint; outcome text;
+begin
+ select c.store_id,i.amount_cents into s,cents from pitacco_private.commercial_invoices i join pitacco_private.commercial_contracts c on c.id=i.contract_id where i.id=p_invoice;
+ if s is null then return 'not_linked';end if;
+ perform 1 from public.stores where id=s for update;
+ perform 1 from pitacco_private.commercial_invoices where id=p_invoice for update;
+ select * into j from pitacco_private.fixo_asaas_expiry_jobs where invoice_id=p_invoice for update;
+ if not found or j.state<>'working' or j.lease is distinct from p_lease or j.lease_until<=now() then return 'lease_lost';end if;
+ if p_state is null or p_state not in ('deleted','paid','uncertain','review_required') then return 'invalid';end if;
+ if exists(select 1 from pitacco_private.commercial_manual_payments where invoice_id=p_invoice) then
+  update pitacco_private.fixo_asaas_expiry_jobs set state='paid',lease=null,lease_until=null,updated_at=now() where invoice_id=p_invoice;
+  return 'paid';
+ end if;
+ if p_state in ('deleted','paid') then
+  if p_payment is null or p_payment !~ '^pay_[A-Za-z0-9_-]{1,100}
+commit;
+ or not pitacco_private.fixo_external_expiry_eligible(p_invoice) then p_state:='review_required';
+  else
+   update pitacco_private.asaas_commercial_charges set payment_id=p_payment where invoice_id=p_invoice and customer_id=p_customer and (payment_id is null or payment_id=p_payment);
+   if not found then p_state:='review_required';end if;
+  end if;
+ end if;
+ if p_state='paid' then
+  outcome:=public.pitacco_asaas_settle_commercial_invoice(p_payment,p_customer,p_invoice,cents);
+  if outcome not in ('processed','duplicate') then p_state:='review_required';end if;
+ end if;
+ update pitacco_private.fixo_asaas_expiry_jobs set state=p_state,lease=null,lease_until=null,next_at=now()+interval '15 minutes',updated_at=now(),
+ verified_payment_id=case when p_state='deleted' then p_payment else null end,
+ verified_customer_id=case when p_state='deleted' then p_customer else null end,
+ verified_at=case when p_state='deleted' then now() else null end where invoice_id=p_invoice;
+ if p_state='deleted' then
+  if not pitacco_private.cancel_unpaid_fixo_local(s,null,'Cobrança Fixo expirada e exclusão confirmada pelo Asaas',false) then
+   update pitacco_private.fixo_asaas_expiry_jobs set state='review_required',next_at=now()+interval '15 minutes',updated_at=now() where invoice_id=p_invoice;
+   return 'review_required';
+  end if;
+ end if;
+ return p_state;
+end $fn$;
+revoke all on function public.pitacco_asaas_finish_fixo_expiry(uuid,uuid,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_asaas_finish_fixo_expiry(uuid,uuid,text,text,text) to service_role;
+
+-- Once external expiry is being reconciled, prevent new checkout links or
+-- payment reservations. Settlement of already-paid charges remains available.
+do $expiry_guard$
+declare d text; a text:='if not found then raise exception ''Cobrança indisponível'';end if;';
+begin
+ d:=pg_get_functiondef('public.pitacco_asaas_reserve_charge(uuid,uuid,text)'::regprocedure);
+ if strpos(d,a)=0 then raise exception 'Asaas reservation guard changed';end if;
+ execute replace(d,a,a||' if pitacco_private.fixo_external_expiry_eligible(p_invoice) or exists(select 1 from pitacco_private.fixo_asaas_expiry_jobs q where q.invoice_id=p_invoice and q.state<>''paid'') then raise exception ''Cobrança Fixo expirada em conciliação'';end if;');
+ -- Put confirmed cancellation ahead of the generic deleted-webhook incident.
+ d:=pg_get_functiondef('public.pitacco_commercial_invoices(uuid,integer)'::regprocedure);
+ a:='case when pitacco_private.asaas_current_resolution(i.id)=''recovery_due''';
+ if strpos(d,a)=0 then raise exception 'Asaas invoice view changed';end if;
+ execute replace(d,a,'case when exists(select 1 from pitacco_private.fixo_asaas_expiry_jobs q where q.invoice_id=i.id and q.state=''deleted'') and coalesce((b.details->>''cancelled_unpaid_fixo'')::boolean,false) then ''cancelled'' when pitacco_private.asaas_current_resolution(i.id)=''recovery_due''');
+end $expiry_guard$;
+
 notify pgrst,'reload schema';
 commit;
