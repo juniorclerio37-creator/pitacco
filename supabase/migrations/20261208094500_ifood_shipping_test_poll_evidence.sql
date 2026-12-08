@@ -36,6 +36,7 @@ begin
  select jsonb_build_object('available',true,'jobs',coalesce(jsonb_agg(jsonb_build_object(
  'active',active,'schedule',schedule,
  'target',case
+ when command like '%http://api-gw:8000/functions/v1/ifood-orders/retry%' then 'pitacco_internal_gateway'
  when command like '%https://api.pitacco.com.br/functions/v1/ifood-orders/retry%' then 'pitacco_api'
  when command like '%mdevzehqcpcgxspwbiyz.supabase.co%' then 'legacy_cloud'
  else 'other' end)),'[]'::jsonb))
