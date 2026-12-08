@@ -36,13 +36,16 @@ export default function IfoodShippingTest({client,store}){
   {evidence&&<section aria-label="Registros reais do polling">
    <p>Consulta: {stamp(evidence.checked_at)} · Último sucesso: {stamp(evidence.last_poll_ok)}</p>
    <p>Próxima elegibilidade: {stamp(evidence.poll_after)} · Reserva ativa: {evidence.lease_active?'sim':'não'}</p>
-   <p>Últimas 24 horas, até 30 registros por lista. Registros históricos não possuem Client ID gravado; confirme a identidade e o intervalo de início no Developer Portal.</p>
+   <p>Últimas 24 horas, até 30 registros por lista. Registros anteriores à atualização podem não possuir Client ID ou início da requisição. Confirme também no Developer Portal.</p>
    <h5>Requisições registradas: {evidence.polls.length}</h5>
    <p>Eventos recebidos: {evidence.polls.reduce((n,p)=>n+p.events,0)} · Acknowledgments: {evidence.polls.reduce((n,p)=>n+p.acknowledged,0)} (amostra exibida)</p>
-   {evidence.polls.length===0?<p>Nenhuma execução registrada nesse período. Verifique o agendador na VPS.</p>:<div style={{overflowX:'auto'}}><table><thead><tr><th>Registro (Brasília)</th><th>HTTP</th><th>Eventos</th><th>ACK</th><th>Resultado</th></tr></thead><tbody>{evidence.polls.map(p=><tr key={p.id}><td>{stamp(p.checked_at)}</td><td>{p.http||'Sem resposta'}</td><td>{p.events}</td><td>{p.acknowledged}</td><td>{p.ok?'OK':'Falha'}</td></tr>)}</tbody></table></div>}
+   {evidence.polls.length===0?<p>Nenhuma execução registrada nesse período. Verifique o agendador na VPS.</p>:<div style={{overflowX:'auto'}}><table><thead><tr><th>Início (Brasília)</th><th>Fim (Brasília)</th><th>Client ID</th><th>HTTP</th><th>Eventos</th><th>ACK</th><th>Resultado</th></tr></thead><tbody>{evidence.polls.map(p=><tr key={p.id}><td>{stamp(p.request_started_at)}</td><td>{stamp(p.checked_at)}</td><td>{p.client_id||'Não registrado'}</td><td>{p.http||'Sem resposta'}</td><td>{p.events}</td><td>{p.acknowledged}</td><td>{p.ok?'OK':'Falha'}</td></tr>)}</tbody></table></div>}
+   <h5>Tentativas de processamento e ACK</h5>
+   <p>Duplicidades confirmadas pelo processamento: {evidence.polls.flatMap(p=>p.event_attempts||[]).filter(a=>a.duplicate===true).length} (amostra exibida; até 100 tentativas por consulta)</p>
+   {evidence.polls.flatMap(p=>(p.event_attempts||[]).map((a,i)=>({...a,key:p.id+'-'+i,client:p.client_id}))).map(a=><div key={a.key}><code>{a.event_id}</code><p>{a.duplicate?'Duplicidade identificada':'Sem confirmação de duplicidade'} · Processado: {stamp(a.processed_at)} · ACK: {a.ack_http??'Não registrado'} · {stamp(a.ack_at)} · Aplicativo: {a.client||'Não registrado'}</p></div>)}
    <h5>Eventos únicos persistidos</h5>
    {evidence.events.length===0?<p>Nenhum evento Shipping registrado nesse período.</p>:<ul>{evidence.events.map(e=><li key={e.id}><code>{e.id}</code> · {e.code} · {stamp(e.received_at)}</li>)}</ul>}
-   <p>O histórico de eventos únicos não demonstra quantas tentativas duplicadas foram descartadas. A deduplicação e o intervalo oficial ainda exigem evidência independente.</p>
+   <p>Apenas duplicidades confirmadas pelo processamento são contabilizadas. A ausência de duplicados registrados não comprova o descarte; valide um evento real repetido e confira os logs oficiais.</p>
   </section>}
   <ol><li>Mostre chamadas consecutivas de /polling com intervalo de 30 segundos.</li><li>Gere um evento de teste e confirme o /acknowledgment imediatamente após o processamento.</li><li>Comprove a deduplicação pelo eventId nos registros de processamento. Não simule evidência.</li></ol>
   <a className="ih-doclink" href="https://developer.ifood.com.br/pt-BR/" target="_blank" rel="noopener noreferrer">Abrir Developer Portal · Logs da API</a></>}
