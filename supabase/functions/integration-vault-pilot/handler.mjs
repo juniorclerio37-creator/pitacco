@@ -10,7 +10,7 @@ async function readBounded(request){
  try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>8192)throw Error('invalid_body');raw+=decoder.decode(value,{stream:true})}return JSON.parse(raw+decoder.decode())}
  finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
 }
-export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,keyId,masterKey,fetcher=fetch}){
+export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,keyId,masterKey,ifoodProductionId,ifoodDistributedId,fetcher=fetch}){
  const validConfig=typeof supabaseUrl==='string'&&!!publicKey&&!!serviceKey&&/^[a-zA-Z0-9_-]{1,64}$/.test(keyId||'')&&masterKey instanceof Uint8Array&&masterKey.length===32;
  async function rpc(name,body,authorization,key){
   return fetcher(new URL('/rest/v1/rpc/'+name,supabaseUrl),{method:'POST',headers:{authorization,apikey:key,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(6000)});
@@ -49,7 +49,7 @@ export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,ke
   }
   if(['save_partner_sandbox','retest_partner_sandbox'].includes(input?.action)){
    const {provider,expected_revision,fields}=input,save=input.action==='save_partner_sandbox';
-   if(!['uber-direct','lalamove'].includes(provider)||!Number.isSafeInteger(expected_revision)||expected_revision<(save?0:1)||Object.keys(input).some(k=>!['action','provider','expected_revision',...(save?['fields']:[])].includes(k))||(save&&!validatePartnerCredentialFields(provider,fields)))return reply(400,{error:'Confira os campos de homologação.'});
+   if(!['uber-direct','lalamove','ifood-shipping'].includes(provider)||!Number.isSafeInteger(expected_revision)||expected_revision<(save?0:1)||Object.keys(input).some(k=>!['action','provider','expected_revision',...(save?['fields']:[])].includes(k))||(save&&!validatePartnerCredentialFields(provider,fields)))return reply(400,{error:'Confira os campos de homologação.'});
    try{
     const response=await rpc('pitacco_partner_vault_claim',{p_provider:provider,p_revision:expected_revision,p_action:save?'save':'retest'},auth,publicKey);
     if(!response.ok)return reply(403,{error:'Autorização indisponível. Confirme o segundo fator e atualize.'});
@@ -63,6 +63,12 @@ export function createIntegrationVaultPilot({supabaseUrl,publicKey,serviceKey,ke
      const envelope=await read.json();
      if(envelope?.revision!==claim.revision||envelope.key_id!==keyId)return reply(409,{error:'Revisão ou chave indisponível.'});
      credentials=await openCredentials(envelope,context,async()=>masterKey);
+    }
+    if(provider==='ifood-shipping'){
+     // This is a staged credential only. A successful OAuth probe does not
+     // prove test environment; do not accept known commercial application IDs.
+     if(!ifoodProductionId||!ifoodDistributedId)return reply(503,{error:'Identidade comercial não configurada para comparação segura.'});
+     if([ifoodProductionId,ifoodDistributedId].some(id=>id.toLowerCase()===credentials.client_id.toLowerCase()))return reply(400,{error:'Aplicativo comercial não permitido no cofre de homologação.'});
     }
     let probe;try{probe=await probePartnerSandbox(provider,credentials,{fetcher})}catch{return reply(422,{error:'Autenticação não confirmada pelo parceiro.'})}
     if(save){
