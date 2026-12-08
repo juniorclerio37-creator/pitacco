@@ -26,3 +26,17 @@ test('return event cannot be acknowledged if its ledger is unavailable',async()=
  const p=createShippingTestPoller({rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];if(n.endsWith('return_event'))throw Error('db');return true},token:async()=>'fixture',timeout:()=>undefined,fetcher:async(u)=>{calls.push([u]);return u.endsWith(':polling')?{status:200,ok:true,json:async()=>[e]}:{status:200,ok:true}},enqueue:async()=>{},process:async()=>{},logger:{warn:()=>{}}});
  await p.poll();assert.equal(calls.some(x=>x[0].endsWith('/acknowledgment')),false);
 });
+
+test('poll evidence identifies actual client and duplicate returned by durable ledger before ACK',async()=>{
+ const calls=[],clientId='55555555-5555-4555-8555-555555555555';let processed=0;
+ const p=createShippingTestPoller({clientId,rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];if(n.endsWith('test_event'))return {handled:true,duplicate:processed++>0};return true},token:async()=>'fixture',timeout:()=>undefined,fetcher:async(u)=>{calls.push([u]);return u.endsWith(':polling')?{status:200,ok:true,json:async()=>[event,event]}:{status:202,ok:true}},enqueue:async()=>{throw Error('POS duplicate')},process:async()=>{},logger:{warn:()=>{}}});
+ await p.poll();const [name,data]=calls.at(-1);assert.equal(name,'pitacco_ifood_shipping_test_finish_evidence');assert.equal(data.p_client,clientId);assert.ok(Number.isFinite(Date.parse(data.p_started)));assert.equal(data.p_acked,2);
+ assert.deepEqual(data.p_attempts.map(a=>[a.event_id,a.duplicate,a.ack_http]),[[event.id,false,202],[event.id,true,202]]);
+ for(const a of data.p_attempts){assert.ok(Date.parse(a.ack_at)>=Date.parse(a.processed_at));}
+ assert.ok(!JSON.stringify(data).includes('fixture'));
+});
+test('failed evidence RPC falls back to original lease release',async()=>{
+ const calls=[];
+ const p=createShippingTestPoller({clientId:'55555555-5555-4555-8555-555555555555',rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];if(n.endsWith('finish_evidence'))throw Error('migration missing');return true},token:async()=>'fixture',timeout:()=>undefined,fetcher:async()=>({status:204,ok:true}),enqueue:async()=>{},process:async()=>{},logger:{warn:()=>{}}});
+ await p.poll();assert.equal(calls.at(-1)[0],'pitacco_ifood_shipping_test_finish_poll');assert.equal(calls.at(-1)[1].p_ok,true);
+});
