@@ -40,3 +40,9 @@ test('failed evidence RPC falls back to original lease release',async()=>{
  const p=createShippingTestPoller({clientId:'55555555-5555-4555-8555-555555555555',rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];if(n.endsWith('finish_evidence'))throw Error('migration missing');return true},token:async()=>'fixture',timeout:()=>undefined,fetcher:async()=>({status:204,ok:true}),enqueue:async()=>{},process:async()=>{},logger:{warn:()=>{}}});
  await p.poll();assert.equal(calls.at(-1)[0],'pitacco_ifood_shipping_test_finish_poll');assert.equal(calls.at(-1)[1].p_ok,true);
 });
+
+test('poll logs actual vault token application instead of legacy environment identity',async()=>{
+ const calls=[],actual='55555555-5555-4555-8555-555555555555',legacy='66666666-6666-4666-8666-666666666666';
+ const p=createShippingTestPoller({clientId:legacy,rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];return true},token:async()=>({accessToken:'fixture',clientId:actual}),timeout:()=>undefined,fetcher:async(u,x)=>{assert.equal(x.headers.authorization,'Bearer fixture');return {status:204,ok:true}},enqueue:async()=>{},process:async()=>{},logger:{warn:()=>{}}});
+ await p.poll();assert.equal(calls.at(-1)[1].p_client,actual);
+});
