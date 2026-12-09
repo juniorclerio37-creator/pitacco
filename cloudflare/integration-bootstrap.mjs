@@ -86,7 +86,8 @@ async function forward99FoodSandbox(request,env,respond,fetcher){
   headers['didi-header-sign']=sig;headers['content-type']=request.headers.get('content-type')||'application/json';
  }
  try{
-  const r=await fetcher('https://api.pitacco.com.br/functions/v1/integration-99food-sandbox-webhook/sandbox',{method:request.method==='HEAD'?'GET':request.method,headers,body,redirect:'error',signal:AbortSignal.timeout(10000)});
+  const r=await fetcher('https://api.pitacco.com.br/functions/v1/integration-99food-sandbox-webhook/sandbox',{method:request.method==='HEAD'?'GET':request.method,headers,body,redirect:'manual',signal:AbortSignal.timeout(10000)});
+  if(r.status>=300&&r.status<400)return respond(503,{errno:1,errmsg:'receiver_redirect_refused'});
   if(!r.headers.get('content-type')?.includes('application/json'))return respond(503,{errno:1,errmsg:'receiver_unavailable'});
   const d=await r.json();
   if(request.method!=='POST'){
