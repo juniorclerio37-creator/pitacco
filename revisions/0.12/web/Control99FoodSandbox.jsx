@@ -5,13 +5,26 @@ const same=(a,b)=>valid(a)&&valid(b)&&['store_id','app_id','shop_id','app_shop_i
 export default function Control99FoodSandbox({client,onChanged}){
  const [status,setStatus]=useState(null),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[note,setNote]=useState(''),[confirmed,setConfirmed]=useState(false);
  const live=useRef(false),sequence=useRef(0),running=useRef(false),form=useRef(null);
- async function invoke(body){const r=await client.functions.invoke('integration-99food-sandbox-admin',{body});if(r.error||!valid(r.data))throw Error('unconfirmed');return r.data;}
+ // Report only predefined diagnostics. Never render response bodies, tokens or secrets.
+ async function invoke(body){
+  const r=await client.functions.invoke('integration-99food-sandbox-admin',{body});
+  if(r.error){
+   const response=r.error.context;
+   const http=Number.isInteger(response?.status)&&response.status>=100&&response.status<=599?response.status:null;
+   const allowed=new Set(['forbidden','session_required','not_configured','owner_context_unconfirmed','vault_unavailable','invalid_request','operation_not_confirmed','UNAUTHORIZED_NO_AUTH_HEADER','UNAUTHORIZED_INVALID_JWT','BOOT_ERROR','WORKER_ERROR']);
+   let code='';if(http&&typeof response.clone==='function'){try{const data=await response.clone().json();for(const value of [data?.error,data?.code])if(typeof value==='string'&&allowed.has(value)){code=value;break;}}catch{}}
+   const category=['FunctionsFetchError','FunctionsRelayError','FunctionsHttpError'].includes(r.error.name)?r.error.name:'falha de comunicação';
+   throw Error(http?'HTTP '+http+(code?' · '+code:'') : category);
+  }
+  if(!valid(r.data))throw Error('resposta incompatível');
+  return r.data;
+ }
  async function refresh(){
   const seq=++sequence.current;setReady(false);setConfirmed(false);form.current?.reset();
   try{const r=await client.rpc('pitacco_99food_sandbox_status');if(r.error||!valid(r.data))throw Error('status_unavailable');
    if(!live.current||seq!==sequence.current)return;setStatus(r.data);
    try{const s=await invoke({action:'status'});if(!live.current||seq!==sequence.current)return;if(!same(r.data,s))throw Error('inconsistent');setStatus(s);setReady(true);}
-   catch{if(live.current&&seq===sequence.current)setNote('Banco consultado. Servidor seguro de credenciais ainda não confirmado.');}
+   catch(error){if(live.current&&seq===sequence.current){const value=error?.message||'';const safe=/^(HTTP [1-5][0-9]{2}( · (forbidden|session_required|not_configured|owner_context_unconfirmed|vault_unavailable|invalid_request|operation_not_confirmed|UNAUTHORIZED_NO_AUTH_HEADER|UNAUTHORIZED_INVALID_JWT|BOOT_ERROR|WORKER_ERROR))?|FunctionsFetchError|FunctionsRelayError|FunctionsHttpError|falha de comunicação|resposta incompatível|inconsistent)$/.test(value)?value:'falha de comunicação';setNote('Banco consultado. Servidor seguro de credenciais ainda não confirmado. Diagnóstico: '+safe+'.');}}
   }catch{if(live.current&&seq===sequence.current){setStatus(null);setNote('Consulta indisponível. Verifique a sessão administrativa e a configuração do servidor.');}}
  }
  useEffect(()=>{live.current=true;void refresh();return()=>{live.current=false;sequence.current++;form.current?.reset()}},[client]);
