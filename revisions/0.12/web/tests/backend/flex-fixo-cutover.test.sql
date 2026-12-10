@@ -57,7 +57,9 @@ begin
  (s,'iFood',90,'accepted','ifood','completed',cutoff,'{"subtotal":100,"discount":20,"delivery_fee_original":10,"delivery_fee_discount":10}'),
  (s,'Delivery próprio',50,'accepted','proprio','completed',cutoff+interval '1 second','{"subtotal":50,"discount":0}'),
  (s,'iFood',100,'cancelled','ifood','completed',cutoff+interval '2 seconds','{"subtotal":100,"discount":0}'),
- (s,'iFood',100,'accepted','ifood','completed',cutoff+interval '3 seconds','{"subtotal":100,"discount":0,"is_test":true}');
+ (s,'iFood',100,'accepted','ifood','completed',cutoff+interval '3 seconds','{"subtotal":100,"discount":0,"is_test":true}'),
+ (s,'99Food',192.99,'accepted','99food','completed',cutoff+interval '4 seconds','{"subtotal":185,"discount":0,"total":192.99,"delivery_fee_customer":1,"provider_service_fee":6.99,"is_test":true,"test":true,"environment":"sandbox"}');
+ assert pitacco_private.commission_product_base_by_source('99food','{"subtotal":185,"discount":0,"total":192.99,"delivery_fee_customer":1,"provider_service_fee":6.99}')=18500,'99Food product subtotal excludes delivery and provider service fee';
  preview:=pitacco_private.commercial_amount_calculate(s,wed-1);
  assert (preview->>'base_cents')::bigint=14000 and (preview->>'commission_cents')::bigint=280,'exact start and corrected product base';
  perform pitacco_private.refresh_flex_commission_closings();
