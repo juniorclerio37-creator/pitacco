@@ -246,6 +246,70 @@ end
 $f$;
 revoke all on function pitacco_private.reselect_after_unissued_fixo_expiration(uuid,uuid,text,text,text) from public,anon,authenticated,service_role;
 
+
+-- Public interface for the rehearsal only. All authorization is enforced by
+-- the backend, and the mutation rechecks eligibility under the invoice lock.
+create function public.pitacco_fixo_reselection_options(p_store uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $f$
+declare
+ c uuid; inv uuid; n bigint; eligible boolean; activity boolean:=false;
+ d timestamptz; f record; fk record; linked boolean; rev text;
+begin
+ if auth.uid() is null or not (public.pitacco_is_platform_owner() or public.is_store_manager(p_store)) then
+  raise exception 'Sem permissão' using errcode='42501';
+ end if;
+ select count(*) into n from pitacco_private.commercial_contracts cc
+ join pitacco_private.fixo_prepaid_state fp on fp.contract_id=cc.id
+ where cc.store_id=p_store and cc.plan_code='complete' and cc.valid_until_at is null
+ and fp.activated_at is null and fp.paid_until is null;
+ if n<>1 then return jsonb_build_object('state','not_available');end if;
+ select cc.id,fp.first_due_at,fp.activated_at,fp.paid_until,fp.previous_flex_contract
+ into f from pitacco_private.commercial_contracts cc join pitacco_private.fixo_prepaid_state fp on fp.contract_id=cc.id
+ where cc.store_id=p_store and cc.plan_code='complete' and cc.valid_until_at is null
+ and fp.activated_at is null and fp.paid_until is null;
+ c:=f.id;
+ if f.previous_flex_contract is not null or exists(select 1 from pitacco_private.commercial_contracts cc
+ where cc.store_id=p_store and cc.id<>c and not exists(select 1 from pitacco_private.fixo_activation_expirations e where e.contract_id=cc.id))
+ then return jsonb_build_object('state','needs_reconciliation');end if;
+ select count(*) into n from pitacco_private.commercial_invoices where contract_id=c;
+ if n<>1 then return jsonb_build_object('state','needs_reconciliation');end if;
+ select i.id,i.due_at into inv,d from pitacco_private.commercial_invoices i where i.contract_id=c and i.kind='monthly';
+ if not found then return jsonb_build_object('state','needs_reconciliation');end if;
+ if now()<greatest(d,f.first_due_at)+interval '48 hours' then
+  return jsonb_build_object('state','waiting','eligible_at',greatest(d,f.first_due_at)+interval '48 hours');
+ end if;
+ for fk in
+  select con.conrelid::regclass as rel,a.attname as col,cardinality(con.conkey) as arity,ref.attname as ref_col
+  from pg_constraint con
+  join pg_attribute a on a.attrelid=con.conrelid and a.attnum=con.conkey[1]
+  join pg_attribute ref on ref.attrelid=con.confrelid and ref.attnum=con.confkey[1]
+  where con.contype='f' and con.confrelid='pitacco_private.commercial_invoices'::regclass
+ loop
+  if fk.arity<>1 or fk.ref_col<>'id' then activity:=true;exit;end if;
+  execute format('select exists(select 1 from %s where %I=$1)',fk.rel,fk.col) into linked using inv;
+  if linked then activity:=true;exit;end if;
+ end loop;
+ eligible:=pitacco_private.fixo_expiration_eligible(now(),f.first_due_at,d,f.activated_at,f.paid_until,activity);
+ if not eligible then return jsonb_build_object('state','needs_reconciliation');end if;
+ rev:=pitacco_private.flex_effective_catalog_revision((now() at time zone 'America/Sao_Paulo')::date);
+ return jsonb_build_object('state','eligible','contract_id',c,'invoice_id',inv,'terms_version',rev,
+  'plans',coalesce((select jsonb_agg(x) from pitacco_private.plan_catalog_versions v
+   cross join lateral jsonb_array_elements(v.plans) x where v.revision=rev and x->>'code' in ('free','complete')
+   and coalesce((x->>'available')::boolean,true)),'[]'::jsonb));
+end
+$f$;
+create function public.pitacco_confirm_fixo_reselection(p_store uuid,p_contract uuid,p_plan text,p_terms text,p_reason text)
+returns uuid language plpgsql security definer set search_path='' as $f$
+begin
+ if auth.uid() is null or not (public.pitacco_is_platform_owner() or public.is_store_manager(p_store)) then
+  raise exception 'Sem permissão' using errcode='42501';
+ end if;
+ return pitacco_private.reselect_after_unissued_fixo_expiration(p_store,p_contract,p_plan,p_terms,p_reason);
+end
+$f$;
+revoke all on function public.pitacco_fixo_reselection_options(uuid),public.pitacco_confirm_fixo_reselection(uuid,uuid,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_fixo_reselection_options(uuid),public.pitacco_confirm_fixo_reselection(uuid,uuid,text,text,text) to authenticated;
+
 -- Synthetic integration cases. No real store, user, or external payment.
 do $integration$
 declare
@@ -272,11 +336,12 @@ begin
   update pitacco_private.commercial_invoices set due_at=old_due,grace_until=old_due where id=inv;
   perform set_config('request.jwt.claim.sub',outsider::text,true);
   begin
-   perform pitacco_private.reselect_after_unissued_fixo_expiration(s,c,plan,rev,'Fixture unauthorized');
+   perform public.pitacco_confirm_fixo_reselection(s,c,plan,rev,'Fixture unauthorized');
    raise exception 'TEST unauthorized';
   exception when insufficient_privilege then null;end;
   perform set_config('request.jwt.claim.sub',u::text,true);
-  new_c:=pitacco_private.reselect_after_unissued_fixo_expiration(s,c,plan,rev,'Fixture activation expired');
+  assert public.pitacco_fixo_reselection_options(s)->>'state'='eligible';
+  new_c:=public.pitacco_confirm_fixo_reselection(s,c,plan,rev,'Fixture activation expired');
   assert new_c<>c;
   assert (select valid_until_at is not null from pitacco_private.commercial_contracts where id=c);
   assert (select status='cancelled' from pitacco_private.plan_change_requests where id=req);
@@ -309,6 +374,9 @@ begin
   raise exception 'TEST unresolved reservation expired';
  exception when others then if sqlerrm like 'TEST %' then raise;end if;end;
  assert not exists(select 1 from pitacco_private.fixo_activation_expirations where invoice_id=inv);
+ assert public.pitacco_fixo_reselection_options(s3)->>'state'='needs_reconciliation';
+ assert not has_function_privilege('anon','public.pitacco_confirm_fixo_reselection(uuid,uuid,text,text,text)','execute');
+ assert has_function_privilege('authenticated','public.pitacco_confirm_fixo_reselection(uuid,uuid,text,text,text)','execute');
  assert not has_function_privilege('authenticated','pitacco_private.reselect_after_unissued_fixo_expiration(uuid,uuid,text,text,text)','execute');
  raise notice 'FIXO_RESELECTION_SYNTHETIC_CASES_OK';
 end
