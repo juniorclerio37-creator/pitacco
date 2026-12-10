@@ -121,7 +121,7 @@ for (const file of ['checkout-variants.test.sql','fideliza-runtime.test.sql','fi
 await db.exec(await fs.readFile(new URL('../../../docs/sql/flex-rate-history.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('flex-rate-history.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('../../../docs/sql/fixo-monthly-conditions-rehearsal.sql',import.meta.url),'utf8'));
-console.log('PASS monthly condition policy rehearsal');
+console.log('PASS monthly condition, discounted settlement and waiver rehearsal');
 console.log('PASS deployed Flex baseline before staff overlays');
 // Dedicated CI rehearsal: stop at the pre-staff schema for a schema-only clone.
 // This is a test harness switch, not a migration or production entry point.
