@@ -147,7 +147,9 @@ begin
  if q.due_cents<>0 or q.condition_id is null or c.plan_code<>'complete' or c.valid_until_at is not null then raise exception 'Isenção indisponível';end if;
  if exists(select 1 from pitacco_private.fixo_monthly_waived_coverage where contract_id=p_contract and cycle_due_at=p_due) then return;end if;
  if exists(select 1 from pitacco_private.commercial_invoices i left join pitacco_private.commercial_manual_payments m on m.invoice_id=i.id where i.contract_id=p_contract and m.invoice_id is null) then raise exception 'Fatura existente exige conciliação';end if;
- if st.activated_at is null and st.request_id is not null and not exists(select 1 from pitacco_private.plan_change_requests where id=st.request_id and store_id=c.store_id and status='in_review') then raise exception 'Solicitação não está apta à ativação';end if;
+ -- During initial scheduling the request is still pending. Defer until the
+ -- scheduler has recorded the payable state; never overwrite its final update.
+ if st.activated_at is null and st.request_id is not null and not exists(select 1 from pitacco_private.plan_change_requests where id=st.request_id and store_id=c.store_id and status='in_review') then return;end if;
  if st.paid_until is not null and st.paid_until is distinct from p_due then raise exception 'Ciclo alterado';end if;
  select actor_id into strict actor from pitacco_private.fixo_monthly_conditions where id=q.condition_id and store_id=c.store_id;
  cutoff:=greatest(now(),p_due);
@@ -232,7 +234,9 @@ begin
  rev:=public.pitacco_merchant_plan_options(s)->>'terms_version';
  insert into pitacco_private.fixo_monthly_conditions(store_id,actor_id,mode,discount_units,validity,reason) values(s,u,'exempt',0,'indefinite','Isenção sintética');
  req:=public.pitacco_merchant_confirm_plan_change(s,'complete',rev);
- select contract_id,paid_until,first_due_at into strict c,coverage,due from pitacco_private.fixo_prepaid_state where request_id=req;
+ select contract_id,first_due_at into strict c,due from pitacco_private.fixo_prepaid_state where request_id=req;
+ perform pitacco_private.ensure_fixo_prepaid_invoice(c);
+ select paid_until into strict coverage from pitacco_private.fixo_prepaid_state where contract_id=c;
  assert coverage>now();
  assert (select status='approved' from pitacco_private.plan_change_requests where id=req);
  assert pitacco_private.commercial_plan_access(s)='ready';
