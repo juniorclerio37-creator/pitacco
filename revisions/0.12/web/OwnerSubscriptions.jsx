@@ -27,18 +27,18 @@ export default function OwnerSubscriptions({client}){
  try{const {error}=await client.rpc('pitacco_owner_subscription_action',{p_store:selected,p_action:action,p_days:['courtesy','extend_trial'].includes(action)?Number(days):null,p_value:['notes','due_date'].includes(action)?value:null,p_reason:reason});
  if(error)throw error;setNotice('Alteração registrada com sucesso.');setReason('');setReload(n=>n+1);}
  catch(e){setError(e.message||String(e));}finally{setSaving(false);}};
+ const [view,setView]=useState('');
+ const open=(id,next)=>{setSelected(id);setView(next);setNotice('');setReason('');setValue('');setAction('courtesy');};
  const current=rows.find(r=>r.id===selected);
  const count=status=>rows.filter(r=>r.status===status).length;
  return <section aria-label="Gestão de assinaturas">
-  <OwnerPlanRequests client={client}/>
-  <OwnerFlexAccrual key={selected||'all'} client={client} storeId={selected||null}/>
-  <div className="panel">
+  <h2>Gestão de assinaturas</h2>
+  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:12,marginBottom:12}}>
+   {[['Assinaturas ativas',count('active')],['Em período de teste',count('trial')],['Inadimplentes',count('overdue')],['Receita mensal Fixo',money.format(rows.filter(r=>r.status==='active'&&r.plan==='complete').reduce((n,r)=>n+Number(r.monthly_amount||0),0))]].map(([label,total])=><article key={label} className="cc-card" style={{margin:0}}><small>{label}</small><h2 style={{margin:'8px 0 0'}}>{busy||error?'—':total}</h2></article>)}
+  </div>
+  <OwnerFlexAccrual key={reload} client={client} compact onStore={id=>open(id,'manage')}/>
+  <div className="cc-card panel">
    <h3>Assinaturas dos estabelecimentos</h3>
-   <p>Consulta administrativa. Os dados de pagamentos são somente confirmações registradas no Pitacco.</p>
-   <dl><div className="line"><dt>Ativas</dt><dd>{count('active')}</dd></div>
-   <div className="line"><dt>Em teste</dt><dd>{count('trial')}</dd></div>
-   <div className="line"><dt>Suspensas</dt><dd>{count("suspended")}</dd></div><div className="line"><dt>Cortesia</dt><dd>{count("courtesy")}</dd></div><div className="line"><dt>Vencidas</dt><dd>{count('overdue')}</dd></div>
-   <div className="line"><dt>Receita mensal contratada · Fixo ativo</dt><dd>{money.format(rows.filter(r=>r.status==='active'&&r.plan==='complete').reduce((n,r)=>n+Number(r.monthly_amount||0),0))}</dd></div></dl>
    <div className="line">
     <label>Buscar loja <input type="search" value={search} onChange={e=>setSearch(e.target.value)} /></label>
     <label>Situação <select value={filter} onChange={e=>setFilter(e.target.value)}>
@@ -49,18 +49,30 @@ export default function OwnerSubscriptions({client}){
    {busy&&<p role="status">Consultando assinaturas…</p>}
    {error&&<p role="alert">{error}</p>}
    {!busy&&!error&&visible.length===0&&<p>Nenhuma assinatura encontrada.</p>}
-   <div style={{overflowX:'auto'}}><table><thead><tr><th>Loja</th><th>Plano</th><th>Situação</th><th>Cobrança</th><th>Cobertura / teste</th><th>Detalhes</th></tr></thead>
-   <tbody>{visible.map(r=><tr key={r.id}><td>{r.name}</td><td>{commercialPlanLabel(r.plan)}</td><td>{statuses[r.status]||r.status}</td>
-    <td>{billingLabel(r)}</td><td>{date(r.paid_until||r.trial_ends_at)}</td>
-    <td><button type="button" className="secondary" onClick={()=>setSelected(r.id)}>Ver ficha</button></td></tr>)}</tbody></table></div>
+   <div style={{display:'grid',gap:8}}>{visible.map(r=><article key={r.id} className="cc-card" style={{margin:0}}>
+     <div className="line"><div><strong>{r.name}</strong><p style={{margin:'4px 0'}}>{commercialPlanLabel(r.plan)} · {billingLabel(r)}</p><small>{statuses[r.status]||r.status}</small></div>
+      <details><summary aria-label={'Ações de '+r.name}>⋮ Ações</summary><div style={{display:'grid',gap:6,marginTop:8}}>
+       <button type="button" className="secondary" onClick={()=>open(r.id,'plan')}>Alterar plano</button>
+       <button type="button" className="secondary" disabled={r.plan!=='free'} onClick={()=>open(r.id,'rate')}>Configurar comissão</button>
+       <button type="button" className="secondary" onClick={()=>open(r.id,'history')}>Histórico financeiro</button>
+       <button type="button" className="secondary" onClick={()=>open(r.id,'manage')}>Gerenciar assinatura</button>
+      </div></details>
+     </div>
+   </article>)}</div>
   </div>
-  {current&&<section className="panel" aria-label={'Assinatura de '+current.name}>
-   <div className="line"><h3>{current.name}</h3><button type="button" className="secondary" onClick={()=>setSelected(null)}>Fechar</button></div>
+  {current&&<section key={current.id+':'+view} className="cc-card panel" aria-label={'Assinatura de '+current.name}>
+   <div className="line"><h3>{current.name} · {({plan:'Alterar plano',rate:'Configurar comissão',history:'Histórico financeiro',manage:'Gerenciar assinatura'})[view]}</h3><button type="button" className="secondary" onClick={()=>{setSelected(null);setView('')}}>Fechar</button></div>
+   {view==='plan'&&<FixoReselection key={current.id+':'+reload} client={client} storeId={current.id} admin showUnavailable onChanged={()=>{setNotice('Nova contratação registrada.');setReload(n=>n+1)}}/>}
+   {view==='rate'&&current.plan==='free'&&<OwnerFlexRateSettings key={current.id} client={client} storeId={current.id} onSaved={()=>setReload(n=>n+1)}/>}
+   {view==='rate'&&current.plan!=='free'&&<p>A configuração de comissão está disponível para lojas Flex.</p>}
+   {view==='manage'&&<>
    <dl>{[['Situação',statuses[current.status]||current.status],['Plano',commercialPlanLabel(current.plan)],['Cobrança contratada',billingLabel(current)],['Cadastro',date(current.created_at)],['Fim do teste',date(current.trial_ends_at)],['Cobertura paga até',date(current.paid_until)],['Vencimento cadastrado',current.due_date?date(current.due_date):'—'],['Vencimento administrativo',current.admin_due_date?date(current.admin_due_date):'—'],['Cortesia até',date(current.courtesy_until)],['Telefone',current.phone||'—'],['Pedidos registrados',current.orders_count],['Último pedido',date(current.last_order_at)]].map(([label,value])=><div className="line" key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-   {current.plan==='free'&&<OwnerFlexRateSettings key={current.id} client={client} storeId={current.id} onSaved={()=>setReload(n=>n+1)}/>}
-   <FixoReselection key={current.id+':'+reload} client={client} storeId={current.id} admin onChanged={()=>{setNotice('Nova contratação registrada.');setReload(n=>n+1)}}/>
+   </>}
+   {view==='history'&&<>
    <h4>Pagamentos confirmados no Pitacco</h4>
    {!current.payments?.length?<p>Nenhum pagamento confirmado registrado.</p>:<div style={{overflowX:'auto'}}><table><thead><tr><th>Data</th><th>Provedor</th><th>Valor</th><th>Cobertura até</th><th>Referência</th></tr></thead><tbody>{current.payments.map(p=><tr key={p.provider+':'+p.payment_id}><td>{date(p.confirmed_at)}</td><td>{p.provider}</td><td>{money.format(Number(p.amount))}</td><td>{date(p.paid_until)}</td><td>{p.payment_id}</td></tr>)}</tbody></table></div>}
+   </>}
+   {view==='manage'&&<>
    <h4>Ações administrativas</h4>
    <p><small>As alterações exigem justificativa, confirmação e ficam registradas. A data administrativa de vencimento não altera automaticamente a cobrança no provedor.</small></p>
    <div className="line"><label>Ação <select value={action} onChange={e=>{setAction(e.target.value);setValue('');}}>
@@ -74,10 +86,13 @@ export default function OwnerSubscriptions({client}){
    </div>
    <label>Justificativa (obrigatória) <textarea maxLength={500} value={reason} onChange={e=>setReason(e.target.value)} placeholder="Motivo da alteração"/></label>
    <div className="line"><button type="button" disabled={saving||reason.trim().length<5||(['courtesy','extend_trial'].includes(action)&&!(Number(days)>=1&&Number(days)<=365))||(['notes','due_date'].includes(action)&&!value)} onClick={submit}>{saving?'Salvando…':'Confirmar alteração'}</button></div>
-   {notice&&<p role="status">{notice}</p>}
+
    <h4>Observações internas</h4><p style={{whiteSpace:'pre-wrap'}}>{current.notes||'Nenhuma observação registrada.'}</p>
    <h4>Histórico administrativo</h4>
    {!current.audit?.length?<p>Nenhuma alteração registrada.</p>:<div style={{overflowX:'auto'}}><table><thead><tr><th>Quando</th><th>Ação</th><th>Responsável</th><th>Motivo</th></tr></thead><tbody>{current.audit.map((a,i)=><tr key={i}><td>{date(a.created_at)}</td><td>{a.action}</td><td>{a.actor}</td><td>{a.details?.reason}</td></tr>)}</tbody></table></div>}
+   </>}
+   {notice&&<p role="status">{notice}</p>}
   </section>}
+  <details className="cc-card"><summary>Solicitações de alteração de plano</summary><OwnerPlanRequests client={client}/></details>
  </section>;
 }
