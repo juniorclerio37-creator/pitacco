@@ -302,6 +302,7 @@ begin
  select id into strict inv from pitacco_private.commercial_invoices where contract_id=c;
  update pitacco_private.fixo_prepaid_state set first_due_at=old_due where contract_id=c;
  update pitacco_private.commercial_invoices set due_at=old_due,grace_until=old_due where id=inv;
+ insert into pitacco_private.asaas_commercial_customers(store_id,customer_id) values(s3,'cus_fixture');
  insert into pitacco_private.asaas_commercial_charges(invoice_id,customer_id) values(inv,'cus_fixture');
  begin
   perform pitacco_private.expire_unissued_fixo_activation(s3,c,'Fixture unresolved reservation');
