@@ -1,0 +1,50 @@
+import React,{useEffect,useState} from 'react';
+const labels={free:'Completo Flex',complete:'Completo Fixo'};
+const money=c=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(c)/100);
+const absent=e=>e?.code==='PGRST202'||e?.code==='42883';
+
+// The server is the authority. Older backend versions do not enable this flow.
+export default function FixoReselection({client,storeId,admin=false,onChanged}){
+ const [state,setState]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [plan,setPlan]=useState(''),[accepted,setAccepted]=useState(false),[reason,setReason]=useState(''),[revision,reload]=useState(0);
+ useEffect(()=>{
+  let live=true;
+  setState(null);setError('');setPlan('');setAccepted(false);setReason('');
+  async function load(){
+   try{
+    const {data,error}=await client.rpc('pitacco_fixo_reselection_options',{p_store:storeId});
+    if(!live)return;
+    if(error){if(!absent(error))setError(error.message||'Não foi possível verificar a nova contratação.');return;}
+    setState({storeId,data});
+   }catch(e){if(live)setError(e.message||'Não foi possível verificar a nova contratação.');}
+  }
+  if(storeId)void load();
+  return()=>{live=false};
+ },[client,storeId,revision]);
+ const data=state?.storeId===storeId?state.data:null;
+ const offer=data?.plans?.find(p=>p.code===plan);
+ async function confirm(){
+  if(busy||data?.state!=='eligible'||!data.contract_id||!data.terms_version||!offer||!accepted||(admin&&reason.trim().length<5))return;
+  setBusy(true);setError('');
+  try{
+   const {error}=await client.rpc('pitacco_confirm_fixo_reselection',{p_store:storeId,p_contract:data.contract_id,p_plan:plan,p_terms:data.terms_version,p_reason:admin?reason.trim():'Nova contratação confirmada após expiração da ativação Fixo'});
+   if(error)throw error;
+   setState(null);setAccepted(false);setPlan('');setReason('');reload(n=>n+1);onChanged?.();
+  }catch(e){setError(e.message||'Não foi possível confirmar a nova contratação.');setAccepted(false);}
+  finally{setBusy(false)}
+ }
+ if(!data||!['eligible','needs_reconciliation'].includes(data.state))return error?<p role="alert">{error}</p>:null;
+ if(data.state==='needs_reconciliation')return <section className="sub-card"><h4>Alteração de plano em conciliação</h4><p>Existe uma pendência que precisa ser conferida antes de trocar o plano. Não faça um novo pagamento sem verificar a cobrança anterior.</p><button type="button" className="secondary" onClick={()=>reload(n=>n+1)}>Atualizar situação</button></section>;
+ return <section className="sub-card" aria-label="Nova contratação após vencimento">
+  <h3>{admin?'Alterar plano da loja':'Escolha um novo plano'}</h3>
+  <p>A cobrança de ativação do Fixo ultrapassou 48 horas do vencimento. Ao confirmar, ela será encerrada e a nova contratação não terá um novo período gratuito.</p>
+  <div className="sub-plan-grid">{(Array.isArray(data.plans)?data.plans:[]).filter(p=>['free','complete'].includes(p.code)&&p.available!==false).map(p=><article key={p.code} className={'sub-plan'+(plan===p.code?' is-selected':'')}><h4>{labels[p.code]}</h4><strong>{money(p.monthly_cents)}/mês</strong><p>{p.code==='free'?(Number(p.commission_basis_points)/100).toLocaleString('pt-BR')+'% de comissão sobre vendas elegíveis de todos os canais.':'Ativação após confirmação da nova mensalidade.'}</p><button type="button" className="secondary" disabled={busy} aria-pressed={plan===p.code} onClick={()=>{setPlan(p.code);setAccepted(false)}}>Escolher {labels[p.code]}</button></article>)}</div>
+  {offer&&<div className="sub-payment-form">
+   {admin&&<label>Justificativa<textarea maxLength={500} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/></label>}
+   <label><input type="checkbox" checked={accepted} disabled={busy} onChange={e=>setAccepted(e.target.checked)}/> Confirmo {labels[plan]} nas condições apresentadas, sem novo teste gratuito.</label>
+   <button type="button" disabled={busy||!accepted||(admin&&reason.trim().length<5)} onClick={confirm}>{busy?'Confirmando…':'Confirmar nova contratação'}</button>
+   <button type="button" className="secondary" disabled={busy} onClick={()=>{setPlan('');setAccepted(false)}}>Voltar</button>
+  </div>}
+  {error&&<p role="alert">{error} <button type="button" className="secondary" disabled={busy} onClick={()=>reload(n=>n+1)}>Atualizar condições</button></p>}
+ </section>;
+}
