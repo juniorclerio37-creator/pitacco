@@ -1,0 +1,68 @@
+name: Pitacco - ensaio de expiração do Fixo
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/sql/fixo-unpaid-activation-expiration-rehearsal.sql'
+      - '.github/workflows/fixo-expiration-rehearsal.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-ci-password
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PITACCO_WEB_ONLY: '1'
+      DATABASE_URL: postgres://postgres:isolated-ci-password@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python3 -X utf8 revisions/0.12/restore.py
+      - run: npm ci --prefix web/tests/backend
+      - run: npm install --prefix web/tests/backend --no-save --package-lock=false pg@8.16.3
+      - run: PITACCO_CI_STAFF_BASELINE_ONLY=1 node web/tests/backend/run.mjs
+      - name: Clone baseline without data into disposable database
+        env:
+          CI_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test -n "$CI_PG_CONTAINER"
+          docker exec "$CI_PG_CONTAINER" createdb -U postgres pitacco_fixo_homolog
+          docker exec "$CI_PG_CONTAINER" pg_dump -U postgres -d postgres --schema-only --no-owner > /tmp/fixo-schema.sql
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_fixo_homolog -v ON_ERROR_STOP=1 < /tmp/fixo-schema.sql
+          # Catalog/control rows are required; no store, user, payment or secret is copied.
+          docker exec "$CI_PG_CONTAINER" pg_dump -U postgres -d postgres --data-only --table=pitacco_private.plan_catalog_versions --table=public.pitacco_plan_catalog_signal --table=pitacco_private.commercial_billing_control > /tmp/fixo-catalog.sql
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_fixo_homolog -v ON_ERROR_STOP=1 < /tmp/fixo-catalog.sql
+      - name: Assert isolated SQL and rollback
+        env:
+          CI_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          SQL=docs/sql/fixo-unpaid-activation-expiration-rehearsal.sql
+          if docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < "$SQL" >/tmp/fixo-wrong-db.log 2>&1; then
+            echo 'Wrong database accepted' >&2
+            exit 1
+          fi
+          grep -F 'Database must be pitacco_fixo_homolog (isolated)' /tmp/fixo-wrong-db.log
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_fixo_homolog -v ON_ERROR_STOP=1 < "$SQL" 2>&1 | tee /tmp/fixo-rehearsal.log
+          grep -F 'FIXO_EXPIRATION_POLICY_9_CASES_OK' /tmp/fixo-rehearsal.log
+          grep -F 'FIXO_RESELECTION_SYNTHETIC_CASES_OK' /tmp/fixo-rehearsal.log
+          grep -Fx ROLLBACK /tmp/fixo-rehearsal.log
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_fixo_homolog -v ON_ERROR_STOP=1 <<'SQL'
+          do $verify$
+          begin
+            if to_regclass('pitacco_private.fixo_activation_expirations') is not null or exists(select 1 from public.stores) or exists(select 1 from auth.users) then
+              raise exception 'Rollback failed';
+            end if;
+          end $verify$;
+          SQL
