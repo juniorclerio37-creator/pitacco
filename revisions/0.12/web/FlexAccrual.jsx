@@ -65,17 +65,21 @@ export function FlexCommissionLive({client,storeId}){
   <small>Prévia da semana, não é fatura vencida. Taxas dos pedidos e recebimentos confirmados são valores separados.</small>
  </section>;
 }
-export function OwnerFlexAccrual({client,storeId=null,onStore}){
+export function OwnerFlexAccrual({client,storeId=null,onStore,compact=false}){
  const [page,setPage]=useState(0),{snapshot,error,refresh}=useAccrual(client,storeId,true,page),p=snapshot?.data;
  return <section className="cc-card panel" aria-label="Comissão Flex em tempo real">
   <h3><Receipt size={19}/> Comissão Flex em tempo real</h3>
-  <p>Apuração da semana atual por estabelecimento, separada de recebimentos e de faturas emitidas.</p>
-  {p&&<><div className="line"><b>Comissão acumulada</b><strong>{p.total_cents==null?'Em conciliação':money(p.total_cents)}</strong></div>
+  {!compact&&<p>Apuração da semana atual por estabelecimento, separada de recebimentos e de faturas emitidas.</p>}
+  {p&&<><div className="line"><b>Comissão acumulada na semana</b><strong style={compact?{fontSize:28}:undefined}>{p.total_cents==null?'Em conciliação':money(p.total_cents)}</strong></div>
+  {compact&&<><div className="line"><span>Fechamento</span><b>Terça-feira, 23h59</b></div><div className="line"><span>Pagamento</span><b>Quarta-feira</b></div></>}
   <div className="line"><b>Total conhecido</b><span>{money(p.known_total_cents)} · {p.store_count} loja(s) Flex</span></div>
   {p.unresolved_stores>0&&<p role="status">{p.unresolved_stores} loja(s) com apuração pendente.</p>}
-  <div style={{overflowX:'auto'}}><table><thead><tr><th>Estabelecimento</th><th>Base</th><th>Taxa</th><th>Comissão</th><th>Pedidos</th><th>Vencimento</th><th>Situação</th></tr></thead><tbody>{p.rows.map(r=><tr key={r.store_id}><td>{onStore?<button className="secondary" onClick={()=>onStore(r.store_id)}>{r.name}</button>:r.name}</td><td>{money(r.preview.base_cents)}</td><td>{commissionRate(r.preview)}</td><td><Amount p={r.preview}/></td><td>{r.preview.eligible_orders}</td><td>{date(r.preview.due_at)}</td><td><Gate gate={r.gate} notice={r.notice}/></td></tr>)}</tbody></table></div>
+  {compact?<details><summary>Detalhamento por estabelecimento</summary>  <div style={{overflowX:'auto'}}><table><thead><tr><th>Estabelecimento</th><th>Base</th><th>Taxa</th><th>Comissão</th><th>Pedidos</th><th>Vencimento</th><th>Situação</th></tr></thead><tbody>{p.rows.map(r=><tr key={r.store_id}><td>{onStore?<button className="secondary" onClick={()=>onStore(r.store_id)}>{r.name}</button>:r.name}</td><td>{money(r.preview.base_cents)}</td><td>{commissionRate(r.preview)}</td><td><Amount p={r.preview}/></td><td>{r.preview.eligible_orders}</td><td>{date(r.preview.due_at)}</td><td><Gate gate={r.gate} notice={r.notice}/></td></tr>)}</tbody></table></div>
+  {!p.rows.length&&<p>Nenhuma loja Flex vigente nesta seleção.</p>}
+  <div className="line"><button className="secondary" disabled={page===0} onClick={()=>setPage(x=>x-1)}>Anterior</button><button className="secondary" disabled={!p.has_more} onClick={()=>setPage(x=>x+1)}>Próxima</button></div></details>:<>  <div style={{overflowX:'auto'}}><table><thead><tr><th>Estabelecimento</th><th>Base</th><th>Taxa</th><th>Comissão</th><th>Pedidos</th><th>Vencimento</th><th>Situação</th></tr></thead><tbody>{p.rows.map(r=><tr key={r.store_id}><td>{onStore?<button className="secondary" onClick={()=>onStore(r.store_id)}>{r.name}</button>:r.name}</td><td>{money(r.preview.base_cents)}</td><td>{commissionRate(r.preview)}</td><td><Amount p={r.preview}/></td><td>{r.preview.eligible_orders}</td><td>{date(r.preview.due_at)}</td><td><Gate gate={r.gate} notice={r.notice}/></td></tr>)}</tbody></table></div>
   {!p.rows.length&&<p>Nenhuma loja Flex vigente nesta seleção.</p>}
   <div className="line"><button className="secondary" disabled={page===0} onClick={()=>setPage(x=>x-1)}>Anterior</button><button className="secondary" disabled={!p.has_more} onClick={()=>setPage(x=>x+1)}>Próxima</button></div></>}
+  </>}
   <Fresh snapshot={snapshot} error={error} refresh={refresh}/>
  </section>;
 }

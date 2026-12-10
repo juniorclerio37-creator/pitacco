@@ -1,0 +1,159 @@
+name: Pitacco - ensaio de expiração do Fixo
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/sql/fixo-unpaid-activation-expiration-rehearsal.sql'
+      - 'docs/sql/fixo-expiration-single-store-pilot.sql'
+      - '.github/workflows/fixo-expiration-rehearsal.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-ci-password
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PITACCO_WEB_ONLY: '1'
+      DATABASE_URL: postgres://postgres:isolated-ci-password@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python3 -X utf8 revisions/0.12/restore.py
+      - run: npm ci --prefix web/tests/backend
+      - run: npm install --prefix web/tests/backend --no-save --package-lock=false pg@8.16.3
+      - run: PITACCO_CI_STAFF_BASELINE_ONLY=1 node web/tests/backend/run.mjs
+      - name: Clone baseline without data into disposable database
+        env:
+          CI_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test -n "$CI_PG_CONTAINER"
+          docker exec "$CI_PG_CONTAINER" createdb -U postgres pitacco_fixo_homolog
+          docker exec "$CI_PG_CONTAINER" pg_dump -U postgres -d postgres --schema-only --no-owner > /tmp/fixo-schema.sql
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_fixo_homolog -v ON_ERROR_STOP=1 < /tmp/fixo-schema.sql
+          # Catalog/control rows are required; no store, user, payment or secret is copied.
+          docker exec "$CI_PG_CONTAINER" pg_dump -U postgres -d postgres --data-only --table=pitacco_private.plan_catalog_versions --table=public.pitacco_plan_catalog_signal --table=pitacco_private.commercial_billing_control > /tmp/fixo-catalog.sql
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_fixo_homolog -v ON_ERROR_STOP=1 < /tmp/fixo-catalog.sql
+      - name: Assert isolated SQL and rollback
+        env:
+          CI_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          SQL=docs/sql/fixo-unpaid-activation-expiration-rehearsal.sql
+          if docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < "$SQL" >/tmp/fixo-wrong-db.log 2>&1; then
+            echo 'Wrong database accepted' >&2
+            exit 1
+          fi
+          grep -F 'Database must be pitacco_fixo_homolog (isolated)' /tmp/fixo-wrong-db.log
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_fixo_homolog -v ON_ERROR_STOP=1 < "$SQL" 2>&1 | tee /tmp/fixo-rehearsal.log
+          grep -F 'FIXO_EXPIRATION_POLICY_9_CASES_OK' /tmp/fixo-rehearsal.log
+          grep -F 'FIXO_RESELECTION_SYNTHETIC_CASES_OK' /tmp/fixo-rehearsal.log
+          grep -Fx ROLLBACK /tmp/fixo-rehearsal.log
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_fixo_homolog -v ON_ERROR_STOP=1 <<'SQL'
+          do $verify$
+          begin
+            if to_regclass('pitacco_private.fixo_activation_expirations') is not null or exists(select 1 from public.stores) or exists(select 1 from auth.users) then
+              raise exception 'Rollback failed';
+            end if;
+          end $verify$;
+          SQL
+      - name: Test exact single-store pilot package and current panel RPC
+        env:
+          CI_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          {
+          cat <<'SQL'
+          begin;
+          -- Only the disposable CI database may contain these synthetic fixtures.
+          do $fixture$
+          declare u uuid:=gen_random_uuid(); s uuid; other_s uuid; req uuid; c uuid; other_c uuid; rev text; old_due timestamptz:=now()-interval '49 hours';
+          begin
+           if current_database()<>'pitacco_fixo_homolog' or exists(select 1 from public.stores) or exists(select 1 from auth.users) then raise exception 'Unsafe fixture database';end if;
+           update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton;
+           insert into auth.users(id,email) values(u,u::text||'@example.invalid');
+           insert into public.stores(name) values('99Food synthetic pilot') returning id into s;
+           insert into public.stores(name) values('Unrelated synthetic store') returning id into other_s;
+           insert into public.store_members(store_id,user_id,role) values(s,u,'gestor'),(other_s,u,'gestor');
+           perform set_config('request.jwt.claim.sub',u::text,true);
+           rev:=pitacco_private.flex_effective_catalog_revision((now() at time zone 'America/Sao_Paulo')::date);
+           req:=public.pitacco_merchant_confirm_plan_change(s,'complete',rev);
+           select contract_id into strict c from pitacco_private.fixo_prepaid_state where request_id=req;
+           req:=public.pitacco_merchant_confirm_plan_change(other_s,'complete',rev);
+           select contract_id into strict other_c from pitacco_private.fixo_prepaid_state where request_id=req;
+           update pitacco_private.fixo_prepaid_state set first_due_at=old_due where contract_id in (c,other_c);
+           update pitacco_private.commercial_contracts set effective_from=(old_due at time zone 'America/Sao_Paulo')::date where id in (c,other_c);
+           update pitacco_private.commercial_invoices set due_at=old_due,grace_until=old_due where contract_id in (c,other_c);
+           perform set_config('pitacco.fixo_pilot_store',s::text,true);
+           perform set_config('pitacco.fixo_pilot_contract',c::text,true);
+           perform set_config('pitacco.fixo_other_store',other_s::text,true);
+           perform set_config('pitacco.fixo_other_contract',other_c::text,true);
+          end
+          $fixture$;
+          -- Minimal stand-in only for the account guard; no tokens or provider data.
+          create schema pitacco_99food_sandbox;
+          create table pitacco_99food_sandbox.account(store_id uuid primary key,enabled boolean not null,revision integer not null);
+          insert into pitacco_99food_sandbox.account values(current_setting('pitacco.fixo_pilot_store')::uuid,false,3);
+          SQL
+          cat docs/sql/fixo-expiration-single-store-pilot.sql
+          cat <<'SQL'
+          do $verify$
+          declare s uuid:=current_setting('pitacco.fixo_pilot_store')::uuid;
+           c uuid:=current_setting('pitacco.fixo_pilot_contract')::uuid;
+           other_s uuid:=current_setting('pitacco.fixo_other_store')::uuid;
+           other_c uuid:=current_setting('pitacco.fixo_other_contract')::uuid;
+           rev text; req uuid; gate jsonb;
+          begin
+           assert (select count(*)=1 from pitacco_private.fixo_expiration_pilot_scope);
+           assert public.pitacco_fixo_reselection_options(s)->>'already_expired'='true';
+           assert public.pitacco_fixo_reselection_options(other_s)->>'state'='not_available';
+           assert (select valid_until_at is null from pitacco_private.commercial_contracts where id=other_c);
+           assert (pitacco_private.expire_unissued_fixo_batch(50)->>'expired')::int=0;
+           assert not exists(select 1 from pitacco_private.fixo_activation_expirations where store_id=other_s);
+           begin
+            perform public.pitacco_confirm_fixo_reselection(other_s,other_c,'free','invalid','Fixture outside pilot');
+            raise exception 'TEST scope violation accepted';
+           exception when others then if sqlerrm like 'TEST %' then raise;end if;end;
+           rev:=pitacco_private.flex_effective_catalog_revision((now() at time zone 'America/Sao_Paulo')::date);
+           -- Prove the CURRENT merchant panel RPC works without deploying new UI first.
+           req:=public.pitacco_merchant_confirm_plan_change(s,'free',rev);
+           assert (select status='approved' from pitacco_private.plan_change_requests where id=req);
+           gate:=pitacco_private.control_store_order_gate(s);
+           assert gate->>'plan_access'='ready';
+           assert gate->>'orders_blocked'='false';
+           assert pitacco_private.control_store_order_gate(other_s)->>'orders_blocked'='true';
+           assert exists(select 1 from pitacco_private.commercial_contracts where store_id=s and plan_code='free' and valid_until_at is null and terms->>'commission_basis_points'='200' and terms->>'commission_scope'='all_sales');
+           assert not exists(select 1 from pitacco_private.commercial_manual_payments);
+           assert not exists(select 1 from public.orders);
+           assert not exists(select 1 from pitacco_99food_sandbox.account where enabled);
+           raise notice 'FIXO_PILOT_EXISTING_PANEL_AND_ISOLATION_OK';
+          end
+          $verify$;
+          rollback;
+          SQL
+          } > /tmp/fixo-pilot-ci.sql
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_fixo_homolog -v ON_ERROR_STOP=1 < /tmp/fixo-pilot-ci.sql 2>&1 | tee /tmp/fixo-pilot.log
+          grep -F 'FIXO_PILOT_EXPIRED_SELECTION_REQUIRED_OK' /tmp/fixo-pilot.log
+          grep -F 'FIXO_PILOT_EXISTING_PANEL_AND_ISOLATION_OK' /tmp/fixo-pilot.log
+          grep -Fx ROLLBACK /tmp/fixo-pilot.log
+          docker exec -i "$CI_PG_CONTAINER" psql -X -U postgres -d pitacco_fixo_homolog -v ON_ERROR_STOP=1 <<'SQL'
+          do $check$
+          begin
+            if to_regclass('pitacco_private.fixo_expiration_pilot_scope') is not null
+            or to_regclass('pitacco_private.fixo_activation_expirations') is not null
+            or to_regclass('pitacco_99food_sandbox.account') is not null
+            or exists(select 1 from public.stores) or exists(select 1 from auth.users) then
+              raise exception 'Pilot rollback failed';
+            end if;
+          end $check$;
+          SQL
