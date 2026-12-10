@@ -5,6 +5,7 @@ import {integrationCardState} from './integrationSetupState.mjs';
 import ControlIntegrationOnboarding from './ControlIntegrationOnboarding.jsx';
 import ControlPartnerVault from './ControlPartnerVault.jsx';
 import ControlMercadoPagoVault from './ControlMercadoPagoVault.jsx';
+import ControlMercadoPagoHomologation from './ControlMercadoPagoHomologation.jsx';
 import ControlPartnerInbox from './ControlPartnerInbox.jsx';
 import Control99EntregaVault from './Control99EntregaVault.jsx';
 import Control99FoodSandbox from './Control99FoodSandbox.jsx';
@@ -115,8 +116,9 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
       <div className="ih-detail-actions"><button type="button" onClick={()=>changeStep('validate')}>Continuar para testes <ArrowRight size={16}/></button></div>
     </>}
     {step==='validate'&&<>
-      {['99entrega','uber-direct','lalamove','ifood-shipping'].includes(provider.id)&&<label className="ih-test-store">{provider.id==='ifood-shipping'?'Loja de homologação Shipping':'Loja de teste (opcional)'}<select value={sandboxStore} onChange={e=>setSandboxStore(e.target.value)}><option value="">Selecione</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
-      {provider.id!=='ifood-shipping'&&<ControlDeliveryHomologation key={'preflight-'+provider.id} client={client} provider={provider.id} storeId={sandboxStore||null}/>}
+      {['99entrega','uber-direct','lalamove','ifood-shipping','mercado-pago'].includes(provider.id)&&<label className="ih-test-store">{provider.id==='ifood-shipping'?'Loja de homologação Shipping':'Loja de teste (opcional)'}<select value={sandboxStore} onChange={e=>setSandboxStore(e.target.value)}><option value="">Selecione</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
+      {provider.id==='mercado-pago'&&<ControlMercadoPagoHomologation client={client} storeId={sandboxStore||null}/>}
+      {!['ifood-shipping','mercado-pago'].includes(provider.id)&&<ControlDeliveryHomologation key={'preflight-'+provider.id} client={client} provider={provider.id} storeId={sandboxStore||null}/>}
       {provider.id==='ifood-shipping'?<section id="hub-ifood-shipping" className="ih-tool" aria-label="Testes específicos Shipping">{sandboxStore?<React.Fragment key={sandboxStore}><IfoodShippingTest client={client} store={sandboxStore}/><details className="ih-advanced"><summary>Vínculo da loja de teste</summary><IfoodConnections client={client} storeId={sandboxStore} canRead test/></details></React.Fragment>:<div className="ih-webhook"><h3>Comece a homologação Shipping</h3><p>Selecione a loja de homologação acima. Os cinco cenários oficiais serão exibidos diretamente, sem navegar pela homologação Order/Events.</p></div>}<p>Use somente pedidos e endereços do ambiente de teste. O aceite de uma solicitação não significa conclusão da entrega ou aprovação oficial.</p><a href="https://developer.ifood.com.br/pt-BR/" target="_blank" rel="noopener noreferrer">Abrir Portal do Desenvolvedor iFood</a></section>:selectedTool}
       {!selectedTool&&!['99entrega','uber-direct','lalamove','ifood-shipping'].includes(provider.id)&&<p>O roteiro de homologação depende dos requisitos oficiais deste serviço.</p>}
       <details className="ih-advanced"><summary>Orientações do fornecedor</summary><ControlIntegrationOnboarding key={provider.id} provider={provider.id}/></details>
