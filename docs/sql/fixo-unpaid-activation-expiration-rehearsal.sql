@@ -310,6 +310,32 @@ $f$;
 revoke all on function public.pitacco_fixo_reselection_options(uuid),public.pitacco_confirm_fixo_reselection(uuid,uuid,text,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_fixo_reselection_options(uuid),public.pitacco_confirm_fixo_reselection(uuid,uuid,text,text,text) to authenticated;
 
+
+-- Preserve existing invoice pagination, permissions, provider fields and
+-- historical values. Only rows with an authoritative expiration are relabelled.
+-- The original function is private and cannot be used to bypass this view.
+alter function public.pitacco_commercial_invoices(uuid,integer) set schema pitacco_private;
+alter function pitacco_private.pitacco_commercial_invoices(uuid,integer) rename to fixo_expiration_original_invoices;
+revoke all on function pitacco_private.fixo_expiration_original_invoices(uuid,integer) from public,anon,authenticated,service_role;
+create function public.pitacco_commercial_invoices(p_store uuid,p_page integer default 0)
+returns jsonb language plpgsql stable security definer set search_path='' as $f$
+declare result jsonb; rows jsonb;
+begin
+ if auth.uid() is null or not (public.pitacco_is_platform_owner() or (p_store is not null and public.is_store_manager(p_store))) then
+  raise exception 'Sem permissão' using errcode='42501';
+ end if;
+ result:=pitacco_private.fixo_expiration_original_invoices(p_store,p_page);
+ select coalesce(jsonb_agg(case when e.invoice_id is null then r.item else
+  r.item||jsonb_build_object('status','expired','expired_at',e.expired_at,'activation_pending',false,
+  'asaas_reserved',false,'claim_status',null) end order by r.ord),'[]'::jsonb)
+ into rows from jsonb_array_elements(result->'rows') with ordinality r(item,ord)
+ left join pitacco_private.fixo_activation_expirations e on e.invoice_id=(r.item->>'id')::uuid;
+ return jsonb_set(result,'{rows}',rows,true);
+end
+$f$;
+revoke all on function public.pitacco_commercial_invoices(uuid,integer) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_commercial_invoices(uuid,integer) to authenticated;
+
 -- Synthetic integration cases. No real store, user, or external payment.
 do $integration$
 declare
@@ -347,6 +373,8 @@ begin
   assert (select status='cancelled' from pitacco_private.plan_change_requests where id=req);
   assert exists(select 1 from pitacco_private.commercial_invoices where id=inv);
   assert exists(select 1 from pitacco_private.fixo_activation_expirations where invoice_id=inv);
+  assert exists(select 1 from jsonb_array_elements(public.pitacco_commercial_invoices(s,0)->'rows') x where x->>'id'=inv::text and x->>'status'='expired' and x->>'activation_pending'='false' and x->>'amount_cents'='5990');
+  assert not has_function_privilege('authenticated','pitacco_private.fixo_expiration_original_invoices(uuid,integer)','execute');
   assert inv=pitacco_private.expire_unissued_fixo_activation(s,c,'Fixture replay');
   assert not exists(select 1 from pitacco_private.commercial_manual_payments where invoice_id=inv);
   begin
@@ -360,6 +388,7 @@ begin
    assert (select plan_code='complete' and (terms->>'trial_days')::int=0 from pitacco_private.commercial_contracts where id=new_c);
    assert exists(select 1 from pitacco_private.commercial_invoices where contract_id=new_c);
    assert (select activated_at is null from pitacco_private.fixo_prepaid_state where contract_id=new_c);
+   assert exists(select 1 from jsonb_array_elements(public.pitacco_commercial_invoices(s,0)->'rows') x join pitacco_private.commercial_invoices ni on ni.id=(x->>'id')::uuid where ni.contract_id=new_c and x->>'status'<>'expired');
   end if;
  end loop;
  req:=public.pitacco_merchant_confirm_plan_change(s3,'complete',rev);
