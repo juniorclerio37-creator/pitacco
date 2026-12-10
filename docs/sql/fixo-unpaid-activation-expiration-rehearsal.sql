@@ -19,7 +19,9 @@ create table pitacco_private.fixo_activation_expirations (
  store_id uuid not null references public.stores(id),
  request_id uuid references pitacco_private.plan_change_requests(id),
  expired_at timestamptz not null,
- actor_id uuid not null,
+ actor_id uuid,
+ origin text not null check(origin in ('manual','automatic')),
+ check((origin='automatic' and actor_id is null) or (origin='manual' and actor_id is not null)),
  reason text not null check (length(btrim(reason)) between 5 and 500)
 );
 alter table pitacco_private.fixo_activation_expirations enable row level security;
@@ -62,11 +64,11 @@ create trigger guard_expired_fixo_invoice before insert or update of invoice_id 
 -- Core state transition for the narrow case of an unused activation invoice.
 -- No provider request, no forgiveness of a paid/used plan, no deletion or payment.
 -- This is private and not yet called by production plan-selection RPCs.
-create function pitacco_private.expire_unissued_fixo_activation(
- p_store uuid,p_contract uuid,p_reason text
+create function pitacco_private.expire_unissued_fixo_activation_internal(
+ p_store uuid,p_contract uuid,p_reason text,p_automatic boolean
 ) returns uuid language plpgsql security invoker set search_path='' as $f$
 declare
- actor uuid:=auth.uid();
+ actor uuid:=case when p_automatic then null else auth.uid() end;
  c pitacco_private.commercial_contracts%rowtype;
  f pitacco_private.fixo_prepaid_state%rowtype;
  i pitacco_private.commercial_invoices%rowtype;
@@ -77,7 +79,7 @@ declare
  fk record;
  linked boolean;
 begin
- if actor is null or not (public.pitacco_is_platform_owner() or public.is_store_manager(p_store)) then
+ if p_automatic is null or (not p_automatic and (actor is null or not (public.pitacco_is_platform_owner() or public.is_store_manager(p_store)))) then
    raise exception 'Sem permissão' using errcode='42501';
  end if;
  if length(btrim(coalesce(p_reason,''))) not between 5 and 500 then
@@ -102,6 +104,8 @@ begin
  if not found then raise exception 'Fatura de ativação indisponível'; end if;
  select * into f from pitacco_private.fixo_prepaid_state where contract_id=c.id for update;
  if not found then raise exception 'Estado pré-pago indisponível'; end if;
+ if f.previous_flex_contract is not null or exists(select 1 from pitacco_private.commercial_contracts cc where cc.store_id=p_store and cc.id<>c.id and not exists(select 1 from pitacco_private.fixo_activation_expirations ex where ex.contract_id=cc.id)) then raise exception 'Outro contrato exige conciliação';end if;
+ if f.first_trial_grace and exists(select 1 from pitacco_private.subscription_admin_controls a where a.store_id=p_store and a.trial_extension_until+interval '48 hours'>now()) then raise exception 'Prazo de teste ainda vigente';end if;
  if f.request_id is not null then
    perform 1 from pitacco_private.plan_change_requests r where r.id=f.request_id and r.store_id=p_store for update;
    if not found then raise exception 'Solicitação divergente'; end if;
@@ -128,15 +132,22 @@ begin
  if not pitacco_private.fixo_expiration_eligible(ts,f.first_due_at,i.due_at,f.activated_at,f.paid_until,activity) then
    raise exception 'Cobrança não elegível; concilie ou aguarde o vencimento mais 48h';
  end if;
- insert into pitacco_private.fixo_activation_expirations(invoice_id,contract_id,store_id,request_id,expired_at,actor_id,reason)
- values(i.id,c.id,p_store,f.request_id,ts,actor,btrim(p_reason));
+ insert into pitacco_private.fixo_activation_expirations(invoice_id,contract_id,store_id,request_id,expired_at,actor_id,origin,reason)
+ values(i.id,c.id,p_store,f.request_id,ts,actor,case when p_automatic then 'automatic' else 'manual' end,btrim(p_reason));
  update pitacco_private.commercial_contracts set valid_until_at=ts where id=c.id;
- -- Keep request unchanged until the existing cancellation triggers and
- -- scheduling RPC are integrated. Do not call this transition in production yet.
+ update pitacco_private.plan_change_requests set status='cancelled',updated_at=now(),decided_by=actor,decision_note='Ativação não paga expirada após 48 horas.' where id=f.request_id and store_id=p_store and status in ('pending','in_review');
+ -- System provenance is recorded in the immutable expiration ledger; never fabricate a human actor.
+ if actor is not null then
  insert into pitacco_private.subscription_admin_audit(store_id,actor_id,action,details)
  values(p_store,actor,'fixo_activation_expired',jsonb_build_object('invoice_id',i.id,'contract_id',c.id,'request_id',f.request_id,'expired_at',ts,'reason',btrim(p_reason)));
+ end if;
  return i.id;
 end
+$f$;
+revoke all on function pitacco_private.expire_unissued_fixo_activation_internal(uuid,uuid,text,boolean) from public,anon,authenticated,service_role;
+create function pitacco_private.expire_unissued_fixo_activation(p_store uuid,p_contract uuid,p_reason text)
+returns uuid language sql security invoker set search_path='' as $f$
+ select pitacco_private.expire_unissued_fixo_activation_internal(p_store,p_contract,p_reason,false)
 $f$;
 revoke all on function pitacco_private.expire_unissued_fixo_activation(uuid,uuid,text) from public,anon,authenticated,service_role;
 
@@ -167,6 +178,47 @@ begin
  return new;
 end
 $f$;
+
+
+-- Bounded automatic expiry for unissued activations only.
+-- A reservation, provider payment, proof, other contract or uncertain state is
+-- never silently cancelled. Failures are surfaced as reconciliation counts.
+create function pitacco_private.expire_unissued_fixo_batch(p_limit integer default 50)
+returns jsonb language plpgsql security invoker set search_path='' as $f$
+declare candidate record; expired integer:=0; deferred integer:=0;
+begin
+ if p_limit is null or p_limit not between 1 and 100 then raise exception 'Limite inválido';end if;
+ if not pg_try_advisory_xact_lock(hashtextextended('pitacco-fixo-expiry-v1',0)) then
+  return jsonb_build_object('expired',0,'deferred',0,'busy',true);
+ end if;
+ for candidate in
+  select c.id,c.store_id from pitacco_private.commercial_contracts c
+  join pitacco_private.fixo_prepaid_state fp on fp.contract_id=c.id
+  where c.plan_code='complete' and c.valid_until_at is null
+  and fp.activated_at is null and fp.paid_until is null and fp.previous_flex_contract is null
+  and fp.first_due_at+interval '48 hours'<=now()
+  and not exists(select 1 from pitacco_private.commercial_contracts cc where cc.store_id=c.store_id and cc.id<>c.id
+      and not exists(select 1 from pitacco_private.fixo_activation_expirations ex where ex.contract_id=cc.id))
+  -- Exclude known blocked financial rows so a long reconciliation queue cannot
+  -- starve the remaining unissued candidates.
+  and not exists(select 1 from pitacco_private.commercial_invoices i where i.contract_id=c.id and (
+    exists(select 1 from pitacco_private.asaas_commercial_charges a where a.invoice_id=i.id)
+    or exists(select 1 from pitacco_private.commercial_manual_payments m where m.invoice_id=i.id)
+    or exists(select 1 from pitacco_private.commercial_payment_claims p where p.invoice_id=i.id)))
+  order by fp.first_due_at,c.id limit p_limit
+ loop
+  begin
+   perform pitacco_private.expire_unissued_fixo_activation_internal(candidate.store_id,candidate.id,
+     'Expiração automática de cobrança de ativação não paga após 48 horas',true);
+   expired:=expired+1;
+  exception when raise_exception or lock_not_available or deadlock_detected or serialization_failure then
+   deferred:=deferred+1;
+  end;
+ end loop;
+ return jsonb_build_object('expired',expired,'deferred',deferred,'busy',false);
+end
+$f$;
+revoke all on function pitacco_private.expire_unissued_fixo_batch(integer) from public,anon,authenticated,service_role;
 
 -- Keep all original transition guards except that a verifiably expired,
 -- never-activated contract no longer counts as a competing contract.
@@ -262,12 +314,20 @@ begin
  join pitacco_private.fixo_prepaid_state fp on fp.contract_id=cc.id
  where cc.store_id=p_store and cc.plan_code='complete' and cc.valid_until_at is null
  and fp.activated_at is null and fp.paid_until is null;
+ if n=0 and not exists(select 1 from pitacco_private.commercial_contracts cc where cc.store_id=p_store and not exists(select 1 from pitacco_private.fixo_activation_expirations ex where ex.contract_id=cc.id)) then
+  select e.contract_id,e.invoice_id into c,inv from pitacco_private.fixo_activation_expirations e where e.store_id=p_store order by e.expired_at desc,e.contract_id desc limit 1;
+  if found then
+   rev:=pitacco_private.flex_effective_catalog_revision((now() at time zone 'America/Sao_Paulo')::date);
+   return jsonb_build_object('state','eligible','contract_id',c,'invoice_id',inv,'terms_version',rev,'already_expired',true,'plans',coalesce((select jsonb_agg(x) from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision=rev and x->>'code' in ('free','complete') and coalesce((x->>'available')::boolean,true)),'[]'::jsonb));
+  end if;
+ end if;
  if n<>1 then return jsonb_build_object('state','not_available');end if;
- select cc.id,fp.first_due_at,fp.activated_at,fp.paid_until,fp.previous_flex_contract
+ select cc.id,fp.first_due_at,fp.activated_at,fp.paid_until,fp.previous_flex_contract,fp.first_trial_grace
  into f from pitacco_private.commercial_contracts cc join pitacco_private.fixo_prepaid_state fp on fp.contract_id=cc.id
  where cc.store_id=p_store and cc.plan_code='complete' and cc.valid_until_at is null
  and fp.activated_at is null and fp.paid_until is null;
  c:=f.id;
+ if f.first_trial_grace and exists(select 1 from pitacco_private.subscription_admin_controls a where a.store_id=p_store and a.trial_extension_until+interval '48 hours'>now()) then return jsonb_build_object('state','waiting');end if;
  if f.previous_flex_contract is not null or exists(select 1 from pitacco_private.commercial_contracts cc
  where cc.store_id=p_store and cc.id<>c and not exists(select 1 from pitacco_private.fixo_activation_expirations e where e.contract_id=cc.id))
  then return jsonb_build_object('state','needs_reconciliation');end if;
@@ -342,8 +402,9 @@ declare
  u uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid();
  s uuid; s2 uuid; s3 uuid; req uuid; c uuid; inv uuid; new_c uuid; rev text;
  old_due timestamptz:=now()-interval '49 hours';
- plan text;
+ plan text; job_result jsonb;
 begin
+ update pitacco_private.commercial_billing_control set require_selected_plan=true where singleton;
  insert into auth.users(id,email) values(u,u::text||'@example.invalid'),(outsider,outsider::text||'@example.invalid');
  insert into public.stores(name) values('Fixture expired Fixo to Flex') returning id into s;
  insert into public.stores(name) values('Fixture expired Fixo to Fixo') returning id into s2;
@@ -367,6 +428,14 @@ begin
   exception when insufficient_privilege then null;end;
   perform set_config('request.jwt.claim.sub',u::text,true);
   assert public.pitacco_fixo_reselection_options(s)->>'state'='eligible';
+  if plan='free' then
+   job_result:=pitacco_private.expire_unissued_fixo_batch(50);
+   assert (job_result->>'expired')::int=1;
+   assert exists(select 1 from pitacco_private.fixo_activation_expirations where invoice_id=inv and actor_id is null and origin='automatic');
+   assert public.pitacco_fixo_reselection_options(s)->>'already_expired'='true';
+   assert pitacco_private.commercial_plan_access(s)='selection_required';
+   assert pitacco_private.commercial_orders_blocked(s);
+  end if;
   new_c:=public.pitacco_confirm_fixo_reselection(s,c,plan,rev,'Fixture activation expired');
   assert new_c<>c;
   assert (select valid_until_at is not null from pitacco_private.commercial_contracts where id=c);
@@ -383,8 +452,12 @@ begin
    raise exception 'TEST late payment accepted';
   exception when check_violation then null;end;
   if plan='free' then
+   assert pitacco_private.commercial_plan_access(s)='ready';
+   assert not pitacco_private.commercial_orders_blocked(s);
    assert (select plan_code='free' and terms->>'commission_scope'='all_sales' and (terms->>'trial_days')::int=0 from pitacco_private.commercial_contracts where id=new_c);
   else
+   assert pitacco_private.commercial_plan_access(s)='payment_required';
+   assert pitacco_private.commercial_orders_blocked(s);
    assert (select plan_code='complete' and (terms->>'trial_days')::int=0 from pitacco_private.commercial_contracts where id=new_c);
    assert exists(select 1 from pitacco_private.commercial_invoices where contract_id=new_c);
    assert (select activated_at is null from pitacco_private.fixo_prepaid_state where contract_id=new_c);
@@ -404,6 +477,8 @@ begin
  exception when others then if sqlerrm like 'TEST %' then raise;end if;end;
  assert not exists(select 1 from pitacco_private.fixo_activation_expirations where invoice_id=inv);
  assert public.pitacco_fixo_reselection_options(s3)->>'state'='needs_reconciliation';
+ assert (pitacco_private.expire_unissued_fixo_batch(50)->>'expired')::int=0;
+ assert not has_function_privilege('authenticated','pitacco_private.expire_unissued_fixo_batch(integer)','execute');
  assert not has_function_privilege('anon','public.pitacco_confirm_fixo_reselection(uuid,uuid,text,text,text)','execute');
  assert has_function_privilege('authenticated','public.pitacco_confirm_fixo_reselection(uuid,uuid,text,text,text)','execute');
  assert not has_function_privilege('authenticated','pitacco_private.reselect_after_unissued_fixo_expiration(uuid,uuid,text,text,text)','execute');
