@@ -1,3 +1,4 @@
+import FixoReselection from './FixoReselection.jsx';
 import OwnerFlexRateSettings from './OwnerFlexRateSettings.jsx';
 import {OwnerFlexAccrual} from './FlexAccrual.jsx';
 import {OwnerPlanRequests} from './PlanChange.jsx';
@@ -57,6 +58,7 @@ export default function OwnerSubscriptions({client}){
    <div className="line"><h3>{current.name}</h3><button type="button" className="secondary" onClick={()=>setSelected(null)}>Fechar</button></div>
    <dl>{[['Situação',statuses[current.status]||current.status],['Plano',commercialPlanLabel(current.plan)],['Cobrança contratada',billingLabel(current)],['Cadastro',date(current.created_at)],['Fim do teste',date(current.trial_ends_at)],['Cobertura paga até',date(current.paid_until)],['Vencimento cadastrado',current.due_date?date(current.due_date):'—'],['Vencimento administrativo',current.admin_due_date?date(current.admin_due_date):'—'],['Cortesia até',date(current.courtesy_until)],['Telefone',current.phone||'—'],['Pedidos registrados',current.orders_count],['Último pedido',date(current.last_order_at)]].map(([label,value])=><div className="line" key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
    {current.plan==='free'&&<OwnerFlexRateSettings key={current.id} client={client} storeId={current.id} onSaved={()=>setReload(n=>n+1)}/>}
+   <FixoReselection key={current.id+':'+reload} client={client} storeId={current.id} admin onChanged={()=>{setNotice('Nova contratação registrada.');setReload(n=>n+1)}}/>
    <h4>Pagamentos confirmados no Pitacco</h4>
    {!current.payments?.length?<p>Nenhum pagamento confirmado registrado.</p>:<div style={{overflowX:'auto'}}><table><thead><tr><th>Data</th><th>Provedor</th><th>Valor</th><th>Cobertura até</th><th>Referência</th></tr></thead><tbody>{current.payments.map(p=><tr key={p.provider+':'+p.payment_id}><td>{date(p.confirmed_at)}</td><td>{p.provider}</td><td>{money.format(Number(p.amount))}</td><td>{date(p.paid_until)}</td><td>{p.payment_id}</td></tr>)}</tbody></table></div>}
    <h4>Ações administrativas</h4>
