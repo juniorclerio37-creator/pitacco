@@ -117,4 +117,55 @@ begin
  assert not exists(select 1 from pitacco_private.commercial_invoices where contract_id in(c,other_c));
  raise notice 'FIXO_MONTHLY_CONDITIONS_QUOTE_OK';
 end $test$;
+
+-- Rehearse integration with positive invoices only. Zero is explicitly
+-- rejected here pending the separate waiver-entitlement ledger.
+do $patch$
+declare d text; a text;
+begin
+ select pg_get_functiondef('pitacco_private.ensure_fixo_prepaid_invoice(uuid)'::regprocedure) into d;
+ a:='v_start date; v_end date;';
+ if strpos(d,a)=0 then raise exception 'Unexpected invoice declarations';end if;
+ d:=replace(d,a,a||' quote pitacco_private.fixo_monthly_condition_cycles%rowtype;');
+ a:='v_start:=(v_due at time zone ''America/Sao_Paulo'')::date;';
+ if strpos(d,a)=0 then raise exception 'Unexpected invoice cycle anchor';end if;
+ d:=replace(d,a,'quote:=pitacco_private.fixo_monthly_cycle_quote(c.id,v_due); if quote.due_cents=0 then raise exception ''Isenção exige cobertura comercial própria'';end if; '||a);
+ if strpos(d,'end,5990,')=0 or strpos(d,'v_end,5990,v_due,')=0 then raise exception 'Unexpected invoice price anchor';end if;
+ d:=replace(d,'end,5990,','end,quote.due_cents,');
+ d:=replace(d,'v_end,5990,v_due,','v_end,quote.due_cents,v_due,');
+ execute d;
+ select pg_get_functiondef('pitacco_private.fixo_prepaid_manual_confirmed()'::regprocedure) into d;
+ a:='if new.amount_cents<>5990 or i.amount_cents<>5990 then';
+ if strpos(d,a)=0 then raise exception 'Unexpected settlement price anchor';end if;
+ d:=replace(d,a,$guard$if new.amount_cents is distinct from i.amount_cents or i.amount_cents is distinct from coalesce(
+ (select q.due_cents from pitacco_private.fixo_monthly_condition_cycles q where q.contract_id=i.contract_id and q.cycle_due_at=i.due_at),
+ 5990::bigint) or not exists(select 1 from pitacco_private.commercial_closings b where b.contract_id=i.contract_id and b.kind=i.kind and b.period_end=i.period_end and b.amount_cents=i.amount_cents and b.state='calculated') then$guard$);
+ execute d;
+end $patch$;
+
+do $test$
+declare u uuid:=gen_random_uuid(); s uuid; c uuid; inv uuid; req uuid; rev text; amount bigint;
+begin
+ insert into auth.users(id,email) values(u,u::text||'@example.invalid');
+ insert into public.stores(name) values('Fixture cobrança com desconto') returning id into s;
+ insert into public.store_members(store_id,user_id,role) values(s,u,'gestor');
+ perform set_config('request.jwt.claim.sub',u::text,true);
+ rev:=public.pitacco_merchant_plan_options(s)->>'terms_version';
+ insert into pitacco_private.fixo_monthly_conditions(store_id,actor_id,mode,discount_units,validity,reason) values(s,u,'percent',5000,'next','Desconto sintético antes de faturar');
+ req:=public.pitacco_merchant_confirm_plan_change(s,'complete',rev);
+ select contract_id into strict c from pitacco_private.fixo_prepaid_state where request_id=req;
+ select id,amount_cents into strict inv,amount from pitacco_private.commercial_invoices where contract_id=c;
+ assert amount=2995;
+ insert into pitacco_private.fixo_monthly_conditions(store_id,actor_id,mode,discount_units,validity,reason) values(s,u,'standard',0,'indefinite','Retorno ao padrão sintético');
+ assert pitacco_private.ensure_fixo_prepaid_invoice(c)=inv;
+ assert (select amount_cents=2995 from pitacco_private.commercial_invoices where id=inv);
+ begin
+  insert into pitacco_private.commercial_manual_payments(invoice_id,amount_cents,reference,verified_by,note) values(inv,5990,'TEST-'||gen_random_uuid(),u,'Montante divergente sintético');
+  raise exception 'TEST wrong amount accepted';
+ exception when others then if sqlerrm like 'TEST %' then raise;end if;end;
+ insert into pitacco_private.commercial_manual_payments(invoice_id,amount_cents,reference,verified_by,note) values(inv,2995,'TEST-'||gen_random_uuid(),u,'Confirmação sintética de desconto');
+ assert (select activated_at is not null and paid_until>now() from pitacco_private.fixo_prepaid_state where contract_id=c);
+ assert (select status='approved' from pitacco_private.plan_change_requests where id=req);
+ raise notice 'FIXO_DISCOUNTED_INVOICE_SETTLEMENT_OK';
+end $test$;
 rollback;
