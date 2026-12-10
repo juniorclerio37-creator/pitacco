@@ -4,7 +4,7 @@ const money=c=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).
 const absent=e=>e?.code==='PGRST202'||e?.code==='42883';
 
 // The server is the authority. Older backend versions do not enable this flow.
-export default function FixoReselection({client,storeId,admin=false,onChanged}){
+export default function FixoReselection({client,storeId,admin=false,onChanged,showUnavailable=false}){
  const [state,setState]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [plan,setPlan]=useState(''),[accepted,setAccepted]=useState(false),[reason,setReason]=useState(''),[revision,reload]=useState(0);
  useEffect(()=>{
@@ -14,7 +14,7 @@ export default function FixoReselection({client,storeId,admin=false,onChanged}){
    try{
     const {data,error}=await client.rpc('pitacco_fixo_reselection_options',{p_store:storeId});
     if(!live)return;
-    if(error){if(!absent(error))setError(error.message||'Não foi possível verificar a nova contratação.');return;}
+    if(error){if(!absent(error))setError(error.message||'Não foi possível verificar a nova contratação.');else setState({storeId,data:null});return;}
     setState({storeId,data});
    }catch(e){if(live)setError(e.message||'Não foi possível verificar a nova contratação.');}
   }
@@ -33,7 +33,7 @@ export default function FixoReselection({client,storeId,admin=false,onChanged}){
   }catch(e){setError(e.message||'Não foi possível confirmar a nova contratação.');setAccepted(false);}
   finally{setBusy(false)}
  }
- if(!data||!['eligible','needs_reconciliation'].includes(data.state))return error?<p role="alert">{error}</p>:null;
+ if(!data||!['eligible','needs_reconciliation'].includes(data.state))return error?<p role="alert">{error}</p>:showUnavailable?<p role="status">{!state?'Consultando disponibilidade da alteração…':'A nova contratação após vencimento do Fixo não está disponível para esta loja. As demais migrações administrativas dependem da liberação do fluxo comercial geral.'}</p>:null;
  if(data.state==='needs_reconciliation')return <section className="sub-card"><h4>Alteração de plano em conciliação</h4><p>Existe uma pendência que precisa ser conferida antes de trocar o plano. Não faça um novo pagamento sem verificar a cobrança anterior.</p><button type="button" className="secondary" onClick={()=>reload(n=>n+1)}>Atualizar situação</button></section>;
  return <section className="sub-card" aria-label="Nova contratação após vencimento">
   <h3>{admin?'Alterar plano da loja':'Escolha um novo plano'}</h3>
