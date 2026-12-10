@@ -124,6 +124,7 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/control-owner-plan-ch
 await db.exec(await fs.readFile(new URL('control-owner-plan-change.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('../../../docs/sql/control-directory-metrics.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('control-directory-metrics.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('99food-operational-admission.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS establishment directory metrics');
 console.log('PASS administrative plan change');
 console.log('PASS deployed Flex baseline before staff overlays');
