@@ -93,6 +93,6 @@ export default function OwnerSubscriptions({client,initialStore=null}){
    </>}
    {notice&&<p role="status">{notice}</p>}
   </section>}
-  {!initialStore&&<details className="cc-card"><summary>Solicitações de alteração de plano</summary><OwnerPlanRequests client={client}/></details>
+  {!initialStore&&<details className="cc-card"><summary>Solicitações de alteração de plano</summary><OwnerPlanRequests client={client}/></details>}
  </section>;
 }
