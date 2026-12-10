@@ -62,7 +62,7 @@ export default function OwnerSubscriptions({client}){
   </div>
   {current&&<section key={current.id+':'+view} className="cc-card panel" aria-label={'Assinatura de '+current.name}>
    <div className="line"><h3>{current.name} · {({plan:'Alterar plano',rate:'Configurar comissão',history:'Histórico financeiro',manage:'Gerenciar assinatura'})[view]}</h3><button type="button" className="secondary" onClick={()=>{setSelected(null);setView('')}}>Fechar</button></div>
-   {view==='plan'&&<FixoReselection key={current.id+':'+reload} client={client} storeId={current.id} admin showUnavailable onChanged={()=>{setNotice('Nova contratação registrada.');setReload(n=>n+1)}}/>}
+   {view==='plan'&&<FixoReselection key={current.id+':'+reload} client={client} storeId={current.id} currentPlan={current.plan} admin showUnavailable onChanged={()=>{setNotice('Solicitação registrada. Confira o plano e a situação financeira atualizados.');setReload(n=>n+1)}}/>}
    {view==='rate'&&current.plan==='free'&&<OwnerFlexRateSettings key={current.id} client={client} storeId={current.id} onSaved={()=>setReload(n=>n+1)}/>}
    {view==='rate'&&current.plan!=='free'&&<p>A configuração de comissão está disponível para lojas Flex.</p>}
    {view==='manage'&&<>
