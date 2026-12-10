@@ -6,7 +6,7 @@ const money=cents=>(Number(cents)/100).toLocaleString('pt-BR',{style:'currency',
 const date=value=>new Date(value).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
 export function MerchantPlanChange({client,storeId,currentPlan,onChanged,children}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[plan,setPlan]=useState(''),[accepted,setAccepted]=useState(false),[revision,reload]=useState(0);
- useEffect(()=>{let live=true;client.rpc('pitacco_merchant_plan_options',{p_store:storeId}).then(({data,error})=>{if(live){if(error)setError(error.message);else if(!Array.isArray(data?.plans)||!Array.isArray(data?.requests)){setData(null);setError('Não foi possível carregar as opções de plano.')}else setData(data)}});return()=>{live=false}},[client,storeId,revision]);
+ useEffect(()=>{let live=true;(async()=>{const expiry=await client.rpc('pitacco_merchant_expire_unpaid_fixo',{p_store:storeId});if(!live)return;if(expiry.error){setError(expiry.error.message||'Não foi possível conferir cobrança expirada.');}else if(expiry.data===true){onChanged?.();}const {data,error}=await client.rpc('pitacco_merchant_plan_options',{p_store:storeId});if(live){if(error)setError(error.message);else if(!Array.isArray(data?.plans)||!Array.isArray(data?.requests)){setData(null);setError('Não foi possível carregar as opções de plano.')}else setData(data)}})().catch(()=>{if(live)setError('Não foi possível consultar os planos.');});return()=>{live=false}},[client,storeId,revision]);
  const pending=data?.requests?.find(r=>['pending','in_review'].includes(r.status));
  const automatic=data?.activation_mode==='automatic';
  async function act(name,args){if(busy)return;setBusy(true);setError('');try{const {error}=await client.rpc(name,args);if(error)throw error;setPlan('');setAccepted(false);reload(n=>n+1);onChanged?.()}catch(e){setError(e.message||String(e))}finally{setBusy(false)}}
@@ -26,4 +26,28 @@ export function OwnerPlanRequests({client}){
  useEffect(()=>{let live=true;client.rpc('pitacco_owner_plan_requests').then(({data,error})=>{if(live){if(error)setError(error.message);else setRows(Array.isArray(data)?data:[])}});return()=>{live=false}},[client,revision]);
  async function review(next){if(!selected||busy||note.trim().length<5)return;setBusy(true);setError('');try{const {error}=next==='approve'?await client.rpc('pitacco_owner_schedule_commercial_contract',{p_request:selected,p_effective:new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),p_reason:note.trim()}):await client.rpc('pitacco_owner_review_plan_request',{p_request:selected,p_status:next,p_note:note.trim()});if(error)throw error;setSelected(null);setNote('');reload(n=>n+1)}catch(e){setError(e.message||String(e))}finally{setBusy(false)}}
  return <section className="panel"><h3>Solicitações de alteração de plano</h3><p>As novas alterações são automáticas. Acompanhe as solicitações e pagamentos; solicitações antigas ou exceções podem exigir conciliação.</p>{error&&<p role="alert">{error}</p>}<button type="button" className="secondary" onClick={()=>reload(n=>n+1)}>Atualizar</button>{!rows.length&&<p>Nenhuma solicitação registrada.</p>}{rows.map(r=><div className="line" key={r.id}><span>{r.store_name} · {labels[r.requested_plan]} · {r.awaiting_payment?'Aguardando pagamento':status[r.status]} · {date(r.created_at)}{r.decision_note?' · '+r.decision_note:''}</span>{['pending','in_review'].includes(r.status)&&<button className="secondary" type="button" onClick={()=>{setSelected(r.id);setNote('')}}>Analisar</button>}</div>)}{selected&&<div><label>Justificativa<textarea maxLength={500} value={note} onChange={e=>setNote(e.target.value)}/></label><button type="button" disabled={busy||note.trim().length<5} onClick={()=>review('in_review')}>Registrar análise</button><button type="button" disabled={busy||note.trim().length<5} onClick={()=>{if(window.confirm('Aprovar esta alteração comercial conforme as condições aceitas?'))review('approve')}}>Aprovar alteração</button><button type="button" disabled={busy||note.trim().length<5} onClick={()=>review('declined')}>Recusar solicitação</button></div>}</section>
+}
+
+export function OwnerStorePlanChange({client,storeId,storeName,currentPlan,onChanged}){
+ const [open,setOpen]=useState(false),[catalog,setCatalog]=useState(null),[plan,setPlan]=useState(''),[reason,setReason]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ useEffect(()=>{if(!open)return;let live=true;setError('');client.rpc('pitacco_owner_plan_catalog').then(({data,error})=>{if(!live)return;if(error)setError(error.message);else if(!Array.isArray(data?.plans)||!data.terms_version)setError('Catálogo indisponível.');else setCatalog(data)}).catch(()=>{if(live)setError('Não foi possível consultar o catálogo.');});return()=>{live=false};},[client,open]);
+ const offer=catalog?.plans?.find(p=>p.code===plan);
+ async function submit(){
+  if(busy||!offer||reason.trim().length<5||!window.confirm('Confirmar alteração administrativa de '+storeName+' para '+labels[plan]+' nas condições vigentes?'))return;
+  setBusy(true);setError('');setNotice('');
+  try{
+   const {error}=await client.rpc('pitacco_owner_change_store_plan',{p_store:storeId,p_plan:plan,p_terms:catalog.terms_version,p_reason:reason.trim()});
+   if(error)throw error;
+   setNotice('Alteração registrada. Confira a vigência e a situação de pagamento.');setPlan('');setReason('');setOpen(false);onChanged?.();
+  }catch(e){setError(e.message||'Não foi possível alterar o plano.')}finally{setBusy(false)}
+ }
+ return <section className="panel" aria-label="Alteração administrativa de plano">
+  <div className="line"><div><h4>Alterar plano</h4><p>Plano registrado: {labels[currentPlan]||'Não selecionado'}</p></div><button type="button" className="secondary" disabled={busy} onClick={()=>setOpen(v=>!v)}>{open?'Fechar':'Alterar plano'}</button></div>
+  {open&&<><p>A alteração usa o catálogo vigente e não concede cortesia ou novo teste gratuito. O Fixo exige pagamento; a cobertura já paga e as obrigações anteriores são preservadas. Cobranças com pagamento ou emissão pendente exigem conciliação.</p>
+  <label>Novo plano<select value={plan} onChange={e=>setPlan(e.target.value)} disabled={busy||!catalog}><option value="">Selecione</option>{(catalog?.plans||[]).filter(p=>['free','complete'].includes(p.code)&&p.available!==false).map(p=><option key={p.code} value={p.code}>{labels[p.code]} · {money(p.monthly_cents)}/mês · {p.commission_basis_points/100}%</option>)}</select></label>
+  {offer&&<p>{plan==='complete'?'Nova ativação somente após pagamento confirmado.':'Comissão e vigência conforme o contrato Flex atual.'}</p>}
+  <label>Justificativa<textarea maxLength={500} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/></label>
+  <button type="button" disabled={busy||!offer||reason.trim().length<5} onClick={submit}>{busy?'Registrando…':'Confirmar alteração de plano'}</button></>}
+  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+ </section>
 }

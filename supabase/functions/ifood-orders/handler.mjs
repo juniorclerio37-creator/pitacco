@@ -1,3 +1,4 @@
+import {createIfoodShippingVaultReader} from '../_shared/ifood-shipping-vault-runtime.mjs';
 import {createShippingTestPoller} from './shipping-events.mjs';
 import {createDistributedIfood} from './distributed.mjs';
 const origin='https://merchant-api.ifood.com.br';
@@ -97,7 +98,7 @@ function normalizeOrder(order,event) {
 }
 
 export function createIfoodOrders({clientId,clientSecret,supabaseUrl,serviceKey,
- productionId,productionSecret,distributedId,distributedSecret,tokenKey,publicKey,shippingTest=false,fetcher=fetch,runInBackground=promise=>void promise,logger=console}) {
+ productionId,productionSecret,distributedId,distributedSecret,tokenKey,publicKey,shippingTest=false,shippingVaultEnv=null,fetcher=fetch,runInBackground=promise=>void promise,logger=console}) {
  let cachedToken,expires=0,renewing;
  let signatureKey,productionSignatureKey;
  let prodToken,prodExpiry=0,prodRenewing;
@@ -111,6 +112,8 @@ export function createIfoodOrders({clientId,clientSecret,supabaseUrl,serviceKey,
   if(!result.ok)throw Object.assign(Error('database-'+result.status),{status:result.status});
   return result.status===204?null:result.json();
  }
+ const readShippingVault=shippingVaultEnv?createIfoodShippingVaultReader({env:shippingVaultEnv,rpc}):null;
+ const testCredential=async()=>readShippingVault?await readShippingVault():{clientId,clientSecret,revision:0};
  // Webhook enqueue and presence reads are idempotent. Bound both attempts below the provider's 5s deadline.
  async function webhookRpc(name,body){
   const started=Date.now();
@@ -139,11 +142,15 @@ export function createIfoodOrders({clientId,clientSecret,supabaseUrl,serviceKey,
   if(isolated&&!viaPolling)return webhookRpc('pitacco_ifood_central_enqueue',{p_id:event.id,p_merchant:event.merchantId,p_order:event.orderId,p_code:code,p_at:at,p_production:production});
   return (viaPolling?rpc:webhookRpc)('pitacco_ifood_enqueue',{p_id:event.id,p_merchant:event.merchantId,p_order:event.orderId,p_code:code,p_at:at,p_distributed:viaPolling});
  }
- async function token(){
+ let cachedTestIdentity=null;
+ async function token(credential){
+  const c=credential??await testCredential();
+  const identity=c.clientId+':'+c.revision;
+  if(cachedTestIdentity!==identity){if(renewing)await renewing.catch(()=>{});cachedToken=null;expires=0;cachedTestIdentity=identity;}
   if(cachedToken&&Date.now()<expires)return cachedToken;
   if(!renewing)renewing=(async()=>{
    const response=await fetcher(origin+'/authentication/v1.0/oauth/token',{
-    method:'POST',body:new URLSearchParams({grantType:'client_credentials',clientId,clientSecret}),
+    method:'POST',body:new URLSearchParams({grantType:'client_credentials',clientId:c.clientId,clientSecret:c.clientSecret}),
     signal:AbortSignal.timeout(6000),redirect:'error',
    });
    if(!response.ok)throw Error('oauth-'+response.status);
@@ -167,7 +174,7 @@ export function createIfoodOrders({clientId,clientSecret,supabaseUrl,serviceKey,
   const access=await prodRenewing;prodMerchants.add(merchant);return access;
  }
  async function centralToken(merchant,timeout=3500){
-  if(!isolated)return clientId&&clientSecret?await token():null;
+  if(!isolated)return readShippingVault?null:clientId&&clientSecret?await token():null;
   const environment=await rpc('pitacco_ifood_central_environment',{p_merchant:merchant},timeout);
   if(environment==='production')return productionToken(merchant);
   if(environment==='test')return token();
@@ -251,7 +258,7 @@ export function createIfoodOrders({clientId,clientSecret,supabaseUrl,serviceKey,
   return events.length;
  }
 
- const shipping=shippingTest?createShippingTestPoller({rpc,token,fetcher,enqueue,process,logger,requiresOrderProcessing:event=>acceptedCodes.has(event.fullCode??codes.get(event.code))&&(!event.category||event.category==='FOOD')}):null;
+ const shipping=shippingTest?createShippingTestPoller({rpc,token:async()=>{const c=await testCredential();return {accessToken:await token(c),clientId:c.clientId};},fetcher,enqueue,process,clientId,logger,requiresOrderProcessing:event=>acceptedCodes.has(event.fullCode??codes.get(event.code))&&(!event.category||event.category==='FOOD')}):null;
  async function courierAction(request) {
   const originHeader=request.headers.get('origin');
   const cors={'cache-control':'no-store','vary':'Origin'};
@@ -441,7 +448,7 @@ export function createIfoodOrders({clientId,clientSecret,supabaseUrl,serviceKey,
     }
     // Prioritize existing kitchen-ready requests before potentially slow provider polling.
     await syncReady();
-    if(shipping&&clientId&&clientSecret)await shipping.poll();
+    if(shipping&&(readShippingVault||(clientId&&clientSecret)))await shipping.poll();
     await distributed.poll(enqueue);
     const processed=await process();
     await autoConfirm();

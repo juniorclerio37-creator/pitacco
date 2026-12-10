@@ -2,6 +2,7 @@ import { createIfoodOrders } from './handler.mjs';
 
 Deno.serve(createIfoodOrders({
   shippingTest: true,
+  shippingVaultEnv: (key: string) => Deno.env.get(key),
   productionId: Deno.env.get('IFOOD_PRODUCTION_CLIENT_ID'),
   productionSecret: Deno.env.get('IFOOD_PRODUCTION_CLIENT_SECRET'),
   clientId: Deno.env.get('IFOOD_CLIENT_ID'),

@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-const fieldsByProvider={'uber-direct':[['customer_id','Customer ID',false],['client_id','Client ID',false],['client_secret','Client Secret',true]],lalamove:[['api_key','API Key de teste',false],['api_secret','API Secret de teste',true]]};
+const fieldsByProvider={'ifood-shipping':[['client_id','Client ID de teste',false],['client_secret','Client Secret de teste',true]],'uber-direct':[['customer_id','Customer ID',false],['client_id','Client ID',false],['client_secret','Client Secret',true]],lalamove:[['api_key','API Key de teste',false],['api_secret','API Secret de teste',true]]};
 export default function ControlPartnerVault({client,provider,onChanged}){
  const fields=fieldsByProvider[provider], [status,setStatus]=useState(null),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[confirmed,setConfirmed]=useState(false),[test,setTest]=useState(null);
  const alive=useRef(false),running=useRef(false),form=useRef(null);
@@ -26,10 +26,12 @@ export default function ControlPartnerVault({client,provider,onChanged}){
   finally{if(credentials)for(const key of Object.keys(credentials))credentials[key]='';running.current=false;if(alive.current)setBusy(false)}
  }
  if(!fields)return null;
- return <section className="ih-webhook" aria-label="Credenciais de homologação"><h4>Conexão de homologação</h4>
+ return <section className="ih-webhook" aria-label="Credenciais de homologação"><h4>{provider==='ifood-shipping'?'Cofre de homologação Shipping':'Conexão de homologação'}</h4>
+  {provider==='ifood-shipping'&&<p>Cadastro protegido e separado, ainda não utilizado pelo polling nem pelo webhook. Compare o Client ID com o aplicativo Teste (C) no Developer Portal. Não cadastre credenciais comerciais.</p>}
   <p>O teste verifica autenticação sem criar entregas. A aprovação comercial e os vínculos de lojas são etapas independentes.</p>
   <p>{status?status.configured?'Credencial protegida · revisão '+status.revision:'Nenhuma credencial armazenada.':'Disponibilidade não confirmada.'}</p>
   {status?.tested_at&&<p>Último cadastro validado: {new Date(status.tested_at).toLocaleString('pt-BR')}</p>}
+  {test?.client_id&&provider==='ifood-shipping'&&<p>Client ID autenticado: <code>{test.client_id}</code></p>}
   {test&&<p>Ambiente: {test.environment_verified?'Sandbox confirmado':'Ainda não confirmado'}{Number.isSafeInteger(test.city_count)?' · '+test.city_count+' cidades retornadas':''}.</p>}
   <button type="button" className="secondary" disabled={busy} onClick={()=>void refresh()}>Atualizar cofre</button>{status?.configured&&<button type="button" className="secondary" disabled={busy} onClick={()=>void run()}>Testar credencial armazenada</button>}
   {status&&<form ref={form} onSubmit={run} autoComplete="off">{fields.map(([key,label,secret])=><label key={key}>{label}<input name={key} type={secret?'password':'text'} required maxLength={secret?2048:512} disabled={busy} autoComplete={secret?'new-password':'off'}/></label>)}

@@ -1,3 +1,4 @@
+import {expireAsaasPayment} from './expire-payment.mjs';
 
 const reply=(status:number,body:unknown)=>Response.json(body,{status,headers:{"cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type, x-client-info","access-control-allow-methods":"POST, OPTIONS"}});
 const env=Deno.env.get("ASAAS_ENVIRONMENT"),api=Deno.env.get("ASAAS_API_KEY"),base=Deno.env.get("SUPABASE_URL"),service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -21,6 +22,20 @@ Deno.serve(async req=>{
  if(req.method!=="POST")return reply(405,{error:"Método indisponível"});
  if(env!=="production"||!api||!base||!service)return reply(503,{error:"Asaas indisponível"});
  const auth=req.headers.get("authorization")||"";
+ // Internal worker: only the service credential, no merchant-controlled invoice ID.
+ // Disabled by default until the isolated SQL and provider checks have passed.
+ if(auth==="Bearer "+service){
+  if(Deno.env.get("PITACCO_FIXO_EXPIRY_WORKER_ENABLED")!=="true")return reply(503,{error:"Expiração automática indisponível"});
+  try{
+   const raw=await req.text();
+   if(raw.length>256||JSON.parse(raw)?.action!=="expire_fixo")return reply(400,{error:"Ação interna inválida"});
+   const job=await rpc("pitacco_asaas_claim_fixo_expiry",{});
+   if(!job)return reply(200,{status:"idle"});
+   const result=await expireAsaasPayment({job:{...job,beforeDelete:async(id:string)=>await rpc("pitacco_asaas_start_fixo_delete",{p_invoice:job.invoice_id,p_lease:job.lease,p_payment:id,p_customer:job.customer_id})},request:asaas});
+   const state=await rpc("pitacco_asaas_finish_fixo_expiry",{p_invoice:job.invoice_id,p_lease:job.lease,p_state:result.state,p_payment:result.payment_id??null,p_customer:job.customer_id});
+   return reply(200,{status:state});
+  }catch{return reply(503,{error:"Conciliação de expiração pendente"});}
+ }
  if(!auth.startsWith("Bearer ")||auth==="Bearer "+service)return reply(401,{error:"Autenticação necessária"});
  try{
   const user=await fetch(base+"/auth/v1/user",{headers:{apikey:service,authorization:auth},signal:AbortSignal.timeout(8000)});

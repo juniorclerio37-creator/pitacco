@@ -541,9 +541,20 @@ try {
       }
       if(pathname==='/functions/v1/ifood-shipping'){
         assert.ok(adminMode);
-        assert.deepEqual(route.request().postDataJSON(),{action:'status',store_id:store.id});
+        const input=route.request().postDataJSON();
+        const fixtureClient='11111111-1111-4111-8111-111111111111';
+        assert.equal(input.store_id,store.id);
+        if(input.action==='test_auth'){
+          assert.deepEqual(input,{action:'test_auth',store_id:store.id,expected_client_id:fixtureClient});
+          return route.fulfill({headers,json:{authenticated:true,client_id:fixtureClient,checked_at:'2026-12-08T09:45:00Z'}});
+        }
+        if(input.action==='poll_evidence'){
+          assert.deepEqual(input,{action:'poll_evidence',store_id:store.id});
+          return route.fulfill({headers,json:{client_id:fixtureClient,scheduler:{available:true,jobs:[{active:true,schedule:'30 seconds',target:'pitacco_api'}]},checked_at:'2026-12-08T09:45:00Z',poll_after:'2026-12-08T09:45:30Z',last_poll_ok:'2026-12-08T09:45:00Z',lease_active:false,polls:[{id:1,checked_at:'2026-12-08T09:45:00Z',http:204,events:0,acknowledged:0,ok:true}],events:[]}});
+        }
+        assert.deepEqual(input,{action:'status',store_id:store.id});
         shippingStatusReads++;
-        return route.fulfill({headers,json:{client_id:'shipping-fixture-client',merchant_id:'shipping-fixture-merchant',orders:[],external_create_enabled:false}});
+        return route.fulfill({headers,json:{client_id:fixtureClient,merchant_id:'shipping-fixture-merchant',orders:[],external_create_enabled:false}});
       }
       if(pathname==='/functions/v1/payment-homologation'){
         assert.ok(adminMode);
@@ -1605,6 +1616,25 @@ try {
     assert.equal(await shippingStore.inputValue(),store.id);
     const shipping=shippingModal.getByRole('region',{name:'Homologação Shipping iFood',exact:true});
     await shipping.getByText('Contexto de teste encontrado',{exact:true}).waitFor();
+    const authButton=shipping.getByRole('button',{name:'Testar autenticação',exact:true});
+    const clientInput=shipping.getByLabel('Client ID de teste do Developer Portal',{exact:true});
+    await clientInput.fill('22222222-2222-4222-8222-222222222222');
+    assert.equal(await authButton.isEnabled(),false);
+    await shipping.getByText('O Client ID configurado difere do aplicativo informado. Não altere credenciais de produção.',{exact:true}).waitFor();
+    await clientInput.fill('11111111-1111-4111-8111-111111111111');
+    await authButton.click();
+    await shipping.getByText(/OAuth confirmado/).waitFor();
+    await shipping.getByRole('button',{name:'Atualizar registros do polling',exact:true}).click();
+    await shipping.getByRole('heading',{name:'Requisições registradas: 1',exact:true}).waitFor();
+    await shipping.getByRole('cell',{name:'204',exact:true}).waitFor();
+    await shipping.getByText('Ativo · Intervalo: 30 seconds · Destino: API Pitacco',{exact:true}).waitFor();
+    await shipping.getByRole('button',{name:'Iniciar coleta de evidências',exact:true}).click();
+    await shipping.getByText(/Coleta em andamento/).waitFor();
+    assert.equal(await shipping.getByRole('button',{name:'Iniciar coleta de evidências',exact:true}).isEnabled(),false);
+    await shipping.getByRole('button',{name:'Encerrar coleta de evidências',exact:true}).click();
+    await shipping.getByText(/Coleta encerrada/).waitFor();
+    assert.equal(await shipping.getByRole('button',{name:'Encerrar coleta de evidências',exact:true}).isEnabled(),false);
+
     const stages=shipping.getByRole('navigation',{name:'Cenários oficiais Shipping',exact:true});
     assert.equal(await stages.getByRole('button').count(),5);
     const titles=['Polling de eventos','Pedido do iFood','Pedido externo','Alteração de endereço','Cancelamento'];
