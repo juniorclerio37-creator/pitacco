@@ -9,34 +9,34 @@ const dates=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateSt
 const statuses={active:'Ativa',trial:'Em teste',overdue:'Vencida',legacy:'Cadastro sem situação comercial definida',courtesy:'Cortesia',suspended:'Suspensa'};
 const billingLabel=r=>r.plan==='free'?(r.commission_basis_points==null?'Comissão não consultada':(Number(r.commission_basis_points)/100).toLocaleString('pt-BR')+'% de comissão'):r.plan==='complete'&&r.monthly_amount!=null?money.format(Number(r.monthly_amount))+'/mês':'—';
 const date=value=>value?dates.format(new Date(value)):'—';
-export default function OwnerSubscriptions({client}){
+export default function OwnerSubscriptions({client,initialStore=null}){
  const [rows,setRows]=useState([]),[busy,setBusy]=useState(true),[error,setError]=useState('');
  const [action,setAction]=useState('courtesy'),[days,setDays]=useState(7),[value,setValue]=useState(''),[reason,setReason]=useState(''),[saving,setSaving]=useState(false),[notice,setNotice]=useState('');
- const [search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[selected,setSelected]=useState(null),[reload,setReload]=useState(0);
+ const [search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[selected,setSelected]=useState(initialStore),[reload,setReload]=useState(0);
  useEffect(()=>{let live=true;(async()=>{
   setBusy(true);setError('');
   const {data,error}=await client.rpc('pitacco_owner_subscription_details');
   if(!live)return;
   if(error)setError(error.message);
-  else setRows(Array.isArray(data)?data:[]);
+  else setRows(Array.isArray(data)?data.filter(r=>!initialStore||r.id===initialStore):[]);
   setBusy(false);
- })().catch(e=>{if(live){setError(e.message);setBusy(false);}});return()=>{live=false;};},[client,reload]);
+ })().catch(e=>{if(live){setError(e.message);setBusy(false);}});return()=>{live=false;};},[client,reload,initialStore]);
  const visible=useMemo(()=>rows.filter(r=>(filter==='all'||r.status===filter)&&r.name.toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR'))),[rows,filter,search]);
  const submit=async()=>{if(!selected||!reason.trim()||!window.confirm('Confirmar '+action+' para esta loja?'))return;
  setSaving(true);setError('');setNotice('');
  try{const {error}=await client.rpc('pitacco_owner_subscription_action',{p_store:selected,p_action:action,p_days:['courtesy','extend_trial'].includes(action)?Number(days):null,p_value:['notes','due_date'].includes(action)?value:null,p_reason:reason});
  if(error)throw error;setNotice('Alteração registrada com sucesso.');setReason('');setReload(n=>n+1);}
  catch(e){setError(e.message||String(e));}finally{setSaving(false);}};
- const [view,setView]=useState('');
+ const [view,setView]=useState(initialStore?'manage':'');
  const open=(id,next)=>{setSelected(id);setView(next);setNotice('');setReason('');setValue('');setAction('courtesy');};
  const current=rows.find(r=>r.id===selected);
  const count=status=>rows.filter(r=>r.status===status).length;
  return <section aria-label="Gestão de assinaturas">
   <h2>Gestão de assinaturas</h2>
-  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:12,marginBottom:12}}>
+  {!initialStore&&<><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:12,marginBottom:12}}>
    {[['Assinaturas ativas',count('active')],['Em período de teste',count('trial')],['Inadimplentes',count('overdue')],['Receita mensal Fixo',money.format(rows.filter(r=>r.status==='active'&&r.plan==='complete').reduce((n,r)=>n+Number(r.monthly_amount||0),0))]].map(([label,total])=><article key={label} className="cc-card" style={{margin:0}}><small>{label}</small><h2 style={{margin:'8px 0 0'}}>{busy||error?'—':total}</h2></article>)}
   </div>
-  <OwnerFlexAccrual key={reload} client={client} compact onStore={id=>open(id,'manage')}/>
+  <OwnerFlexAccrual key={reload} client={client} compact onStore={id=>open(id,'manage')}/></>}
   <div className="cc-card panel">
    <h3>Assinaturas dos estabelecimentos</h3>
    <div className="line">
@@ -93,6 +93,6 @@ export default function OwnerSubscriptions({client}){
    </>}
    {notice&&<p role="status">{notice}</p>}
   </section>}
-  <details className="cc-card"><summary>Solicitações de alteração de plano</summary><OwnerPlanRequests client={client}/></details>
+  {!initialStore&&<details className="cc-card"><summary>Solicitações de alteração de plano</summary><OwnerPlanRequests client={client}/></details>
  </section>;
 }
