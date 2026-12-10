@@ -1,0 +1,38 @@
+begin;
+do $test$
+declare owner_id uuid:=gen_random_uuid(); manager_id uuid:=gen_random_uuid(); s uuid; other_s uuid; req uuid; c uuid; inv uuid; flex uuid; rev text; cutoff timestamptz;
+begin
+ insert into auth.users(id,email) values(owner_id,owner_id::text||'@example.invalid'),(manager_id,manager_id::text||'@example.invalid');
+ insert into pitacco_private.platform_owner(user_id,login_name_hash) values(owner_id,sha256(convert_to('00000000001','UTF8')));
+ insert into public.stores(name) values('Fixture admin plan') returning id into s;
+ insert into public.stores(name) values('Fixture unrelated plan') returning id into other_s;
+ insert into public.store_members(store_id,user_id,role) values(s,manager_id,'gestor');
+ perform set_config('request.jwt.claim.sub',manager_id::text,true);
+ begin perform public.pitacco_owner_plan_options_for_store(s);raise exception 'TEST manager read';exception when insufficient_privilege then null;end;
+ begin perform public.pitacco_owner_confirm_plan_change(s,'free','invalid','Teste gestor');raise exception 'TEST manager mutation';exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ rev:=public.pitacco_owner_plan_options_for_store(s)->>'terms_version';
+ assert rev is not null;
+ begin perform public.pitacco_owner_confirm_plan_change(s,'free','invalid','Teste termos antigos');raise exception 'TEST stale terms';exception when others then if sqlerrm like 'TEST %' then raise;end if;end;
+ req:=public.pitacco_owner_confirm_plan_change(s,'free',rev,'Contratação administrativa Flex');
+ assert (select status='approved' from pitacco_private.plan_change_requests where id=req);
+ select id into strict flex from pitacco_private.commercial_contracts where store_id=s and plan_code='free' and valid_until_at is null;
+ assert (select (terms->>'trial_days')::int=0 from pitacco_private.commercial_contracts where id=flex);
+ assert pitacco_private.commercial_plan_access(s)='ready';
+ req:=public.pitacco_owner_confirm_plan_change(s,'complete',rev,'Migração administrativa Fixo');
+ select contract_id into strict c from pitacco_private.fixo_prepaid_state where request_id=req;
+ select id into strict inv from pitacco_private.commercial_invoices where contract_id=c;
+ assert (select activated_at is null from pitacco_private.fixo_prepaid_state where contract_id=c);
+ assert (select (terms->>'trial_days')::int=0 from pitacco_private.commercial_contracts where id=c);
+ assert (select valid_until_at is null from pitacco_private.commercial_contracts where id=flex);
+ begin perform public.pitacco_owner_confirm_plan_change(s,'free',rev,'Tentativa de ignorar cobrança');raise exception 'TEST pending invoice bypass';exception when others then if sqlerrm like 'TEST %' then raise;end if;end;
+ insert into pitacco_private.commercial_manual_payments(invoice_id,amount_cents,reference,verified_by,note) values(inv,5990,'TEST-'||gen_random_uuid(),owner_id,'Pagamento sintético confirmado');
+ req:=public.pitacco_owner_confirm_plan_change(s,'free',rev,'Migração preservando cobertura');
+ select paid_until into cutoff from pitacco_private.fixo_prepaid_state where contract_id=c;
+ assert (select valid_from_at=cutoff from pitacco_private.commercial_contracts where store_id=s and plan_code='free' and valid_until_at is null);
+ assert not exists(select 1 from pitacco_private.commercial_contracts where store_id=other_s);
+ assert exists(select 1 from pitacco_private.subscription_admin_audit where store_id=s and actor_id=owner_id and action='owner_plan_change_confirmed');
+ assert not has_function_privilege('anon','public.pitacco_owner_confirm_plan_change(uuid,text,text,text)','execute');
+ assert not has_function_privilege('authenticated','pitacco_private.owner_confirm_plan_change_internal(uuid,text,text)','execute');
+end $test$;
+rollback;
