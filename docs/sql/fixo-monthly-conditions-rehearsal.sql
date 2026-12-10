@@ -95,4 +95,26 @@ begin
  begin perform pitacco_private.fixo_monthly_net(5990,'percent',10001);raise exception 'TEST excessive rate';exception when invalid_parameter_value then null;end;
  assert not has_function_privilege('authenticated','pitacco_private.fixo_monthly_cycle_quote(uuid,timestamptz)','execute');
 end $test$;
+do $test$
+declare u uuid:=gen_random_uuid(); s uuid; other_s uuid; c uuid; other_c uuid; rev text; offer jsonb; q pitacco_private.fixo_monthly_condition_cycles%rowtype; due timestamptz:=now()+interval '1 day';
+begin
+ insert into auth.users(id,email) values(u,u::text||'@example.invalid');
+ insert into public.stores(name) values('Fixture desconto') returning id into s;
+ insert into public.stores(name) values('Fixture isolada') returning id into other_s;
+ select revision into rev from public.pitacco_plan_catalog_signal where singleton;
+ select x into offer from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x where v.revision=rev and x->>'code'='complete';
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by) values(s,rev,'complete',current_date,offer,u) returning id into c;
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by) values(other_s,rev,'complete',current_date,offer,u) returning id into other_c;
+ insert into pitacco_private.fixo_monthly_conditions(store_id,actor_id,mode,discount_units,validity,reason) values(s,u,'percent',5000,'next','Desconto único sintético');
+ q:=pitacco_private.fixo_monthly_cycle_quote(c,due);assert q.due_cents=2995;
+ q:=pitacco_private.fixo_monthly_cycle_quote(other_c,due);assert q.due_cents=5990;
+ q:=pitacco_private.fixo_monthly_cycle_quote(c,due+interval '1 month');assert q.due_cents=5990;
+ insert into pitacco_private.fixo_monthly_conditions(store_id,actor_id,mode,discount_units,validity,reason) values(s,u,'exempt',0,'indefinite','Isenção sintética');
+ q:=pitacco_private.fixo_monthly_cycle_quote(c,due);assert q.due_cents=2995;
+ q:=pitacco_private.fixo_monthly_cycle_quote(c,due+interval '2 months');assert q.due_cents=0;
+ insert into pitacco_private.fixo_monthly_conditions(store_id,actor_id,mode,discount_units,validity,reason) values(s,u,'standard',0,'indefinite','Revogação sintética');
+ q:=pitacco_private.fixo_monthly_cycle_quote(c,due+interval '3 months');assert q.due_cents=5990;
+ assert not exists(select 1 from pitacco_private.commercial_invoices where contract_id in(c,other_c));
+ raise notice 'FIXO_MONTHLY_CONDITIONS_QUOTE_OK';
+end $test$;
 rollback;
