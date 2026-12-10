@@ -1522,7 +1522,7 @@ try {
       const label=({'Central de Aplicativos':'Aplicativos e versões','Plano Pitacco':'Planos e assinaturas','Assinaturas':'Planos e assinaturas','Homologação':'Integrações e homologações','Módulos do lojista':'Módulos e permissões'})[name]||name;
       await platform.getByRole('button',{name:label,exact:true}).click();
       if(name==='Plano Pitacco')await page.getByText('Catálogo e regras dos planos',{exact:true}).click();
-      if(name==='Estabelecimentos')await page.getByRole('button',{name:'Abrir '+store.name,exact:true}).click();
+      if(name==='Estabelecimentos'){await page.getByRole('button',{name:'Expandir '+store.name,exact:true}).click();await page.getByRole('button',{name:'Abrir '+store.name,exact:true}).click();}
     }
     const platformDashboard=page.getByRole('region',{name:'Visão geral do Pitacco'});
     await platformDashboard.getByText('Entregadores cadastrados',{exact:true}).waitFor();
@@ -1538,7 +1538,7 @@ try {
       await platformDashboard.getByRole('button',{name:'Buscar',exact:true}).click();
       await platformDashboard.getByRole('button',{name:'Abrir configuração de '+store.name}).click();
       await page.getByRole('region',{name:'Configuração do estabelecimento'}).waitFor();
-      await page.getByRole('navigation',{name:'Seções do estabelecimento'}).getByRole('button',{name:'Identidade',exact:true}).click();
+      await page.getByRole('navigation',{name:'Seções do estabelecimento'}).getByLabel('Outras seções do estabelecimento').selectOption('Identidade');
       await page.getByLabel('WhatsApp para clientes').waitFor();
       assert.equal(await page.getByLabel('WhatsApp para clientes').inputValue(),'21900000002');
     }
@@ -1682,7 +1682,7 @@ try {
     }
     await adminNavigate('Estabelecimentos');
     const storeTabs=page.getByRole('navigation',{name:'Seções do estabelecimento'});
-    await storeTabs.getByRole('button',{name:'Catálogo',exact:true}).click();
+    await storeTabs.getByLabel('Outras seções do estabelecimento').selectOption('Catálogo');
     const productCatalog=page.getByRole('region',{name:'Catálogo do estabelecimento'});
     await productCatalog.getByRole('button',{name:'Novo produto',exact:true}).click();
     const editor=productCatalog.getByRole('form',{name:'Editar produto'});
@@ -1695,7 +1695,7 @@ try {
     await editor.getByRole('button',{name:'Salvar produto'}).click();
     await productCatalog.getByText('Produto salvo.').waitFor();
     await productCatalog.getByRole('button',{name:'Editar Açaí 500 ml'}).waitFor();
-    await storeTabs.getByRole('button',{name:'Checkout',exact:true}).click();
+    await storeTabs.getByLabel('Outras seções do estabelecimento').selectOption('Checkout');
     const checkout=page.getByRole('region',{name:'Checkout do estabelecimento'});
     await checkout.getByLabel('Taxa de entrega').fill('7.50');
     await checkout.getByRole('button',{name:'Salvar checkout',exact:true}).click();
@@ -1703,7 +1703,7 @@ try {
     await checkout.getByLabel('Tempo de preparo em minutos').fill('45');
     await checkout.getByRole('button',{name:'Salvar tempo de preparo',exact:true}).click();
     await checkout.getByText('Tempo de preparo salvo.').waitFor();
-    await storeTabs.getByRole('button',{name:'Agendamento',exact:true}).click();
+    await storeTabs.getByLabel('Outras seções do estabelecimento').selectOption('Agendamento');
     const adminSchedule=page.getByRole('region',{name:'Horário de funcionamento da loja'});
     await adminSchedule.getByRole('switch',{name:'Aceitar pedidos agendados'}).uncheck();
     await adminSchedule.getByRole('button',{name:'Salvar horário de funcionamento',exact:true}).click();
