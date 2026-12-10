@@ -122,6 +122,9 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/flex-rate-history.sql
 await db.exec(await fs.readFile(new URL('flex-rate-history.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('../../../docs/sql/control-owner-plan-change.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('control-owner-plan-change.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/control-directory-metrics.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('control-directory-metrics.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS establishment directory metrics');
 console.log('PASS administrative plan change');
 console.log('PASS deployed Flex baseline before staff overlays');
 // Dedicated CI rehearsal: stop at the pre-staff schema for a schema-only clone.
