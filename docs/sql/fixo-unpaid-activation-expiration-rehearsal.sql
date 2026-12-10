@@ -2,6 +2,16 @@
 -- Run only in an isolated database. Public RPC/UI and provider reconciliation
 -- are intentionally not wired until the entire payment lifecycle is validated.
 begin;
+do $isolation$
+begin
+ if current_database() <> 'pitacco_fixo_homolog' then
+   raise exception 'Database must be pitacco_fixo_homolog (isolated)';
+ end if;
+ if exists(select 1 from public.stores) or exists(select 1 from auth.users) then
+   raise exception 'Rehearsal requires an empty synthetic database';
+ end if;
+end
+$isolation$;
 
 create table pitacco_private.fixo_activation_expirations (
  invoice_id uuid primary key references pitacco_private.commercial_invoices(id),
@@ -64,6 +74,8 @@ declare
  ts timestamptz;
  n bigint;
  activity boolean;
+ fk record;
+ linked boolean;
 begin
  if actor is null or not (public.pitacco_is_platform_owner() or public.is_store_manager(p_store)) then
    raise exception 'Sem permissão' using errcode='42501';
@@ -96,15 +108,23 @@ begin
  end if;
  -- Fail closed for ANY existing financial linkage, even rejected claims or an
  -- Asaas reservation without payment_id; those need provider-aware reconciliation.
- select exists(select 1 from pitacco_private.asaas_commercial_charges x where x.invoice_id=i.id)
- or exists(select 1 from pitacco_private.asaas_commercial_incidents x where x.invoice_id=i.id)
- or exists(select 1 from pitacco_private.asaas_commercial_resolutions x where x.invoice_id=i.id)
- or exists(select 1 from pitacco_private.commercial_manual_payments x where x.invoice_id=i.id)
- or exists(select 1 from pitacco_private.commercial_payment_claims x where x.invoice_id=i.id)
- or exists(select 1 from pitacco_private.flex_invoice_review_baselines x where x.invoice_id=i.id)
- or exists(select 1 from pitacco_private.flex_invoice_adjustment_applications x where x.target_invoice_id=i.id)
- into activity;
- ts:=clock_timestamp();
+ activity:=false;
+ -- Inspect every FK that references the invoice, including overlays deployed
+ -- only on some environments. Unknown compound FKs require reconciliation.
+ for fk in
+   select con.conrelid::regclass as rel, a.attname as col,
+     cardinality(con.conkey) as arity, ref.attname as ref_col
+   from pg_constraint con
+   join pg_attribute a on a.attrelid=con.conrelid and a.attnum=con.conkey[1]
+   join pg_attribute ref on ref.attrelid=con.confrelid and ref.attnum=con.confkey[1]
+   where con.contype='f' and con.confrelid='pitacco_private.commercial_invoices'::regclass
+ loop
+   if fk.arity<>1 or fk.ref_col<>'id' then activity:=true;exit;end if;
+   execute format('select exists(select 1 from %s where %I=$1)',fk.rel,fk.col)
+     into linked using i.id;
+   if linked then activity:=true;exit;end if;
+ end loop;
+ ts:=now();
  if not pitacco_private.fixo_expiration_eligible(ts,f.first_due_at,i.due_at,f.activated_at,f.paid_until,activity) then
    raise exception 'Cobrança não elegível; concilie ou aguarde o vencimento mais 48h';
  end if;
@@ -119,6 +139,179 @@ begin
 end
 $f$;
 revoke all on function pitacco_private.expire_unissued_fixo_activation(uuid,uuid,text) from public,anon,authenticated,service_role;
+
+
+-- Existing cancellation guards still reject every normal prepaid cancellation.
+-- Only the exact, already recorded expiration authorizes closing its request.
+create or replace function pitacco_private.guard_prepaid_request_cancel()
+returns trigger language plpgsql set search_path='' as $f$
+begin
+ if new.status in ('cancelled','declined') and old.status is distinct from new.status and exists(
+ select 1 from pitacco_private.fixo_prepaid_state s where s.request_id=old.id
+ ) and not (new.status='cancelled' and exists(
+ select 1 from pitacco_private.fixo_activation_expirations e
+ where e.request_id=old.id and e.store_id=old.store_id
+ )) then raise exception 'Existe uma fatura de migração. Solicite a conciliação antes de cancelar.';end if;
+ return new;
+end
+$f$;
+create or replace function pitacco_private.guard_prepaid_plan_request()
+returns trigger language plpgsql set search_path='' as $f$
+begin
+ if new.status in ('cancelled','declined') and old.status in ('pending','in_review')
+ and exists(select 1 from pitacco_private.fixo_prepaid_state fp where fp.request_id=old.id)
+ and not (new.status='cancelled' and exists(
+ select 1 from pitacco_private.fixo_activation_expirations e
+ where e.request_id=old.id and e.store_id=old.store_id
+ )) then raise exception 'A cobrança de migração já foi emitida. Solicite conciliação ao suporte antes de cancelar.';end if;
+ return new;
+end
+$f$;
+
+-- Keep all original transition guards except that a verifiably expired,
+-- never-activated contract no longer counts as a competing contract.
+do $patch$
+declare d text; anchor text:='if exists(select 1 from pitacco_private.commercial_contracts c where c.store_id=r.store_id) and';
+begin
+ select pg_get_functiondef('pitacco_private.schedule_requested_contract(uuid,date,text)'::regprocedure) into d;
+ if (length(d)-length(replace(d,anchor,'')))/length(anchor)<>1 then
+  raise exception 'Contract scheduling anchor changed; reconcile deployed source';
+ end if;
+ execute replace(d,anchor,'if exists(select 1 from pitacco_private.commercial_contracts c where c.store_id=r.store_id and not exists(select 1 from pitacco_private.fixo_activation_expirations ex where ex.contract_id=c.id and ex.store_id=c.store_id)) and');
+end
+$patch$;
+
+-- Private rehearsal endpoint: actor must be an actual store manager or
+-- platform owner. A single transaction expires the unused activation,
+-- cancels its pending request and calls the existing contract scheduler.
+-- This does not expose any new RPC or change existing paid-contract flows.
+create function pitacco_private.reselect_after_unissued_fixo_expiration(
+ p_store uuid,p_contract uuid,p_plan text,p_revision text,p_reason text
+) returns uuid language plpgsql security invoker set search_path='' as $f$
+declare
+ actor uuid:=auth.uid();
+ req uuid; old_req uuid; result uuid; offer jsonb;
+ today date:=(now() at time zone 'America/Sao_Paulo')::date;
+begin
+ if actor is null or not (public.pitacco_is_platform_owner() or public.is_store_manager(p_store)) then
+  raise exception 'Sem permissão' using errcode='42501';
+ end if;
+ if p_plan is null or p_plan not in ('free','complete') then raise exception 'Plano inválido';end if;
+ perform 1 from public.pitacco_plan_catalog_signal where singleton
+ and pitacco_private.flex_effective_catalog_revision(today)=p_revision for share;
+ if not found then raise exception 'Os termos foram atualizados';end if;
+ select x into offer from pitacco_private.plan_catalog_versions v
+ cross join lateral jsonb_array_elements(v.plans) x
+ where v.revision=p_revision and x->>'code'=p_plan and coalesce((x->>'available')::boolean,true);
+ if offer is null then raise exception 'Plano indisponível';end if;
+ if p_plan='free' and ((offer->>'monthly_cents')::int is distinct from 0
+   or (offer->>'trial_days')::int is distinct from 0
+   or offer->>'commission_scope' is distinct from 'all_sales'
+   or coalesce((offer->>'commission_basis_points')::int,0) not between 1 and 10000)
+ then raise exception 'Condições Flex divergentes';end if;
+ perform 1 from public.stores where id=p_store for update;
+ if not found then raise exception 'Loja indisponível';end if;
+ if exists(select 1 from pitacco_private.commercial_contracts c
+   where c.store_id=p_store and c.id<>p_contract
+   and not exists(select 1 from pitacco_private.fixo_activation_expirations e where e.contract_id=c.id))
+ then raise exception 'Outro contrato existente requer conciliação';end if;
+ if exists(select 1 from pitacco_private.fixo_prepaid_state fp where fp.contract_id=p_contract and fp.previous_flex_contract is not null)
+ then raise exception 'Preserve o Flex anterior; fluxo requer conciliação';end if;
+ perform pitacco_private.expire_unissued_fixo_activation(p_store,p_contract,p_reason);
+ select e.request_id into old_req from pitacco_private.fixo_activation_expirations e
+ where e.contract_id=p_contract and e.store_id=p_store;
+ update pitacco_private.plan_change_requests set status='cancelled',updated_at=now(),decided_by=actor,
+  decision_note='Ativação não paga expirada após 48 horas.'
+ where id=old_req and store_id=p_store and status in ('pending','in_review');
+ if exists(select 1 from pitacco_private.plan_change_requests where store_id=p_store and status in ('pending','in_review'))
+ then raise exception 'Outra solicitação pendente';end if;
+ -- Admin and manager follow the same validated snapshot. Existing scheduler
+ -- performs its own authorization and preserves its established audit trail.
+ insert into pitacco_private.plan_change_requests(store_id,requested_by,requested_plan,terms_version)
+ values(p_store,actor,p_plan,p_revision) returning id into req;
+ insert into pitacco_private.subscription_admin_audit(store_id,actor_id,action,details)
+ values(p_store,actor,'plan_change_requested',jsonb_build_object('request_id',req,'plan',p_plan,'terms',p_revision,'previous_contract',p_contract));
+ result:=pitacco_private.schedule_requested_contract(req,today,p_reason);
+ if p_plan='free' then
+  update pitacco_private.commercial_contracts set valid_from_at=now() where id=result;
+ else
+  if not exists(select 1 from pitacco_private.fixo_prepaid_state f
+   join pitacco_private.commercial_contracts c on c.id=f.contract_id
+   where c.id=result and f.activated_at is null and f.paid_until is null
+   and (c.terms->>'trial_days')::int=0)
+  then raise exception 'Nova contratação Fixo não pode conceder teste';end if;
+ end if;
+ return result;
+end
+$f$;
+revoke all on function pitacco_private.reselect_after_unissued_fixo_expiration(uuid,uuid,text,text,text) from public,anon,authenticated,service_role;
+
+-- Synthetic integration cases. No real store, user, or external payment.
+do $integration$
+declare
+ u uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid();
+ s uuid; s2 uuid; s3 uuid; req uuid; c uuid; inv uuid; new_c uuid; rev text;
+ old_due timestamptz:=now()-interval '49 hours';
+ plan text;
+begin
+ insert into auth.users(id,email) values(u,u::text||'@example.invalid'),(outsider,outsider::text||'@example.invalid');
+ insert into public.stores(name) values('Fixture expired Fixo to Flex') returning id into s;
+ insert into public.stores(name) values('Fixture expired Fixo to Fixo') returning id into s2;
+ insert into public.stores(name) values('Fixture reserved Asaas') returning id into s3;
+ insert into public.store_members(store_id,user_id,role) values(s,u,'gestor'),(s2,u,'gestor'),(s3,u,'gestor');
+ perform set_config('request.jwt.claim.sub',u::text,true);
+ rev:=pitacco_private.flex_effective_catalog_revision((now() at time zone 'America/Sao_Paulo')::date);
+ foreach plan in array array['free','complete'] loop
+  if plan='complete' then s:=s2;end if;
+  req:=public.pitacco_merchant_confirm_plan_change(s,'complete',rev);
+  select contract_id into strict c from pitacco_private.fixo_prepaid_state where request_id=req;
+  select id into strict inv from pitacco_private.commercial_invoices where contract_id=c;
+  update pitacco_private.fixo_prepaid_state set first_due_at=old_due where contract_id=c;
+  -- Reconstruct an older initial enrollment to avoid the same-day legacy unique key.
+  update pitacco_private.commercial_contracts set effective_from=(old_due at time zone 'America/Sao_Paulo')::date where id=c;
+  update pitacco_private.commercial_invoices set due_at=old_due,grace_until=old_due where id=inv;
+  perform set_config('request.jwt.claim.sub',outsider::text,true);
+  begin
+   perform pitacco_private.reselect_after_unissued_fixo_expiration(s,c,plan,rev,'Fixture unauthorized');
+   raise exception 'TEST unauthorized';
+  exception when insufficient_privilege then null;end;
+  perform set_config('request.jwt.claim.sub',u::text,true);
+  new_c:=pitacco_private.reselect_after_unissued_fixo_expiration(s,c,plan,rev,'Fixture activation expired');
+  assert new_c<>c;
+  assert (select valid_until_at is not null from pitacco_private.commercial_contracts where id=c);
+  assert (select status='cancelled' from pitacco_private.plan_change_requests where id=req);
+  assert exists(select 1 from pitacco_private.commercial_invoices where id=inv);
+  assert exists(select 1 from pitacco_private.fixo_activation_expirations where invoice_id=inv);
+  assert inv=pitacco_private.expire_unissued_fixo_activation(s,c,'Fixture replay');
+  assert not exists(select 1 from pitacco_private.commercial_manual_payments where invoice_id=inv);
+  begin
+   insert into pitacco_private.commercial_manual_payments(invoice_id,amount_cents,reference,verified_by,note)
+   values(inv,5990,'TEST-'||gen_random_uuid(),u,'Fixture late payment');
+   raise exception 'TEST late payment accepted';
+  exception when check_violation then null;end;
+  if plan='free' then
+   assert (select plan_code='free' and terms->>'commission_scope'='all_sales' and (terms->>'trial_days')::int=0 from pitacco_private.commercial_contracts where id=new_c);
+  else
+   assert (select plan_code='complete' and (terms->>'trial_days')::int=0 from pitacco_private.commercial_contracts where id=new_c);
+   assert exists(select 1 from pitacco_private.commercial_invoices where contract_id=new_c);
+   assert (select activated_at is null from pitacco_private.fixo_prepaid_state where contract_id=new_c);
+  end if;
+ end loop;
+ req:=public.pitacco_merchant_confirm_plan_change(s3,'complete',rev);
+ select contract_id into strict c from pitacco_private.fixo_prepaid_state where request_id=req;
+ select id into strict inv from pitacco_private.commercial_invoices where contract_id=c;
+ update pitacco_private.fixo_prepaid_state set first_due_at=old_due where contract_id=c;
+ update pitacco_private.commercial_invoices set due_at=old_due,grace_until=old_due where id=inv;
+ insert into pitacco_private.asaas_commercial_charges(invoice_id,customer_id) values(inv,'cus_fixture');
+ begin
+  perform pitacco_private.expire_unissued_fixo_activation(s3,c,'Fixture unresolved reservation');
+  raise exception 'TEST unresolved reservation expired';
+ exception when others then if sqlerrm like 'TEST %' then raise;end if;end;
+ assert not exists(select 1 from pitacco_private.fixo_activation_expirations where invoice_id=inv);
+ assert not has_function_privilege('authenticated','pitacco_private.reselect_after_unissued_fixo_expiration(uuid,uuid,text,text,text)','execute');
+ raise notice 'FIXO_RESELECTION_SYNTHETIC_CASES_OK';
+end
+$integration$;
 
 -- Deliberately not committed: this file is a rollback-only rehearsal until
 -- the public selection path, invoice UI, billing worker and late-payment
