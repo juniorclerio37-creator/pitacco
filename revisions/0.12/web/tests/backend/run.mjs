@@ -120,6 +120,9 @@ for (const file of ['checkout-variants.test.sql','fideliza-runtime.test.sql','fi
 // Match the live VPS order: Flex history is already installed before staff rollout.
 await db.exec(await fs.readFile(new URL('../../../docs/sql/flex-rate-history.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('flex-rate-history.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/control-owner-plan-change.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('control-owner-plan-change.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS administrative plan change');
 console.log('PASS deployed Flex baseline before staff overlays');
 // Dedicated CI rehearsal: stop at the pre-staff schema for a schema-only clone.
 // This is a test harness switch, not a migration or production entry point.
