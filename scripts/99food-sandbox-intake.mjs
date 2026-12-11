@@ -6,6 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {createDecipheriv,hkdfSync} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {processSandboxNewOrder} from '../supabase/functions/_shared/99food-sandbox-intake.mjs';
+import {processSandboxCancellation} from '../supabase/functions/_shared/99food-sandbox-cancellation.mjs';
 import {sandboxRequestId} from '../supabase/functions/_shared/99food-sandbox-admission-plan.mjs';
 import {createSandboxTransport} from '../supabase/functions/_shared/99food-sandbox-transport.mjs';
 const scope=Object.freeze({environment:'sandbox',storeId:'1481c0c6-5b87-4737-9d1a-96ae5c1615d9',appId:'5764607563784521776',shopId:'5764620088700830453',appShopId:'10001',revision:3});
@@ -39,7 +40,7 @@ try{
  else if(Number(p.token_seconds)<120||Number(p.reservations)!==0){console.log('TOKEN_OU_RESERVA_AGUARDANDO');}
  else {
   // One bounded event, selected only after the explicitly recorded baseline.
-  const rows=query("SELECT i.id::text,i.store_id::text,i.app_id,i.app_shop_id,i.revision,i.digest,i.event_type,i.event_timestamp,i.payload_cipher,i.disposition FROM pitacco_99food_sandbox.inbox i JOIN pitacco_private.food99_intake_pilots p ON p.store_id=i.store_id AND p.enabled AND i.id>p.baseline_id WHERE i.store_id=$1::uuid AND i.app_id=$2 AND i.app_shop_id=$4 AND i.revision=$5 AND i.event_type='orderNew' AND i.disposition='quarantined' AND NOT EXISTS(SELECT 1 FROM pitacco_private.food99_intake_results r WHERE r.store_id=i.store_id AND r.inbox_id=i.id) ORDER BY i.id LIMIT 1",scopeParams);
+  const rows=query("SELECT i.id::text,i.store_id::text,i.app_id,i.app_shop_id,i.revision,i.digest,i.event_type,i.event_timestamp,i.payload_cipher,i.disposition FROM pitacco_99food_sandbox.inbox i JOIN pitacco_private.food99_intake_pilots p ON p.store_id=i.store_id AND p.enabled AND i.id>p.baseline_id WHERE i.store_id=$1::uuid AND i.app_id=$2 AND i.app_shop_id=$4 AND i.revision=$5 AND i.event_type IN ('orderNew','orderCancel') AND i.disposition='quarantined' AND NOT EXISTS(SELECT 1 FROM pitacco_private.food99_intake_results r WHERE r.store_id=i.store_id AND r.inbox_id=i.id) ORDER BY i.id LIMIT 1",scopeParams);
   if(!rows.length){console.log('FILA_INTAKE_VAZIA');}
   else{
    const {buildImportPreviewV3}=await import(pathToFileURL(stage+'/99food-import-v3.mjs').href);
@@ -62,13 +63,23 @@ try{
     return {...s,expiration:Number(row.expiration_raw),token:open(row.token_cipher,'auth-token',String(row.expiration_raw))};
    }});
    const event=rows[0];
-   const result=await processSandboxNewOrder({pilotScope:scope,event},{
+   const processor=event.event_type==='orderCancel'?processSandboxCancellation:processSandboxNewOrder;
+   const result=await processor({pilotScope:scope,event},{
     enabled:true,buildImportPreviewV3,receiptAdapter,validateValues,detail:transport.detail,
     decryptEvent:async(s,e)=>{if(!sameScope(s))throw Error('scope_mismatch');let d=exact(open(e.payload_cipher,'event',e.digest));return typeof d==='string'?exact(d):d;},
     findExisting:async s=>{
      if(!sameScope(s))throw Error('scope_mismatch');
      const found=query("SELECT id::text,source,request_id::text,receipt->>'external_order_id' AS external_id,receipt->'provider_sandbox' AS sandbox FROM public.orders WHERE store_id=$1::uuid AND (request_id=$2::uuid OR (source='99food' AND receipt->>'external_order_id'=$3)) LIMIT 2",[s.storeId,sandboxRequestId(s),s.orderId]);
      return !found.length?'none':found.length===1&&found[0].source==='99food'&&found[0].request_id===sandboxRequestId(s)&&found[0].external_id===s.orderId&&found[0].sandbox===true?'matching':'review';
+    },
+    loadLocal:async(s,requestId)=>{
+     if(!sameScope(s))throw Error('scope_mismatch');
+     const found=query("SELECT id::text,store_id::text,source,request_id::text,status,preparation_status,receipt FROM public.orders WHERE store_id=$1::uuid AND source='99food' AND request_id=$2::uuid AND receipt->>'external_order_id'=$3 LIMIT 2",[s.storeId,requestId,s.orderId]);
+     return found.length===1?found[0]:null;
+    },
+    commitCancellation:async({scope:s,eventId,digest,localId,requestId,expectedStatus,providerStatus})=>{
+     if(!sameScope(s))throw Error('scope_mismatch');
+     return query("SELECT pitacco_private.food99_reconcile_cancel_event($1::uuid,$2,$3,$4,$5::integer,$6::bigint,$7,$8::uuid,$9::uuid,$10,$11::integer,$12::integer) AS result",[...scopeParams,eventId,digest,localId,requestId,s.orderId,expectedStatus,providerStatus])[0]?.result;
     },
     admit:async({scope:s,eventId,digest,order,commissionBaseCents})=>{
      if(!sameScope(s))throw Error('scope_mismatch');
@@ -79,7 +90,7 @@ try{
    // Only a verified insertion writes the result atomically. Other outcomes
    // are recorded by the private scoped result function; never mutate inbox.
    if(result.status!=='admitted'){
-    query("SELECT pitacco_private.food99_record_intake_result($1::uuid,$2::bigint,$3,$4) AS ok",[scope.storeId,event.id,event.digest,result.status]);
+    if(query("SELECT pitacco_private.food99_record_intake_result($1::uuid,$2::bigint,$3,$4) AS ok",[scope.storeId,event.id,event.digest,result.status])[0]?.ok!==true)throw Error('intake_result_unconfirmed');
    }
    console.log('99FOOD_INTAKE_RESULT',result.status);
   }
