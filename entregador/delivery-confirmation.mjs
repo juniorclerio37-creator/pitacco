@@ -264,7 +264,28 @@ function watchOfficialIfoodCompletion(ctx,delivery,onCheckCompletion,onMarketpla
  ctx.dlg.addEventListener("close",()=>clearTimeout(timer),{once:true});
 }
 function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteWithoutCode,onCheckCompletion,onMarketplaceConfirmed}){
- if(!["proprio","ifood"].includes(delivery.source)){
+ // Only the authenticated endpoint may authorize the 99Food PIN form.
+ if(delivery.source==="99food"&&delivery.provider_code_enabled!==true&&typeof onCheckCompletion==="function"){
+  header(ctx,{kind:"code",title:"Consultando a 99Food",text:"Verificando se a confirmação oficial está disponível para esta entrega.",delivery});
+  ctx.setBusy(true);
+  void (async()=>{
+   let status;try{status=await onCheckCompletion();}catch{}
+   if(ctx.isClosed())return;
+   ctx.setBusy(false);
+   if(status==="confirmed"){
+    try{await onMarketplaceConfirmed?.();}catch{}
+    successStep(ctx,delivery);return;
+   }
+   if(status==="ready"){
+    codeStep(ctx,{...delivery,provider_code_enabled:true},payment,{onVerifyCode,onProviderRetry,onCompleteWithoutCode,onCheckCompletion,onMarketplaceConfirmed});
+    return;
+   }
+   header(ctx,{kind:"warning",title:"Confirmação indisponível",text:"Não foi possível autorizar a confirmação oficial desta entrega. Confira a conexão ou solicite ajuda à loja.",delivery});
+   buttons(ctx,[{label:"Voltar",main:true,onClick:()=>ctx.close()}]);
+  })();
+  return;
+ }
+ if(!["proprio","ifood"].includes(delivery.source)&&!(delivery.source==="99food"&&delivery.provider_code_enabled===true)){
   header(ctx,{kind:"warning",title:"Confirmação indisponível",
    text:"A verificação oficial do código desta plataforma ainda está em homologação. A entrega não será concluída manualmente.",
    delivery});
@@ -358,7 +379,19 @@ function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteW
     header(ctx,{kind:"code",title:"Aguardando confirmação da 99Food",
      text:"Não envie o código novamente. Atualize a lista ou solicite à loja a conferência da entrega oficial.",
      delivery});
-    buttons(ctx,[{label:"Fechar",main:true,onClick:()=>ctx.close()}]);
+    const check=async()=>{
+     if(ctx.isRunning()||ctx.isClosed())return;
+     ctx.setBusy(true);
+     let status;try{status=await onCheckCompletion?.();}catch{}
+     if(ctx.isClosed())return;
+     ctx.setBusy(false);
+     if(status==="confirmed"){
+      try{await onMarketplaceConfirmed?.();}catch{}
+      successStep(ctx,delivery);
+     }else ctx.fail("A confirmação oficial ainda está pendente. Não reenvie o código.");
+    };
+    buttons(ctx,[{label:"Fechar",onClick:()=>ctx.close()},{label:"Consultar confirmação",main:true,onClick:check}]);
+    void check();
     return;
    }
    if(confirmation==="pending"&&delivery.source==="ifood"){
