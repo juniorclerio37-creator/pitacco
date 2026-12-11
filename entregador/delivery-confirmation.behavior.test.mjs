@@ -422,3 +422,39 @@ test("iFood invalid official code without terminal proof is never pending/succes
  assert.equal(providerPosts,1);
  assert.equal(statusReads,1);
 });
+
+test("99Food opens four-digit input only after official endpoint authorizes the exact delivery",async()=>{
+ const body=setup();let posts=0,checks=0;
+ showDeliveryFinish({delivery:{...order,source:"99food"},payment:{state:"paid"},
+  onCheckCompletion:async()=>{checks++;return "ready";},
+  onVerifyCode:async code=>{posts++;assert.equal(code,"0123");return "invalid_code";},
+  onCompleteWithoutCode:async()=>{throw Error("no bypass")}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ await Promise.resolve();await Promise.resolve();
+ const pin=find(dlg,".verify-input");
+ assert.ok(pin);assert.equal(pin.maxLength,4);assert.equal(checks,1);
+ assert.equal(buttonWith(dlg,"Cliente não possui o código"),undefined);
+ pin.value="0123";await pin.emit("input");
+ await find(dlg,".delivery-sheet-code-form").emit("submit");
+ assert.equal(posts,1);assert.match(textOf(dlg),/Código incorreto/);
+ assert.doesNotMatch(textOf(dlg),/Entrega concluída!/);
+ await find(dlg,".delivery-sheet-x").emit("click");
+});
+test("99Food uncertain code is never posted again; read-only proof can finish",async()=>{
+ const body=setup();let posts=0,checks=0,confirmed=0;
+ showDeliveryFinish({delivery:{...order,source:"99food"},payment:{state:"paid"},
+  onCheckCompletion:async()=>++checks===1?"ready":"confirmed",
+  onMarketplaceConfirmed:async()=>{confirmed++;},
+  onVerifyCode:async()=>{posts++;return "pending";}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ await Promise.resolve();await Promise.resolve();
+ const pin=find(dlg,".verify-input");assert.ok(pin);
+ pin.value="1234";await pin.emit("input");
+ await find(dlg,".delivery-sheet-code-form").emit("submit");
+ await Promise.resolve();await Promise.resolve();
+ assert.equal(posts,1);assert.equal(checks,2);assert.equal(confirmed,1);
+ assert.match(textOf(dlg),/Entrega concluída!/);
+ await find(dlg,".delivery-sheet-x").emit("click");
+});
