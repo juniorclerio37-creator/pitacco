@@ -7,7 +7,7 @@ import {dirname,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const here=dirname(fileURLToPath(import.meta.url));
 const fail=code=>{throw Error(code)};
-export async function runCycle({inspect,intake,prepare,renew,legacyInactive},mode='check'){
+export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reconcile=async()=>null},mode='check'){
  const p=await inspect();
  const isolated=p?.intake?.pilot===true&&p.intake.receiver===true&&p.intake.blocked==='false'&&p.intake.plan_access==='ready'
  &&p.intake.printer===false&&p.intake.print_routes===false&&p.intake.push_devices===false
@@ -21,6 +21,7 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive},mod
  // Renewal is serialized with both order workers. Never delete an active lease.
  if(seconds<120){await renew();return {status:'renewal_cycle'};}
  const result=await intake();
+ const reconciliation=await reconcile();
  // Before attempting any merchant POST, read the current scope/lease again.
  const q=await inspect();
  if(!await legacyInactive()||q?.intake?.pilot!==true||q?.intake?.receiver!==true
@@ -29,7 +30,7 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive},mod
  ||Number(q.intake.reservations)!==0||Number(q.intake.token_seconds)<120
  ||Number(q.worker?.pilot)!==1||Number(q.worker?.review)!==0)return {status:'intake_only',intake:result};
  const action=await prepare();
- return {status:'cycle',intake:result,action};
+ return {status:'cycle',intake:result,action,reconciliation};
 }
 function script(name,mode,marker){
  const r=spawnSync(process.execPath,[resolve(here,name),mode],{encoding:'utf8',timeout:110000,maxBuffer:65536,stdio:['ignore','pipe','pipe']});
@@ -50,6 +51,7 @@ const legacyInactive=()=>['pitacco-99food-token-renewal.timer','pitacco-99food-t
 const deps={
  inspect:()=>({intake:script('99food-sandbox-intake.mjs','--check','99FOOD_INTAKE_PREFLIGHT'),worker:script('99food-sandbox-worker.mjs','--check','99FOOD_PREFLIGHT')}),
  intake:()=>script('99food-sandbox-intake.mjs','--once'),
+ reconcile:()=>script('99food-sandbox-reconcile.mjs','--once'),
  prepare:()=>script('99food-sandbox-worker.mjs','--once'),
  renew:()=>script('99food-sandbox-token-upkeep.mjs','--once'),
  legacyInactive

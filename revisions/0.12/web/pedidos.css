@@ -377,3 +377,19 @@
 .pitacco-theme-dark .pedidos-own-delivery-code,.pitacco-theme-dark .operations-own-delivery-code{
  background:#1c3e2c;color:#c6f6d5;border-color:#407c56;
 }
+
+/* A global action lock prevents duplicate operations without flashing every
+   card. Only the order actually being processed gets visual busy feedback. */
+.pitacco-pedidos[data-order-processing="true"] .pedidos-card:not([data-order-action="pending"]) .pedidos-card-actions>button:disabled {
+ opacity:1;
+ transition:none;
+}
+.pitacco-pedidos .pedidos-card[data-order-action="pending"] .pedidos-card-actions>button:disabled {
+ opacity:.65;
+ cursor:wait;
+ transition:none;
+}
+.pitacco-pedidos .pedidos-card {
+ animation:none;
+ transition:none;
+}
