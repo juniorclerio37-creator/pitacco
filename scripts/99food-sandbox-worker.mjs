@@ -32,7 +32,7 @@ async function preflight(){
  return p;
 }
 async function authorize({scope,actorId,localId,action,phase}){
- if(scope.storeId!==pilotScope.storeId||!['confirm','ready'].includes(action))return false;
+ if(scope.storeId!==pilotScope.storeId||!['confirm','ready','cancel'].includes(action))return false;
  if(actorId===null){
   if(action!=='confirm')return false;
   const {rows}=await query("SELECT EXISTS(SELECT 1 FROM pitacco_private.food99_preparation_requests r JOIN pitacco_private.food99_preparation_pilots p ON p.store_id=r.store_id AND p.enabled WHERE r.store_id=$1::uuid AND r.order_id=$2::uuid AND r.action='confirm' AND r.actor_id IS NULL AND r.state='claimed' AND ($3::integer=1 OR (pitacco_private.food99_auto_policy(r.store_id) AND r.created_at>=clock_timestamp()-interval '120 seconds'))) AS allowed",[scope.storeId,localId,phase==='commit'?1:0]);
@@ -42,7 +42,7 @@ async function authorize({scope,actorId,localId,action,phase}){
  return rows[0]?.allowed===true;
 }
 async function legacyJournalExists({scope,action}){
- if(!['confirm','ready'].includes(action)||!(/^[1-9][0-9]{0,18}$/).test(scope.orderId))return true;
+ if(!['confirm','ready','cancel'].includes(action)||!(/^[1-9][0-9]{0,18}$/).test(scope.orderId))return true;
  const dir='/root/pitacco-migration/99food-sandbox-'+action+'-journal';
  if(!existsSync(dir))return false;
  const st=lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink())return true;
