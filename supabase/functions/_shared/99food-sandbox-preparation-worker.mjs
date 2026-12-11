@@ -11,12 +11,12 @@ export async function processPreparationRequest({query,pilotScope,enabled=false,
  if(r==null)return {status:'idle'};
  let status='review';
  try{
-  if(r.store_id!==pilotScope.storeId||!['confirm','ready'].includes(r.action))throw Error('request_scope');
+  if(r.store_id!==pilotScope.storeId||!['confirm','ready','cancel'].includes(r.action))throw Error('request_scope');
   const {rows:orders}=await query("SELECT receipt->>'external_order_id' AS external_id FROM public.orders WHERE id=$1::uuid AND store_id=$2::uuid AND source='99food' AND receipt->'is_test'='true'::jsonb AND receipt->'provider_sandbox'='true'::jsonb LIMIT 2",[r.order_id,r.store_id]);
   if(orders.length!==1)throw Error('order_scope');
   const scope={...pilotScope,orderId:orders[0].external_id};
   const adapter=createSandboxPreparationAdapter({query,pilotScope:scope,enabled,getMasterKey,authorize,legacyJournalExists,fetchImpl});
-  const result=await executeSandboxAction({scope,localId:r.order_id,actorId:r.actor_id,action:r.action,automatic:r.actor_id===null},adapter);
+  const result=await executeSandboxAction({scope,localId:r.order_id,actorId:r.actor_id,action:r.action,automatic:r.actor_id===null,...(r.action==='cancel'?{reasonId:1080,reason:r.cancel_reason}:{})},adapter);
   if(result.status==='confirmed')status='confirmed';
  }catch{/* Never leak tokens, provider bodies or private order data. */}
  const {rows:done}=await query('SELECT pitacco_private.food99_finish_preparation($1::uuid,$2) AS ok',[r.id,status]);
