@@ -251,7 +251,9 @@ test('Windows exposes iFood cancellation after acceptance using the shared offic
  const orders=readFileSync(new URL('../Pedidos.jsx',import.meta.url),'utf8');
  assert.ok(orders.includes("const canAssign=(order,delivery)=>order.receipt?.logistics!=='retirada'"));
  assert.ok(orders.includes("o.receipt?.logistics!=='retirada'&&canConcludeOnWindows"));
- assert.ok(orders.includes('onClick={()=>onPickup?.(o.id)}>Finalizar</button>'));
+ assert.match(orders,/stage\(o\)==='ready'&&o\.source==='proprio'&&o\.receipt\?\.logistics==='retirada'/);
+ assert.ok(orders.includes('onClick={()=>runOrderAction(o.id,()=>onPickup?.(o.id))}>Finalizar</button>'));
+ assert.match(orders,/async function runOrderAction\(id,fn\)\{[\s\S]*?try\{return await fn\(\);\}finally\{actionLock\.current=null;setActingOrder\(null\);\}/);
  assert.ok(orders.includes('Disponível para retirada'));
  });
 
