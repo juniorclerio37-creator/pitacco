@@ -128,6 +128,9 @@ await db.exec(await fs.readFile(new URL('99food-operational-admission.test.sql',
 await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-action-journal.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('99food-sandbox-action-journal.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS 99Food private action journal');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-preparation-requests.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('99food-sandbox-preparation-requests.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS 99Food merchant request queue');
 console.log('PASS establishment directory metrics');
 console.log('PASS administrative plan change');
 console.log('PASS deployed Flex baseline before staff overlays');
