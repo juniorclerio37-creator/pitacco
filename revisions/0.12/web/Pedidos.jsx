@@ -94,6 +94,13 @@ function DeliveryBadge({order,delivery}){
 }
 export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers=[],badges=[],stage,onAccept,onAccept99Food,onAcceptIfood,onGetIfoodReasons,onRejectIfood,onDecision,onReady,onPickup,onConclude,onDetail,onAssign,onReprint,busy=false,actionError,merchantLayout=false,popupLayout=false,mobileLayout=false,manualPrint=false,onNewOrder,acceptMode='manual',acceptMode99Food='manual',dispatchMode='manual'}){
  const [filter,setFilter]=useState('all'),[search,setSearch]=useState(''),[selected,setSelected]=useState(null),[decision,setDecision]=useState(null);
+ const [actingOrder,setActingOrder]=useState(null);
+ const actionLock=useRef(null);
+ async function runOrderAction(id,fn){
+  if(busy||actionLock.current)return;
+  actionLock.current=id;setActingOrder(id);
+  try{return await fn();}finally{actionLock.current=null;setActingOrder(null);}
+ }
  const [layout,setLayout]=useState('columns');
  const [mobileCollapsed,setMobileCollapsed]=useState({});
  const tabletBoard=useTabletOrderBoard(mobileLayout);
@@ -177,6 +184,11 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const filtered=useMemo(()=>dailyOrders.filter(o=>(mobileLayout|| (filter==='all'?(!terminal.has(stage(o))||(!popupLayout&&terminal.has(stage(o))&&['completed','cancelled'].includes(boardStage(o)))):boardStage(o)===filter))&&(!search||[number(o),o.receipt?.customer,o.receipt?.phone,...receiptItems(o.receipt).map(i=>i.name)].join(' ').toLowerCase().includes(search.toLowerCase()))),[dailyOrders,filter,search,stage,popupLayout,mobileLayout,badgeByOrder]);
  const current=orders.find(o=>o.id===selected);
  const closeDetails=()=>{setSelected(null);setDecision(null)};
+ useEffect(()=>{
+  if(decision?.status==='99food'&&current?.id===decision.id&&current.status==='cancelled'){
+   setDecision(null);setSelected(null);
+  }
+ },[current?.id,current?.status,decision?.id,decision?.status]);
  useEffect(()=>{closeDetails()},[storeId]);
  const deliveriesByOrder=useMemo(()=>new Map(deliveries.map(delivery=>[delivery.order_id,delivery])),[deliveries]);
  const [ownDeliveryCodes,setOwnDeliveryCodes]=useState({});
@@ -304,7 +316,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
    const deadline=orderDeadline(o,delivery,stage(o),clock);
    
    return <article key={o.id} aria-label={'Card do pedido '+number(o)} data-source={o.source} data-mobile-stage={mobileLayout?stage(o):undefined}
-    className={'pedidos-card order-card '+(scheduleInfo(o)?'scheduled-order ':'')+(current?.id===o.id?'selected':'')}>
+    data-order-action={actingOrder===o.id?'pending':undefined} aria-busy={actingOrder===o.id} className={'pedidos-card order-card '+(scheduleInfo(o)?'scheduled-order ':'')+(current?.id===o.id?'selected':'')}>
     {groupMode&&stage(o)==='ready'&&canAssign(o,delivery)&&<label className="group-order-checkbox"><input type="checkbox" checked={groupIds.includes(o.id)} onChange={()=>toggleGroup(o.id)}/> Incluir no agrupamento</label>}
     <button type="button" className="pedidos-card-select" aria-haspopup="dialog" aria-expanded={current?.id===o.id} onClick={()=>setSelected(o.id)}>
      <div className="pedidos-compact-content">
@@ -333,13 +345,13 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
     {nativeIfoodCancelCandidate(o,delivery)&&typeof onDetail==='function'&&<button type="button" className="secondary pdc-cancel" disabled={busy} onClick={()=>onDetail(o)}>Cancelar solicitação de entregador iFood</button>}
     {o.source==='proprio'&&o.status==='pending'&&stage(o)==='analysis'&&<div className="pedidos-card-actions">
      {<button type="button" className="secondary pedidos-reject-button" disabled={busy} onClick={()=>{setSelected(o.id);setDecision({id:o.id,status:'rejected',reason:''})}}>Recusar</button>}
-     <button type="button" className="primary pedidos-step-button" disabled={busy} onClick={()=>onAccept(o.id)}>Aceitar</button>
+     <button type="button" className="primary pedidos-step-button" disabled={busy} onClick={()=>runOrderAction(o.id,()=>onAccept(o.id))}>Aceitar</button>
      {canCancelOwnOrder(o)&&<button type="button" className="secondary pedidos-card-cancel" disabled={busy||!onDecision} onClick={()=>openOwnCancel(o)}>Cancelar</button>}
     </div>}
-    {o.source==='99food'&&o.status==='pending'&&o.receipt?.provider_sandbox===true&&o.receipt?.is_test===true&&<div className="pedidos-card-actions"><button type="button" className="primary pedidos-step-button" disabled={busy||!onAccept99Food||acceptMode99Food==='automatic'} onClick={()=>onAccept99Food?.(o.id)}>Aceitar</button>{acceptMode99Food==='automatic'&&<span role="status">Aceite automático ativo · aguardando 99Food</span>}</div>}
+    {o.source==='99food'&&o.status==='pending'&&o.receipt?.provider_sandbox===true&&o.receipt?.is_test===true&&<div className="pedidos-card-actions"><button type="button" className="primary pedidos-step-button" disabled={busy||!onAccept99Food||acceptMode99Food==='automatic'} onClick={()=>runOrderAction(o.id,()=>onAccept99Food?.(o.id))}>Aceitar</button>{acceptMode99Food==='automatic'&&<span role="status">Aceite automático ativo · aguardando 99Food</span>}</div>}
     {o.status==='pending'&&canCancel99Food(o)&&<div className="pedidos-card-actions"><button type="button" className="secondary pedidos-card-cancel" disabled={busy||!client} onClick={()=>open99FoodCancel(o)}>Cancelar</button></div>}
     {o.source==='ifood'&&o.status==='pending'&&<div className="pedidos-card-actions">
-     <button type="button" className="primary" disabled={busy||o.status!=='pending'||(acceptMode==='automatic'&&!scheduleInfo(o))||!onAcceptIfood||ifoodAcceptExpired(o)||o.receipt?.ifood_manual_accept==='requested'||o.receipt?.ifood_manual_cancel==='requested'} onClick={()=>onAcceptIfood?.(o.id)}>Aceitar</button>
+     <button type="button" className="primary" disabled={busy||o.status!=='pending'||(acceptMode==='automatic'&&!scheduleInfo(o))||!onAcceptIfood||ifoodAcceptExpired(o)||o.receipt?.ifood_manual_accept==='requested'||o.receipt?.ifood_manual_cancel==='requested'} onClick={()=>runOrderAction(o.id,()=>onAcceptIfood?.(o.id))}>Aceitar</button>
      <button type="button" className="secondary pedidos-reject-button" disabled={busy||o.status!=='pending'||!onRejectIfood||!onGetIfoodReasons||o.receipt?.ifood_manual_accept==='requested'||o.receipt?.ifood_manual_cancel==='requested'} onClick={()=>void openIfoodReject(o)}>Recusar</button>
      {o.status==='pending'&&acceptMode==='automatic'&&!scheduleInfo(o)&&<span role="status">Aceite automático ativo · aguardando iFood</span>}
      {acceptRemaining(o)!==null&&<span role="status" className={(acceptRemaining(o)<=120?'notice error ':'')+'pedidos-accept-deadline'} title={acceptDeadline(o)}>{acceptRemaining(o)>0?Math.floor(acceptRemaining(o)/60)+':'+String(acceptRemaining(o)%60).padStart(2,'0'):acceptDeadline(o)}</span>}
@@ -353,9 +365,9 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
      {o.source==='ifood'&&['preparing','ready','delivery'].includes(stage(o))&&
       (o.receipt?.ifood_manual_cancel==='requested'?<span role="status">Cancelamento solicitado ao iFood</span>:
        <button type="button" className="secondary pedidos-card-cancel" title="Cancelar pedido no iFood" aria-label="Cancelar pedido no iFood" disabled={busy||!onRejectIfood||!onGetIfoodReasons} onClick={()=>void openIfoodReject(o)}>Cancelar</button>)}
-     {stage(o)==='preparing'&&<button type="button" className="primary pedidos-step-button" disabled={busy} onClick={()=>onReady(o.id)}>Marcar pronto</button>}
+     {stage(o)==='preparing'&&<button type="button" className="primary pedidos-step-button" disabled={busy} onClick={()=>runOrderAction(o.id,()=>onReady(o.id))}>Marcar pronto</button>}
      {stage(o)==='ready'&&o.source==='proprio'&&o.receipt?.logistics==='retirada'&&<span role="status" className="pickup-ready-note">Disponível para retirada</span>}
-     {stage(o)==='ready'&&o.source==='proprio'&&o.receipt?.logistics==='retirada'&&<button type="button" className="primary pedidos-step-button pedidos-pickup-finish" disabled={busy||!onPickup} onClick={()=>onPickup?.(o.id)}>Finalizar</button>}
+     {stage(o)==='ready'&&o.source==='proprio'&&o.receipt?.logistics==='retirada'&&<button type="button" className="primary pedidos-step-button pedidos-pickup-finish" disabled={busy||!onPickup} onClick={()=>runOrderAction(o.id,()=>onPickup?.(o.id))}>Finalizar</button>}
      {stage(o)==='ready'&&canDispatch(o,delivery,dispatchMode)&&<button type="button" className="primary pedidos-step-button" title="Despachar entrega: selecionar entregador ou consultar parceiros" disabled={busy} onClick={()=>onAssign(o)}><Bike size={16} aria-hidden="true"/> Selecionar entregador</button>}
      {stage(o)==='ready'&&delivery&&(delivery.courier_id||shippingReserved(delivery)||(o.source==='ifood'&&o.receipt?.ifood_test===true&&o.receipt?.ifood_shipping_state==='allocated'))&&<button type="button" className="secondary pedidos-step-button" disabled={busy} onClick={()=>onDetail(o)}>Gerenciar entrega</button>}
      {stage(o)==='ready'&&canAssign(o,delivery)&&isAutomaticDispatch(dispatchMode)&&!delivery.manual_dispatch_hold&&<span role="status">Atribuição automática ativa · seleção manual também disponível</span>}
@@ -378,9 +390,9 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
        <CheckCircle2 size={16} aria-hidden="true"/> Concluir
       </button>}
      {popupLayout&&<button type="button" className="secondary pedidos-card-details" aria-label={'Detalhes do pedido '+number(o)} onClick={()=>setSelected(o.id)}><FileText size={16} aria-hidden="true"/> Detalhes</button>}
-     <button type="button" className="secondary pedidos-card-print" aria-label={(manualPrint?"Imprimir no navegador pedido ":"Reimprimir comanda do pedido ")+number(o)} disabled={busy} onClick={()=>onReprint(o.id)}><Printer size={16} aria-hidden="true"/></button>
+     <button type="button" className="secondary pedidos-card-print" aria-label={(manualPrint?"Imprimir no navegador pedido ":"Reimprimir comanda do pedido ")+number(o)} disabled={busy} onClick={()=>runOrderAction(o.id,()=>onReprint(o.id))}><Printer size={16} aria-hidden="true"/></button>
     </div>}
-    {stage(o)==='completed'&&o.status==='accepted'&&<div className="pedidos-card-actions"><button type="button" className="secondary pedidos-card-print" aria-label={'Reimprimir pedido '+number(o)} disabled={busy||!onReprint} onClick={()=>onReprint(o.id)}><Printer size={16} aria-hidden="true"/></button></div>}
+    {stage(o)==='completed'&&o.status==='accepted'&&<div className="pedidos-card-actions"><button type="button" className="secondary pedidos-card-print" aria-label={'Reimprimir pedido '+number(o)} disabled={busy||!onReprint} onClick={()=>runOrderAction(o.id,()=>onReprint(o.id))}><Printer size={16} aria-hidden="true"/></button></div>}
    </article>;
   })}</>}</section>)}</div>
   </div>
