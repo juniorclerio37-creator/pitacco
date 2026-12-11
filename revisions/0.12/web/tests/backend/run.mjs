@@ -135,7 +135,7 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-delive
 await db.exec(await fs.readFile(new URL('99food-sandbox-delivery-completion.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS 99Food official delivery proof');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-courier-context.sql',import.meta.url),'utf8'));
-await db.exec(`do $ begin assert not has_function_privilege('anon','public.pitacco_99food_driver_context(uuid)','EXECUTE'); assert not has_table_privilege('authenticated','pitacco_private.food99_courier_pilots','INSERT'); end $;`);
+await db.exec(`do $courier_privileges$ begin assert not has_function_privilege('anon','public.pitacco_99food_driver_context(uuid)','EXECUTE'); assert not has_table_privilege('authenticated','pitacco_private.food99_courier_pilots','INSERT'); end $courier_privileges$;`);
 console.log('PASS 99Food courier context privileges');
 console.log('PASS establishment directory metrics');
 console.log('PASS administrative plan change');
