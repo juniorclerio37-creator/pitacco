@@ -1,0 +1,15 @@
+name: 99Food courier gateway validation
+on:
+  pull_request:
+    paths:
+      - 'scripts/ensure-99food-courier-gateway.py'
+      - 'tests/99food-courier-gateway.test.py'
+      - '.github/workflows/99food-courier-gateway-validation.yml'
+permissions:
+  contents: read
+jobs:
+  registration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/99food-courier-gateway.test.py
