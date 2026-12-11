@@ -43,9 +43,17 @@ export async function executeSandboxAction({scope,localId,actorId,action,code}, 
   return {status:'reconciliation_required'};
  }
  if (ack?.httpOk !== true || ack.errno !== 0 || (action==='confirm' && ack.data !== true)) {
-  // A definite, provider-specific invalid-code response may release a subsequent
-  // attempt only through the adapter's verified rejection/retry policy.
-  // Unknown errno, HTTP errors and timeout are not assumed to mean wrong code.
+  // The sandbox negative-code pilot returned errno 12040 while the order
+  // stayed active. Require a fresh scoped read and a durable rejection record.
+  // No other error or ambiguous result releases the reservation.
+  if(action==='verify_code' && ack?.httpOk===true && ack.errno===12040 && typeof adapter.rejectInvalidCode==='function'){
+   let current;
+   try{current=official(await adapter.detail(scope),scope)}catch{/* uncertain */}
+   if(current && current.status===before.status && [400,500].includes(current.status)){
+    const recorded=await adapter.rejectInvalidCode({...evidence,providerErrno:12040,providerStatus:current.status});
+    if(recorded===true)return {status:'invalid_code'};
+   }
+  }
   await adapter.record({...evidence,state:'rejected_or_uncertain',providerErrno:Number.isSafeInteger(ack?.errno)?ack.errno:null});
   return {status:'reconciliation_required'};
  }
