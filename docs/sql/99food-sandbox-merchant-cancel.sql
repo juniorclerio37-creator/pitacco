@@ -1,5 +1,5 @@
 -- Upgrade installed sandbox queue, after the auto-accept upgrade.
--- Explicit provider reason ID; catalog is intentionally empty until the official code/label table is verified.
+-- Official reason IDs and Portuguese labels transcribed from the 99Food developer portal, Cancelar Pedido, screenshot supplied by operator on 2026-12-11.
 -- No provider calls, no pilot activation, no change to other order sources.
 begin;
 alter table pitacco_private.food99_preparation_requests drop constraint food99_preparation_requests_action_check;
@@ -8,8 +8,25 @@ create table pitacco_private.food99_cancel_reason_catalog(
  reason_id integer primary key check(reason_id in (1010,1020,1030,1040,1050,1060,1070,1071,1072,1073,1074,1080)),
  label text not null check(length(trim(label)) between 1 and 200),
  source_reference text not null check(length(trim(source_reference))>0),
+ own_delivery_only boolean not null check(own_delivery_only=(reason_id in (1060,1071,1072))),
  enabled boolean not null default false
 );
+insert into pitacco_private.food99_cancel_reason_catalog(reason_id,label,source_reference,own_delivery_only,enabled)
+select id,label,'99Food developer portal / Cancelar Pedido / Lista reason_id (2026-12-11)',id in (1060,1071,1072),true
+from (values
+ (1010,'Item esgotado'),
+ (1020,'Loja fechada hoje.'),
+ (1030,'A loja está muito ocupada para preparar o pedido.'),
+ (1040,'Acidente grave ou interrupção de serviços públicos'),
+ (1050,'Cancelado devido a problema do cliente.'),
+ (1060,'Nenhum serviço de entrega disponível'),
+ (1070,'O menu precisa ser atualizado.'),
+ (1071,'O pedido está fora da área de entrega.'),
+ (1072,'O endereço de entrega está em uma área insegura.'),
+ (1073,'Suspeita de fraude ou pegadinha'),
+ (1074,'Dúvidas sobre taxas ou promoções'),
+ (1080,'Outro motivo')
+) v(id,label);
 alter table pitacco_private.food99_cancel_reason_catalog enable row level security;
 revoke all on pitacco_private.food99_cancel_reason_catalog from public,anon,authenticated,service_role;
 alter table pitacco_private.food99_preparation_requests add column cancel_reason_id integer references pitacco_private.food99_cancel_reason_catalog(reason_id);
@@ -48,7 +65,7 @@ begin
  or not exists(select 1 from pitacco_private.food99_preparation_pilots where store_id=o.store_id and enabled)
  then raise exception 'Pedido indisponível' using errcode='42501';end if;
  return coalesce((select jsonb_agg(jsonb_build_object('id',reason_id,'label',label,'requires_description',reason_id=1080) order by reason_id)
- from pitacco_private.food99_cancel_reason_catalog where enabled),'[]'::jsonb);
+ from pitacco_private.food99_cancel_reason_catalog where enabled and (not own_delivery_only or o.receipt->>'logistics'='loja')),'[]'::jsonb);
 end $reasons$;
 revoke all on function public.pitacco_99food_cancel_reasons(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_99food_cancel_reasons(uuid) to authenticated;
@@ -70,7 +87,7 @@ begin
  or pitacco_private.control_store_order_gate(o.store_id)->>'orders_blocked' is distinct from 'false'
  or pitacco_private.control_store_order_gate(o.store_id)->>'plan_access' is distinct from 'ready'
  then raise exception 'Ações 99Food ainda não liberadas para este pedido' using errcode='42501';end if;
- if not exists(select 1 from pitacco_private.food99_cancel_reason_catalog c where c.reason_id=p_reason_id and c.enabled)
+ if not exists(select 1 from pitacco_private.food99_cancel_reason_catalog c where c.reason_id=p_reason_id and c.enabled and (not c.own_delivery_only or o.receipt->>'logistics'='loja'))
  then raise exception 'Motivo 99Food não disponível' using errcode='22023';end if;
  select * into r from pitacco_private.food99_preparation_requests where order_id=o.id and action='cancel';
  if found then
