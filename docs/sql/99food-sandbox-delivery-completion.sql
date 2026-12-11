@@ -1,6 +1,12 @@
 -- Staged own-delivery completion contract for 99Food sandbox only.
 -- No PIN is stored. Existing marketplace and own-menu rules remain unchanged.
 begin;
+create table if not exists pitacco_private.food99_delivery_reservations(
+ journal_id uuid primary key references pitacco_private.food99_action_journal(id),
+ delivery_id uuid not null references public.deliveries(id), courier_id uuid not null references public.couriers(id)
+);
+alter table pitacco_private.food99_delivery_reservations enable row level security;
+revoke all on pitacco_private.food99_delivery_reservations from public,anon,authenticated,service_role;
 create table if not exists pitacco_private.food99_delivery_proofs(
  journal_id uuid primary key references pitacco_private.food99_action_journal(id),
  delivery_id uuid not null unique references public.deliveries(id),
@@ -15,7 +21,7 @@ revoke all on pitacco_private.food99_delivery_proofs from public,anon,authentica
 create or replace function pitacco_private.food99_reserve_delivery_code(
  p_store uuid,p_order uuid,p_request uuid,p_external text,p_actor uuid,p_delivery uuid,p_expected integer
 ) returns uuid language plpgsql security invoker set search_path='' as $$
-declare d public.deliveries%rowtype; o public.orders%rowtype; c public.couriers%rowtype; p jsonb;
+declare d public.deliveries%rowtype; o public.orders%rowtype; c public.couriers%rowtype; p jsonb; j uuid;
 begin
  select * into d from public.deliveries where id=p_delivery and store_id=p_store and order_id=p_order for update;
  if not found or d.source is distinct from '99food' or d.logistics_provider is distinct from 'loja'
@@ -29,7 +35,11 @@ begin
  if p->>'state' is distinct from 'paid' or p->>'received_by_courier' is distinct from 'true'
  or o.receipt->'courier_collection'->>'courier_id' is distinct from d.courier_id::text then
  raise exception '99FOOD_PAYMENT_NOT_CONFIRMED';end if;
- return pitacco_private.food99_reserve_action(p_store,p_order,p_request,p_external,p_actor,'verify_code',p_expected);
+ j:=pitacco_private.food99_reserve_action(p_store,p_order,p_request,p_external,p_actor,'verify_code',p_expected);
+ if j is not null then
+  insert into pitacco_private.food99_delivery_reservations(journal_id,delivery_id,courier_id) values(j,d.id,d.courier_id);
+ end if;
+ return j;
 end $$;
 
 -- Fresh official status 600 AND the recorded code acknowledgement are required.
@@ -46,6 +56,7 @@ begin
  if not found or d.source is distinct from '99food' or d.logistics_provider is distinct from 'loja'
  or d.status is distinct from 'retirada' or d.collected_at is null or d.arrived_at is null or d.courier_id is null
  or d.delivery_code_verified_at is not null then return false;end if;
+ if not exists(select 1 from pitacco_private.food99_delivery_reservations r where r.journal_id=j.id and r.delivery_id=d.id and r.courier_id=d.courier_id) then return false;end if;
  if not exists(select 1 from public.couriers c where c.id=d.courier_id and c.store_id=d.store_id and c.user_id=j.actor_id and c.active) then return false;end if;
  select * into o from public.orders where id=j.order_id and store_id=j.store_id for update;
  if not found then return false;end if;
