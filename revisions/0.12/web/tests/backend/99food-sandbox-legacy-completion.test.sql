@@ -4,7 +4,7 @@ create schema if not exists pitacco_99food_sandbox;
 create table if not exists pitacco_99food_sandbox.account(store_id uuid,app_id text,shop_id text,app_shop_id text,revision integer);
 create table if not exists pitacco_99food_sandbox.enrollment(store_id uuid);
 do $test$
-declare s uuid:='1481c0c6-5b87-4737-9d1a-96ae5c1615d9'; home uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9'; a uuid:=gen_random_uuid(); c uuid:='d2c2d04a-8545-449f-94f3-b67f5237d6c3'; other_actor uuid:=gen_random_uuid(); other_c uuid:=gen_random_uuid(); o uuid; d uuid; q uuid:=gen_random_uuid(); j uuid; k uuid; route uuid; o2 uuid; q2 uuid:=gen_random_uuid();
+declare s uuid:='1481c0c6-5b87-4737-9d1a-96ae5c1615d9'; home uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9'; a uuid:=gen_random_uuid(); c uuid:='d2c2d04a-8545-449f-94f3-b67f5237d6c3'; other_actor uuid:=gen_random_uuid(); other_c uuid:=gen_random_uuid(); o uuid; d uuid; q uuid:=gen_random_uuid(); j uuid; k uuid; route uuid; o2 uuid; q2 uuid:=gen_random_uuid(); o3 uuid; d3 uuid; q3 uuid:=gen_random_uuid(); route3 uuid;
  r jsonb:='{"source":"99food","is_test":true,"test":true,"environment":"sandbox","provider_sandbox":true,"provider_status":100,"external_order_id":"9000000000000000001","display_number":"5","logistics":"loja","customer":"CI","address":"Rua Exemplo, 97, Bairro, Nova Iguaçu, RJ","payment":"CASH","payment_status":"pending","collect_on_delivery":true,"amount_to_collect":192.99,"subtotal":185,"discount":0,"delivery_fee_customer":1,"provider_service_fee":6.99,"total":192.99,"items":[{"name":"Item A","quantity":1,"unit_price":185,"modifiers":[]}]}'::jsonb;
 begin
  insert into auth.users(id,email) values(a,'99food-legacy-ci@example.invalid');
@@ -65,6 +65,7 @@ begin
  update public.deliveries set status='aceita' where id=d;
  update public.deliveries set status='retirada',collected_at=now()-interval '5 minutes',arrived_at=now()-interval '1 minute' where id=d;
  update public.orders set receipt=receipt||jsonb_build_object('courier_collection',jsonb_build_object('received',true,'courier_id',c,'amount',192.99,'method','CASH','received_at',now())) where id=o;
+ assert not has_function_privilege('authenticated','pitacco_private.food99_close_verified_sandbox_route()','EXECUTE');
  assert not has_function_privilege('authenticated','pitacco_private.food99_reconcile_legacy_completion(uuid,uuid,uuid,text,integer,integer,timestamptz)','EXECUTE');
  assert not has_table_privilege('authenticated','pitacco_private.food99_legacy_completion_proofs','INSERT');
  assert pitacco_private.food99_reconcile_legacy_completion(s,o,q,r->>'external_order_id',400,500,clock_timestamp())='review';
@@ -81,8 +82,30 @@ begin
  assert not exists(select 1 from pitacco_private.food99_delivery_proofs where delivery_id=d);
  assert not exists(select 1 from public.pitacco_delivery_pay_snapshots where delivery_id=d);
  assert not exists(select 1 from public.pitacco_courier_daily_allowances where store_id=s and courier_id=c);
- assert (select completed_at is not null from public.delivery_batches where id=route);
+ assert (select completed_at is not null from public.delivery_batches where id=route),'the last terminal stop must close its matched batch';
  assert (select count(*)=2 from pitacco_private.food99_legacy_completion_proofs where store_id=s);
  assert pitacco_private.food99_reconcile_legacy_completion(s,o,q,r->>'external_order_id',400,600,clock_timestamp())='duplicate';
+ -- Normal sandbox completion must also close its route with genuine PIN evidence.
+ r:=r||jsonb_build_object('external_order_id','9000000000000000003');
+ insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
+ values(s,'99Food','99food','pending','preparing',192.99,q3,r) returning id into o3;
+ j:=pitacco_private.food99_reserve_action(s,o3,q3,'9000000000000000003',a,'confirm',100);
+ assert pitacco_private.food99_record_action(j,'api_acknowledged',0);
+ assert pitacco_private.food99_commit_preparation(j,200);
+ k:=pitacco_private.food99_reserve_action(s,o3,q3,'9000000000000000003',a,'ready',200);
+ assert pitacco_private.food99_record_action(k,'api_acknowledged',0);
+ assert pitacco_private.food99_commit_preparation(k,400);
+ select id into strict d3 from public.deliveries where order_id=o3;
+ route3:=public.assign_order_courier(d3,c,false);
+ assert route3 is not null and route3<>route;
+ update public.deliveries set status='aceita' where id=d3;
+ update public.deliveries set status='retirada',collected_at=now()-interval '5 minutes',arrived_at=now()-interval '1 minute' where id=d3;
+ update public.orders set receipt=receipt||jsonb_build_object('courier_collection',jsonb_build_object('received',true,'courier_id',c,'amount',192.99,'method','CASH','received_at',now())) where id=o3;
+ j:=pitacco_private.food99_reserve_delivery_code(s,o3,q3,'9000000000000000003',a,d3,400);
+ assert j is not null;
+ assert pitacco_private.food99_record_action(j,'api_acknowledged',0);
+ assert pitacco_private.food99_commit_delivery_code(j,d3,600);
+ assert (select status='entregue' and delivery_code_verified_at is not null from public.deliveries where id=d3);
+ assert (select completed_at is not null from public.delivery_batches where id=route3),'verified code must close the last stop too';
 end $test$;
 rollback;
