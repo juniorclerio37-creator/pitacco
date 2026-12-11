@@ -94,4 +94,26 @@ begin
  return jsonb_build_object('status','admitted');
 end $admit$;
 revoke all on function pitacco_private.food99_admit_event(uuid,text,text,text,integer,bigint,text,uuid,jsonb,bigint) from public,anon,authenticated,service_role;
+
+-- Persist the result of an authenticated event that did not insert an order.
+-- No mutation to the original signed inbox and no automatic reattempt after
+-- review; a trusted operator reconciles uncertain outcomes separately.
+create or replace function pitacco_private.food99_record_intake_result(
+ p_store uuid,p_inbox bigint,p_digest text,p_disposition text
+) returns boolean language plpgsql security invoker set search_path='' as $record$
+begin
+ if p_store is distinct from '1481c0c6-5b87-4737-9d1a-96ae5c1615d9'::uuid
+ or p_disposition is null or p_disposition not in ('duplicate','terminal','expired','review') then return false;end if;
+ if not exists(select 1 from pitacco_private.food99_intake_pilots p
+ join pitacco_99food_sandbox.inbox i on i.store_id=p.store_id and i.id>p.baseline_id
+ join pitacco_99food_sandbox.account a on a.store_id=p.store_id and a.app_id=i.app_id and a.app_shop_id=i.app_shop_id and a.revision=i.revision
+ where p.store_id=p_store and p.enabled and i.id=p_inbox and i.digest=p_digest
+ and i.event_type='orderNew' and i.disposition='quarantined'
+ and a.app_id='5764607563784521776' and a.shop_id='5764620088700830453'
+ and a.app_shop_id='10001' and a.revision=3 and a.enabled) then return false;end if;
+ insert into pitacco_private.food99_intake_results(store_id,inbox_id,disposition)
+ values(p_store,p_inbox,p_disposition) on conflict(store_id,inbox_id) do nothing;
+ return exists(select 1 from pitacco_private.food99_intake_results where store_id=p_store and inbox_id=p_inbox);
+end $record$;
+revoke all on function pitacco_private.food99_record_intake_result(uuid,bigint,text,text) from public,anon,authenticated,service_role;
 commit;
