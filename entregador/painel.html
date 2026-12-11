@@ -1273,8 +1273,15 @@ async function openDeliveryFinish(d){
   delivery,payment,
   onConfirmPayment:()=>confirmCourierCollection(d),
   onVerifyCode:digits=>verifyCode(d,digits,manual),
-  onCheckCompletion:d.source==="ifood"?()=>readIfoodOfficialCompletion(d):undefined,
-  onMarketplaceConfirmed:d.source==="ifood"?()=>reflectIfoodOfficialCompletion(d):undefined,
+  onCheckCompletion:d.source==="ifood"?()=>readIfoodOfficialCompletion(d):d.source==="99food"?async()=>{
+   const {data,error}=await sb.functions.invoke("pitacco-99food-courier-code",{body:{delivery_id:d.id,operation:"status"}});
+   return !error&&["ready","confirmed"].includes(data?.status)?data.status:"unavailable";
+  }:undefined,
+  onMarketplaceConfirmed:d.source==="ifood"?()=>reflectIfoodOfficialCompletion(d):d.source==="99food"?async()=>{
+   codeDrafts.delete(d.id);orderDetails.close();rememberCompletedBatchStop(d);
+   message("99Food confirmou a entrega. Corrida concluída!","success");
+   void refresh(true).catch(()=>message("Entrega confirmada. Atualize a lista para sincronizar.","warning"));
+  }:undefined,
   onCompleteWithoutCode:digitalNoCodeAllowed?()=>confirmWithoutCode(d):undefined,
   onProviderRetry:d.source==="ifood"?async()=>{
    const result=await sendIfoodArrival(d);
