@@ -76,13 +76,13 @@ end $$;
 -- Dedicated rejection path. Only exact, freshly reconciled invalid-code evidence
 -- releases the unique reservation; the rejected attempt remains auditable.
 create or replace function pitacco_private.food99_record_invalid_code(p_id uuid,p_errno integer,p_status integer)
-returns boolean language plpgsql security invoker set search_path='' as $
+returns boolean language plpgsql security invoker set search_path='' as $invalid_code$
 begin
  update pitacco_private.food99_action_journal set state='invalid_code',provider_errno=p_errno,provider_status=p_status
  where id=p_id and action='verify_code' and state='reserved'
  and p_errno=12040 and p_status in (400,500) and expected_status=p_status;
  return found;
-end $;
+end $invalid_code$;
 revoke all on function pitacco_private.food99_record_invalid_code(uuid,integer,integer) from public,anon,authenticated,service_role;
 
 -- The worker supplies a fresh, authenticated provider read after acknowledgement.
