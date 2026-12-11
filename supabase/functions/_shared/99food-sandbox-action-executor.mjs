@@ -26,8 +26,8 @@ function official(response,scope) {
 // Only trusted server adapters may call this. The delivery-code value is sent
 // directly to the provider, never included in the reservation or committed evidence.
 // Reservation must be durable before send; on ambiguous responses never resend.
-export async function executeSandboxAction({scope,localId,actorId,action,code}, adapter) {
- if (scope?.environment !== 'sandbox' || !uuid(localId) || !uuid(actorId) || !supported.has(action)) fail('invalid_request');
+export async function executeSandboxAction({scope,localId,actorId,action,code,automatic=false}, adapter) {
+ if (scope?.environment !== 'sandbox' || !uuid(localId) || !(uuid(actorId)&&automatic===false||actorId===null&&automatic===true&&action==='confirm') || !supported.has(action)) fail('invalid_request');
  if (action === 'verify_code' && (typeof code !== 'string' || !/^\d{4}$/.test(code))) fail('invalid_code_format');
  const local = await adapter.authorizeAndLoad({scope,localId,actorId,action});
  if (local?.id !== localId) fail('local_scope_mismatch');
@@ -38,7 +38,10 @@ export async function executeSandboxAction({scope,localId,actorId,action,code}, 
  if (!reservation?.acquired || !uuid(reservation.id)) return {status:'reconciliation_required'};
  const evidence = {scope,localId,action,reservationId:reservation.id};
  let ack;
- try { ack = await adapter.send(scope,plan); } catch {
+ try {
+  if(automatic){if(typeof adapter.beforeAutomaticSend!=='function'||await adapter.beforeAutomaticSend({scope,localId,actorId,action})!==true)fail('automatic_policy_changed');}
+  ack = await adapter.send(scope,plan);
+ } catch {
   await adapter.record({...evidence,state:'unconfirmed'});
   return {status:'reconciliation_required'};
  }
