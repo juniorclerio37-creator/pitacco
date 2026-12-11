@@ -19,10 +19,26 @@ begin
  insert into public.acceptance_settings(store_id,source,mode,enabled) values(s,'99food','manual',true)
  on conflict(store_id,source) do update set mode='manual',enabled=true;
  perform set_config('request.jwt.claim.sub',actor::text,true);
- assert not has_function_privilege('anon','public.pitacco_99food_request_cancel(uuid,text)','EXECUTE');
+ assert not has_function_privilege('anon','public.pitacco_99food_request_cancel(uuid,integer,text)','EXECUTE');
  assert not has_function_privilege('authenticated','pitacco_private.food99_commit_merchant_cancel(uuid,integer)','EXECUTE');
- assert public.pitacco_99food_request_cancel(o,'Motivo de teste')->>'status'='queued';
- assert public.pitacco_99food_request_cancel(o,'Motivo de teste')->>'status'='queued';
+ assert public.pitacco_99food_cancel_reasons(o)='[]'::jsonb;
+ begin
+  perform public.pitacco_99food_request_cancel(o,1080,'Motivo de teste');
+  raise exception 'UNVERIFIED_REASON_BYPASS';
+ exception when invalid_parameter_value then null;end;
+ -- Synthetic catalog entries for this rollback-only test, not official labels.
+ insert into pitacco_private.food99_cancel_reason_catalog(reason_id,label,source_reference,enabled) values(1080,'Fixture 1080','CI synthetic only',true),(1010,'Fixture 1010','CI synthetic only',false);
+ assert jsonb_array_length(public.pitacco_99food_cancel_reasons(o))=1;
+ begin
+  perform public.pitacco_99food_request_cancel(o,1010,null);
+  raise exception 'DISABLED_REASON_BYPASS';
+ exception when invalid_parameter_value then null;end;
+ begin
+  perform public.pitacco_99food_request_cancel(o,1080,null);
+  raise exception 'MISSING_DESCRIPTION_BYPASS';
+ exception when invalid_parameter_value then null;end;
+ assert public.pitacco_99food_request_cancel(o,1080,'Motivo de teste')->>'status'='queued';
+ assert public.pitacco_99food_request_cancel(o,1080,'Motivo de teste')->>'status'='queued';
  select id into req from pitacco_private.food99_preparation_requests where order_id=o and action='cancel';
  assert (select count(*)=1 from pitacco_private.food99_preparation_requests where order_id=o);
  update public.acceptance_settings set mode='automatic' where store_id=s and source='99food';
@@ -32,7 +48,7 @@ begin
   raise exception 'CANCEL_QUEUE_BYPASS';
  exception when raise_exception then if sqlerrm<>'Cancelamento pendente. Confira antes de prosseguir' then raise;end if;end;
  v:=pitacco_private.food99_claim_preparation(s);
- assert v->>'id'=req::text and v->>'cancel_reason'='Motivo de teste';
+ assert v->>'id'=req::text and v->>'cancel_reason_id'='1080' and v->>'cancel_reason'='Motivo de teste';
  j:=pitacco_private.food99_reserve_action(s,o,q,r->>'external_order_id',actor,'cancel',100);
  assert j is not null;
  assert not pitacco_private.food99_commit_merchant_cancel(j,922);
