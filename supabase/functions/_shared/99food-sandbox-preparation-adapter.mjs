@@ -32,7 +32,7 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
   }catch{fail('token_decryption_failed')}finally{master?.fill(0);key?.fill(0);plain?.fill(0);}
  };
  const transport=createSandboxTransport({getToken,...(fetchImpl?{fetchImpl}:{})});
- const permitted=async input=>{check(input.scope);if(!(courierDeliveryId?input.action==='verify_code':['confirm','ready'].includes(input.action))||await authorize({...input,deliveryId:courierDeliveryId})!==true)fail('not_authorized')};
+ const permitted=async input=>{check(input.scope);if(!(courierDeliveryId?input.action==='verify_code':['confirm','ready','cancel'].includes(input.action))||await authorize({...input,deliveryId:courierDeliveryId})!==true)fail('not_authorized')};
  return {
   async authorizeAndLoad(input){
    await permitted(input);await readAccount(input.scope);
@@ -71,6 +71,10 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
    await permitted({...input,phase:'commit'});await readAccount(input.scope);
    if(courierDeliveryId){
     const r=await rows('SELECT pitacco_private.food99_commit_delivery_code($1::uuid,$2::uuid,$3::integer) AS ok',[input.reservationId,courierDeliveryId,input.providerStatus]);
+    return r[0]?.ok===true;
+   }
+   if(input.action==='cancel'){
+    const r=await rows('SELECT pitacco_private.food99_commit_merchant_cancel($1::uuid,$2::integer) AS ok',[input.reservationId,input.providerStatus]);
     return r[0]?.ok===true;
    }
    const r=await rows('SELECT pitacco_private.food99_commit_preparation($1::uuid,$2::integer) AS ok',[input.reservationId,input.providerStatus]);
