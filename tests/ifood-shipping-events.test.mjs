@@ -26,3 +26,47 @@ test('return event cannot be acknowledged if its ledger is unavailable',async()=
  const p=createShippingTestPoller({rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];if(n.endsWith('return_event'))throw Error('db');return true},token:async()=>'fixture',timeout:()=>undefined,fetcher:async(u)=>{calls.push([u]);return u.endsWith(':polling')?{status:200,ok:true,json:async()=>[e]}:{status:200,ok:true}},enqueue:async()=>{},process:async()=>{},logger:{warn:()=>{}}});
  await p.poll();assert.equal(calls.some(x=>x[0].endsWith('/acknowledgment')),false);
 });
+
+test('poll evidence identifies actual client and duplicate returned by durable ledger before ACK',async()=>{
+ const calls=[],clientId='55555555-5555-4555-8555-555555555555';let processed=0;
+ const p=createShippingTestPoller({clientId,rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];if(n.endsWith('test_event'))return {handled:true,duplicate:processed++>0};return true},token:async()=>'fixture',timeout:()=>undefined,fetcher:async(u)=>{calls.push([u]);return u.endsWith(':polling')?{status:200,ok:true,json:async()=>[event,event]}:{status:202,ok:true}},enqueue:async()=>{throw Error('POS duplicate')},process:async()=>{},logger:{warn:()=>{}}});
+ await p.poll();const [name,data]=calls.at(-1);assert.equal(name,'pitacco_ifood_shipping_test_finish_evidence');assert.equal(data.p_client,clientId);assert.ok(Number.isFinite(Date.parse(data.p_started)));assert.equal(data.p_acked,2);
+ assert.deepEqual(data.p_attempts.map(a=>[a.event_id,a.duplicate,a.ack_http]),[[event.id,false,202],[event.id,true,202]]);
+ for(const a of data.p_attempts){assert.ok(Date.parse(a.ack_at)>=Date.parse(a.processed_at));}
+ assert.ok(!JSON.stringify(data).includes('fixture'));
+});
+test('failed evidence RPC falls back to original lease release',async()=>{
+ const calls=[];
+ const p=createShippingTestPoller({clientId:'55555555-5555-4555-8555-555555555555',rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];if(n.endsWith('finish_evidence'))throw Error('migration missing');return true},token:async()=>'fixture',timeout:()=>undefined,fetcher:async()=>({status:204,ok:true}),enqueue:async()=>{},process:async()=>{},logger:{warn:()=>{}}});
+ await p.poll();assert.equal(calls.at(-1)[0],'pitacco_ifood_shipping_test_finish_poll');assert.equal(calls.at(-1)[1].p_ok,true);
+});
+
+test('poll logs actual vault token application instead of legacy environment identity',async()=>{
+ const calls=[],actual='55555555-5555-4555-8555-555555555555',legacy='66666666-6666-4666-8666-666666666666';
+ const p=createShippingTestPoller({clientId:legacy,rpc:async(n,b)=>{calls.push([n,b]);if(n.endsWith('claim_poll'))return [{merchant_id:m,lease:l}];return true},token:async()=>({accessToken:'fixture',clientId:actual}),timeout:()=>undefined,fetcher:async(u,x)=>{assert.equal(x.headers.authorization,'Bearer fixture');return {status:204,ok:true}},enqueue:async()=>{},process:async()=>{},logger:{warn:()=>{}}});
+ await p.poll();assert.equal(calls.at(-1)[1].p_client,actual);
+});
+
+test('Shipping vault reader disabled by default; pins latest exact revision and rejects commercial IDs',async()=>{
+ const {createIfoodShippingVaultReader}=await import('../supabase/functions/_shared/ifood-shipping-vault-runtime.mjs');
+ const {sealCredentials}=await import('../supabase/functions/_shared/integration-credential-crypto.mjs');
+ const id='55555555-5555-4555-8555-555555555555',prod='66666666-6666-4666-8666-666666666666',dist='77777777-7777-4777-8777-777777777777';
+ const key=new Uint8Array(32).fill(19),revision=1,keyId='fixture-key';
+ const cfg={IFOOD_SHIPPING_TEST_VAULT_CLIENT_ID:id,IFOOD_SHIPPING_TEST_VAULT_REVISION:'1',IFOOD_PRODUCTION_CLIENT_ID:prod,IFOOD_PRODUCTION_CLIENT_SECRET:'fixture-production',IFOOD_DISTRIBUTED_CLIENT_ID:dist,IFOOD_DISTRIBUTED_CLIENT_SECRET:'fixture-distributed',PITACCO_INTEGRATION_MASTER_KEY_ID:keyId,PITACCO_INTEGRATION_MASTER_KEY:btoa(String.fromCharCode(...key))};
+ const envelope={...await sealCredentials({client_id:id,client_secret:'fixture-test-secret'},{provider:'ifood-shipping',environment:'sandbox',storeId:null,revision},keyId,key),revision};
+ let reads=0;const rpc=async(n,b)=>{reads++;assert.equal(n,'pitacco_ifood_shipping_vault_runtime');assert.deepEqual(b,{p_revision:1});return envelope};
+ assert.equal(createIfoodShippingVaultReader({env:()=>'',rpc}),null);
+ const reader=createIfoodShippingVaultReader({env:k=>cfg[k],rpc});
+ assert.deepEqual(await reader(),{clientId:id,clientSecret:'fixture-test-secret',revision:1});
+ const mismatch=createIfoodShippingVaultReader({env:k=>k==='IFOOD_SHIPPING_TEST_VAULT_CLIENT_ID'?'88888888-8888-4888-8888-888888888888':cfg[k],rpc});
+ await assert.rejects(mismatch,/identity-mismatch/);
+ const commercial=createIfoodShippingVaultReader({env:k=>k==='IFOOD_SHIPPING_TEST_VAULT_CLIENT_ID'?prod:cfg[k],rpc});
+ await assert.rejects(commercial,/activation-invalid/);
+ assert.equal(reads,2);
+ const noDistributed=createIfoodShippingVaultReader({env:k=>k.startsWith('IFOOD_DISTRIBUTED_')?'':cfg[k],rpc});
+ assert.equal((await noDistributed()).clientId,id);
+ const partial=createIfoodShippingVaultReader({env:k=>k==='IFOOD_DISTRIBUTED_CLIENT_ID'?'':cfg[k],rpc});
+ await assert.rejects(partial,/activation-invalid/);
+ const stale=createIfoodShippingVaultReader({env:k=>cfg[k],rpc:async()=>({...envelope,revision:2})});
+ await assert.rejects(stale,/revision-unavailable/);
+});
