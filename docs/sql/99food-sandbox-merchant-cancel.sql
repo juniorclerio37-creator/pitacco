@@ -71,6 +71,14 @@ begin
  a:='''action'',req.action';
  if strpos(d,a)=0 then raise exception 'CLAIM_REASON_ANCHOR';end if;
  execute replace(d,a,a||',''cancel_reason'',req.cancel_reason');
+ d:=pg_get_functiondef('pitacco_private.food99_enqueue_automatic(uuid)'::regprocedure);
+ a:='q.order_id=p.id and q.action=''confirm''';
+ if strpos(d,a)=0 then raise exception 'AUTO_CANCEL_QUEUE_ANCHOR';end if;
+ execute replace(d,a,'q.order_id=p.id and (q.action=''confirm'' or (q.action=''cancel'' and q.state in (''queued'',''claimed'',''review'')))');
+ d:=pg_get_functiondef('public.pitacco_99food_request_preparation(uuid,text)'::regprocedure);
+ a:='select * into req from pitacco_private.food99_preparation_requests where order_id=o.id and action=p_action;';
+ if strpos(d,a)=0 then raise exception 'MANUAL_CANCEL_QUEUE_ANCHOR';end if;
+ execute replace(d,a,'if exists(select 1 from pitacco_private.food99_preparation_requests q where q.order_id=o.id and q.action=''cancel'' and q.state in (''queued'',''claimed'',''review'')) then raise exception ''Cancelamento pendente. Confira antes de prosseguir'';end if;'||chr(10)||a);
 end $upgrade$;
 create or replace function pitacco_private.food99_apply_cancellation_evidence(
  p_store uuid,p_order uuid,p_request uuid,p_external text,p_inbox bigint,p_expected integer,p_status integer,p_journal uuid
