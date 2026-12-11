@@ -29,6 +29,12 @@ begin
  assert j is not null;
  assert pitacco_private.food99_reserve_delivery_code(s,o,q,r->>'external_order_id',actor,d,400) is null;
  assert not pitacco_private.food99_commit_delivery_code(j,d,600);
+ assert not pitacco_private.food99_record_invalid_code(j,12040,600);
+ assert not pitacco_private.food99_record_invalid_code(j,123,400);
+ assert pitacco_private.food99_record_invalid_code(j,12040,400);
+ assert (select count(*)=1 from pitacco_private.food99_action_journal where order_id=o and state='invalid_code');
+ j:=pitacco_private.food99_reserve_delivery_code(s,o,q,r->>'external_order_id',actor,d,400);
+ assert j is not null;
  assert pitacco_private.food99_record_action(j,'api_acknowledged',0);
  assert not pitacco_private.food99_commit_delivery_code(j,d,500);
  assert pitacco_private.food99_commit_delivery_code(j,d,600);
