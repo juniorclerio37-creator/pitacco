@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+// Isolated pilot, using the existing Docker PostgreSQL and encrypted VPS cofre.
+// Run as the existing VPS operator, never as a public HTTP service. No restarts,
+// production enrollment, receiver changes, or token reservation mutation.
+import {execFileSync} from 'node:child_process';
+import {existsSync,lstatSync} from 'node:fs';
+import {processPreparationRequest} from '../supabase/functions/_shared/99food-sandbox-preparation-worker.mjs';
+const pilotScope=Object.freeze({environment:'sandbox',storeId:'1481c0c6-5b87-4737-9d1a-96ae5c1615d9',appId:'5764607563784521776',shopId:'5764620088700830453',appShopId:'10001',revision:3});
+const args=process.argv.slice(2);
+if(args.length!==1||!['--check','--once'].includes(args[0])){console.error('USO: node scripts/99food-sandbox-worker.mjs --check|--once');process.exit(2);}
+const quote=v=>{
+ if(v===null)return 'NULL';
+ if(typeof v==='number'&&Number.isSafeInteger(v))return String(v);
+ if(typeof v!=='string'||!(/^[A-Za-z0-9_-]{1,128}$/).test(v))throw Error('invalid_sql_parameter');
+ return "'"+v+"'";
+};
+const bind=(sql,p)=>sql.replace(/\$(\d+)/g,(_,i)=>{const index=Number(i)-1;if(index<0||index>=p.length)throw Error('missing_sql_parameter');return quote(p[index]);});
+const docker=(argv,input)=>execFileSync('docker',argv,{input,encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:12000,maxBuffer:8*1024*1024}).trim();
+const query=async(sql,p=[])=>{
+ // All statements are fixed SELECTs in the reviewed worker, not supplied
+ // by clients. Parameters have a strict alphabet; no credentials in SQL.
+ if(!/^SELECT\b/i.test(sql)||sql.includes(';'))throw Error('unexpected_sql');
+ const wrapped="SELECT coalesce(json_agg(row_to_json(q)),'[]'::json) FROM ("+bind(sql,p)+") q;\n";
+ try{return {rows:JSON.parse(docker(['exec','-i','-e','PGOPTIONS=-c statement_timeout=8000 -c lock_timeout=2000','supabase-db','psql','-X','-w','-qAt','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],wrapped))};}
+ catch{throw Error('database_unavailable')}
+};
+async function preflight(){
+ const {rows}=await query("SELECT (SELECT count(*) FROM pitacco_99food_sandbox.account a WHERE store_id=$1::uuid AND app_id=$2 AND shop_id=$3 AND app_shop_id=$4 AND revision=$5 AND enabled=false) AS account,(SELECT count(*) FROM pitacco_99food_sandbox.enrollment WHERE store_id=$1::uuid) AS enrollment,(SELECT count(*) FROM pitacco_99food_sandbox.token_cache WHERE store_id=$1::uuid AND revision=$5) AS tokens,(SELECT coalesce(max(expiration_raw-floor(extract(epoch FROM now()))),0) FROM pitacco_99food_sandbox.token_cache WHERE store_id=$1::uuid AND revision=$5) AS token_seconds,(SELECT count(*) FROM pitacco_99food_sandbox.token_gate WHERE app_id=$2 AND reserved_until>clock_timestamp()) AS reservations,(SELECT count(*) FROM pitacco_private.food99_preparation_pilots WHERE store_id=$1::uuid AND enabled) AS pilot,(SELECT count(*) FROM pitacco_private.food99_preparation_requests WHERE store_id=$1::uuid AND state='queued') AS queued,(SELECT count(*) FROM pitacco_private.food99_preparation_requests WHERE store_id=$1::uuid AND state IN ('claimed','review')) AS review,(SELECT count(*) FROM pitacco_private.merchant_push_devices WHERE store_id=$1::uuid AND expires_at>now()) AS push_devices,(SELECT count(*) FROM pitacco_private.device_print_routes WHERE store_id=$1::uuid AND enabled) AS print_routes,pitacco_private.control_store_order_gate($1::uuid)->>'orders_blocked' AS blocked,pitacco_private.control_store_order_gate($1::uuid)->>'plan_access' AS plan_access",[pilotScope.storeId,pilotScope.appId,pilotScope.shopId,pilotScope.appShopId,pilotScope.revision]);
+ const p=rows[0];if(!p||Number(p.account)!==1||Number(p.enrollment)!==1||Number(p.tokens)!==1||p.blocked!=='false'||p.plan_access!=='ready')throw Error('sandbox_scope_not_ready');
+ // Until printer/courier isolation is homologated, keep this pilot isolated.
+ if(Number(p.push_devices)!==0||Number(p.print_routes)!==0)throw Error('device_isolation_not_verified');
+ return p;
+}
+async function authorize({scope,actorId,localId,action}){
+ if(scope.storeId!==pilotScope.storeId||!['confirm','ready'].includes(action))return false;
+ const {rows}=await query("SELECT EXISTS(SELECT 1 FROM public.store_members m JOIN auth.users u ON u.id=m.user_id JOIN pitacco_private.food99_preparation_pilots p ON p.store_id=m.store_id AND p.enabled JOIN pitacco_private.food99_preparation_requests r ON r.store_id=m.store_id AND r.actor_id=m.user_id AND r.order_id=$3::uuid AND r.action=$4 AND r.state='claimed' WHERE m.store_id=$1::uuid AND m.user_id=$2::uuid AND m.role='gestor' AND (u.banned_until IS NULL OR u.banned_until<=now())) AS allowed",[scope.storeId,actorId,localId,action]);
+ return rows[0]?.allowed===true;
+}
+async function legacyJournalExists({scope,action}){
+ if(!['confirm','ready'].includes(action)||!(/^[1-9][0-9]{0,18}$/).test(scope.orderId))return true;
+ const dir='/root/pitacco-migration/99food-sandbox-'+action+'-journal';
+ if(!existsSync(dir))return false;
+ const st=lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink())return true;
+ return existsSync(dir+'/'+scope.appId+'-'+scope.shopId+'-'+scope.orderId+'.json');
+}
+try{
+ const p=await preflight();
+ if(args[0]==='--check'){console.log('99FOOD_PREFLIGHT',JSON.stringify(p));console.log('SEM_POST_SEM_GRAVACAO');}
+ else if(Number(p.pilot)!==1){console.log('PILOTO_DESATIVADO');}
+ else if(Number(p.reservations)!==0||Number(p.token_seconds)<120){console.log('TOKEN_OU_RESERVA_AGUARDANDO_SEM_CONSUMIR_FILA');}
+ else if(Number(p.review)>0){console.log('RECONCILIACAO_PENDENTE_NAO_CONSUMIR_FILA');}
+ else if(Number(p.queued)===0){console.log('FILA_VAZIA');}
+ else{
+  const result=await processPreparationRequest({query,pilotScope,enabled:true,authorize,legacyJournalExists,getMasterKey:async()=>docker(['exec','supabase-edge-functions','printenv','PITACCO_INTEGRATION_MASTER_KEY'],'')});
+  console.log('99FOOD_RESULTADO',result.status);
+ }
+}catch(e){console.error('99FOOD_WORKER_BLOQUEADO',/^[a-z_]{1,80}$/.test(e?.message||'')?e.message:'internal_failure');process.exitCode=1;}
