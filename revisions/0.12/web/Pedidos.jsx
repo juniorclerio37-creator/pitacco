@@ -208,7 +208,16 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const canCancelOwn=canCancelOwnOrder(current);
  function openOwnCancel(order){if(!canCancelOwnOrder(order))return;setSelected(order.id);setDecision({id:order.id,status:'cancelled',reason:''});}
  const canCancel99Food=o=>o?.source==='99food'&&o.receipt?.provider_sandbox===true&&o.receipt?.is_test===true&&o.receipt?.logistics==='loja'&&['pending','accepted'].includes(o.status)&&['analysis','preparing','ready','delivery'].includes(stage(o));
- function open99FoodCancel(o){if(!canCancel99Food(o))return;setSelected(o.id);setDecision({id:o.id,status:'99food',reason:'',loading:false,error:'',submitted:false});}
+ async function open99FoodCancel(o){
+  if(!canCancel99Food(o))return;
+  setSelected(o.id);setDecision({id:o.id,status:'99food',reasonId:'',reason:'',reasons:[],loading:true,error:'',submitted:false});
+  try{
+   const {data,error}=await client.rpc('pitacco_99food_cancel_reasons',{p_order:o.id});
+   if(error)throw error;
+   if(!Array.isArray(data)||!data.length)throw Error('Motivos oficiais da 99Food ainda não disponíveis.');
+   setDecision(p=>p?.id===o.id&&p.status==='99food'?{...p,reasons:data,loading:false}:p);
+  }catch(error){setDecision(p=>p?.id===o.id&&p.status==='99food'?{...p,loading:false,error:error.message||'Não foi possível consultar os motivos.'}:p);}
+ }
  const canCancelIfood=current?.source==='ifood'&&['pending','accepted'].includes(current.status)&&['analysis','preparing','ready','delivery'].includes(stage(current));
  const waitingIfood=current?.source==='ifood'&&current.status==='pending';
  const ifoodRequestPending=waitingIfood&&current.receipt?.ifood_manual_accept==='requested';
@@ -429,11 +438,11 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  <button className="primary" disabled={busy||decision.loading||!decision.reason||Boolean(decision.error)}>Solicitar cancelamento no iFood</button>
  <button type="button" className="secondary" disabled={busy} onClick={()=>setDecision(null)}>Voltar</button>
  </form>}{decision?.id===current.id&&decision.status==='99food'&&<form className="order-detail-decision" tabIndex={-1} onSubmit={async e=>{
- e.preventDefault();if(decision.loading||decision.submitted||decision.reason.trim().length<3)return;
+ e.preventDefault();const chosen=decision.reasons.find(r=>String(r.id)===decision.reasonId);if(decision.loading||decision.submitted||!chosen||(chosen.requires_description&&!decision.reason.trim()))return;
  const id=current.id;
  setDecision(previous=>previous?.id===id?{...previous,loading:true,error:''}:previous);
  try{
-  const {data,error}=await client.rpc('pitacco_99food_request_cancel',{p_order:id,p_reason:decision.reason.trim()});
+  const {data,error}=await client.rpc('pitacco_99food_request_cancel',{p_order:id,p_reason_id:Number(decision.reasonId),p_reason:decision.reason.trim()||null});
   if(error)throw error;
   if(!['queued','claimed','confirmed','review'].includes(data?.status))throw Error('Solicitação não confirmada.');
   setDecision(previous=>previous?.id===id&&previous.status==='99food'?{...previous,loading:false,submitted:true,error:'',result:data.status}:previous);
@@ -442,9 +451,10 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  <h4>Cancelar pedido na 99Food</h4>
  <p>O pedido só será cancelado no Pitacco após confirmação oficial da 99Food.</p>
  {decision.submitted?<p role="status">{decision.result==='review'?'Solicitação precisa de conferência. Não reenvie.':decision.result==='confirmed'?'Cancelamento confirmado.':'Solicitação registrada. Aguardando confirmação oficial.'}</p>:<>
- <label>Motivo do cancelamento<input required minLength={3} maxLength={200} disabled={decision.loading} value={decision.reason} onChange={e=>setDecision({...decision,reason:e.target.value})}/></label>
+ {decision.loading?<p>Consultando motivos da 99Food…</p>:<label>Motivo do cancelamento<select required value={decision.reasonId} disabled={!decision.reasons.length} onChange={e=>setDecision({...decision,reasonId:e.target.value,reason:''})}><option value="">Selecione o motivo</option>{decision.reasons.map(r=><option key={r.id} value={String(r.id)}>{r.label}</option>)}</select></label>}
+ {decision.reasons.find(r=>String(r.id)===decision.reasonId)?.requires_description&&<label>Descreva o motivo<input required maxLength={200} disabled={decision.loading} value={decision.reason} onChange={e=>setDecision({...decision,reason:e.target.value})}/></label>}
  {decision.error&&<p role="alert">{decision.error}</p>}
- <button className="primary" disabled={busy||decision.loading||decision.reason.trim().length<3}>Solicitar cancelamento na 99Food</button>
+ <button className="primary" disabled={busy||decision.loading||!decision.reasons.some(r=>String(r.id)===decision.reasonId&&(!r.requires_description||decision.reason.trim()))}>Solicitar cancelamento na 99Food</button>
  </>}
  <button type="button" className="secondary" disabled={decision.loading} onClick={()=>setDecision(null)}>{decision.submitted?'Fechar':'Voltar'}</button>
  </form>}{decisionApplies&&<form className="order-detail-decision" tabIndex={-1} onSubmit={async event=>{
