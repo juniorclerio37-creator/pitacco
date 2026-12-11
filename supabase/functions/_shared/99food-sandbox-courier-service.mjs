@@ -35,9 +35,9 @@ export async function recoverSandboxCourier({deliveryId,authorization},deps){
  if(initial?.status==='confirmed')return {status:'confirmed'};
  if(!validContext(initial,deps.pilotScope))return {status:'denied'};
  const scope={...deps.pilotScope,orderId:initial.external_order_id};
- const result=await deps.query("SELECT j.id::text AS id FROM pitacco_private.food99_action_journal j JOIN pitacco_private.food99_delivery_reservations r ON r.journal_id=j.id JOIN public.deliveries d ON d.id=r.delivery_id AND d.courier_id=r.courier_id AND d.order_id=j.order_id AND d.store_id=j.store_id WHERE j.store_id=$1::uuid AND j.order_id=$2::uuid AND j.request_id=$3::uuid AND j.provider_order_id=$4 AND j.actor_id=$5::uuid AND r.delivery_id=$6::uuid AND j.action='verify_code' AND j.state='api_acknowledged' AND j.provider_errno=0 AND j.acknowledged_at IS NOT NULL LIMIT 2",[scope.storeId,initial.order_id,sandboxRequestId(scope),scope.orderId,actorId,deliveryId]);
+ const result=await deps.query("SELECT j.id::text AS id,(j.request_id=$3::uuid AND j.provider_order_id=$4 AND j.actor_id=$5::uuid AND j.state='api_acknowledged' AND j.provider_errno=0 AND j.acknowledged_at IS NOT NULL AND EXISTS(SELECT 1 FROM pitacco_private.food99_delivery_reservations r JOIN public.deliveries d ON d.id=r.delivery_id AND d.courier_id=r.courier_id AND d.order_id=j.order_id AND d.store_id=j.store_id WHERE r.journal_id=j.id AND r.delivery_id=$6::uuid)) AS recoverable FROM pitacco_private.food99_action_journal j WHERE j.store_id=$1::uuid AND j.order_id=$2::uuid AND j.action='verify_code' AND j.state NOT IN ('invalid_code','superseded_cancelled') LIMIT 2",[scope.storeId,initial.order_id,sandboxRequestId(scope),scope.orderId,actorId,deliveryId]);
  if(result.rows.length===0)return {status:'ready'};
- if(result.rows.length!==1||!uuid(result.rows[0]?.id))return {status:'reconciliation_required'};
+ if(result.rows.length!==1||!uuid(result.rows[0]?.id)||result.rows[0].recoverable!==true)return {status:'reconciliation_required'};
  const authorize=async input=>{
   if(input.actorId!==actorId||input.localId!==initial.order_id||input.deliveryId!==deliveryId||input.action!=='verify_code')return false;
   const current=await deps.lookupContext(authorization,deliveryId);

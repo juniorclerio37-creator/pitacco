@@ -26,7 +26,7 @@ test('disabled endpoint and denied courier never query provider',async()=>{for(c
 
 test('status recovers positive acknowledgement with a fresh official GET and no PIN POST',async()=>{
  const x=fixture();const query=x.deps.query;
- x.deps.query=async(s,p)=>s.includes('JOIN pitacco_private.food99_delivery_reservations')?{rows:[{id:jid}]}:query(s,p);
+ x.deps.query=async(s,p)=>s.includes('AS recoverable')?{rows:[{id:jid,recoverable:true}]}:query(s,p);
  x.deps.fetchImpl=async(u,o)=>{
   x.http.push({u,o});assert.equal(o.method,'GET');
   return new Response(JSON.stringify({errno:0,data:{order_id:scope.orderId,shop:{shop_id:scope.shopId,app_shop_id:scope.appShopId},is_test:1,status:600,delivery_type:2,fulfillment_mode:0,pay_method:2,pay_channel:153,order_items:[]}}));
@@ -41,7 +41,7 @@ test('no durable acknowledgement means no provider request or local completion',
 });
 test('positive acknowledgement but still-active provider status stays pending',async()=>{
  const x=fixture();const query=x.deps.query;
- x.deps.query=async(s,p)=>s.includes('JOIN pitacco_private.food99_delivery_reservations')?{rows:[{id:jid}]}:query(s,p);
+ x.deps.query=async(s,p)=>s.includes('AS recoverable')?{rows:[{id:jid,recoverable:true}]}:query(s,p);
  assert.deepEqual(await recoverSandboxCourier(req,x.deps),{status:'reconciliation_required'});
  assert.equal(x.http.length,1);assert.equal(x.http[0].o.method,'GET');
  assert.ok(!x.calls.some(v=>v.s.includes('food99_commit_delivery_code')));
@@ -53,4 +53,10 @@ test('failed final provider read leaves positive PIN acknowledgement intact',asy
  const records=x.calls.filter(v=>v.s.includes('food99_record_action'));
  assert.equal(records.length,1);assert.equal(records[0].p[1],'api_acknowledged');
  assert.equal(x.http.filter(v=>v.o.method==='POST').length,1);
+});
+
+test('uncertain, mismatched or previously committed reservations never reopen PIN entry',async()=>{
+ const x=fixture();x.deps.query=async()=>({rows:[{id:jid,recoverable:false}]});
+ assert.deepEqual(await recoverSandboxCourier(req,x.deps),{status:'reconciliation_required'});
+ assert.equal(x.http.length,0);
 });
