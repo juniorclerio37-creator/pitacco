@@ -2,7 +2,7 @@
 // Dedicated private DB connection; never use credentials in a client bundle.
 // No raw request, code, token or provider response is logged.
 import postgres from 'npm:postgres@3.4.7';
-import {verifySandboxCourier} from '../_shared/99food-sandbox-courier-service.mjs';
+import {verifySandboxCourier,recoverSandboxCourier} from '../_shared/99food-sandbox-courier-service.mjs';
 const env=(k:string)=>Deno.env.get(k)||'';
 const projectUrl=env('SUPABASE_URL'),anon=env('SUPABASE_ANON_KEY')||env('SUPABASE_PUBLISHABLE_KEY');
 const dbUrl=env('PITACCO_99FOOD_PRIVATE_DB_URL');
@@ -33,16 +33,18 @@ Deno.serve(async request=>{
  let input;
  try{const raw=await request.text();if(raw.length>512)throw Error();input=JSON.parse(raw);}catch{return reply(request,400,{status:'invalid_request'});}
  if(!input||typeof input.delivery_id!=='string'||!uuid.test(input.delivery_id))return reply(request,400,{status:'invalid_request'});
- // Authenticated, exact-delivery capability/proof check; no provider POST,
- // code reservation, or credentials returned. Never use this as a PIN bypass.
+ // Authenticated exact-delivery check. Recover a durable positive acknowledgement
+ // using a fresh official GET and the existing commit; never resend a PIN.
  if(input.operation==='status'&&Object.keys(input).every(k=>['delivery_id','operation'].includes(k))){
   try{
-   const actor=await authJson('/auth/v1/user',authorization);
-   if(!actor?.id||!uuid.test(actor.id))return reply(request,401,{status:'denied'});
-   const context=await authJson('/rest/v1/rpc/pitacco_99food_driver_context',authorization,{p_delivery:input.delivery_id});
-   if(context?.status==='confirmed')return reply(request,200,{status:'confirmed'});
-   if(context?.status==='ready'&&context.store_id===pilotScope.storeId&&uuid.test(context.order_id||''))return reply(request,200,{status:'ready'});
-   return reply(request,403,{status:'denied'});
+   const result=await recoverSandboxCourier({deliveryId:input.delivery_id,authorization},{
+    enabled,pilotScope,
+    validateActor:async(a:string)=>(await authJson('/auth/v1/user',a))?.id??null,
+    lookupContext:(a:string,id:string)=>authJson('/rest/v1/rpc/pitacco_99food_driver_context',a,{p_delivery:id}),
+    query:async(q:string,p:unknown[])=>({rows:await db.unsafe(q,p as never[])}),
+    getMasterKey:async()=>env('PITACCO_INTEGRATION_MASTER_KEY')
+   });
+   return reply(request,result.status==='denied'?403:result.status==='disabled'?503:200,result);
   }catch{return reply(request,503,{status:'unavailable'});}
  }
  if(typeof input.code!=='string'||!/^\d{4}$/.test(input.code)||Object.keys(input).some(k=>!['delivery_id','code'].includes(k)))return reply(request,400,{status:'invalid_request'});

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCipheriv,hkdfSync} from 'node:crypto';
-import {verifySandboxCourier} from '../supabase/functions/_shared/99food-sandbox-courier-service.mjs';
+import {verifySandboxCourier,recoverSandboxCourier} from '../supabase/functions/_shared/99food-sandbox-courier-service.mjs';
 import {sandboxRequestId} from '../supabase/functions/_shared/99food-sandbox-admission-plan.mjs';
 const scope={environment:'sandbox',storeId:'11111111-1111-4111-8111-111111111111',appId:'5764607563784521776',shopId:'5764620088700830453',appShopId:'10001',orderId:'5764708296451753449',revision:3};
 const localId='22222222-2222-4222-8222-222222222222',actorId='33333333-3333-4333-8333-333333333333',jid='44444444-4444-4444-8444-444444444444',deliveryId='55555555-5555-4555-8555-555555555555';
@@ -23,3 +23,40 @@ test('official delivery verification uses exact courier delivery journal and sta
 test('wrong code is rejected and released only with 12040 and active read',async()=>{const x=fixture({},12040);assert.deepEqual(await verifySandboxCourier(req,x.deps),{status:'invalid_code'});assert.ok(x.calls.some(v=>v.s.includes('food99_record_invalid_code')&&v.p[1]===12040&&v.p[2]===400));assert.ok(!x.calls.some(v=>v.s.includes('food99_commit_delivery_code')));});
 test('already committed delivery never sends another code',async()=>{const x=fixture({lookupContext:async()=>({status:'confirmed'})});assert.deepEqual(await verifySandboxCourier(req,x.deps),{status:'confirmed'});assert.equal(x.http.length,0);});
 test('disabled endpoint and denied courier never query provider',async()=>{for(const over of [{enabled:false},{validateActor:async()=>null},{lookupContext:async()=>({...context,store_id:actorId})}]){const x=fixture(over);assert.ok(['disabled','denied'].includes((await verifySandboxCourier(req,x.deps)).status));assert.equal(x.http.length,0);assert.equal(x.calls.length,0);}});
+
+test('status recovers positive acknowledgement with a fresh official GET and no PIN POST',async()=>{
+ const x=fixture();const query=x.deps.query;
+ x.deps.query=async(s,p)=>s.includes('AS recoverable')?{rows:[{id:jid,recoverable:true}]}:query(s,p);
+ x.deps.fetchImpl=async(u,o)=>{
+  x.http.push({u,o});assert.equal(o.method,'GET');
+  return new Response(JSON.stringify({errno:0,data:{order_id:scope.orderId,shop:{shop_id:scope.shopId,app_shop_id:scope.appShopId},is_test:1,status:600,delivery_type:2,fulfillment_mode:0,pay_method:2,pay_channel:153,order_items:[]}}));
+ };
+ assert.deepEqual(await recoverSandboxCourier(req,x.deps),{status:'confirmed'});
+ assert.ok(x.calls.some(v=>v.s.includes('food99_commit_delivery_code')&&v.p[0]===jid&&v.p[1]===deliveryId&&v.p[2]===600));
+ assert.equal(x.http.length,1);
+});
+test('no durable acknowledgement means no provider request or local completion',async()=>{
+ const x=fixture();x.deps.query=async()=>({rows:[]});
+ assert.deepEqual(await recoverSandboxCourier(req,x.deps),{status:'ready'});assert.equal(x.http.length,0);
+});
+test('positive acknowledgement but still-active provider status stays pending',async()=>{
+ const x=fixture();const query=x.deps.query;
+ x.deps.query=async(s,p)=>s.includes('AS recoverable')?{rows:[{id:jid,recoverable:true}]}:query(s,p);
+ assert.deepEqual(await recoverSandboxCourier(req,x.deps),{status:'reconciliation_required'});
+ assert.equal(x.http.length,1);assert.equal(x.http[0].o.method,'GET');
+ assert.ok(!x.calls.some(v=>v.s.includes('food99_commit_delivery_code')));
+});
+test('failed final provider read leaves positive PIN acknowledgement intact',async()=>{
+ const x=fixture();let reads=0;const fetchImpl=x.deps.fetchImpl;
+ x.deps.fetchImpl=async(u,o)=>{if(o.method==='GET'&&++reads===2)throw Error('offline');return fetchImpl(u,o);};
+ assert.deepEqual(await verifySandboxCourier(req,x.deps),{status:'reconciliation_required'});
+ const records=x.calls.filter(v=>v.s.includes('food99_record_action'));
+ assert.equal(records.length,1);assert.equal(records[0].p[1],'api_acknowledged');
+ assert.equal(x.http.filter(v=>v.o.method==='POST').length,1);
+});
+
+test('uncertain, mismatched or previously committed reservations never reopen PIN entry',async()=>{
+ const x=fixture();x.deps.query=async()=>({rows:[{id:jid,recoverable:false}]});
+ assert.deepEqual(await recoverSandboxCourier(req,x.deps),{status:'reconciliation_required'});
+ assert.equal(x.http.length,0);
+});
