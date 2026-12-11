@@ -10,7 +10,7 @@ create table if not exists pitacco_private.food99_intake_pilots(
 create table if not exists pitacco_private.food99_intake_results(
  store_id uuid not null references public.stores(id),
  inbox_id bigint not null,
- disposition text not null check(disposition in ('admitted','duplicate','terminal','expired','review')),
+ disposition text not null check(disposition in ('admitted','duplicate','terminal','expired','review','cancelled')),
  order_id uuid references public.orders(id),
  processed_at timestamptz not null default clock_timestamp(),
  primary key(store_id,inbox_id)
@@ -103,12 +103,12 @@ create or replace function pitacco_private.food99_record_intake_result(
 ) returns boolean language plpgsql security invoker set search_path='' as $record$
 begin
  if p_store is distinct from '1481c0c6-5b87-4737-9d1a-96ae5c1615d9'::uuid
- or p_disposition is null or p_disposition not in ('duplicate','terminal','expired','review') then return false;end if;
+ or p_disposition is null or p_disposition not in ('duplicate','terminal','expired','review','cancelled') then return false;end if;
  if not exists(select 1 from pitacco_private.food99_intake_pilots p
  join pitacco_99food_sandbox.inbox i on i.store_id=p.store_id and i.id>p.baseline_id
  join pitacco_99food_sandbox.account a on a.store_id=p.store_id and a.app_id=i.app_id and a.app_shop_id=i.app_shop_id and a.revision=i.revision
  where p.store_id=p_store and p.enabled and i.id=p_inbox and i.digest=p_digest
- and i.event_type='orderNew' and i.disposition='quarantined'
+ and i.event_type in ('orderNew','orderCancel') and i.disposition='quarantined'
  and a.app_id='5764607563784521776' and a.shop_id='5764620088700830453'
  and a.app_shop_id='10001' and a.revision=3 and a.enabled) then return false;end if;
  insert into pitacco_private.food99_intake_results(store_id,inbox_id,disposition)
