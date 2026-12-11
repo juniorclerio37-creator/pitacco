@@ -38,8 +38,8 @@ begin
  raise exception 'Loja indisponível para operar pedidos';end if;
  select * into req from pitacco_private.food99_preparation_requests where order_id=o.id and action=p_action;
  if found then return jsonb_build_object('status',req.state);end if;
- if not ((p_action='confirm' and o.status='pending' and o.receipt->'provider_status'='100'::jsonb)
- or (p_action='ready' and o.status='accepted' and o.preparation_status='preparing' and o.receipt->'provider_status'='200'::jsonb))
+ if not coalesce(((p_action='confirm' and o.status='pending' and o.receipt->'provider_status'='100'::jsonb)
+ or (p_action='ready' and o.status='accepted' and o.preparation_status='preparing' and o.receipt->'provider_status'='200'::jsonb)),false)
  then raise exception 'Pedido não está na etapa esperada';end if;
  insert into pitacco_private.food99_preparation_requests(order_id,store_id,actor_id,action)
  values(o.id,o.store_id,a,p_action) returning * into req;
