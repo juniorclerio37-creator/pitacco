@@ -1164,6 +1164,13 @@ async function verifyCode(d,code,manual=false){
     if(result==="invalid_code"){inlineCodeError(d.id,"Código incorreto");return "invalid_code";}
     if(result!=="confirmed")return "pending"; // The PIN was sent once; keep polling the official status.
    }
+  }else if(d.source==="99food"){
+   if(!/^[0-9]{4}$/.test(digits)){inlineCodeError(d.id,"Código incorreto");return false;}
+   const {data,error}=await sb.functions.invoke("pitacco-99food-courier-code",{body:{delivery_id:d.id,code:digits}});
+   if(error)return "pending";
+   if(data?.status==="invalid_code"){inlineCodeError(d.id,"Código incorreto");return "invalid_code";}
+   if(data?.status==="attempts_exhausted"){inlineCodeError(d.id,"Tentativas esgotadas. Solicite ajuda à loja.");return false;}
+   if(data?.status!=="confirmed")return "pending";
   }else throw Error("A validação oficial desta plataforma ainda depende de homologação");
   codeDrafts.delete(d.id);
   orderDetails.close();

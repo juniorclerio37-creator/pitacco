@@ -70,3 +70,7 @@ verify_jwt = false
 # Private scheduler tick. Uses its own dedicated key and accepts no input.
 [functions.integration-mercado-pago-commercial-refund]
 verify_jwt = false
+
+# Courier endpoint validates the user JWT and active assigned delivery itself.
+[functions.pitacco-99food-courier-code]
+verify_jwt = false

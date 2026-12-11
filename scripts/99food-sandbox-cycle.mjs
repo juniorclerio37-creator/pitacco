@@ -1,0 +1,63 @@
+// One bounded sandbox cycle; no activation, no unit changes, no production.
+// A single host lock must cover the entire cycle; token upkeep never overlaps
+// order work. Retire the legacy timer only in a separately verified cutover.
+import {execFileSync,spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {dirname,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const here=dirname(fileURLToPath(import.meta.url));
+const fail=code=>{throw Error(code)};
+export async function runCycle({inspect,intake,prepare,renew,legacyInactive},mode='check'){
+ const p=await inspect();
+ const isolated=p?.intake?.pilot===true&&p.intake.receiver===true&&p.intake.blocked==='false'&&p.intake.plan_access==='ready'
+ &&p.intake.printer===false&&p.intake.print_routes===false&&p.intake.push_devices===false
+ &&Number(p.worker?.pilot)===1&&Number(p.worker?.push_devices)===0&&Number(p.worker?.print_routes)===0;
+ const legacySafe=await legacyInactive();
+ if(mode==='check')return {status:'check',isolated,legacySafe,tokenSeconds:Number(p?.intake?.token_seconds??0),reservations:Number(p?.intake?.reservations??0),review:Number(p?.worker?.review??0)};
+ if(mode!=='once'||!isolated||!legacySafe)return {status:'blocked'};
+ const seconds=Number(p.intake.token_seconds),leases=Number(p.intake.reservations);
+ if(!Number.isFinite(seconds)||!Number.isInteger(leases)||leases<0)return {status:'blocked'};
+ if(leases!==0)return {status:'waiting_lease'};
+ // Renewal is serialized with both order workers. Never delete an active lease.
+ if(seconds<120){await renew();return {status:'renewal_cycle'};}
+ const result=await intake();
+ // Before attempting any merchant POST, read the current scope/lease again.
+ const q=await inspect();
+ if(!await legacyInactive()||q?.intake?.pilot!==true||q?.intake?.receiver!==true
+ ||q.intake.blocked!=='false'||q.intake.plan_access!=='ready'||q.intake.printer!==false
+ ||q.intake.print_routes!==false||q.intake.push_devices!==false
+ ||Number(q.intake.reservations)!==0||Number(q.intake.token_seconds)<120
+ ||Number(q.worker?.pilot)!==1||Number(q.worker?.review)!==0)return {status:'intake_only',intake:result};
+ const action=await prepare();
+ return {status:'cycle',intake:result,action};
+}
+function script(name,mode,marker){
+ const r=spawnSync(process.execPath,[resolve(here,name),mode],{encoding:'utf8',timeout:110000,maxBuffer:65536,stdio:['ignore','pipe','pipe']});
+ if(r.error||r.status!==0)fail('child_unconfirmed');
+ const lines=r.stdout.trim().split('\n');
+ if(marker){
+  const line=lines.find(x=>x.startsWith(marker+' '));
+  if(!line)fail('preflight_unconfirmed');return JSON.parse(line.slice(marker.length+1));
+ }
+ return lines.filter(x=>/^[A-Z0-9_]+(?: [a-z_]+)?$/.test(x)).slice(-1)[0]??'RESULT_UNCONFIRMED';
+}
+const legacyInactive=()=>['pitacco-99food-token-renewal.timer','pitacco-99food-token-renewal.service'].every(unit=>{
+ try{
+  const s=execFileSync('systemctl',['show','--property=ActiveState','--value',unit],{encoding:'utf8',timeout:5000,stdio:['ignore','pipe','ignore']}).trim();
+  return s==='inactive'||s==='failed';
+ }catch{return false}
+});
+const deps={
+ inspect:()=>({intake:script('99food-sandbox-intake.mjs','--check','99FOOD_INTAKE_PREFLIGHT'),worker:script('99food-sandbox-worker.mjs','--check','99FOOD_PREFLIGHT')}),
+ intake:()=>script('99food-sandbox-intake.mjs','--once'),
+ prepare:()=>script('99food-sandbox-worker.mjs','--once'),
+ renew:()=>script('99food-sandbox-token-upkeep.mjs','--once'),
+ legacyInactive
+};
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+ const args=process.argv.slice(2);
+ if(args.length!==1||!['--check','--once'].includes(args[0])){console.error('USE_99FOOD_SANDBOX_CYCLE_SH');process.exitCode=2;}
+ else if(process.env.PITACCO_99FOOD_CYCLE_LOCK!=='held'){console.error('USE_99FOOD_SANDBOX_CYCLE_SH');process.exitCode=2;}
+ else try{const r=await runCycle(deps,args[0].slice(2));console.log('99FOOD_CYCLE',JSON.stringify(r));if(r.status==='blocked')process.exitCode=1;}
+ catch{console.error('99FOOD_CYCLE_UNCONFIRMED');process.exitCode=1;}
+}

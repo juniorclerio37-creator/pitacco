@@ -168,8 +168,8 @@ function addPinInput(ctx,delivery){
  const input=el("input","verify-input delivery-sheet-pin-input");
  input.type="text";input.inputMode="numeric";input.autocomplete="one-time-code";
  input.maxLength=max;input.pattern="[0-9]{"+max+"}";
- input.setAttribute("aria-label",own?"Código Pitacco de "+max+" dígitos":"Código iFood de 4 dígitos");
- input.placeholder=own?"Código de "+max+" dígitos":"Código iFood (4 dígitos)";
+ input.setAttribute("aria-label",own?"Código Pitacco de "+max+" dígitos":delivery.source==="99food"?"Código 99Food de 4 dígitos":"Código iFood de 4 dígitos");
+ input.placeholder=own?"Código de "+max+" dígitos":delivery.source==="99food"?"Código 99Food (4 dígitos)":"Código iFood (4 dígitos)";
  const error=el("p","verify-error","");
  error.hidden=true;error.setAttribute("role","status");error.setAttribute("aria-live","polite");
  error.id="verify-error-"+delivery.id;
@@ -291,7 +291,7 @@ function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteW
  header(ctx,{kind:"code",title:"Confirmar entrega",
   text:delivery.source==="proprio"
     ?"Digite o código de "+Number(delivery.code_length||6)+" dígitos informado pelo cliente."
-    :"Digite o código de 4 dígitos do iFood. Ele será validado diretamente no iFood.",
+    :delivery.source==="99food"?"Digite o código de 4 dígitos da 99Food. Ele será validado diretamente na 99Food.":"Digite o código de 4 dígitos do iFood. Ele será validado diretamente no iFood.",
   delivery});
  if(payment?.state==="unknown")ctx.content.append(
   el("p","delivery-sheet-warning","Pagamento sem confirmação no Pitacco. Confira a situação com a loja antes de concluir."));
@@ -345,11 +345,20 @@ function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteW
   ctx.setBusy(true);ctx.clear();
   try{
    const confirmation=await onVerifyCode(digits);
-   if(confirmation==="invalid_code"&&delivery.source==="ifood"){
+   if(confirmation==="invalid_code"&&["ifood","99food"].includes(delivery.source)){
     const error=ctx.content.querySelector(".verify-error");
     if(error){error.textContent="Código incorreto. Confira com o cliente e tente novamente.";error.hidden=false;}
     input.setAttribute("aria-invalid","true");
     ctx.setBusy(false);
+    return;
+   }
+   if(confirmation==="pending"&&delivery.source==="99food"){
+    ctx.setBusy(false);
+    input.value="";
+    header(ctx,{kind:"code",title:"Aguardando confirmação da 99Food",
+     text:"Não envie o código novamente. Atualize a lista ou solicite à loja a conferência da entrega oficial.",
+     delivery});
+    buttons(ctx,[{label:"Fechar",main:true,onClick:()=>ctx.close()}]);
     return;
    }
    if(confirmation==="pending"&&delivery.source==="ifood"){

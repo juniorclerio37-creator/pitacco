@@ -14,6 +14,12 @@ change(anchor,""" const [readyCheck,setReadyCheck]=useState(null),[readyError,se
 """+anchor)
 anchor=" async function act(fn)"
 change(anchor,""" async function markReadyAndDispatch(order){
+  if(order.source==='99food'){
+   const result=await rpc('pitacco_99food_request_preparation',{p_order:order.id,p_action:'ready'});
+   if(result?.status==='review')throw Error('A ação 99Food precisa de reconciliação. Não reenvie.');
+   if(!['queued','claimed','confirmed'].includes(result?.status))throw Error('Ação 99Food não confirmada.');
+   return; // Only the trusted worker commits readiness; no client-side dispatch.
+  }
   await rpc('set_order_preparation',{p_order:order.id,p_status:'ready'});
   // Server retains the store mode, own-fleet, hold, eligibility and advisory-lock checks.
   // A failed dispatch attempt must never undo a successful kitchen-ready transition.
