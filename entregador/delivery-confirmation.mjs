@@ -168,8 +168,8 @@ function addPinInput(ctx,delivery){
  const input=el("input","verify-input delivery-sheet-pin-input");
  input.type="text";input.inputMode="numeric";input.autocomplete="one-time-code";
  input.maxLength=max;input.pattern="[0-9]{"+max+"}";
- input.setAttribute("aria-label",own?"Código Pitacco de "+max+" dígitos":"Código "+sourceLabel(delivery.source)+" de 4 dígitos");
- input.placeholder=own?"Código de "+max+" dígitos":"Código "+sourceLabel(delivery.source)+" (4 dígitos)";
+ input.setAttribute("aria-label",own?"Código Pitacco de "+max+" dígitos":delivery.source==="99food"?"Código 99Food de 4 dígitos":"Código iFood de 4 dígitos");
+ input.placeholder=own?"Código de "+max+" dígitos":delivery.source==="99food"?"Código 99Food (4 dígitos)":"Código iFood (4 dígitos)";
  const error=el("p","verify-error","");
  error.hidden=true;error.setAttribute("role","status");error.setAttribute("aria-live","polite");
  error.id="verify-error-"+delivery.id;
