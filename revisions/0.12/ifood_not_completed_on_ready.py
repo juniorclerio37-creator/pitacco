@@ -11,6 +11,8 @@ new=""" if(delivery?.status==='entregue')return 'completed';
  if(delivery?.status==='retirada'||order.receipt?.ifood_status==='DISPATCHED')return 'delivery';
  // The provider may have closed its order independently of the courier's local proof.
  if(order.source==='ifood'&&order.receipt?.ifood_status==='CONCLUDED')return 'completed';
+ // The historical sandbox order has a trusted external completion record and no local delivery.
+ if(!delivery&&order.source==='99food'&&order.preparation_status==='completed'&&order.receipt?.environment==='sandbox'&&order.receipt?.provider_sandbox===true&&order.receipt?.is_test===true&&order.receipt?.test===true&&order.receipt?.logistics==='loja'&&order.receipt?.provider_status===600&&order.receipt?.provider_completion_evidence==='legacy_sandbox_official_read'&&order.receipt?.provider_external_completion_observed_at)return 'completed';
  // The kitchen finishing preparation MUST NOT mark a delivery as completed.
  if(order.preparation_status==='completed')return order.source==='proprio'&&order.receipt?.logistics==='retirada'?'completed':'ready';"""
 assert s.count(old)==1,'Unexpected order board status mapping'
@@ -54,6 +56,20 @@ test('iFood ready never marks a delivery completed',()=>{
  assert.equal(orderStage({...order,preparation_status:'completed'},{status:'pendente'}),'ready');
  assert.equal(orderStage(order,{status:'retirada'}),'delivery');
  assert.equal(orderStage(order,{status:'entregue'}),'completed');
+});
+
+test('99Food historical official 600 without local delivery is completed, not ready',()=>{
+ const receipt={environment:'sandbox',provider_sandbox:true,is_test:true,test:true,logistics:'loja',provider_status:600,provider_completion_evidence:'legacy_sandbox_official_read',provider_external_completion_observed_at:'2026-12-11T21:30:00Z'};
+ const order={source:'99food',status:'accepted',preparation_status:'completed',receipt};
+ assert.equal(orderStage(order,null),'completed');
+ assert.equal(orderStage(order,undefined),'completed');
+ assert.equal(orderStage(order,{status:'retirada'}),'delivery');
+ assert.equal(orderStage(order,{status:'pendente'}),'ready');
+ assert.equal(orderStage({...order,status:'cancelled'},null),'cancelled');
+ assert.equal(orderStage({...order,receipt:{...receipt,provider_status:400}},null),'ready');
+ assert.equal(orderStage({...order,receipt:{...receipt,provider_completion_evidence:null}},null),'ready');
+ assert.equal(orderStage({...order,receipt:{...receipt,provider_sandbox:false}},null),'ready');
+ assert.equal(orderStage({...order,preparation_status:'ready'},null),'ready');
 });
 
 test('own pickup completion ends the order after customer collects',()=>{

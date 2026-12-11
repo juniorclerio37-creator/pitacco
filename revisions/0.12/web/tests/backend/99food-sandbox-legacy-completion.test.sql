@@ -76,6 +76,9 @@ begin
  exception when check_violation then null;end;
  assert pitacco_private.food99_reconcile_legacy_completion(s,o2,q2,'9000000000000000002',200,600,clock_timestamp())='reconciled';
  assert (select preparation_status='completed' and receipt->>'provider_status'='600' from public.orders where id=o2);
+ assert exists(select 1 from public.pitacco_merchant_order_history(s,'2026-12-10','2026-12-11','completed','99food','',0) h where h.order_data->>'id'=o2::text and h.order_stage='completed' and h.delivery_data is null),'reconciled external completion appears in terminal history';
+ assert not exists(select 1 from public.pitacco_merchant_order_history(s,'2026-12-10','2026-12-11','completed','99food','',0) h where h.order_data->>'id'=o::text),'active courier delivery is not completed';
+
  assert pitacco_private.food99_reconcile_legacy_completion(s,o,q,r->>'external_order_id',400,600,clock_timestamp())='reconciled';
  assert (select status='entregue' and courier_payment=0 and delivery_code_verified_at is null from public.deliveries where id=d);
  assert (select preparation_status='completed' and receipt->>'provider_status'='600' and receipt->>'provider_completion_evidence'='legacy_sandbox_official_read' from public.orders where id=o);
