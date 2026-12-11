@@ -9,12 +9,14 @@ create table if not exists pitacco_private.food99_action_journal (
  action text not null check(action in ('confirm','ready','verify_code')),
  actor_id uuid not null,
  expected_status integer not null,
- state text not null default 'reserved' check(state in ('reserved','api_acknowledged','unconfirmed','rejected_or_uncertain','committed')),
+ state text not null default 'reserved' check(state in ('reserved','api_acknowledged','unconfirmed','rejected_or_uncertain','invalid_code','committed')),
  provider_errno integer, provider_status integer,
  created_at timestamptz not null default clock_timestamp(), acknowledged_at timestamptz, committed_at timestamptz,
- unique(store_id,provider_order_id,action), unique(order_id,action),
+ check(state<>'invalid_code' or (action='verify_code' and provider_errno is not distinct from 12040 and provider_status is not distinct from expected_status)),
  check((action='confirm' and expected_status=100) or (action='ready' and expected_status=200) or (action='verify_code' and expected_status in (400,500)))
 );
+create unique index if not exists food99_one_active_external_action on pitacco_private.food99_action_journal(store_id,provider_order_id,action) where state<>'invalid_code';
+create unique index if not exists food99_one_active_local_action on pitacco_private.food99_action_journal(order_id,action) where state<>'invalid_code';
 alter table pitacco_private.food99_action_journal enable row level security;
 revoke all on pitacco_private.food99_action_journal from public,anon,authenticated,service_role;
 
@@ -43,8 +45,11 @@ begin
  or (p_action='verify_code' and p_expected in (400,500) and o.status='accepted' and o.preparation_status='ready')) then
   raise exception '99FOOD_STATE_BLOCKED';
  end if;
- if exists(select 1 from pitacco_private.food99_action_journal j where j.order_id=p_order and j.state<>'committed') then
+ if exists(select 1 from pitacco_private.food99_action_journal j where j.order_id=p_order and j.state not in ('committed','invalid_code')) then
   return null;
+ end if;
+ if p_action='verify_code' and (select count(*) from pitacco_private.food99_action_journal j where j.store_id=p_store and j.provider_order_id=p_external and j.action='verify_code' and j.state='invalid_code')>=5 then
+  raise exception '99FOOD_CODE_ATTEMPTS_EXHAUSTED';
  end if;
  insert into pitacco_private.food99_action_journal(store_id,order_id,request_id,provider_order_id,actor_id,action,expected_status)
  values(p_store,p_order,p_request,p_external,p_actor,p_action,p_expected)
@@ -67,6 +72,18 @@ begin
  ) and (p_state<>'api_acknowledged' or p_errno=0);
  return found;
 end $$;
+
+-- Dedicated rejection path. Only exact, freshly reconciled invalid-code evidence
+-- releases the unique reservation; the rejected attempt remains auditable.
+create or replace function pitacco_private.food99_record_invalid_code(p_id uuid,p_errno integer,p_status integer)
+returns boolean language plpgsql security invoker set search_path='' as $
+begin
+ update pitacco_private.food99_action_journal set state='invalid_code',provider_errno=p_errno,provider_status=p_status
+ where id=p_id and action='verify_code' and state='reserved'
+ and p_errno=12040 and p_status in (400,500) and expected_status=p_status;
+ return found;
+end $;
+revoke all on function pitacco_private.food99_record_invalid_code(uuid,integer,integer) from public,anon,authenticated,service_role;
 
 -- The worker supplies a fresh, authenticated provider read after acknowledgement.
 -- Verify-code completion is deliberately NOT implemented here: it must use
