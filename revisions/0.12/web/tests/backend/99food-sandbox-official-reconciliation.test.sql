@@ -8,8 +8,12 @@ declare s uuid:='1481c0c6-5b87-4737-9d1a-96ae5c1615d9'; a uuid:=gen_random_uuid(
  r jsonb:='{"source":"99food","is_test":true,"test":true,"environment":"sandbox","provider_sandbox":true,"provider_status":100,"external_order_id":"9000000000000000001","display_number":"5","logistics":"loja","customer":"CI","address":"Rua Exemplo, 97, Bairro, Nova Iguaçu, RJ","payment":"CASH","payment_status":"pending","collect_on_delivery":true,"amount_to_collect":192.99,"subtotal":185,"discount":0,"delivery_fee_customer":1,"provider_service_fee":6.99,"total":192.99,"items":[{"name":"Item A","quantity":1,"unit_price":185,"modifiers":[]}]}'::jsonb;
 begin
  insert into auth.users(id,email) values(a,'99food-official-read-ci@example.invalid');
+ insert into public.profiles(id,email,role) values(a,'99food-official-read-ci@example.invalid','gestor') on conflict(id) do update set role='gestor';
  insert into public.stores(id,name,delivery_mode,dispatch_mode) values(s,'99Food official-read fixture','propria','manual');
  insert into public.store_members(store_id,user_id,role) values(s,a,'gestor');
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by)
+ select s,v.revision,'free',(now() at time zone 'America/Sao_Paulo')::date-1,x,a from pitacco_private.plan_catalog_versions v
+ cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x->>'code'='free';
  insert into pitacco_99food_sandbox.account(store_id,app_id,shop_id,app_shop_id,revision) values(s,'5764607563784521776','5764620088700830453','10001',3);
  insert into pitacco_99food_sandbox.enrollment(store_id) values(s);
  insert into pitacco_private.food99_dispatch_pilots(store_id,enabled,cutover_at) values(s,true,now()-interval '1 minute');
