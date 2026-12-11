@@ -140,9 +140,7 @@ console.log('PASS 99Food courier context privileges');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-print.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('99food-sandbox-print.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS 99Food confirmed printing');
-await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-dispatch.sql',import.meta.url),'utf8'));
-await db.exec(await fs.readFile(new URL('99food-sandbox-dispatch.test.sql',fixtureDirectory),'utf8'));
-console.log('PASS 99Food ready delivery and dispatch');
+
 console.log('PASS establishment directory metrics');
 console.log('PASS administrative plan change');
 console.log('PASS deployed Flex baseline before staff overlays');
@@ -397,6 +395,9 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/manual-dispatch-stale
 await db.exec(await fs.readFile(new URL('../../../docs/sql/automatic-dispatch-idle-without-gps.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('dispatch-idle-without-gps.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS automatic idle and manual dispatch without GPS; route guards preserved');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-dispatch.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('99food-sandbox-dispatch.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS 99Food ready delivery and dispatch');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/own-return-visible-cancel-alert.sql',import.meta.url),'utf8'));
 await db.exec(`do $check$ begin assert strpos(pg_get_functiondef('public.pitacco_own_return_list(uuid)'::regprocedure),'return_event_id')>0; assert exists(select 1 from pg_trigger where tgname='own_return_on_order_cancel' and not tgisinternal); end $check$;`);
 console.log('PASS return event projection and cancellation trigger');
