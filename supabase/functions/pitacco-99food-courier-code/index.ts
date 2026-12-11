@@ -32,7 +32,20 @@ Deno.serve(async request=>{
  if(!/^Bearer \S+$/.test(authorization))return reply(request,401,{status:'denied'});
  let input;
  try{const raw=await request.text();if(raw.length>512)throw Error();input=JSON.parse(raw);}catch{return reply(request,400,{status:'invalid_request'});}
- if(!input||typeof input.delivery_id!=='string'||!uuid.test(input.delivery_id)||typeof input.code!=='string'||!/^\d{4}$/.test(input.code)||Object.keys(input).some(k=>!['delivery_id','code'].includes(k)))return reply(request,400,{status:'invalid_request'});
+ if(!input||typeof input.delivery_id!=='string'||!uuid.test(input.delivery_id))return reply(request,400,{status:'invalid_request'});
+ // Authenticated, exact-delivery capability/proof check; no provider POST,
+ // code reservation, or credentials returned. Never use this as a PIN bypass.
+ if(input.operation==='status'&&Object.keys(input).every(k=>['delivery_id','operation'].includes(k))){
+  try{
+   const actor=await authJson('/auth/v1/user',authorization);
+   if(!actor?.id||!uuid.test(actor.id))return reply(request,401,{status:'denied'});
+   const context=await authJson('/rest/v1/rpc/pitacco_99food_driver_context',authorization,{p_delivery:input.delivery_id});
+   if(context?.status==='confirmed')return reply(request,200,{status:'confirmed'});
+   if(context?.status==='ready'&&context.store_id===pilotScope.storeId&&uuid.test(context.order_id||''))return reply(request,200,{status:'ready'});
+   return reply(request,403,{status:'denied'});
+  }catch{return reply(request,503,{status:'unavailable'});}
+ }
+ if(typeof input.code!=='string'||!/^\d{4}$/.test(input.code)||Object.keys(input).some(k=>!['delivery_id','code'].includes(k)))return reply(request,400,{status:'invalid_request'});
  try{
   const result=await verifySandboxCourier({deliveryId:input.delivery_id,code:input.code,authorization},{
    enabled,pilotScope,
