@@ -452,7 +452,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  <p>O pedido só será cancelado no Pitacco após confirmação oficial da 99Food.</p>
  {decision.submitted?<p role="status">{decision.result==='review'?'Solicitação precisa de conferência. Não reenvie.':decision.result==='confirmed'?'Cancelamento confirmado.':'Solicitação registrada. Aguardando confirmação oficial.'}</p>:<>
  {decision.loading?<p>Consultando motivos da 99Food…</p>:<label>Motivo do cancelamento<select required value={decision.reasonId} disabled={!decision.reasons.length} onChange={e=>setDecision({...decision,reasonId:e.target.value,reason:''})}><option value="">Selecione o motivo</option>{decision.reasons.map(r=><option key={r.id} value={String(r.id)}>{r.label}</option>)}</select></label>}
- {decision.reasons.find(r=>String(r.id)===decision.reasonId)?.requires_description&&<label>Descreva o motivo<input required maxLength={200} disabled={decision.loading} value={decision.reason} onChange={e=>setDecision({...decision,reason:e.target.value})}/></label>}
+ {decision.reasonId&&<label>{decision.reasons.find(r=>String(r.id)===decision.reasonId)?.requires_description?'Descreva o motivo (obrigatório)':'Informações adicionais (opcional)'}<input required={Boolean(decision.reasons.find(r=>String(r.id)===decision.reasonId)?.requires_description)} maxLength={200} disabled={decision.loading} value={decision.reason} onChange={e=>setDecision({...decision,reason:e.target.value})}/></label>}
  {decision.error&&<p role="alert">{decision.error}</p>}
  <button className="primary" disabled={busy||decision.loading||!decision.reasons.some(r=>String(r.id)===decision.reasonId&&(!r.requires_description||decision.reason.trim()))}>Solicitar cancelamento na 99Food</button>
  </>}
