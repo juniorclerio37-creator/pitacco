@@ -7,7 +7,11 @@ declare s uuid:=gen_random_uuid(); actor uuid:=gen_random_uuid(); o uuid; old_or
 begin
  insert into auth.users(id,email) values(actor,'sandbox-auto-99food@example.invalid');
  insert into public.stores(id,name) values(s,'99Food auto fixture');
- insert into public.store_members values(s,actor,'gestor');
+ insert into public.store_members(store_id,user_id,role) values(s,actor,'gestor');
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by)
+ select s,v.revision,'free',(now() at time zone 'America/Sao_Paulo')::date-1,x,actor from pitacco_private.plan_catalog_versions v
+ cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x->>'code'='free';
+ assert pitacco_private.control_store_order_gate(s)->>'plan_access'='ready';
  insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
  values(s,'99Food','99food','pending','preparing',192.99,q,r) returning id into o;
  insert into pitacco_private.food99_intake_results(store_id,inbox_id,disposition,order_id) values(s,1,'admitted',o);
@@ -19,16 +23,10 @@ begin
  assert not has_function_privilege('authenticated','pitacco_private.food99_enqueue_automatic(uuid)','EXECUTE');
  update public.acceptance_settings set mode='automatic' where store_id=s and source='99food';
  assert pitacco_private.food99_auto_policy(s);
- if pitacco_private.control_store_order_gate(s)->>'orders_blocked'='false' and pitacco_private.control_store_order_gate(s)->>'plan_access'='ready' then
-  req:=pitacco_private.food99_enqueue_automatic(s);
-  assert req is not null;
-  assert pitacco_private.food99_enqueue_automatic(s) is null;
- else
-  assert pitacco_private.food99_enqueue_automatic(s) is null;
-  -- Independently exercise claim and journal when synthetic commercial gate is closed.
-  insert into pitacco_private.food99_preparation_requests(store_id,order_id,actor_id,action)
-  values(s,o,null,'confirm') returning id into req;
- end if;
+ assert pitacco_private.control_store_order_gate(s)->>'orders_blocked'='false';
+ req:=pitacco_private.food99_enqueue_automatic(s);
+ assert req is not null;
+ assert pitacco_private.food99_enqueue_automatic(s) is null;
  assert (select actor_id is null and state='queued' from pitacco_private.food99_preparation_requests where id=req);
  assert (select status='pending' from public.orders where id=o);
  update public.acceptance_settings set mode='manual' where store_id=s and source='99food';
