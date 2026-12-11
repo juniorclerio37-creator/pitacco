@@ -4,6 +4,7 @@
 // Nothing here enables the receiver, renews credentials or confirms an order.
 import {normalize99FoodOrder,exactId} from './99food-order-core.mjs';
 import {planSandboxAdmission} from './99food-sandbox-admission-plan.mjs';
+import {dispatchFacts} from './99food-sandbox-reconcile.mjs';
 const fail=code=>{throw Error(code)};
 const allowedBlockers=new Set(['operational_admission_unverified','financial_gross_and_fee_contract_unverified']);
 function eventOrderId(d){
@@ -41,12 +42,15 @@ export async function processSandboxNewOrder({pilotScope,event},deps){
  if(plan.order.gross<=0||plan.order.receipt.subtotal<=0)fail('invalid_amount');
  const receipt={...plan.order.receipt,provider_status:100,provider_sandbox:true,provider_settlement_unverified:true,provider_admission_origin:'authenticated_webhook'};
  // Requery immediately before committing. Never infer acceptance from a push.
- const fresh=requireTestOrder(await deps.detail(scope),scope);
+ const freshResponse=await deps.detail(scope);
+ const fresh=requireTestOrder(freshResponse,scope);
  if(fresh.terminal)return {status:'terminal'};
  if(fresh.status!==100||fresh.mode!=='own')return {status:'review'};
  // Trusted adapter must atomically validate inbox identity, account/enrollment,
  // commercial gate, financial base and payment contract, duplicate IDs and
  // isolation from physical devices; never enqueue acceptance in this method.
+ const facts=dispatchFacts(freshResponse,scope);
+ if(facts&&(facts.latitude!==null||facts.deliver_by!==null))receipt.provider_dispatch=facts;
  const result=await deps.admit({scope,eventId:event.id,digest:event.digest,order:{...plan.order,receipt},commissionBaseCents:verified.commission_base_cents});
  if(!['admitted','duplicate','review'].includes(result?.status))fail('admission_unconfirmed');
  return {status:result.status};
