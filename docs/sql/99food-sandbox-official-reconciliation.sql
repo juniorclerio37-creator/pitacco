@@ -89,5 +89,68 @@ begin
 end $status$;
 revoke all on function public.pitacco_99food_cancel_status(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_99food_cancel_status(uuid) to authenticated;
+
+-- Populate only genuine provider facts on the unassigned delivery. The existing
+-- dispatcher remains authoritative and does not group without valid geography.
+create or replace function pitacco_private.food99_apply_dispatch_facts(
+ p_store uuid,p_order uuid,p_request uuid,p_external text,p_expected integer,p_facts jsonb
+) returns jsonb language plpgsql security invoker set search_path='' as $facts$
+declare o public.orders%rowtype; lat double precision; lng double precision; due timestamptz;
+begin
+ if p_store is distinct from '1481c0c6-5b87-4737-9d1a-96ae5c1615d9'::uuid
+ or not exists(select 1 from pitacco_99food_sandbox.account a join pitacco_99food_sandbox.enrollment e using(store_id)
+ where a.store_id=p_store and a.app_id='5764607563784521776' and a.shop_id='5764620088700830453' and a.app_shop_id='10001' and a.revision=3)
+ then return jsonb_build_object('status','review');end if;
+ select * into o from public.orders where id=p_order and store_id=p_store for update;
+ if not found or o.source is distinct from '99food' or o.request_id is distinct from p_request
+ or o.receipt->>'external_order_id' is distinct from p_external or o.receipt->'provider_status' is distinct from to_jsonb(p_expected)
+ or o.receipt->'provider_sandbox' is distinct from 'true'::jsonb or o.receipt->'is_test' is distinct from 'true'::jsonb
+ or o.receipt->'test' is distinct from 'true'::jsonb or o.receipt->>'environment' is distinct from 'sandbox'
+ or o.receipt->>'logistics' is distinct from 'loja' or o.status not in ('pending','accepted') or o.preparation_status='completed'
+ then return jsonb_build_object('status','review');end if;
+ if jsonb_typeof(p_facts->'latitude')='number' and jsonb_typeof(p_facts->'longitude')='number' then
+  lat:=(p_facts->>'latitude')::double precision;lng:=(p_facts->>'longitude')::double precision;
+  if not pitacco_private.group_geo_valid(lat,lng) then lat:=null;lng:=null;end if;
+ end if;
+ if p_facts->>'deliver_by' is not null then
+  due:=(p_facts->>'deliver_by')::timestamptz;
+  if due<=now() or due>now()+interval '24 hours' then due:=null;end if;
+ end if;
+ if lat is not null or due is not null then
+  update public.orders set receipt=receipt||jsonb_build_object('provider_dispatch',
+   coalesce(receipt->'provider_dispatch','{}'::jsonb)||jsonb_strip_nulls(jsonb_build_object('latitude',lat,'longitude',lng,'deliver_by',due,'coordinate_type',p_facts->>'coordinate_type')))
+  where id=o.id and (receipt->'provider_dispatch') is distinct from
+   (coalesce(receipt->'provider_dispatch','{}'::jsonb)||jsonb_strip_nulls(jsonb_build_object('latitude',lat,'longitude',lng,'deliver_by',due,'coordinate_type',p_facts->>'coordinate_type')));
+  update public.deliveries set latitude=case when latitude is null or longitude is null then lat else latitude end,
+   longitude=case when latitude is null or longitude is null then lng else longitude end,deliver_by=coalesce(deliver_by,due)
+  where order_id=o.id and store_id=o.store_id and source='99food' and logistics_provider='loja'
+   and status='pendente' and courier_id is null
+   and ((lat is not null and (latitude is null or longitude is null)) or (due is not null and deliver_by is null));
+ end if;
+ return jsonb_build_object('status','active','coordinates_available',lat is not null,'deadline_available',due is not null);
+end $facts$;
+revoke all on function pitacco_private.food99_apply_dispatch_facts(uuid,uuid,uuid,text,integer,jsonb) from public,anon,authenticated,service_role;
+
+create or replace function pitacco_private.food99_copy_dispatch_facts()
+returns trigger language plpgsql security definer set search_path='' as $copy$
+declare f jsonb; lat double precision; lng double precision; due timestamptz;
+begin
+ if new.source is distinct from '99food' or new.logistics_provider is distinct from 'loja' then return new;end if;
+ select receipt->'provider_dispatch' into f from public.orders where id=new.order_id and store_id=new.store_id
+ and source='99food' and receipt->'provider_sandbox'='true'::jsonb and receipt->'is_test'='true'::jsonb
+ and receipt->'test'='true'::jsonb and receipt->>'environment'='sandbox';
+ if jsonb_typeof(f->'latitude')='number' and jsonb_typeof(f->'longitude')='number' then
+  lat:=(f->>'latitude')::double precision;lng:=(f->>'longitude')::double precision;
+  if pitacco_private.group_geo_valid(lat,lng) and (new.latitude is null or new.longitude is null) then new.latitude:=lat;new.longitude:=lng;end if;
+ end if;
+ if new.deliver_by is null and f->>'deliver_by' is not null then
+  due:=(f->>'deliver_by')::timestamptz;
+  if due>now() and due<=now()+interval '24 hours' then new.deliver_by:=due;end if;
+ end if;
+ return new;
+end $copy$;
+revoke all on function pitacco_private.food99_copy_dispatch_facts() from public,anon,authenticated,service_role;
+create trigger food99_copy_dispatch_facts before insert on public.deliveries for each row execute function pitacco_private.food99_copy_dispatch_facts();
+
 notify pgrst,'reload schema';
 commit;
