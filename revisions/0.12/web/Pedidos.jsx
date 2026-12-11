@@ -286,7 +286,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const waitingReturnCount=allReturns.active.filter(r=>r.state==='at_store').length;
  const returnVisible=mobileLayout||filter==='all'||filter==='delivery';
  const activeReturnCards=returnVisible?returns.active:[];
- return <div className={"pitacco-pedidos windows-cards-only"+(popupLayout?"":" web-compact-orders")+(mobileLayout?" mobile-order-board":"")+(tabletBoard?" mobile-tablet-board":"")} data-layout={!popupLayout&&client&&storeId?layout:"columns"}>
+ return <div className={"pitacco-pedidos windows-cards-only"+(popupLayout?"":" web-compact-orders")+(mobileLayout?" mobile-order-board":"")+(tabletBoard?" mobile-tablet-board":"")} data-order-processing={actingOrder!==null&&busy?"true":undefined} data-layout={!popupLayout&&client&&storeId?layout:"columns"}>
   <header className="pedidos-heading"><div><h2>Pedidos</h2>{mobileLayout?<p className="mobile-order-summary">Acompanhe todas as etapas</p>:<p>Acompanhe e processe os pedidos da sua loja.</p>}</div><span>Pedidos sincronizados com a loja</span>{tabletBoard&&<small className="tablet-acceptance-mode" data-mode={tabletMode}>{tabletModeLabel}</small>}{popupLayout&&onNewOrder&&<button type="button" className="windows-order-create" onClick={onNewOrder}><Plus size={21} aria-hidden="true"/> Novo Pedido</button>}</header>
   {!popupLayout&&client&&storeId&&<nav className="pedidos-layout-switch" aria-label="Visualização dos pedidos">
    <button type="button" className={layout==='columns'?'active':''} aria-pressed={layout==='columns'} onClick={()=>setLayout('columns')}>Colunas</button>
