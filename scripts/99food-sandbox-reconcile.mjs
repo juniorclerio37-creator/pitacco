@@ -24,7 +24,11 @@ try{
   const {rows:requests}=await query("SELECT order_id::text FROM pitacco_private.food99_preparation_requests WHERE store_id=$1::uuid AND action='cancel' AND state IN ('queued','claimed','review')",[scope.storeId]);
   const pending=new Set(requests.map(r=>r.order_id)),selected=rows.filter(o=>pending.has(o.id));
   const rest=rows.filter(o=>!pending.has(o.id));
-  const candidate=selected[0]??(rest.length?rest[Math.floor(Date.now()/15000)%rest.length]:null);
+  const tick=Math.floor(Date.now()/15000);
+  // Alternate priority and general passes; one unresolved request cannot
+  // starve every other order, and no provider POST occurs in this scan.
+  const pool=selected.length&&(!rest.length||tick%2===0)?selected:rest;
+  const candidate=pool.length?pool[Math.floor(tick/2)%pool.length]:null;
   if(!candidate){console.log('99FOOD_RECONCILE idle');}
   else {
    const scoped={...scope,orderId:candidate.receipt.external_order_id};
