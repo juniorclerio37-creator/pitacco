@@ -380,7 +380,7 @@
 
 /* A global action lock prevents duplicate operations without flashing every
    card. Only the order actually being processed gets visual busy feedback. */
-.pitacco-pedidos .pedidos-card:not([data-order-action="pending"]) .pedidos-card-actions>button:disabled {
+.pitacco-pedidos[data-order-processing="true"] .pedidos-card:not([data-order-action="pending"]) .pedidos-card-actions>button:disabled {
  opacity:1;
  transition:none;
 }
