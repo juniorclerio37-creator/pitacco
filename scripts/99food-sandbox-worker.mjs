@@ -31,8 +31,13 @@ async function preflight(){
  if(Number(p.push_devices)!==0||Number(p.print_routes)!==0)throw Error('device_isolation_not_verified');
  return p;
 }
-async function authorize({scope,actorId,localId,action}){
+async function authorize({scope,actorId,localId,action,phase}){
  if(scope.storeId!==pilotScope.storeId||!['confirm','ready'].includes(action))return false;
+ if(actorId===null){
+  if(action!=='confirm')return false;
+  const {rows}=await query("SELECT EXISTS(SELECT 1 FROM pitacco_private.food99_preparation_requests r JOIN pitacco_private.food99_preparation_pilots p ON p.store_id=r.store_id AND p.enabled WHERE r.store_id=$1::uuid AND r.order_id=$2::uuid AND r.action='confirm' AND r.actor_id IS NULL AND r.state='claimed' AND ($3::integer=1 OR (pitacco_private.food99_auto_policy(r.store_id) AND r.created_at>=clock_timestamp()-interval '120 seconds'))) AS allowed",[scope.storeId,localId,phase==='commit'?1:0]);
+  return rows[0]?.allowed===true;
+ }
  const {rows}=await query("SELECT EXISTS(SELECT 1 FROM public.store_members m JOIN auth.users u ON u.id=m.user_id JOIN pitacco_private.food99_preparation_pilots p ON p.store_id=m.store_id AND p.enabled JOIN pitacco_private.food99_preparation_requests r ON r.store_id=m.store_id AND r.actor_id=m.user_id AND r.order_id=$3::uuid AND r.action=$4 AND r.state='claimed' WHERE m.store_id=$1::uuid AND m.user_id=$2::uuid AND m.role='gestor' AND (u.banned_until IS NULL OR u.banned_until<=now())) AS allowed",[scope.storeId,actorId,localId,action]);
  return rows[0]?.allowed===true;
 }
@@ -49,8 +54,11 @@ try{
  else if(Number(p.pilot)!==1){console.log('PILOTO_DESATIVADO');}
  else if(Number(p.reservations)!==0||Number(p.token_seconds)<120){console.log('TOKEN_OU_RESERVA_AGUARDANDO_SEM_CONSUMIR_FILA');}
  else if(Number(p.review)>0){console.log('RECONCILIACAO_PENDENTE_NAO_CONSUMIR_FILA');}
- else if(Number(p.queued)===0){console.log('FILA_VAZIA');}
  else{
+  if(Number(p.queued)===0){
+   const {rows}=await query('SELECT pitacco_private.food99_enqueue_automatic($1::uuid)::text AS id',[pilotScope.storeId]);
+   if(!rows[0]?.id){console.log('FILA_VAZIA');process.exit(0);}
+  }
   const result=await processPreparationRequest({query,pilotScope,enabled:true,authorize,legacyJournalExists,getMasterKey:async()=>docker(['exec','supabase-edge-functions','printenv','PITACCO_INTEGRATION_MASTER_KEY'],'')});
   console.log('99FOOD_RESULTADO',result.status);
  }
