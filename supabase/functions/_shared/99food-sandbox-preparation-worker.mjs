@@ -16,7 +16,7 @@ export async function processPreparationRequest({query,pilotScope,enabled=false,
   if(orders.length!==1)throw Error('order_scope');
   const scope={...pilotScope,orderId:orders[0].external_id};
   const adapter=createSandboxPreparationAdapter({query,pilotScope:scope,enabled,getMasterKey,authorize,legacyJournalExists,fetchImpl});
-  const result=await executeSandboxAction({scope,localId:r.order_id,actorId:r.actor_id,action:r.action},adapter);
+  const result=await executeSandboxAction({scope,localId:r.order_id,actorId:r.actor_id,action:r.action,automatic:r.actor_id===null},adapter);
   if(result.status==='confirmed')status='confirmed';
  }catch{/* Never leak tokens, provider bodies or private order data. */}
  const {rows:done}=await query('SELECT pitacco_private.food99_finish_preparation($1::uuid,$2) AS ok',[r.id,status]);
