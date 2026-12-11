@@ -18,6 +18,14 @@ export default function Operations({client,storeId,view,manager,onNavigate}){
  const [orderBadges,setOrderBadges]=useState([]),[ownDeliveryCodes,setOwnDeliveryCodes]=useState({}),[paymentSummary,setPaymentSummary]=useState([]),[paymentOrder,setPaymentOrder]=useState(null),[paymentAmount,setPaymentAmount]=useState(''),[paymentMethod,setPaymentMethod]=useState('dinheiro'),[paymentReference,setPaymentReference]=useState('');
  const seen=useRef(new Set()),soundRef=useRef(false),notifySeen=useRef(new Set());
  useEffect(()=>{soundRef.current=sound},[sound]);
+ // The dispatch dialog must never keep offering an already cancelled order.
+ const liveDetail=detail&&orders.find(o=>o.id===detail.id&&o.store_id===storeId);
+ useEffect(()=>{
+  if(detail?.source==='99food'&&liveDetail?.status==='cancelled'){
+   setDetail(null);setDispatchOnly(false);
+  }
+ },[detail?.id,detail?.source,liveDetail?.status]);
+
  const rpc=async(name,args)=>{const {data,error}=await client.rpc(name,args);if(error)throw error;return data};
  async function act(fn){setBusy(true);setError('');try{await fn()}catch(e){setError(e.message||String(e))}finally{setBusy(false)}}
  useEffect(()=>{
@@ -198,6 +206,6 @@ export default function Operations({client,storeId,view,manager,onNavigate}){
  {settingsTab==='Alertas e aplicativo'&&<div className="panel"><h3>Preferências do aplicativo</h3>{desktop?<><label className="toggle"><input type="checkbox" checked={autoStart} onChange={e=>{const value=e.target.checked;act(async()=>{await invoke('set_autostart',{enabled:value});setAutoStart(value)})}}/>Iniciar com o Windows</label><div className="quick-actions"><button onClick={()=>act(()=>invoke('notify',{message:'Teste de notificação do Pitacco.'}))}>Testar notificação e som</button><button className="secondary" disabled={busy} onClick={()=>act(async()=>{const result=await invoke('check_update');setStatus(String(result||'Verificação concluída.'))})}>Verificar atualização assinada</button></div><p>Ao fechar a janela, o Pitacco permanece na bandeja do Windows.</p></>:<label className="toggle"><input type="checkbox" checked={sound} onChange={e=>setSound(e.target.checked)}/>Ativar som nesta página</label>}</div>}
  </>}
  {paymentOrder&&<div className="payment-modal-backdrop" role="presentation"><section className="panel payment-modal" role="dialog" aria-modal="true" aria-label="Registrar recebimento"><h3>Registrar recebimento</h3><p>Pedido #{paymentOrder.id.slice(0,8)} · {currency(paymentOrder.gross)}</p><p className="hint">Registre somente dinheiro ou pagamento que você já conferiu. Selecionar Pix ou cartão aqui não realiza cobrança nem consulta a operadora.</p><form onSubmit={registerPayment}><label className="field">Valor recebido<input type="number" min="0.01" step="0.01" required value={paymentAmount} onChange={e=>setPaymentAmount(e.target.value)}/></label><label className="field">Forma de pagamento<select value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)}><option value="dinheiro">Dinheiro recebido</option><option value="pix">Pix confirmado manualmente</option><option value="cartao_debito">Débito confirmado</option><option value="cartao_credito">Crédito confirmado</option><option value="outro">Outro recebimento confirmado</option></select></label><label className="field">Referência / observação<input maxLength={120} value={paymentReference} onChange={e=>setPaymentReference(e.target.value)} placeholder="Opcional"/></label><div className="quick-actions"><button disabled={busy}>Confirmar recebimento</button><button className="secondary" type="button" onClick={()=>setPaymentOrder(null)}>Cancelar</button></div></form></section></div>}
- {detail&&<DeliveryDialog key={detail.id} client={client} storeId={storeId} order={detail} dispatchOnly={dispatchOnly} onClose={()=>setDetail(null)}/>}
+ {detail&&<DeliveryDialog key={detail.id} client={client} storeId={storeId} order={liveDetail||detail} dispatchOnly={dispatchOnly} onClose={()=>setDetail(null)}/>}
  </section>
 }
