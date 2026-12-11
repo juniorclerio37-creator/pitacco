@@ -207,6 +207,8 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const canCancelOwnOrder=o=>o?.source==='proprio'&&['analysis','scheduled','preparing','ready','delivery'].includes(stage(o))&&['pending','accepted'].includes(o.status);
  const canCancelOwn=canCancelOwnOrder(current);
  function openOwnCancel(order){if(!canCancelOwnOrder(order))return;setSelected(order.id);setDecision({id:order.id,status:'cancelled',reason:''});}
+ const canCancel99Food=o=>o?.source==='99food'&&o.receipt?.provider_sandbox===true&&o.receipt?.is_test===true&&o.receipt?.logistics==='loja'&&['pending','accepted'].includes(o.status)&&['analysis','preparing','ready','delivery'].includes(stage(o));
+ function open99FoodCancel(o){if(!canCancel99Food(o))return;setSelected(o.id);setDecision({id:o.id,status:'99food',reason:'',loading:false,error:'',submitted:false});}
  const canCancelIfood=current?.source==='ifood'&&['pending','accepted'].includes(current.status)&&['analysis','preparing','ready','delivery'].includes(stage(current));
  const waitingIfood=current?.source==='ifood'&&current.status==='pending';
  const ifoodRequestPending=waitingIfood&&current.receipt?.ifood_manual_accept==='requested';
@@ -326,6 +328,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
      {canCancelOwnOrder(o)&&<button type="button" className="secondary pedidos-card-cancel" disabled={busy||!onDecision} onClick={()=>openOwnCancel(o)}>Cancelar</button>}
     </div>}
     {o.source==='99food'&&o.status==='pending'&&o.receipt?.provider_sandbox===true&&o.receipt?.is_test===true&&<div className="pedidos-card-actions"><button type="button" className="primary pedidos-step-button" disabled={busy||!onAccept99Food||acceptMode99Food==='automatic'} onClick={()=>onAccept99Food?.(o.id)}>Aceitar</button>{acceptMode99Food==='automatic'&&<span role="status">Aceite automático ativo · aguardando 99Food</span>}</div>}
+    {o.status==='pending'&&canCancel99Food(o)&&<div className="pedidos-card-actions"><button type="button" className="secondary pedidos-card-cancel" disabled={busy||!client} onClick={()=>open99FoodCancel(o)}>Cancelar</button></div>}
     {o.source==='ifood'&&o.status==='pending'&&<div className="pedidos-card-actions">
      <button type="button" className="primary" disabled={busy||o.status!=='pending'||(acceptMode==='automatic'&&!scheduleInfo(o))||!onAcceptIfood||ifoodAcceptExpired(o)||o.receipt?.ifood_manual_accept==='requested'||o.receipt?.ifood_manual_cancel==='requested'} onClick={()=>onAcceptIfood?.(o.id)}>Aceitar</button>
      <button type="button" className="secondary pedidos-reject-button" disabled={busy||o.status!=='pending'||!onRejectIfood||!onGetIfoodReasons||o.receipt?.ifood_manual_accept==='requested'||o.receipt?.ifood_manual_cancel==='requested'} onClick={()=>void openIfoodReject(o)}>Recusar</button>
@@ -337,6 +340,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
     {o.status==='pending'&&stage(o)!=='analysis'&&canCancelOwnOrder(o)&&<div className="pedidos-card-actions"><button type="button" className="secondary pedidos-card-cancel" disabled={busy||!onDecision} onClick={()=>openOwnCancel(o)}>Cancelar</button></div>}
     {o.status==='accepted'&&!terminal.has(stage(o))&&<div className="pedidos-card-actions">
      {canCancelOwnOrder(o)&&<button type="button" className="secondary pedidos-card-cancel" disabled={busy||!onDecision} onClick={()=>openOwnCancel(o)}>Cancelar</button>}
+     {canCancel99Food(o)&&<button type="button" className="secondary pedidos-card-cancel" disabled={busy||!client} onClick={()=>open99FoodCancel(o)}>Cancelar</button>}
      {o.source==='ifood'&&['preparing','ready','delivery'].includes(stage(o))&&
       (o.receipt?.ifood_manual_cancel==='requested'?<span role="status">Cancelamento solicitado ao iFood</span>:
        <button type="button" className="secondary pedidos-card-cancel" title="Cancelar pedido no iFood" aria-label="Cancelar pedido no iFood" disabled={busy||!onRejectIfood||!onGetIfoodReasons} onClick={()=>void openIfoodReject(o)}>Cancelar</button>)}
@@ -380,7 +384,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
    courierName={couriers.find(courier=>courier.id===currentDelivery?.courier_id)?.name}
    onClose={closeDetails} actionError={actionError}
    decisionOpen={decision?.id===current.id} actions={<>
-{['99food','keeta'].includes(current.source)&&!terminal.has(stage(current))&&<p className="order-detail-note">Para cancelar, use o painel oficial da plataforma. O Pitacco não possui cancelamento integrado confirmado para esta origem.</p>}{(currentDelivery||current.receipt?.logistics!=='retirada')&&<button className="secondary" onClick={()=>onDetail(current)}>Entrega e entregador</button>}
+{(current.source==='keeta'||(current.source==='99food'&&!canCancel99Food(current)))&&!terminal.has(stage(current))&&<p className="order-detail-note">Para cancelar, use o painel oficial da plataforma. O Pitacco não possui cancelamento integrado confirmado para esta origem.</p>}{(currentDelivery||current.receipt?.logistics!=='retirada')&&<button className="secondary" onClick={()=>onDetail(current)}>Entrega e entregador</button>}
 {current.status==='accepted'&&<button className="secondary" disabled={busy} onClick={()=>onReprint(current.id)}>🖨️ {manualPrint?'Imprimir no navegador':'Reimprimir'}</button>}
 {current.source==='99food'&&current.status==='pending'&&current.receipt?.provider_sandbox===true&&current.receipt?.is_test===true&&<>{acceptMode99Food==='automatic'?<p role="status">Aceite automático ativo · aguardando 99Food</p>:<button className="primary" disabled={busy||!onAccept99Food} onClick={()=>onAccept99Food?.(current.id)}>Aceitar pedido na 99Food</button>}</>}
 {stage(current)==='preparing'&&current.status==='accepted'&&<button className="primary" disabled={busy} onClick={()=>onReady(current.id)}>Marcar pronto</button>}
@@ -390,7 +394,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
 {canDecide&&<>
  <button className="primary" disabled={busy} onClick={()=>onAccept(current.id)}>{scheduleInfo(current)?'Aceitar pedido':'Aceitar e iniciar preparo'}</button>
  <button type="button" className="secondary" disabled={busy} onClick={()=>setDecision({id:current.id,status:'rejected',reason:''})}>Recusar pedido</button>
- </>}{canCancelOwn&&<button type="button" className="secondary" disabled={busy||!onDecision} onClick={()=>openOwnCancel(current)}>Cancelar</button>}{waitingIfood&&!ifoodRequestPending&&!ifoodCancelPending&&(acceptMode!=='automatic'||scheduleInfo(current))&&<>
+ </>}{canCancel99Food(current)&&<button type="button" className="secondary" disabled={busy||!client} onClick={()=>open99FoodCancel(current)}>Cancelar</button>}{canCancelOwn&&<button type="button" className="secondary" disabled={busy||!onDecision} onClick={()=>openOwnCancel(current)}>Cancelar</button>}{waitingIfood&&!ifoodRequestPending&&!ifoodCancelPending&&(acceptMode!=='automatic'||scheduleInfo(current))&&<>
  { !ifoodExpired&&<button className="primary" disabled={busy||!onAcceptIfood} onClick={()=>onAcceptIfood?.(current.id)}>Aceitar pedido no iFood</button>}
  </>}{canCancelIfood&&!ifoodRequestPending&&!ifoodCancelPending&&<button type="button" className="secondary" disabled={busy||!onRejectIfood||!onGetIfoodReasons} aria-label="Cancelar pedido no iFood" onClick={()=>void openIfoodReject(current)}>Cancelar</button>}
   </>}>
@@ -424,6 +428,25 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  </label>}
  <button className="primary" disabled={busy||decision.loading||!decision.reason||Boolean(decision.error)}>Solicitar cancelamento no iFood</button>
  <button type="button" className="secondary" disabled={busy} onClick={()=>setDecision(null)}>Voltar</button>
+ </form>}{decision?.id===current.id&&decision.status==='99food'&&<form className="order-detail-decision" tabIndex={-1} onSubmit={async e=>{
+ e.preventDefault();if(decision.loading||decision.submitted||decision.reason.trim().length<3)return;
+ const id=current.id;
+ setDecision(previous=>previous?.id===id?{...previous,loading:true,error:''}:previous);
+ try{
+  const {data,error}=await client.rpc('pitacco_99food_request_cancel',{p_order:id,p_reason:decision.reason.trim()});
+  if(error)throw error;
+  if(!['queued','claimed','confirmed','review'].includes(data?.status))throw Error('Solicitação não confirmada.');
+  setDecision(previous=>previous?.id===id&&previous.status==='99food'?{...previous,loading:false,submitted:true,error:'',result:data.status}:previous);
+ }catch(error){setDecision(previous=>previous?.id===id&&previous.status==='99food'?{...previous,loading:false,error:error.message||'Não foi possível solicitar o cancelamento.'}:previous);}
+ }}>
+ <h4>Cancelar pedido na 99Food</h4>
+ <p>O pedido só será cancelado no Pitacco após confirmação oficial da 99Food.</p>
+ {decision.submitted?<p role="status">{decision.result==='review'?'Solicitação precisa de conferência. Não reenvie.':decision.result==='confirmed'?'Cancelamento confirmado.':'Solicitação registrada. Aguardando confirmação oficial.'}</p>:<>
+ <label>Motivo do cancelamento<input required minLength={3} maxLength={200} disabled={decision.loading} value={decision.reason} onChange={e=>setDecision({...decision,reason:e.target.value})}/></label>
+ {decision.error&&<p role="alert">{decision.error}</p>}
+ <button className="primary" disabled={busy||decision.loading||decision.reason.trim().length<3}>Solicitar cancelamento na 99Food</button>
+ </>}
+ <button type="button" className="secondary" disabled={decision.loading} onClick={()=>setDecision(null)}>{decision.submitted?'Fechar':'Voltar'}</button>
  </form>}{decisionApplies&&<form className="order-detail-decision" tabIndex={-1} onSubmit={async event=>{
  event.preventDefault();
  const ok=await onDecision(current.id,decision.status,decision.reason);if(ok)setDecision(null);
