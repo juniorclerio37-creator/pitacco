@@ -70,6 +70,35 @@ async function forwardMercadoPago(request,env,respond,fetcher,environment){
   return respond([400,401].includes(upstream.status)?upstream.status:503,{error:'event_not_acknowledged'});
  }catch{return respond(503,{error:'receiver_unavailable'})}
 }
+async function forward99FoodSandbox(request,env,respond,fetcher){
+ const key=env.PITACCO_99FOOD_SANDBOX_RELAY_KEY;
+ if(typeof key!=='string'||!/^[A-Za-z0-9_-]{43,128}$/.test(key))return respond(503,{errno:1,errmsg:'receiver_unavailable'});
+ const headers={'x-pitacco-99food-relay-key':key,'user-agent':'Pitacco-Webhook/1.0','accept':'application/json'};
+ let body;
+ if(request.method==='POST'){
+  const sig=request.headers.get('didi-header-sign');
+  if(!sig||!/^[a-fA-F0-9]{32}$/.test(sig))return respond(401,{errno:1,errmsg:'invalid_signature'});
+  const enc=request.headers.get('content-encoding');
+  if(enc&&enc.toLowerCase()!=='identity')return respond(415,{errno:1,errmsg:'unsupported_encoding'});
+  const reader=request.body?.getReader();if(!reader)return respond(400,{errno:1,errmsg:'invalid_body'});
+  const chunks=[];let size=0;
+  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>1048576)return respond(413,{errno:1,errmsg:'payload_too_large'});chunks.push(value)}body=new Uint8Array(size);let off=0;for(const chunk of chunks){body.set(chunk,off);off+=chunk.length}}catch{return respond(400,{errno:1,errmsg:'invalid_body'})}finally{void reader.cancel().catch(()=>{});reader.releaseLock()}
+  headers['didi-header-sign']=sig;headers['content-type']=request.headers.get('content-type')||'application/json';
+ }
+ try{
+  const r=await fetcher('https://api.pitacco.com.br/functions/v1/integration-99food-sandbox-webhook/sandbox',{method:request.method==='HEAD'?'GET':request.method,headers,body,redirect:'manual',signal:AbortSignal.timeout(10000)});
+  if(r.status>=300&&r.status<400)return respond(503,{errno:1,errmsg:'receiver_redirect_refused'});
+  if(!r.headers.get('content-type')?.includes('application/json'))return respond(503,{errno:1,errmsg:'receiver_unavailable'});
+  const d=await r.json();
+  if(request.method!=='POST'){
+   if(r.status!==200||d?.protocol!=='pitacco-99food-receiver-v1'||d.environment!=='sandbox'||typeof d.ready!=='boolean')return respond(503,{errno:1,errmsg:'receiver_not_confirmed'});
+   return respond(200,{protocol:'pitacco-webhook-bootstrap-v1',provider:'99food',environment:'sandbox',reachable:true,accepts_events:d.ready,provider_verified:false});
+  }
+  if(r.status===200&&d?.errno===0&&d.errmsg==='ok')return respond(200,{errno:0,errmsg:'ok'});
+  return respond([400,401,413,415].includes(r.status)?r.status:503,{errno:1,errmsg:'event_not_acknowledged'});
+ }catch{return respond(503,{errno:1,errmsg:'receiver_unavailable'})}
+}
+
 export function handleIntegrationBootstrap(request,env={},fetcher=fetch){
  const url=new URL(request.url);
  if(url.hostname!=='pitacco.com.br'||!url.pathname.startsWith('/api/integrations/webhooks/'))return null;
@@ -91,6 +120,7 @@ export function handleIntegrationBootstrap(request,env={},fetcher=fetch){
  }
  if(url.protocol!=='https:'||!match||!providers.has(match[1])||url.search)return respond(404,{error:'not_found'});
  const [,provider,environment]=match;
+ if(provider==='99food'&&environment==='sandbox'&&['GET','HEAD','POST'].includes(request.method))return forward99FoodSandbox(request,env,respond,fetcher);
  if(environment==='sandbox'&&relayTarget(env,provider)&&['GET','POST'].includes(request.method))return forward(request,env,provider,respond,fetcher);
  if(request.method==='GET'||request.method==='HEAD')return respond(200,{protocol:'pitacco-webhook-bootstrap-v1',provider,environment,reachable:true,accepts_events:false,provider_verified:false});
  // No body read, no logging, no upstream call, no acknowledgement of business events.

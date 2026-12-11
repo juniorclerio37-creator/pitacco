@@ -11,6 +11,10 @@ test('99Food webhook precedes provider registration and credentials; other provi
  assert.equal(onboardingFor('mercado-pago').steps[1].title,'Retorno OAuth');
  assert.equal(onboardingFor('toString'),null);
 });
+const sandbox99FoodEnv={PITACCO_99FOOD_SANDBOX_RELAY_KEY:'a'.repeat(43)};
+const disabled99FoodReceiver=()=>Response.json({
+ protocol:'pitacco-99food-receiver-v1',environment:'sandbox',ready:false,
+});
 test('bootstrap URLs match deployed handler contract and isolate environments',async()=>{
  for(const provider of ['99food','99entrega','uber-direct','lalamove','pagbank','mercado-pago','asaas']){
   const testUrl=proposedWebhookUrl(provider,'sandbox'),liveUrl=proposedWebhookUrl(provider,'production');
@@ -18,7 +22,7 @@ test('bootstrap URLs match deployed handler contract and isolate environments',a
   for(const env of ['sandbox','production']){
    const url=proposedWebhookUrl(provider,env);
    assert.equal(url,bootstrapUrl(provider,env));
-   const response=handleIntegrationBootstrap(new Request(url,{headers:{Origin:'https://admin.pitacco.com.br'}}));
+   const response=await handleIntegrationBootstrap(new Request(url,{headers:{Origin:'https://admin.pitacco.com.br'}}),sandbox99FoodEnv,disabled99FoodReceiver);
    assert.equal(response.status,200);
    assert.equal(response.headers.get('access-control-allow-origin'),'https://admin.pitacco.com.br');
    assert.equal(response.headers.get('cache-control'),'no-store');
@@ -26,7 +30,7 @@ test('bootstrap URLs match deployed handler contract and isolate environments',a
    assert.ok(validBootstrapReceipt(data,provider,env));
    assert.equal(validBootstrapReceipt({...data,provider_verified:true},provider,env),false);
    assert.equal(validBootstrapReceipt({...data,environment:'unknown'},provider,env),false);
-   const post=handleIntegrationBootstrap(new Request(url,{method:'POST',body:'{"event":"fake"}'}));
+   const post=await handleIntegrationBootstrap(new Request(url,{method:'POST',body:'{"event":"fake"}'}));
    assert.equal(post.status,503);
   }
  }
@@ -34,12 +38,13 @@ test('bootstrap URLs match deployed handler contract and isolate environments',a
  assert.equal(proposedWebhookUrl('unknown','production'),null);
  assert.equal(proposedWebhookUrl('99food','other'),null);
 });
-test('bootstrap rejects unknown routes and never serves unrelated existing routes',()=>{
+test('bootstrap rejects unknown routes and never serves unrelated existing routes',async()=>{
  const url=proposedWebhookUrl('99food','sandbox');
  assert.equal(handleIntegrationBootstrap(new Request(url+'?foo=bar')).status,404);
  assert.equal(handleIntegrationBootstrap(new Request(url.replace('99food','unknown'))).status,404);
  assert.equal(handleIntegrationBootstrap(new Request(url,{method:'PUT'})).status,405);
- assert.equal(handleIntegrationBootstrap(new Request(url,{headers:{Origin:'https://example.invalid'}})).headers.get('access-control-allow-origin'),null);
+ const crossOrigin=await handleIntegrationBootstrap(new Request(url,{headers:{Origin:'https://example.invalid'}}),sandbox99FoodEnv,disabled99FoodReceiver);
+ assert.equal(crossOrigin.headers.get('access-control-allow-origin'),null);
  assert.equal(handleIntegrationBootstrap(new Request('https://pitacco.com.br/cardapio/')),null);
  assert.equal(handleIntegrationBootstrap(new Request(url.replace('pitacco.com.br','app.pitacco.com.br'))),null);
 });
