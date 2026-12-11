@@ -41,6 +41,10 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
   },
   detail:transport.detail,
   send:transport.send,
+  async beforeAutomaticSend(input){
+   if(input.actorId!==null||input.action!=='confirm')return false;
+   await permitted(input);await readAccount(input.scope);return true;
+  },
   async reserve(input){
    await permitted(input);await readAccount(input.scope);
    if(input.expectedLocalState!==input.expectedProviderState)fail('provider_state_conflict');
@@ -64,7 +68,7 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
    return r[0]?.ok===true;
   },
   async commit(input){
-   await permitted(input);await readAccount(input.scope);
+   await permitted({...input,phase:'commit'});await readAccount(input.scope);
    if(courierDeliveryId){
     const r=await rows('SELECT pitacco_private.food99_commit_delivery_code($1::uuid,$2::uuid,$3::integer) AS ok',[input.reservationId,courierDeliveryId,input.providerStatus]);
     return r[0]?.ok===true;
