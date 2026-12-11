@@ -66,12 +66,13 @@ export async function executeSandboxAction({scope,localId,actorId,action,code,re
  await adapter.record({...evidence,state:'api_acknowledged'});
  let after;
  try { after = official(await adapter.detail(scope),scope); } catch {
-  await adapter.record({...evidence,state:'unconfirmed'});
+  // Preserve a durable positive PIN acknowledgement for a later GET-only recovery.
+  if(action!=='verify_code')await adapter.record({...evidence,state:'unconfirmed'});
   return {status:'reconciliation_required'};
  }
  const expected = action==='confirm'?[200]:action==='ready'?[400,500]:[600];
  if (action==='cancel'?after.state!=='cancelled':!expected.includes(after.status)) {
-  await adapter.record({...evidence,state:'unconfirmed',providerStatus:after.status});
+  if(action!=='verify_code')await adapter.record({...evidence,state:'unconfirmed',providerStatus:after.status});
   return {status:'reconciliation_required'};
  }
  // Commit must revalidate the reservation and local row, atomically. Ready
