@@ -9,8 +9,9 @@ const fail=code=>{throw Error(code)};
 const keys=['environment','storeId','appId','shopId','appShopId','revision'];
 const scopeValues=s=>[s.storeId,s.appId,s.shopId,s.appShopId,s.revision];
 const accountSql="SELECT a.store_id::text AS store_id,a.app_id::text AS app_id,a.shop_id::text AS shop_id,a.app_shop_id::text AS app_shop_id,a.revision,t.token_cipher,t.expiration_raw FROM pitacco_99food_sandbox.account a JOIN pitacco_99food_sandbox.token_cache t USING(store_id,revision) WHERE a.store_id=$1::uuid AND a.app_id=$2 AND a.shop_id=$3 AND a.app_shop_id=$4 AND a.revision=$5 AND EXISTS(SELECT 1 FROM pitacco_99food_sandbox.enrollment e WHERE e.store_id=a.store_id) AND NOT EXISTS(SELECT 1 FROM pitacco_99food_sandbox.token_gate g WHERE g.app_id=a.app_id AND g.reserved_until>clock_timestamp()) AND pitacco_private.control_store_order_gate(a.store_id)->>'orders_blocked'='false' AND pitacco_private.control_store_order_gate(a.store_id)->>'plan_access'='ready' LIMIT 2";
-export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,getMasterKey,authorize,legacyJournalExists,fetchImpl}){
+export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,getMasterKey,authorize,legacyJournalExists,fetchImpl,courierDeliveryId=null}){
  if(enabled!==true||pilotScope?.environment!=='sandbox'||![query,getMasterKey,authorize,legacyJournalExists].every(x=>typeof x==='function'))fail('worker_disabled');
+ if(courierDeliveryId!==null&&(typeof courierDeliveryId!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(courierDeliveryId)))fail('invalid_delivery');
  const check=s=>{if(!keys.every(k=>s?.[k]===pilotScope[k]))fail('pilot_scope_mismatch');return sandboxRequestId(s)};
  const rows=async(q,p)=>(await query(q,p)).rows;
  const readAccount=async s=>{check(s);const a=await rows(accountSql,scopeValues(s));if(a.length!==1)fail('sandbox_account_or_token_unavailable');return a[0]};
@@ -31,7 +32,7 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
   }catch{fail('token_decryption_failed')}finally{master?.fill(0);key?.fill(0);plain?.fill(0);}
  };
  const transport=createSandboxTransport({getToken,...(fetchImpl?{fetchImpl}:{})});
- const permitted=async input=>{check(input.scope);if(!['confirm','ready'].includes(input.action)||await authorize(input)!==true)fail('not_authorized')};
+ const permitted=async input=>{check(input.scope);if(!(courierDeliveryId?input.action==='verify_code':['confirm','ready'].includes(input.action))||await authorize({...input,deliveryId:courierDeliveryId})!==true)fail('not_authorized')};
  return {
   async authorizeAndLoad(input){
    await permitted(input);await readAccount(input.scope);
@@ -45,6 +46,10 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
    if(input.expectedLocalState!==input.expectedProviderState)fail('provider_state_conflict');
    // Existing VPS scripts use filesystem reservations; never resend one.
    if(await legacyJournalExists(input)!==false)return {acquired:false};
+   if(courierDeliveryId){
+    const a=await rows('SELECT pitacco_private.food99_reserve_delivery_code($1::uuid,$2::uuid,$3::uuid,$4,$5::uuid,$6::uuid,$7::integer)::text AS id',[input.scope.storeId,input.localId,check(input.scope),input.scope.orderId,input.actorId,courierDeliveryId,input.expectedProviderState]);
+    return {acquired:!!a[0]?.id,id:a[0]?.id??null};
+   }
    const a=await rows('SELECT pitacco_private.food99_reserve_action($1::uuid,$2::uuid,$3::uuid,$4,$5::uuid,$6,$7::integer)::text AS id',[input.scope.storeId,input.localId,check(input.scope),input.scope.orderId,input.actorId,input.action,input.expectedProviderState]);
    return {acquired:!!a[0]?.id,id:a[0]?.id??null};
   },
@@ -53,8 +58,17 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
    const r=await rows('SELECT pitacco_private.food99_record_action($1::uuid,$2,$3::integer,$4::integer) AS ok',[input.reservationId,input.state,input.state==='api_acknowledged'?0:input.providerErrno??null,input.providerStatus??null]);
    if(r[0]?.ok!==true)fail('journal_record_failed');
   },
+  async rejectInvalidCode(input){
+   check(input.scope);if(!courierDeliveryId||input.action!=='verify_code')return false;
+   const r=await rows('SELECT pitacco_private.food99_record_invalid_code($1::uuid,$2::integer,$3::integer) AS ok',[input.reservationId,input.providerErrno,input.providerStatus]);
+   return r[0]?.ok===true;
+  },
   async commit(input){
    await permitted(input);await readAccount(input.scope);
+   if(courierDeliveryId){
+    const r=await rows('SELECT pitacco_private.food99_commit_delivery_code($1::uuid,$2::uuid,$3::integer) AS ok',[input.reservationId,courierDeliveryId,input.providerStatus]);
+    return r[0]?.ok===true;
+   }
    const r=await rows('SELECT pitacco_private.food99_commit_preparation($1::uuid,$2::integer) AS ok',[input.reservationId,input.providerStatus]);
    return r[0]?.ok===true;
   }
