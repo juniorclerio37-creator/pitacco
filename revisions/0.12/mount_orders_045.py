@@ -21,7 +21,7 @@ policy_hook=""" const [dispatchPolicy,setDispatchPolicy]=useState('manual');
 s=s.replace(policy_anchor,policy_hook+policy_anchor,1)
 needle=" {manager&&desktop&&view==='Pedidos'&&<div className=\"operational-overview\""
 assert s.count(needle)==1
-mount=""" {manager&&view==='Pedidos'&&<Pedidos client={client} storeId={storeId} orders={orders} popupLayout={desktop} deliveries={deliveryRows} couriers={courierRows} badges={orderBadges} acceptMode={settings.find(s=>s.source==='ifood'&&s.enabled)?.mode||'manual'} dispatchMode={dispatchPolicy} stage={stage} busy={busy} actionError={error} onAccept={id=>act(()=>rpc('accept_order',{p_order:id}))} onAccept99Food={id=>act(async()=>{
+mount=""" {manager&&view==='Pedidos'&&<Pedidos client={client} storeId={storeId} orders={orders} popupLayout={desktop} deliveries={deliveryRows} couriers={courierRows} badges={orderBadges} acceptMode={settings.find(s=>s.source==='ifood'&&s.enabled)?.mode||'manual'} acceptMode99Food={settings.find(s=>s.source==='99food'&&s.enabled)?.mode||'manual'} dispatchMode={dispatchPolicy} stage={stage} busy={busy} actionError={error} onAccept={id=>act(()=>rpc('accept_order',{p_order:id}))} onAccept99Food={id=>act(async()=>{
  const result=await rpc('pitacco_99food_request_preparation',{p_order:id,p_action:'confirm'});
  if(result?.status==='review')throw Error('A ação 99Food precisa de reconciliação. Não reenvie.');
  if(!['queued','claimed','confirmed'].includes(result?.status))throw Error('Ação 99Food não confirmada.');
