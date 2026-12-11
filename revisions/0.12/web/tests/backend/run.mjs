@@ -407,4 +407,8 @@ console.log('PASS compact return historic price and permission validation');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/own-return-public-cancelled.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('own-return-public-cancelled.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS public cancellation priority and completed return privacy');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-intake.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-cancellation.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('99food-sandbox-cancellation.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS 99Food official cancellation and physical return');
 await db.close();
