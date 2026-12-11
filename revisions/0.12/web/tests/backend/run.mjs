@@ -414,4 +414,7 @@ console.log('PASS 99Food official cancellation and physical return');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-auto-accept.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('99food-sandbox-auto-accept.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS 99Food automatic acceptance policy and journal identity');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-merchant-cancel.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('99food-sandbox-merchant-cancel.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS 99Food merchant cancellation queue and proof');
 await db.close();
