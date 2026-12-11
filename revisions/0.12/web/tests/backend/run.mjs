@@ -420,5 +420,7 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-offici
 await db.exec(await fs.readFile(new URL('99food-sandbox-official-reconciliation.test.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-manual-dispatch.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('99food-sandbox-manual-dispatch.test.sql',fixtureDirectory),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-authorized-test-courier.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('99food-sandbox-authorized-test-courier.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS 99Food merchant cancellation queue and proof');
 await db.close();
