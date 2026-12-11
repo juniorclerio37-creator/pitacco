@@ -2,7 +2,7 @@
 // current account/token before every request. Never send credentials to a client.
 import {exactId} from './99food-order-core.mjs';
 const origin='https://openapi.99food.com';
-const paths=Object.freeze({confirm:'/v1/order/order/confirm',ready:'/v1/order/order/ready',verify_code:'/v1/order/selfdelivery/verifyDeliveryCode'});
+const paths=Object.freeze({confirm:'/v1/order/order/confirm',ready:'/v1/order/order/ready',verify_code:'/v1/order/selfdelivery/verifyDeliveryCode',cancel:'/v1/order/order/cancel'});
 const fail=code=>{throw Error(code)};
 function exactJson(raw){
  JSON.parse(raw);
@@ -40,10 +40,16 @@ export function createSandboxTransport({getToken,fetchImpl=fetch}){
    const params=plan.parameters;
    if(!params||typeof params!=='object'||Array.isArray(params))fail('invalid_action_plan');
    const isCode=plan.path===paths.verify_code;
-   if(isCode?Object.keys(params).length!==1||!Number.isSafeInteger(params.delivery_code)||params.delivery_code<0||params.delivery_code>9999:Object.keys(params).length!==0)fail('invalid_action_parameters');
+   const isCancel=plan.path===paths.cancel;
+   if(isCancel){
+    if(![1010,1020,1030,1040,1050,1060,1070,1071,1072,1073,1074,1080].includes(params.reason_id)
+     ||Object.keys(params).some(k=>!['reason_id','reason'].includes(k))
+     ||(params.reason!==undefined&&(typeof params.reason!=='string'||!params.reason.trim()||params.reason.length>200))
+     ||(params.reason_id===1080&&!params.reason))fail('invalid_action_parameters');
+   }else if(isCode?Object.keys(params).length!==1||!Number.isSafeInteger(params.delivery_code)||params.delivery_code<0||params.delivery_code>9999:Object.keys(params).length!==0)fail('invalid_action_parameters');
    const auth=await token(scope);
    // The provider uses a numeric int64 ID. Never cast it to JS Number.
-   const body='{"auth_token":'+JSON.stringify(auth)+',"order_id":'+scope.orderId+(isCode?',"delivery_code":'+String(params.delivery_code):'')+'}';
+   const body='{"auth_token":'+JSON.stringify(auth)+',"order_id":'+scope.orderId+(isCode?',"delivery_code":'+String(params.delivery_code):isCancel?',"reason_id":'+String(params.reason_id)+(params.reason!==undefined?',"reason":'+JSON.stringify(params.reason):''):'')+'}';
    try{
     const r=await fetchImpl(new URL(plan.path,origin),{method:'POST',headers:{'content-type':'application/json'},body,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(9000)});
     const v=await read(r,65536);
