@@ -184,6 +184,16 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  const filtered=useMemo(()=>dailyOrders.filter(o=>(mobileLayout|| (filter==='all'?(!terminal.has(stage(o))||(!popupLayout&&terminal.has(stage(o))&&['completed','cancelled'].includes(boardStage(o)))):boardStage(o)===filter))&&(!search||[number(o),o.receipt?.customer,o.receipt?.phone,...receiptItems(o.receipt).map(i=>i.name)].join(' ').toLowerCase().includes(search.toLowerCase()))),[dailyOrders,filter,search,stage,popupLayout,mobileLayout,badgeByOrder]);
  const current=orders.find(o=>o.id===selected);
  const closeDetails=()=>{setSelected(null);setDecision(null)};
+ const cancelPollId=decision?.status==='99food'&&decision.submitted?decision.id:null;
+ useEffect(()=>{
+  if(!client||!cancelPollId)return;
+  let live=true,running=false;
+  const poll=async()=>{if(!live||running)return;running=true;try{
+   const {data,error}=await client.rpc('pitacco_99food_cancel_status',{p_order:cancelPollId});
+   if(live&&!error&&['queued','claimed','confirmed','review','cancelled_externally'].includes(data?.status))setDecision(p=>p?.id===cancelPollId&&p.status==='99food'?{...p,result:data.status}:p);
+  }catch{}finally{running=false;}};
+  void poll();const timer=setInterval(poll,3000);return()=>{live=false;clearInterval(timer)};
+ },[client,cancelPollId]);
  useEffect(()=>{
   if(decision?.status==='99food'&&current?.id===decision.id&&current.status==='cancelled'){
    setDecision(null);setSelected(null);
@@ -456,13 +466,13 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  try{
   const {data,error}=await client.rpc('pitacco_99food_request_cancel',{p_order:id,p_reason_id:Number(decision.reasonId),p_reason:decision.reason.trim()||null});
   if(error)throw error;
-  if(!['queued','claimed','confirmed','review'].includes(data?.status))throw Error('Solicitação não confirmada.');
+  if(!['queued','claimed','confirmed','review','cancelled_externally'].includes(data?.status))throw Error('Solicitação não confirmada.');
   setDecision(previous=>previous?.id===id&&previous.status==='99food'?{...previous,loading:false,submitted:true,error:'',result:data.status}:previous);
  }catch(error){setDecision(previous=>previous?.id===id&&previous.status==='99food'?{...previous,loading:false,error:error.message||'Não foi possível solicitar o cancelamento.'}:previous);}
  }}>
  <h4>Cancelar pedido na 99Food</h4>
  <p>O pedido só será cancelado no Pitacco após confirmação oficial da 99Food.</p>
- {decision.submitted?<p role="status">{decision.result==='review'?'Solicitação precisa de conferência. Não reenvie.':decision.result==='confirmed'?'Cancelamento confirmado.':'Solicitação registrada. Aguardando confirmação oficial.'}</p>:<>
+ {decision.submitted?<p role="status">{decision.result==='review'?'Solicitação precisa de conferência. Não reenvie.':['confirmed','cancelled_externally'].includes(decision.result)?'Cancelamento confirmado pela 99Food.':'Solicitação registrada. Aguardando confirmação oficial.'}</p>:<>
  {decision.loading?<p>Consultando motivos da 99Food…</p>:<label>Motivo do cancelamento<select required value={decision.reasonId} disabled={!decision.reasons.length} onChange={e=>setDecision({...decision,reasonId:e.target.value,reason:''})}><option value="">Selecione o motivo</option>{decision.reasons.map(r=><option key={r.id} value={String(r.id)}>{r.label}</option>)}</select></label>}
  {decision.reasonId&&<label>{decision.reasons.find(r=>String(r.id)===decision.reasonId)?.requires_description?'Descreva o motivo (obrigatório)':'Informações adicionais (opcional)'}<input required={Boolean(decision.reasons.find(r=>String(r.id)===decision.reasonId)?.requires_description)} maxLength={200} disabled={decision.loading} value={decision.reason} onChange={e=>setDecision({...decision,reason:e.target.value})}/></label>}
  {decision.error&&<p role="alert">{decision.error}</p>}
