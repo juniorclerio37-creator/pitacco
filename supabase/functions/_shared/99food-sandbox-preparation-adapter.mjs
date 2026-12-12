@@ -65,10 +65,7 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
    if(await legacyJournalExists(input)!==false)return {acquired:false};
    if(courierDeliveryId){
     const credential=await getToken(input.scope);
-    // Nested CASE acquires the same xact lock as token upkeep first.
-    // The guard on the journal remains in force; no provider POST is
-    // allowed when the cached credential changed or renewal is in flight.
-    const a=await rows("SELECT CASE WHEN pg_try_advisory_xact_lock(995600,353) THEN CASE WHEN EXISTS(SELECT 1 FROM pitacco_99food_sandbox.token_cache t JOIN pitacco_99food_sandbox.account a USING(store_id,revision) WHERE t.store_id=$1::uuid AND a.enabled AND a.app_id=$8 AND a.shop_id=$9 AND a.app_shop_id=$10 AND t.revision=$11::integer AND md5(t.token_cipher)=$12 AND t.expiration_raw=$13::bigint AND t.expiration_raw>extract(epoch from clock_timestamp())+30) THEN jsonb_build_object('id',pitacco_private.food99_reserve_delivery_code($1::uuid,$2::uuid,$3::uuid,$4,$5::uuid,$6::uuid,$7::integer)::text) ELSE jsonb_build_object('token_unavailable',true) END ELSE jsonb_build_object('token_unavailable',true) END AS result",[input.scope.storeId,input.localId,check(input.scope),input.scope.orderId,input.actorId,courierDeliveryId,input.expectedProviderState,input.scope.appId,input.scope.shopId,input.scope.appShopId,input.scope.revision,credential.cacheFingerprint,credential.expiration]);
+    const a=await rows("SELECT pitacco_private.food99_reserve_delivery_code_bound($1::uuid,$2::uuid,$3::uuid,$4,$5::uuid,$6::uuid,$7::integer,$8,$9,$10,$11::integer,$12,$13::bigint) AS result",[input.scope.storeId,input.localId,check(input.scope),input.scope.orderId,input.actorId,courierDeliveryId,input.expectedProviderState,input.scope.appId,input.scope.shopId,input.scope.appShopId,input.scope.revision,credential.cacheFingerprint,credential.expiration]);
     const result=a[0]?.result;
     if(result?.token_unavailable===true){const e=Error('99FOOD_TOKEN_UNAVAILABLE');e.code='55000';throw e;}
     if(result?.id)reservedCourierToken=credential;
