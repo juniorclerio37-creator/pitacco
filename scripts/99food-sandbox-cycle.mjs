@@ -35,7 +35,10 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reco
   }else if(seconds<120)return {status:'waiting_auth_cooldown'};
  }
  const result=await intake();
- const reconciliation=await reconcile();
+ // Merchant actions recheck the official order before sending. An unrelated
+ // periodic reconciliation must not delay a waiting action or a new order.
+ const fast=queued>0||result==='99FOOD_INTAKE_RESULT admitted';
+ let reconciliation=fast?null:await reconcile();
  // Before attempting any merchant POST, read the current scope/lease again.
  const q=await inspect();
  if(!await legacyInactive()||q?.intake?.pilot!==true||q?.intake?.receiver!==true
@@ -44,6 +47,7 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reco
  ||Number(q.intake.reservations)!==0||Number(q.intake.token_seconds)<120
  ||Number(q.worker?.pilot)!==1||Number(q.worker?.review)!==0)return {status:'intake_only',intake:result};
  const action=await prepare();
+ if(fast)reconciliation=await reconcile();
  return {status:'cycle',intake:result,action,reconciliation};
 }
 function script(name,mode,marker){
