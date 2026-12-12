@@ -36,12 +36,16 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reco
    if(renewal!=='99FOOD_TOKEN_UPKEEP reserved'||seconds<120)return {status:'renewal_cycle',renewal};
   }else if(seconds<120)return {status:'waiting_auth_cooldown'};
  }
- // With a known empty intake queue, a waiting merchant intent can go
- // directly to the worker's own live preflight. The worker rechecks scope,
- // lease, authorization and journal before any provider mutation.
+ // With a known empty intake queue, a waiting merchant intent can skip
+ // the idle intake subprocess, but not the second live scope check.
  if(p.intake.pending_events===0&&queued>0&&seconds>=120
  &&(Number(p.worker.review)===0||p.worker.order_isolation===true)){
-  if(!await legacyInactive())return {status:'blocked'};
+  const q=await inspect();
+  if(!await legacyInactive()||q?.intake?.pilot!==true||q?.intake?.receiver!==true
+ ||q.intake.blocked!=='false'||q.intake.plan_access!=='ready'||q.intake.printer!==false
+ ||q.intake.print_routes!==false||q.intake.push_devices!==false
+ ||Number(q.intake.reservations)!==0||Number(q.intake.token_seconds)<120
+ ||Number(q.worker?.pilot)!==1||(Number(q.worker?.review)!==0&&q.worker?.order_isolation!==true))return {status:'intake_only',intake:'NO_PENDING_INTAKE'};
   const action=await prepare();
   const reconciliation=await reconcile();
   return {status:'cycle',intake:'NO_PENDING_INTAKE',action,reconciliation};
