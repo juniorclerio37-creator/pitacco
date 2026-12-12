@@ -27,3 +27,32 @@ test('another credential scope cannot read vault',async()=>{const x=fixture();aw
 test('wrong key fails closed before HTTP',async()=>{const x=fixture({getMasterKey:async()=>Buffer.alloc(32,8).toString('base64')});await assert.rejects(executeSandboxAction(request,x.adapter),/token_decryption_failed/);assert.equal(x.http.length,0)});
 test('disabled worker rejects initialization',()=>{const x=fixture();assert.throws(()=>createSandboxPreparationAdapter({...x.opts,enabled:false}),/worker_disabled/)});
 test('courier completion not enabled by preparation adapter',async()=>{const x=fixture();await assert.rejects(executeSandboxAction({...request,action:'verify_code',code:'0173'},x.adapter),/not_authorized/);assert.equal(x.calls.length,0)});
+
+import {processPreparationRequest} from '../supabase/functions/_shared/99food-sandbox-preparation-worker.mjs';
+function workerFixture(over={}){
+ const x=fixture(over),q=x.opts.query,states=[];
+ const query=async(s,p)=>{
+  if(s.includes('food99_claim_preparation'))return {rows:[{request:{id:jid,store_id:scope.storeId,order_id:localId,actor_id:actorId,action:'ready'}}]};
+  if(s.includes('AS external_id FROM public.orders'))return {rows:[{external_id:scope.orderId}]};
+  if(s.includes('food99_retry_unsent_preparation')){states.push('retry');return {rows:[{ok:true}]};}
+  if(s.includes('food99_finish_preparation')){states.push(p[1]);return {rows:[{ok:true}]};}
+  return q(s,p);
+ };
+ return {...x,states,deps:{...x.opts,query}};
+}
+test('worker automatically requeues transient pre-send token/read failures',async()=>{
+ for(const msg of ['sandbox_account_or_token_unavailable','provider_detail_unavailable','token_expired']){
+  const x=workerFixture({query:async()=>{throw Error(msg)}});
+  assert.deepEqual(await processPreparationRequest(x.deps),{status:'queued_retry'});
+  assert.deepEqual(x.states,['retry']);assert.equal(x.http.length,0);
+ }
+});
+test('worker never requeues uncertain POST or unknown preflight error',async()=>{
+ const x=workerFixture({fetchImpl:async(u,o)=>{
+  if(o.method==='POST')throw Error('provider_action_unconfirmed');
+  return new Response(JSON.stringify({errno:0,data:{order_id:scope.orderId,shop:{shop_id:scope.shopId,app_shop_id:scope.appShopId},is_test:1,status:200,delivery_type:2,fulfillment_mode:0,pay_method:2,pay_channel:153,order_items:[]}}));
+ }});
+ assert.deepEqual(await processPreparationRequest(x.deps),{status:'review'});assert.deepEqual(x.states,['review']);
+ const y=workerFixture({query:async()=>{throw Error('unknown')}});
+ assert.deepEqual(await processPreparationRequest(y.deps),{status:'review'});assert.deepEqual(y.states,['review']);
+});
