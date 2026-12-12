@@ -141,3 +141,22 @@ begin
  assert pitacco_private.food99_claim_preparation(s)->>'id'=blocked::text;
  raise notice 'ORDER_SCOPED_QUEUE_ISOLATION_OK';
 end $isolation$;
+
+-- Test only the binding wrapper with a synthetic reservation function.
+create function pitacco_private.food99_reserve_delivery_code(uuid,uuid,uuid,text,uuid,uuid,integer)
+returns uuid language sql as $$select '77777777-7777-4777-8777-777777777777'::uuid$$;
+\ir ../docs/sql/99food-sandbox-pin-credential.sql
+do $binding$
+declare s uuid:='1481c0c6-5b87-4737-9d1a-96ae5c1615d9';
+ a text:='5764607563784521776'; shop text:='5764620088700830453';
+ x uuid:='11111111-1111-4111-8111-111111111111';
+ exp bigint; fp text;
+begin
+ select expiration_raw,md5(token_cipher) into exp,fp from pitacco_99food_sandbox.token_cache where store_id=s;
+ assert pitacco_private.food99_reserve_delivery_code_bound(s,x,x,'123',x,x,400,a,shop,'10001',3,repeat('0',32),exp)->>'token_unavailable'='true';
+ assert pitacco_private.food99_reserve_delivery_code_bound(s,x,x,'123',x,x,400,a,shop,'10001',3,fp,exp)->>'id'='77777777-7777-4777-8777-777777777777';
+ update pitacco_99food_sandbox.token_gate set reserved_until=clock_timestamp()+interval '300 seconds' where app_id=a;
+ assert pitacco_private.food99_reserve_delivery_code_bound(s,x,x,'123',x,x,400,a,shop,'10001',3,fp,exp)->>'token_unavailable'='true';
+ assert not has_function_privilege('authenticated','pitacco_private.food99_reserve_delivery_code_bound(uuid,uuid,uuid,text,uuid,uuid,integer,text,text,text,integer,text,bigint)','EXECUTE');
+ raise notice 'PIN_CREDENTIAL_BINDING_OK';
+end $binding$;
