@@ -56,3 +56,22 @@ test('worker never requeues uncertain POST or unknown preflight error',async()=>
  const y=workerFixture({query:async()=>{throw Error('unknown')}});
  assert.deepEqual(await processPreparationRequest(y.deps),{status:'review'});assert.deepEqual(y.states,['review']);
 });
+
+test('worker requeues an exact atomic token guard rejection and never sends POST',async()=>{
+ const base=fixture(),x=workerFixture({query:async(s,p)=>{
+  if(s.includes('food99_reserve_action')){
+   const e=Error('99FOOD_TOKEN_UNAVAILABLE');e.code='55000';throw e;
+  }
+  return base.opts.query(s,p);
+ }});
+ assert.deepEqual(await processPreparationRequest(x.deps),{status:'queued_retry'});
+ assert.deepEqual(x.states,['retry']);assert.equal(x.http.filter(v=>v.o.method==='POST').length,0);
+});
+test('worker leaves an ambiguous database reservation failure for reconciliation',async()=>{
+ const base=fixture(),x=workerFixture({query:async(s,p)=>{
+  if(s.includes('food99_reserve_action'))throw Error('database_unavailable');
+  return base.opts.query(s,p);
+ }});
+ assert.deepEqual(await processPreparationRequest(x.deps),{status:'review'});
+ assert.deepEqual(x.states,['review']);assert.equal(x.http.filter(v=>v.o.method==='POST').length,0);
+});
