@@ -21,3 +21,16 @@ test('short token during completed cooldown does not repeat authentication',asyn
 
 test('renewal starts before expiry at ten-minute margin',async()=>{const x=fixture({intake:{token_seconds:590}});assert.equal((await runCycle(x.deps,'once')).status,'renewal_cycle');assert.deepEqual(x.calls,['inspect','renew'])});
 test('confirmed cooldown permits order work above minimum despite preventive margin',async()=>{const x=fixture({intake:{token_seconds:450,auth_reservations:2}},{intake:{token_seconds:440,auth_reservations:2}});assert.equal((await runCycle(x.deps,'once')).status,'cycle');assert.deepEqual(x.calls,['inspect','intake','inspect','prepare'])});
+
+test('received orders and merchant actions take priority over nonurgent renewal',async()=>{
+ for(const over of [{intake:{token_seconds:550,pending_events:1}},{intake:{token_seconds:550},worker:{queued:1}}]){
+  const x=fixture(over);
+  assert.equal((await runCycle(x.deps,'once')).status,'cycle');
+  assert.deepEqual(x.calls,['inspect','intake','inspect','prepare']);
+ }
+});
+test('urgent renewal retains priority before minimum safe work budget',async()=>{
+ const x=fixture({intake:{token_seconds:359,pending_events:1},worker:{queued:1}});
+ assert.equal((await runCycle(x.deps,'once')).status,'renewal_cycle');
+ assert.deepEqual(x.calls,['inspect','renew']);
+});
