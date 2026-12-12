@@ -18,3 +18,43 @@ test('uncertain intake does not proceed to merchant action',async()=>{const x=fi
 
 test('a completed token cooldown does not block order traffic',async()=>{const x=fixture({intake:{reservations:0,auth_reservations:2,token_seconds:700}},{intake:{reservations:0,auth_reservations:2,token_seconds:690}});assert.equal((await runCycle(x.deps,'once')).status,'cycle');assert.deepEqual(x.calls,['inspect','intake','inspect','prepare'])});
 test('short token during completed cooldown does not repeat authentication',async()=>{const x=fixture({intake:{reservations:0,auth_reservations:2,token_seconds:50}});assert.equal((await runCycle(x.deps,'once')).status,'waiting_auth_cooldown');assert.deepEqual(x.calls,['inspect'])});
+
+test('renewal starts before expiry at ten-minute margin',async()=>{const x=fixture({intake:{token_seconds:590}});assert.equal((await runCycle(x.deps,'once')).status,'renewal_cycle');assert.deepEqual(x.calls,['inspect','renew'])});
+test('confirmed cooldown permits order work above minimum despite preventive margin',async()=>{const x=fixture({intake:{token_seconds:450,auth_reservations:2}},{intake:{token_seconds:440,auth_reservations:2}});assert.equal((await runCycle(x.deps,'once')).status,'cycle');assert.deepEqual(x.calls,['inspect','intake','inspect','prepare'])});
+
+test('received orders and merchant actions take priority over nonurgent renewal',async()=>{
+ for(const over of [{intake:{token_seconds:550,pending_events:1}},{intake:{token_seconds:550},worker:{queued:1}}]){
+  const x=fixture(over);
+  assert.equal((await runCycle(x.deps,'once')).status,'cycle');
+  assert.deepEqual(x.calls,['inspect','intake','inspect','prepare']);
+ }
+});
+test('urgent renewal retains priority before minimum safe work budget',async()=>{
+ const x=fixture({intake:{token_seconds:359,pending_events:1},worker:{queued:1}});
+ assert.equal((await runCycle(x.deps,'once')).status,'renewal_cycle');
+ assert.deepEqual(x.calls,['inspect','renew']);
+});
+
+test('newly admitted order gets acceptance attempt before unrelated periodic reconciliation',async()=>{
+ const x=fixture();x.deps.reconcile=async()=>{x.calls.push('reconcile');return 'idle'};
+ await runCycle(x.deps,'once');
+ assert.deepEqual(x.calls,['inspect','intake','inspect','prepare','reconcile']);
+});
+test('uncertain earlier action retains reconciliation priority',async()=>{
+ const x=fixture({worker:{review:1,queued:1}},{worker:{review:1,queued:1}});
+ x.deps.reconcile=async()=>{x.calls.push('reconcile');return 'idle'};
+ assert.equal((await runCycle(x.deps,'once')).status,'intake_only');
+ assert.deepEqual(x.calls,['inspect','intake','reconcile','inspect']);
+});
+
+test('independent queued actions continue only when SQL order isolation is verified',async()=>{
+ const x=fixture({worker:{review:1,queued:1,order_isolation:true}},{worker:{review:1,queued:1,order_isolation:true}});
+ x.deps.reconcile=async()=>{x.calls.push('reconcile');return 'idle'};
+ assert.equal((await runCycle(x.deps,'once')).status,'cycle');
+ assert.deepEqual(x.calls,['inspect','intake','inspect','prepare','reconcile']);
+});
+test('disappearing SQL isolation blocks further merchant actions',async()=>{
+ const x=fixture({worker:{review:1,queued:1,order_isolation:true}},{worker:{review:1,queued:1,order_isolation:false}});
+ assert.equal((await runCycle(x.deps,'once')).status,'intake_only');
+ assert.deepEqual(x.calls,['inspect','intake','inspect']);
+});

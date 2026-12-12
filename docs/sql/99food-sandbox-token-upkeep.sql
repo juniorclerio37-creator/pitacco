@@ -5,7 +5,8 @@ begin;
 -- in-flight token operation. Keep its original deadline for auth rate limits.
 alter table pitacco_99food_sandbox.token_cache
  add column if not exists upkeep_confirmed_lease timestamptz,
- add column if not exists upkeep_confirmed_at timestamptz;
+ add column if not exists upkeep_confirmed_at timestamptz,
+ add column if not exists upkeep_expiration_advanced_at timestamptz;
 create or replace function pitacco_private.food99_reserve_token_upkeep(
  p_store uuid,p_app text,p_shop text,p_app_shop text,p_revision integer
 ) returns jsonb language plpgsql security invoker set search_path='' as $lease$
@@ -25,7 +26,8 @@ begin
  if exists(select 1 from pitacco_private.food99_action_journal where store_id=p_store and (state='reserved' or (state='api_acknowledged' and action is distinct from 'verify_code')))
  or exists(select 1 from pitacco_99food_sandbox.token_gate where app_id=p_app and reserved_until>clock_timestamp())
  then return null;end if;
- deadline:=clock_timestamp()+interval '90 seconds';
+ -- Bounded 125s propagation + one 31s read retry and transport/DB overhead.
+ deadline:=clock_timestamp()+interval '240 seconds';
  begin
   insert into pitacco_99food_sandbox.token_gate as g(app_id,operation,reserved_until)
   values(p_app,'get',deadline),(p_app,'refresh',deadline)
@@ -57,12 +59,15 @@ begin
  perform 1 from pitacco_99food_sandbox.token_gate where app_id=p_app and operation in ('get','refresh') order by operation for update;
  if (select count(*) from pitacco_99food_sandbox.token_gate where app_id=p_app and operation in ('get','refresh')
  and reserved_until=p_lease and reserved_until>clock_timestamp())<>2 then return false;end if;
+ if exists(select 1 from pitacco_99food_sandbox.token_cache where store_id=p_store and revision=p_revision and expiration_raw>p_expiration) then return false;end if;
  stamp:=clock_timestamp();
  insert into pitacco_99food_sandbox.token_cache(store_id,revision,token_cipher,expiration_raw,updated_at,upkeep_confirmed_lease,upkeep_confirmed_at)
  values(p_store,p_revision,p_cipher,p_expiration,stamp,p_lease,stamp)
  on conflict(store_id) do update set revision=excluded.revision,token_cipher=excluded.token_cipher,
  expiration_raw=excluded.expiration_raw,updated_at=excluded.updated_at,
- upkeep_confirmed_lease=excluded.upkeep_confirmed_lease,upkeep_confirmed_at=excluded.upkeep_confirmed_at;
+ upkeep_confirmed_lease=excluded.upkeep_confirmed_lease,upkeep_confirmed_at=excluded.upkeep_confirmed_at,
+ upkeep_expiration_advanced_at=case when excluded.expiration_raw>token_cache.expiration_raw
+ then excluded.updated_at else token_cache.upkeep_expiration_advanced_at end;
  -- Keep both auth cooldown deadlines. Only a matching committed cache
  -- version may permit order traffic before the cooldown expires.
  return true;

@@ -2,14 +2,14 @@
 // account/token_cache and private journal. Not an HTTP endpoint. The caller
 // supplies a dedicated DB connection and trusted server authorization check.
 // Legacy filesystem action journals must be reconciled before enabling it.
-import {createDecipheriv,hkdfSync} from 'node:crypto';
+import {createDecipheriv,hkdfSync,createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {sandboxRequestId} from './99food-sandbox-admission-plan.mjs';
 import {createSandboxTransport} from './99food-sandbox-transport.mjs';
 const fail=code=>{throw Error(code)};
 const keys=['environment','storeId','appId','shopId','appShopId','revision'];
 const scopeValues=s=>[s.storeId,s.appId,s.shopId,s.appShopId,s.revision];
-const accountSql="SELECT a.store_id::text AS store_id,a.app_id::text AS app_id,a.shop_id::text AS shop_id,a.app_shop_id::text AS app_shop_id,a.revision,t.token_cipher,t.expiration_raw FROM pitacco_99food_sandbox.account a JOIN pitacco_99food_sandbox.token_cache t USING(store_id,revision) WHERE a.store_id=$1::uuid AND a.app_id=$2 AND a.shop_id=$3 AND a.app_shop_id=$4 AND a.revision=$5 AND EXISTS(SELECT 1 FROM pitacco_99food_sandbox.enrollment e WHERE e.store_id=a.store_id) AND NOT EXISTS(SELECT 1 FROM pitacco_99food_sandbox.token_gate g WHERE g.app_id=a.app_id AND g.reserved_until>clock_timestamp() AND NOT COALESCE((g.operation IN ('get','refresh') AND t.upkeep_confirmed_lease IS NOT NULL AND g.reserved_until=t.upkeep_confirmed_lease AND t.upkeep_confirmed_at IS NOT NULL AND t.updated_at=t.upkeep_confirmed_at),false)) AND pitacco_private.control_store_order_gate(a.store_id)->>'orders_blocked'='false' AND pitacco_private.control_store_order_gate(a.store_id)->>'plan_access'='ready' LIMIT 2";
+const accountSql="SELECT a.store_id::text AS store_id,a.app_id::text AS app_id,a.shop_id::text AS shop_id,a.app_shop_id::text AS app_shop_id,a.revision,t.token_cipher,t.expiration_raw FROM pitacco_99food_sandbox.account a JOIN pitacco_99food_sandbox.token_cache t USING(store_id,revision) WHERE a.store_id=$1::uuid AND a.app_id=$2 AND a.shop_id=$3 AND a.app_shop_id=$4 AND a.revision=$5 AND a.enabled AND EXISTS(SELECT 1 FROM pitacco_99food_sandbox.enrollment e WHERE e.store_id=a.store_id) AND NOT EXISTS(SELECT 1 FROM pitacco_99food_sandbox.token_gate g WHERE g.app_id=a.app_id AND g.reserved_until>clock_timestamp() AND NOT COALESCE((g.operation IN ('get','refresh') AND t.upkeep_confirmed_lease IS NOT NULL AND g.reserved_until=t.upkeep_confirmed_lease AND t.upkeep_confirmed_at IS NOT NULL AND t.updated_at=t.upkeep_confirmed_at),false)) AND pitacco_private.control_store_order_gate(a.store_id)->>'orders_blocked'='false' AND pitacco_private.control_store_order_gate(a.store_id)->>'plan_access'='ready' LIMIT 2";
 export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,getMasterKey,authorize,legacyJournalExists,fetchImpl,courierDeliveryId=null}){
  if(enabled!==true||pilotScope?.environment!=='sandbox'||![query,getMasterKey,authorize,legacyJournalExists].every(x=>typeof x==='function'))fail('worker_disabled');
  if(courierDeliveryId!==null&&(typeof courierDeliveryId!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(courierDeliveryId)))fail('invalid_delivery');
@@ -29,10 +29,19 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
    const d=createDecipheriv('aes-256-gcm',key,b.subarray(0,12));
    d.setAAD(Buffer.from(JSON.stringify(['99food','sandbox',s.storeId,s.appId,s.appShopId,s.revision,'auth-token',String(expiration)])));
    d.setAuthTag(b.subarray(-16));plain=Buffer.concat([d.update(b.subarray(12,-16)),d.final()]);
-   return {...s,token:plain.toString('utf8'),expiration};
+   return {...s,token:plain.toString('utf8'),expiration,cacheFingerprint:createHash('md5').update(a.token_cipher).digest('hex')};
   }catch{fail('token_decryption_failed')}finally{master?.fill(0);key?.fill(0);plain?.fill(0);}
  };
  const transport=createSandboxTransport({getToken,...(fetchImpl?{fetchImpl}:{})});
+ // The courier POST uses only the credential bound to its successful
+ // reservation. A new database read between reserve and POST could fail
+ // without sending a PIN, leaving a misleading uncertain journal.
+ let reservedCourierToken=null;
+ const courierTransport=createSandboxTransport({getToken:async s=>{
+  check(s);
+  if(!reservedCourierToken||reservedCourierToken.orderId!==s.orderId)fail('reserved_token_missing');
+  return reservedCourierToken;
+ },...(fetchImpl?{fetchImpl}:{})});
  const permitted=async input=>{check(input.scope);if(!(courierDeliveryId?input.action==='verify_code':['confirm','ready','cancel'].includes(input.action))||await authorize({...input,deliveryId:courierDeliveryId})!==true)fail('not_authorized')};
  return {
   async authorizeAndLoad(input){
@@ -41,7 +50,10 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
    if(result.length!==1)fail('order_not_found');return result[0];
   },
   detail:transport.detail,
-  send:transport.send,
+  async send(s,plan){
+   if(!courierDeliveryId)return transport.send(s,plan);
+   try{return await courierTransport.send(s,plan)}finally{reservedCourierToken=null;}
+  },
   async beforeAutomaticSend(input){
    if(input.actorId!==null||input.action!=='confirm')return false;
    await permitted(input);await readAccount(input.scope);return true;
@@ -52,8 +64,15 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
    // Existing VPS scripts use filesystem reservations; never resend one.
    if(await legacyJournalExists(input)!==false)return {acquired:false};
    if(courierDeliveryId){
-    const a=await rows('SELECT pitacco_private.food99_reserve_delivery_code($1::uuid,$2::uuid,$3::uuid,$4,$5::uuid,$6::uuid,$7::integer)::text AS id',[input.scope.storeId,input.localId,check(input.scope),input.scope.orderId,input.actorId,courierDeliveryId,input.expectedProviderState]);
-    return {acquired:!!a[0]?.id,id:a[0]?.id??null};
+    const credential=await getToken(input.scope);
+    // Nested CASE acquires the same xact lock as token upkeep first.
+    // The guard on the journal remains in force; no provider POST is
+    // allowed when the cached credential changed or renewal is in flight.
+    const a=await rows("SELECT CASE WHEN pg_try_advisory_xact_lock(995600,353) THEN CASE WHEN EXISTS(SELECT 1 FROM pitacco_99food_sandbox.token_cache t JOIN pitacco_99food_sandbox.account a USING(store_id,revision) WHERE t.store_id=$1::uuid AND a.enabled AND a.app_id=$8 AND a.shop_id=$9 AND a.app_shop_id=$10 AND t.revision=$11::integer AND md5(t.token_cipher)=$12 AND t.expiration_raw=$13::bigint AND t.expiration_raw>extract(epoch from clock_timestamp())+30) THEN jsonb_build_object('id',pitacco_private.food99_reserve_delivery_code($1::uuid,$2::uuid,$3::uuid,$4,$5::uuid,$6::uuid,$7::integer)::text) ELSE jsonb_build_object('token_unavailable',true) END ELSE jsonb_build_object('token_unavailable',true) END AS result",[input.scope.storeId,input.localId,check(input.scope),input.scope.orderId,input.actorId,courierDeliveryId,input.expectedProviderState,input.scope.appId,input.scope.shopId,input.scope.appShopId,input.scope.revision,credential.cacheFingerprint,credential.expiration]);
+    const result=a[0]?.result;
+    if(result?.token_unavailable===true){const e=Error('99FOOD_TOKEN_UNAVAILABLE');e.code='55000';throw e;}
+    if(result?.id)reservedCourierToken=credential;
+    return {acquired:!!result?.id,id:result?.id??null};
    }
    const a=await rows('SELECT pitacco_private.food99_reserve_action($1::uuid,$2::uuid,$3::uuid,$4,$5::uuid,$6,$7::integer)::text AS id',[input.scope.storeId,input.localId,check(input.scope),input.scope.orderId,input.actorId,input.action,input.expectedProviderState]);
    return {acquired:!!a[0]?.id,id:a[0]?.id??null};

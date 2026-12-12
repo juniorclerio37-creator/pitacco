@@ -2,8 +2,10 @@
 // Private one-shot sandbox credential renewal. No changes to receiver state.
 import {execFileSync} from 'node:child_process';
 import {renewSandboxToken} from '../supabase/functions/_shared/99food-sandbox-token-upkeep.mjs';
+import {createSandboxTransport} from '../supabase/functions/_shared/99food-sandbox-transport.mjs';
+import {normalize99FoodOrder} from '../supabase/functions/_shared/99food-order-core.mjs';
 const scope={environment:'sandbox',storeId:'1481c0c6-5b87-4737-9d1a-96ae5c1615d9',appId:'5764607563784521776',shopId:'5764620088700830453',appShopId:'10001',revision:3};
-if(process.argv.length!==3||!['--check','--once'].includes(process.argv[2])){console.error('USO: node scripts/99food-sandbox-token-upkeep.mjs --check|--once');process.exit(2);}
+if(process.argv.length!==3||!['--check','--once','--probe-overlap'].includes(process.argv[2])){console.error('USO: node scripts/99food-sandbox-token-upkeep.mjs --check|--once|--probe-overlap');process.exit(2);}
 const params=[scope.storeId,scope.appId,scope.shopId,scope.appShopId,scope.revision];
 const docker=(argv,input)=>execFileSync('docker',argv,{input,encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:12000,maxBuffer:1024*1024}).trim();
 const literal=v=>{
@@ -22,7 +24,27 @@ try{
  if(process.argv[2]==='--check'){
   const p=await inspect();console.log('99FOOD_TOKEN_PREFLIGHT',JSON.stringify({ready:p?.ready===true,seconds:Math.max(0,Number(p?.expiration??0)-Math.floor(Date.now()/1000))}));console.log('SEM_POST_SEM_GRAVACAO');
  }else{
+  let observeOldToken;
+  if(process.argv[2]==='--probe-overlap'){
+   if(process.env.PITACCO_99FOOD_CYCLE_LOCK!=='held'||process.env.PITACCO_99FOOD_OVERLAP_PROBE!=='isolated')throw Error('probe_lock_required');
+   const p=await inspect(),seconds=Number(p?.expiration)-Math.floor(Date.now()/1000);
+   if(p?.ready!==true||!Number.isFinite(seconds)||seconds<300||seconds>=600)throw Error('probe_window_unavailable');
+   const eligible=query("SELECT (SELECT count(*) FROM public.orders WHERE store_id=$1::uuid AND source='99food' AND status IN ('pending','accepted') AND preparation_status<>'completed') AS active,(SELECT count(*) FROM pitacco_private.food99_action_journal WHERE store_id=$1::uuid AND state IN ('reserved','api_acknowledged')) AS pending,(SELECT count(*) FROM pitacco_private.food99_preparation_requests WHERE store_id=$1::uuid AND state IN ('queued','claimed','review')) AS queue,(SELECT receipt->>'external_order_id' FROM public.orders WHERE store_id=$1::uuid AND source='99food' AND receipt->'provider_sandbox'='true'::jsonb AND receipt->'is_test'='true'::jsonb AND receipt->'test'='true'::jsonb AND receipt->>'environment'='sandbox' AND receipt->>'provider_status'='600' AND preparation_status='completed' ORDER BY created_at DESC LIMIT 1) AS order_id",[scope.storeId]);
+   if(Number(eligible?.active)!==0||Number(eligible?.pending)!==0||Number(eligible?.queue)!==0||!/^[1-9][0-9]{0,18}$/.test(eligible?.order_id??''))throw Error('probe_order_scope_unavailable');
+   const probeScope={...scope,orderId:eligible.order_id};
+   observeOldToken=async({stage,token,expiration})=>{
+    let accepted=false;
+    try{
+     const transport=createSandboxTransport({getToken:async()=>({...probeScope,token,expiration}),fetchImpl:(url,options)=>fetch(url,{...options,signal:AbortSignal.timeout(3000)})});
+     const detail=await transport.detail(probeScope);
+     accepted=normalize99FoodOrder(detail,probeScope).status===600;
+    }catch{}
+    console.log('99FOOD_OLD_TOKEN_PROBE',stage,accepted?'accepted':'unconfirmed');
+    return accepted;
+   };
+  }
   const r=await renewSandboxToken({scope,enabled:true},{
+   ...(observeOldToken?{observeOldToken}:{}),
    inspect,reserve:async()=>query("SELECT pitacco_private.food99_reserve_token_upkeep($1::uuid,$2,$3,$4,$5::integer) AS lease")?.lease,
    getMasterKey:async()=>docker(['exec','supabase-edge-functions','printenv','PITACCO_INTEGRATION_MASTER_KEY'],''),
    commit:async({lease,cipher,expiration})=>query("SELECT pitacco_private.food99_commit_token_upkeep($1::uuid,$2,$3,$4,$5::integer,$6::timestamptz,$7,$8::bigint) AS ok",[...params,lease,cipher,expiration])?.ok===true

@@ -14,8 +14,44 @@ function fixture(responses,over={}){
 }
 const token={errno:0,data:{app_id:scope.appId,app_shop_id:scope.appShopId,auth_token:'new-test-token',token_expiration_time:2500}};
 const req={scope,enabled:true};
-test('healthy cache and disabled pilot do not request token',async()=>{const x=fixture([],{inspect:async()=>({ready:true,expiration:1500})});assert.equal((await run(req,x.deps)).status,'current');assert.equal((await run({...req,enabled:false},x.deps)).status,'disabled');assert.equal(x.calls.length,0)});
+test('healthy cache and disabled pilot do not request token',async()=>{const x=fixture([],{inspect:async()=>({ready:true,expiration:1600})});assert.equal((await run(req,x.deps)).status,'current');assert.equal((await run({...req,enabled:false},x.deps)).status,'disabled');assert.equal(x.calls.length,0)});
 test('active lease prevents duplicate credential operation',async()=>{const x=fixture([],{reserve:async()=>null});assert.equal((await run(req,x.deps)).status,'reserved');assert.equal(x.calls.length,0)});
-test('expired-token response refreshes once, waits, and commits encrypted new token',async()=>{const x=fixture([{errno:10102},{errno:0,data:true},token]);assert.equal((await run(req,x.deps)).status,'renewed');assert.deepEqual(x.calls.map(v=>v.u.pathname),['/v1/auth/authtoken/get','/v1/auth/authtoken/refresh','/v1/auth/authtoken/get']);assert.deepEqual(x.sleeps,[31000]);assert.equal(x.commits.length,1);const b=Buffer.from(x.commits[0].cipher,'base64url');const d=createDecipheriv('aes-256-gcm',key,b.subarray(0,12));d.setAAD(aad('auth-token','2500'));d.setAuthTag(b.subarray(-16));assert.equal(Buffer.concat([d.update(b.subarray(12,-16)),d.final()]).toString(),'new-test-token');const p=x.calls[0].u.searchParams;const raw=[...p.keys()].filter(k=>k!=='sign').sort().map(k=>k+'='+p.get(k)).join('&')+'test-secret';assert.equal(p.get('sign'),createHash('md5').update(raw).digest('hex'));});
+test('expired-token response refreshes once, waits, and commits encrypted new token',async()=>{const x=fixture([{errno:10102},{errno:0,data:true},token]);assert.equal((await run(req,x.deps)).status,'renewed');assert.deepEqual(x.calls.map(v=>v.u.pathname),['/v1/auth/authtoken/get','/v1/auth/authtoken/refresh','/v1/auth/authtoken/get']);assert.deepEqual(x.sleeps,[125000]);assert.equal(x.commits.length,1);const b=Buffer.from(x.commits[0].cipher,'base64url');const d=createDecipheriv('aes-256-gcm',key,b.subarray(0,12));d.setAAD(aad('auth-token','2500'));d.setAuthTag(b.subarray(-16));assert.equal(Buffer.concat([d.update(b.subarray(12,-16)),d.final()]).toString(),'new-test-token');const p=x.calls[0].u.searchParams;const raw=[...p.keys()].filter(k=>k!=='sign').sort().map(k=>k+'='+p.get(k)).join('&')+'test-secret';assert.equal(p.get('sign'),createHash('md5').update(raw).digest('hex'));});
 test('unknown error never triggers refresh',async()=>{const x=fixture([{errno:123}]);assert.equal((await run(req,x.deps)).status,'review');assert.equal(x.calls.length,1);assert.equal(x.commits.length,0)});
 test('wrong shop response or failed refresh never updates cache',async()=>{for(const responses of [[{...token,data:{...token.data,app_shop_id:'wrong'}}],[{errno:10102},{errno:0,data:false}]]){const x=fixture(responses);assert.equal((await run(req,x.deps)).status,'review');assert.equal(x.commits.length,0)}});
+
+const validOld={...token,data:{...token.data,token_expiration_time:1450}};
+test('preventive renewal while old token is valid requires strictly newer expiry',async()=>{
+ const x=fixture([validOld,{errno:0,data:true},validOld,token],{inspect:async()=>({ready:true,expiration:1450})});
+ assert.equal((await run(req,x.deps)).status,'renewed');
+ assert.deepEqual(x.sleeps,[125000,31000]);
+ assert.equal(x.calls.filter(v=>v.u.pathname.endsWith('/refresh')).length,1);
+ assert.equal(x.commits[0].expiration,2500);
+});
+test('old token after refresh never marks rotation confirmed',async()=>{
+ const x=fixture([validOld,{errno:0,data:true},validOld,validOld],{inspect:async()=>({ready:true,expiration:1450})});
+ assert.equal((await run(req,x.deps)).status,'review');assert.equal(x.commits.length,0);
+});
+test('GET discovers newer issuance without another refresh',async()=>{
+ const x=fixture([validOld],{inspect:async()=>({ready:true,expiration:1400})});
+ assert.equal((await run(req,x.deps)).status,'near_expiry');assert.equal(x.calls.length,1);assert.equal(x.commits.length,1);
+});
+test('regressive or foreign token cannot authorize refresh',async()=>{
+ for(const first of [validOld,{...validOld,data:{...validOld.data,app_shop_id:'other'}}]){
+  const x=fixture([first],{inspect:async()=>({ready:true,expiration:1500})});
+  assert.equal((await run(req,x.deps)).status,'review');assert.equal(x.calls.length,1);assert.equal(x.commits.length,0);
+ }
+});
+
+test('overlap probe is opt-in, bounded and failure after refresh does not abandon renewal',async()=>{
+ const seen=[];
+ const x=fixture([validOld,{errno:0,data:true},token],{inspect:async()=>({ready:true,expiration:1450}),observeOldToken:async v=>{seen.push(v.stage);return v.stage==='before_refresh';}});
+ assert.equal((await run(req,x.deps)).status,'renewed');
+ assert.deepEqual(seen,['before_refresh','refresh_accepted','before_new_token_read','new_token_observed']);
+ assert.equal(x.commits.length,1);
+});
+test('probe without baseline does not request refresh',async()=>{
+ const x=fixture([validOld],{inspect:async()=>({ready:true,expiration:1450}),observeOldToken:async()=>false});
+ assert.equal((await run(req,x.deps)).status,'review');
+ assert.equal(x.calls.length,1);assert.equal(x.commits.length,0);
+});
