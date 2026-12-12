@@ -71,3 +71,22 @@ test('old cache verified in current auth lease permits processing while upkeep i
  assert.equal((await runCycle(x.deps,'once')).status,'cycle');
  assert.deepEqual(x.calls,['inspect','intake','inspect','prepare']);
 });
+
+test('queued merchant step skips empty intake but retains fresh scope and reconciliation',async()=>{
+ const x=fixture({intake:{pending_events:0},worker:{queued:1}},{intake:{pending_events:0}});
+ x.deps.reconcile=async()=>{x.calls.push('reconcile');return 'idle'};
+ assert.equal((await runCycle(x.deps,'once')).status,'cycle');
+ assert.deepEqual(x.calls,['inspect','inspect','prepare','reconcile']);
+});
+test('queued step fast path refuses new lease, disabled receiver and unisolated review',async()=>{
+ for(const after of [{intake:{reservations:2}},{intake:{receiver:false}},{worker:{review:1}}]){
+  const x=fixture({intake:{pending_events:0},worker:{queued:1}},after);
+  assert.equal((await runCycle(x.deps,'once')).status,'intake_only');
+  assert.deepEqual(x.calls,['inspect','inspect']);
+ }
+});
+test('new incoming events still run normal intake before merchant action',async()=>{
+ const x=fixture({intake:{pending_events:1},worker:{queued:1}});
+ await runCycle(x.deps,'once');
+ assert.deepEqual(x.calls,['inspect','intake','inspect','prepare']);
+});
