@@ -373,6 +373,11 @@ function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteW
     ctx.setBusy(false);
     return;
    }
+   if(confirmation==="not_sent"&&delivery.source==="99food"){
+    ctx.setBusy(false);
+    ctx.fail("Não foi possível enviar o código à 99Food. Verifique a conexão e tente novamente.");
+    return;
+   }
    if(confirmation==="pending"&&delivery.source==="99food"){
     ctx.setBusy(false);
     input.value="";

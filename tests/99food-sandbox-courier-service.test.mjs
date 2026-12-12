@@ -60,3 +60,16 @@ test('uncertain, mismatched or previously committed reservations never reopen PI
  assert.deepEqual(await recoverSandboxCourier(req,x.deps),{status:'reconciliation_required'});
  assert.equal(x.http.length,0);
 });
+
+ test('known pre-reservation token failure never sends PIN',async()=>{
+ const x=fixture({getMasterKey:async()=>''});
+ assert.deepEqual(await verifySandboxCourier(req,x.deps),{status:'not_sent'});
+ assert.equal(x.http.length,0);
+ assert.ok(!x.calls.some(v=>v.s.includes('food99_reserve_delivery_code')));
+ });
+ test('reservation failure remains uncertain, never sends PIN',async()=>{
+ const x=fixture();const query=x.deps.query;
+ x.deps.query=async(s,p)=>{if(s.includes('food99_reserve_delivery_code'))throw Error('database unavailable');return query(s,p);};
+ await assert.rejects(verifySandboxCourier(req,x.deps));
+ assert.equal(x.http.filter(v=>v.o.method==='POST').length,0);
+ });

@@ -20,8 +20,30 @@ export async function verifySandboxCourier({deliveryId,code,authorization},deps)
   return validContext(current,scope)&&current.order_id===initial.order_id&&current.external_order_id===initial.external_order_id;
  };
  const adapter=createSandboxPreparationAdapter({query:deps.query,pilotScope:scope,enabled:true,getMasterKey:deps.getMasterKey,authorize,legacyJournalExists:deps.legacyJournalExists,fetchImpl:deps.fetchImpl,courierDeliveryId:deliveryId});
- const result=await executeSandboxAction({scope,localId:initial.order_id,actorId,action:'verify_code',code},adapter);
- return {status:result.status};
+ // Only a failure before entering reserve is known to have sent no PIN.
+ // Once reserve starts, keep the conservative recovery contract.
+ let phase='preflight';
+ let reservedPhase=false;
+ for(const name of ['authorizeAndLoad','detail','reserve','send','record','rejectInvalidCode','commit']){
+  const original=adapter[name];
+  if(typeof original!=='function')continue;
+  adapter[name]=async(...args)=>{
+   phase=name;
+   if(name==='reserve')reservedPhase=true;
+   return original(...args);
+  };
+ }
+ try{
+  const result=await executeSandboxAction({scope,localId:initial.order_id,actorId,action:'verify_code',code},adapter);
+  return {status:result.status};
+ }catch(e){
+  const safe=new Set(['sandbox_account_or_token_unavailable','token_expired','token_decryption_failed','provider_detail_unavailable','provider_test_marker_required','unsupported_mode','provider_state_conflict','local_state_blocked','local_scope_mismatch','not_authorized','order_not_found','account_scope_mismatch']);
+  const reason=safe.has(e?.message)?e.message:/^[0-9A-Z]{5}$/.test(e?.code??'')?e.code:'other';
+  // Never log exception text, SQL parameters, credentials or PIN.
+  console.warn('99FOOD_PIN_FAILURE',JSON.stringify({phase,reason}));
+  if(!reservedPhase)return {status:'not_sent'};
+  throw e;
+ }
 }
 
 // Recovery never transmits the PIN. An exact, durable positive acknowledgement
