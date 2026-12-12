@@ -11,8 +11,10 @@ CONFIG=/etc/pitacco-vps-agent
 for cmd in gh python3 systemctl sudo visudo useradd install; do
  command -v "$cmd" >/dev/null
 done
-[[ ! -e "$CONFIG/config.json" && ! -e /etc/systemd/system/pitacco-vps-agent.service ]] ||
- { echo AGENTE_JA_CONFIGURADO_NAO_SOBRESCREVER; exit 1; }
+for path in "$CONFIG" /etc/systemd/system/pitacco-vps-agent.service /etc/sudoers.d/pitacco-vps-agent /usr/local/libexec/pitacco-vps-agent /usr/local/libexec/pitacco-vps-broker /var/lib/pitacco-vps-agent /var/lib/pitacco-vps-broker; do
+ [[ ! -e "$path" && ! -L "$path" ]] || { echo AGENTE_JA_CONFIGURADO_NAO_SOBRESCREVER; exit 1; }
+done
+if id "$USER_AGENT" >/dev/null 2>&1; then echo USUARIO_JA_EXISTE; exit 1; fi
 python3 -m py_compile agent.py broker.py
 if ! gh api "repos/$REPO" >/dev/null 2>&1; then
  gh repo create "$REPO" --private --add-readme
@@ -34,7 +36,24 @@ echo 'Selecione somente pitacco-vps-control; Issues: Read and write; Metadata: R
 echo 'Nao selecione Contents, Actions, Administration ou All repositories.'
 echo 'Cole o token aqui (entrada oculta, nao envie pelo chat).'
 TMP=$(mktemp -d)
-trap 'rm -rf -- "$TMP"' EXIT
+CREATED=0
+SUCCESS=0
+cleanup() {
+ rc=$?
+ trap - EXIT
+ if [[ "$CREATED" == 1 && "$SUCCESS" == 0 ]]; then
+  set +e
+  systemctl disable --now pitacco-vps-agent.service >/dev/null 2>&1
+  rm -f -- /etc/systemd/system/pitacco-vps-agent.service /etc/sudoers.d/pitacco-vps-agent /usr/local/libexec/pitacco-vps-agent /usr/local/libexec/pitacco-vps-broker
+  rm -rf -- "$CONFIG" /var/lib/pitacco-vps-agent /var/lib/pitacco-vps-broker
+  userdel "$USER_AGENT" >/dev/null 2>&1
+  systemctl daemon-reload
+  echo INSTALACAO_LOCAL_REVERTIDA
+ fi
+ rm -rf -- "$TMP"
+ exit "$rc"
+}
+trap cleanup EXIT
 read -r -s -p 'Token GitHub: ' TOKEN </dev/tty
 echo
 [[ "$TOKEN" == github_pat_* ]] || { echo TOKEN_REFINADO_OBRIGATORIO; exit 1; }
@@ -60,7 +79,9 @@ else
  echo USUARIO_JA_EXISTE_INSTALACAO_INTERROMPIDA
  exit 1
 fi
-install -d -o root -g root -m 0755 /usr/local/libexec "$CONFIG"
+CREATED=1
+mkdir -p /usr/local/libexec
+install -d -o root -g root -m 0755 "$CONFIG"
 install -d -o root -g root -m 0700 "$CONFIG/jobs" /var/lib/pitacco-vps-broker
 install -d -o "$USER_AGENT" -g "$USER_AGENT" -m 0700 /var/lib/pitacco-vps-agent
 install -o root -g root -m 0755 agent.py /usr/local/libexec/pitacco-vps-agent
@@ -95,6 +116,7 @@ python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["ok"] is True' 
 systemctl daemon-reload
 systemctl enable --now pitacco-vps-agent.service
 systemctl is-active --quiet pitacco-vps-agent.service
+SUCCESS=1
 echo AGENTE_INSTALADO
 python3 -c 'import json,sys;c=json.load(open(sys.argv[1]));print("CANAL: https://github.com/"+c["repo"]+"/issues/"+str(c["issue"]))' "$CONFIG/config.json"
 echo 'Envie um novo comentario /pitacco-vps health no canal privado para testar.'
