@@ -5,7 +5,8 @@ begin;
 -- in-flight token operation. Keep its original deadline for auth rate limits.
 alter table pitacco_99food_sandbox.token_cache
  add column if not exists upkeep_confirmed_lease timestamptz,
- add column if not exists upkeep_confirmed_at timestamptz;
+ add column if not exists upkeep_confirmed_at timestamptz,
+ add column if not exists upkeep_expiration_advanced_at timestamptz;
 create or replace function pitacco_private.food99_reserve_token_upkeep(
  p_store uuid,p_app text,p_shop text,p_app_shop text,p_revision integer
 ) returns jsonb language plpgsql security invoker set search_path='' as $lease$
@@ -64,7 +65,9 @@ begin
  values(p_store,p_revision,p_cipher,p_expiration,stamp,p_lease,stamp)
  on conflict(store_id) do update set revision=excluded.revision,token_cipher=excluded.token_cipher,
  expiration_raw=excluded.expiration_raw,updated_at=excluded.updated_at,
- upkeep_confirmed_lease=excluded.upkeep_confirmed_lease,upkeep_confirmed_at=excluded.upkeep_confirmed_at;
+ upkeep_confirmed_lease=excluded.upkeep_confirmed_lease,upkeep_confirmed_at=excluded.upkeep_confirmed_at,
+ upkeep_expiration_advanced_at=case when excluded.expiration_raw>token_cache.expiration_raw
+ then excluded.updated_at else token_cache.upkeep_expiration_advanced_at end;
  -- Keep both auth cooldown deadlines. Only a matching committed cache
  -- version may permit order traffic before the cooldown expires.
  return true;
