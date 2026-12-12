@@ -98,10 +98,13 @@ def food99():
  'review',(SELECT count(*) FROM pitacco_private.food99_preparation_requests WHERE state IN ('claimed','review')),
  'pending_journals',(SELECT count(*) FROM pitacco_private.food99_action_journal WHERE state IN ('reserved','api_acknowledged')),
  'latest_event_to_admission_seconds',(SELECT round(extract(epoch from r.processed_at)-i.event_timestamp)::bigint FROM pitacco_private.food99_intake_results r JOIN pitacco_99food_sandbox.inbox i ON i.id=r.inbox_id AND i.store_id=r.store_id WHERE r.store_id='1481c0c6-5b87-4737-9d1a-96ae5c1615d9' AND r.disposition='admitted' AND i.event_type='orderNew' ORDER BY r.processed_at DESC LIMIT 1),
- 'latest_admitted_epoch',(SELECT floor(extract(epoch from max(processed_at)))::bigint FROM pitacco_private.food99_intake_results WHERE store_id='1481c0c6-5b87-4737-9d1a-96ae5c1615d9' AND disposition='admitted'));
+ 'latest_admitted_epoch',(SELECT floor(extract(epoch from max(processed_at)))::bigint FROM pitacco_private.food99_intake_results WHERE store_id='1481c0c6-5b87-4737-9d1a-96ae5c1615d9' AND disposition='admitted'),
+ 'latest_step_queue_seconds',(SELECT round(extract(epoch from claimed_at-created_at))::bigint FROM pitacco_private.food99_preparation_requests WHERE store_id='1481c0c6-5b87-4737-9d1a-96ae5c1615d9' AND state='confirmed' AND claimed_at IS NOT NULL AND resolved_at IS NOT NULL ORDER BY resolved_at DESC LIMIT 1),
+ 'latest_step_processing_seconds',(SELECT round(extract(epoch from resolved_at-claimed_at))::bigint FROM pitacco_private.food99_preparation_requests WHERE store_id='1481c0c6-5b87-4737-9d1a-96ae5c1615d9' AND state='confirmed' AND claimed_at IS NOT NULL AND resolved_at IS NOT NULL ORDER BY resolved_at DESC LIMIT 1),
+ 'latest_step_confirmed_epoch',(SELECT floor(extract(epoch from max(resolved_at)))::bigint FROM pitacco_private.food99_preparation_requests WHERE store_id='1481c0c6-5b87-4737-9d1a-96ae5c1615d9' AND state='confirmed'));
 """)
     data = json.loads(raw)
-    keys = {"token_min_seconds","auth_reservations","queued","review","pending_journals","latest_event_to_admission_seconds","latest_admitted_epoch"}
+    keys = {"token_min_seconds","auth_reservations","queued","review","pending_journals","latest_event_to_admission_seconds","latest_admitted_epoch","latest_step_queue_seconds","latest_step_processing_seconds","latest_step_confirmed_epoch"}
     if set(data) != keys or any(v is not None and type(v) is not int for v in data.values()):
         raise RuntimeError("invalid_metrics")
     return data
