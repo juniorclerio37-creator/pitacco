@@ -42,3 +42,16 @@ test('regressive or foreign token cannot authorize refresh',async()=>{
   assert.equal((await run(req,x.deps)).status,'review');assert.equal(x.calls.length,1);assert.equal(x.commits.length,0);
  }
 });
+
+test('overlap probe is opt-in, bounded and failure after refresh does not abandon renewal',async()=>{
+ const seen=[];
+ const x=fixture([validOld,{errno:0,data:true},token],{inspect:async()=>({ready:true,expiration:1450}),observeOldToken:async v=>{seen.push(v.stage);return v.stage==='before_refresh';}});
+ assert.equal((await run(req,x.deps)).status,'renewed');
+ assert.deepEqual(seen,['before_refresh','refresh_accepted','before_new_token_read','new_token_observed']);
+ assert.equal(x.commits.length,1);
+});
+test('probe without baseline does not request refresh',async()=>{
+ const x=fixture([validOld],{inspect:async()=>({ready:true,expiration:1450}),observeOldToken:async()=>false});
+ assert.equal((await run(req,x.deps)).status,'review');
+ assert.equal(x.calls.length,1);assert.equal(x.commits.length,0);
+});
