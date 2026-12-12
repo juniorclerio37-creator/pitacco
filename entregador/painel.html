@@ -1452,8 +1452,8 @@ function card(d){
  const actions=element("div","actions");
  const collecting=stage==="collect";
  if(collecting){
-  const collectButton=createAction("Coletar","primary",()=>requestCourierPickup(d));
-  collectButton.setAttribute("aria-label","Coletar pedido");
+  const collectButton=createAction("Cheguei à loja","primary",()=>requestCourierPickup(d));
+  collectButton.setAttribute("aria-label","Cheguei à loja");
   actions.append(collectButton);
  }
  if((stage==="arrive"||stage==="code")&&isMerchantIfoodDelivery(d)){
@@ -1463,7 +1463,7 @@ function card(d){
   stageExtras.append(syncTools);
  }
  if(stage==="depart")
-  actions.append(createAction("Sair para entrega","primary",()=>departCourierRoute(d)));
+  actions.append(createAction("Coletar e sair para entrega","primary",()=>departCourierRoute(d)));
  if(stage==="arrive"||stage==="code"){
   if(stage==="arrive"){
    const closeToCustomer=nearbyArrival?.deliveryId===d.id;
