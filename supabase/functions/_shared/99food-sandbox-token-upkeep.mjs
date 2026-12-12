@@ -16,7 +16,11 @@ export async function renewSandboxToken({scope,enabled=false},deps){
  if(Number(initial.expiration)>=now()+RENEWAL_MARGIN_SECONDS)return {status:'current'};
  const lease=await deps.reserve(scope);
  if(!lease?.acquired)return {status:'reserved'};
- let master,key,secretBytes,secret='';
+ let master,key,secretBytes,secret='',overlapExpiration=null;
+ const closeOverlap=async()=>{
+  if(overlapExpiration===null)return;
+  try{if(await deps.closeOverlap?.({scope,lease:lease.id,expiration:overlapExpiration})===true)overlapExpiration=null;}catch{/* keep auth reservation; never retry provider POST */}
+ };
  try{
   const raw=await deps.getMasterKey();
   master=Buffer.from(raw,'base64');if(master.length!==32||master.toString('base64')!==raw)fail('invalid_master_key');
@@ -40,6 +44,11 @@ export async function renewSandboxToken({scope,enabled=false},deps){
    const t=result.data,exp=t?.token_expiration_time;
    if(result.errno!==0||String(t?.app_id)!==scope.appId||t?.app_shop_id!==scope.appShopId||typeof t.auth_token!=='string'||!t.auth_token||Buffer.byteLength(t.auth_token)>4096||!Number.isSafeInteger(exp)||exp<=now())fail('token_scope_or_expiration');
    return t;
+  };
+  const seal=t=>{
+   const exp=t.token_expiration_time,iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);
+   cipher.setAAD(aad(scope,'auth-token',String(exp)));
+   return Buffer.concat([iv,cipher.update(t.auth_token,'utf8'),cipher.final(),cipher.getAuthTag()]).toString('base64url');
   };
   const first=await api('get');
   let t;
@@ -68,10 +77,20 @@ export async function renewSandboxToken({scope,enabled=false},deps){
    }
    const refreshed=await api('refresh');
    if(refreshed.errno!==0||refreshed.data!==true)fail('refresh_unconfirmed');
-   await observe('refresh_accepted');
+   const accepted=await observe('refresh_accepted');
+   // Keep the auth rate-limit lease. Only a positive official read with
+   // the exact old token after refresh can authorize its use in this lease.
+   if(probeEnabled&&accepted&&old&&old.token_expiration_time===cachedExpiration
+    &&old.token_expiration_time>=now()+300&&typeof deps.publishUsableOld==='function'&&typeof deps.closeOverlap==='function'){
+    try{
+     if(await deps.publishUsableOld({scope,lease:lease.id,cipher:seal(old),expiration:old.token_expiration_time})===true){
+      overlapExpiration=old.token_expiration_time;
+     }
+    }catch{/* default remains blocked */}
+   }
    const sleep=deps.sleep??(ms=>new Promise(r=>setTimeout(r,ms)));
    await sleep(REFRESH_SETTLE_MS);
-   await observe('before_new_token_read');
+   if(!await observe('before_new_token_read'))await closeOverlap();
    t=undefined;
    for(let i=0;i<2;i++){
     const result=await api('get');
@@ -82,13 +101,13 @@ export async function renewSandboxToken({scope,enabled=false},deps){
     if(i===0)await sleep(31000);
    }
    if(!t)fail('new_token_not_confirmed');
-   await observe('new_token_observed');
+   if(!await observe('new_token_observed'))await closeOverlap();
   }
   const exp=t.token_expiration_time;
-  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);cipher.setAAD(aad(scope,'auth-token',String(exp)));
-  const sealed=Buffer.concat([iv,cipher.update(t.auth_token,'utf8'),cipher.final(),cipher.getAuthTag()]).toString('base64url');
+  const sealed=seal(t);
   if(await deps.commit({scope,lease:lease.id,cipher:sealed,expiration:exp})!==true)fail('token_commit_unconfirmed');
+  overlapExpiration=null;
   return {status:exp>=now()+RENEWAL_MARGIN_SECONDS?'renewed':'near_expiry',expiration:exp};
- }catch{return {status:'review'};}
+ }catch{await closeOverlap();return {status:'review'};}
  finally{secret='';master?.fill(0);key?.fill(0);secretBytes?.fill(0);}
 }
