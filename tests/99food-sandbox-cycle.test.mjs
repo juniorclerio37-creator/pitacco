@@ -58,3 +58,16 @@ test('disappearing SQL isolation blocks further merchant actions',async()=>{
  assert.equal((await runCycle(x.deps,'once')).status,'intake_only');
  assert.deepEqual(x.calls,['inspect','intake','inspect']);
 });
+
+test('independent renewal scheduling returns without waiting for provider issuance',async()=>{
+ const x=fixture({intake:{token_seconds:590}});
+ x.deps.renew=async()=>{x.calls.push('schedule');return '99FOOD_TOKEN_UPKEEP scheduled';};
+ assert.deepEqual(await runCycle(x.deps,'once'),{status:'renewal_cycle',renewal:'99FOOD_TOKEN_UPKEEP scheduled'});
+ assert.deepEqual(x.calls,['inspect','schedule']);
+});
+test('old cache verified in current auth lease permits processing while upkeep is running',async()=>{
+ const x=fixture({intake:{token_seconds:450,auth_reservations:2,reservations:0,pending_events:1}},
+ {intake:{token_seconds:440,auth_reservations:2,reservations:0}});
+ assert.equal((await runCycle(x.deps,'once')).status,'cycle');
+ assert.deepEqual(x.calls,['inspect','intake','inspect','prepare']);
+});
