@@ -1,0 +1,60 @@
+-- Rollback-only integration against the existing staged SQL contracts.
+begin;
+do $test$
+declare s uuid:=gen_random_uuid(); a uuid:=gen_random_uuid(); c uuid; o uuid; d uuid; q uuid:=gen_random_uuid(); j uuid; k uuid; req uuid; route uuid; rejected boolean:=false;
+ r jsonb:='{"source":"99food","is_test":true,"test":true,"environment":"sandbox","provider_sandbox":true,"provider_status":100,"external_order_id":"9000000000000000001","display_number":"5","logistics":"loja","customer":"CI","address":"Rua Exemplo, 97, Bairro, Nova Iguaçu, RJ","payment":"CASH","payment_status":"pending","collect_on_delivery":true,"amount_to_collect":192.99,"subtotal":185,"discount":0,"delivery_fee_customer":1,"provider_service_fee":6.99,"total":192.99,"items":[{"name":"Item A","quantity":1,"unit_price":185,"modifiers":[]}]}'::jsonb;
+begin
+ insert into auth.users(id,email) values(a,'99food-local-ready-ci@example.invalid');
+ insert into public.profiles(id,email,role) values(a,'99food-local-ready-ci@example.invalid','gestor') on conflict(id) do update set role='gestor';
+ insert into public.stores(id,name,delivery_mode,dispatch_mode,max_orders_per_trip,latitude,longitude)
+ values(s,'99Food local ready CI','propria','automatico',3,-22.7,-43.45);
+ insert into public.store_members(store_id,user_id,role) values(s,a,'gestor');
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by)
+ select s,v.revision,'free',(now() at time zone 'America/Sao_Paulo')::date-1,x,a from pitacco_private.plan_catalog_versions v
+ cross join lateral jsonb_array_elements(v.plans) x where v.revision='2026-11-24-v4' and x->>'code'='free';
+ insert into public.couriers(user_id,name,fleet_type,store_id,active,available)
+ values(a,'Courier CI','propria',s,true,true) returning id into c;
+ insert into pitacco_private.food99_dispatch_pilots(store_id,enabled,cutover_at) values(s,true,now()-interval '1 minute');
+ insert into pitacco_private.food99_preparation_pilots(store_id,enabled) values(s,true);
+ insert into pitacco_private.food99_departure_pilots(store_id,enabled,cutover_at) values(s,true,now()-interval '1 minute');
+ insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
+ values(s,'99Food','99food','pending','preparing',192.99,q,r) returning id into o;
+ j:=pitacco_private.food99_reserve_action(s,o,q,r->>'external_order_id',a,'confirm',100);
+ assert pitacco_private.food99_record_action(j,'api_acknowledged',0);
+ assert pitacco_private.food99_commit_preparation(j,200);
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ perform set_config('request.jwt.claims',jsonb_build_object('sub',a,'role','authenticated')::text,true);
+ assert public.pitacco_99food_request_preparation(o,'ready')->>'status'='queued';
+ select id into strict req from pitacco_private.food99_preparation_requests where order_id=o and action='ready';
+ assert pitacco_private.food99_claim_preparation(s)->>'id'=req::text;
+ assert pitacco_private.food99_commit_local_ready(req,r->>'external_order_id',200,clock_timestamp());
+ assert pitacco_private.food99_has_local_ready(s,o);
+ select id into strict d from public.deliveries where order_id=o;
+ assert (select receipt->'provider_status'='200'::jsonb from public.orders where id=o);
+ assert public.auto_assign_delivery(s) is null,'automatic allocation still needs real facts';
+ -- A receipt flag is insufficient, even with real coordinates.
+ delete from pitacco_private.food99_local_ready_proofs where order_id=o;
+ begin
+  perform public.assign_order_courier(d,c,false);
+ exception when check_violation then rejected:=true;end;
+ assert rejected,'assignment must fail without proof';
+ insert into pitacco_private.food99_local_ready_proofs(order_id,store_id,request_id,actor_id,provider_order_id,observed_at)
+ values(o,s,req,a,r->>'external_order_id',clock_timestamp());
+ route:=public.assign_order_courier(d,c,false);
+ assert route is not null,'manual allocation before external dispatch';
+ assert (select status='atribuida' and courier_id=c and collected_at is null from public.deliveries where id=d);
+ assert not exists(select 1 from pitacco_private.food99_departure_intents where order_id=o),'allocation is not departure';
+ assert (select receipt->'provider_status'='200'::jsonb from public.orders where id=o);
+ assert public.pitacco_99food_request_cancel(o,1010,null)->>'status'='queued';
+ select id into strict k from pitacco_private.food99_preparation_requests where order_id=o and action='cancel';
+ assert pitacco_private.food99_claim_preparation(s)->>'id'=k::text;
+ j:=pitacco_private.food99_reserve_action(s,o,q,r->>'external_order_id',a,'cancel',200);
+ assert j is not null,'reserve official cancellation in local ready';
+ assert pitacco_private.food99_record_action(j,'api_acknowledged',0,921);
+ assert pitacco_private.food99_commit_merchant_cancel(j,921);
+ assert pitacco_private.food99_finish_preparation(k,'confirmed');
+ assert (select status='cancelled' and receipt->'provider_status'='921'::jsonb from public.orders where id=o);
+ assert (select status='cancelada' from public.deliveries where id=d);
+ assert not has_function_privilege('authenticated','pitacco_private.food99_has_local_ready(uuid,uuid)','EXECUTE');
+end $test$;
+rollback;
