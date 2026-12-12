@@ -7,6 +7,7 @@ create schema auth;
 create schema pitacco_private;
 create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
 create function public.pitacco_courier_session_ready() returns boolean language sql stable as $$select current_setting('fixture.session_ready',true)='yes'$$;
+create function public.pitacco_courier_test_access(uuid,uuid) returns boolean language sql stable as $select false$;
 create table public.stores(id uuid primary key);
 create table public.orders(id uuid primary key,store_id uuid,source text,status text,preparation_status text,request_id uuid,receipt jsonb,created_at timestamptz);
 create table public.couriers(id uuid primary key,store_id uuid,user_id uuid,active boolean,fleet_type text);
