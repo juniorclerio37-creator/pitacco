@@ -5,6 +5,7 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {dirname,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {RENEWAL_MARGIN_SECONDS} from '../supabase/functions/_shared/99food-sandbox-token-upkeep.mjs';
 const here=dirname(fileURLToPath(import.meta.url));
 const fail=code=>{throw Error(code)};
 export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reconcile=async()=>null},mode='check'){
@@ -19,12 +20,13 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reco
  if(!Number.isFinite(seconds)||!Number.isInteger(leases)||leases<0)return {status:'blocked'};
  if(leases!==0)return {status:'waiting_lease'};
  // Renewal is serialized with both order workers. Never delete an active lease.
- if(seconds<120){
+ if(seconds<RENEWAL_MARGIN_SECONDS){
   const authLeases=Number(p.intake.auth_reservations??leases);
   if(!Number.isInteger(authLeases)||authLeases<0)return {status:'blocked'};
-  if(authLeases!==0)return {status:'waiting_auth_cooldown'};
-  const renewal=await renew();
-  return {status:'renewal_cycle',renewal};
+  if(authLeases===0){
+   const renewal=await renew();
+   if(renewal!=='99FOOD_TOKEN_UPKEEP reserved'||seconds<120)return {status:'renewal_cycle',renewal};
+  }else if(seconds<120)return {status:'waiting_auth_cooldown'};
  }
  const result=await intake();
  const reconciliation=await reconcile();
@@ -39,7 +41,7 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reco
  return {status:'cycle',intake:result,action,reconciliation};
 }
 function script(name,mode,marker){
- const r=spawnSync(process.execPath,[resolve(here,name),mode],{encoding:'utf8',timeout:110000,maxBuffer:65536,stdio:['ignore','pipe','pipe']});
+ const r=spawnSync(process.execPath,[resolve(here,name),mode],{encoding:'utf8',timeout:name==='99food-sandbox-token-upkeep.mjs'?225000:110000,maxBuffer:65536,stdio:['ignore','pipe','pipe']});
  if(r.error||r.status!==0)fail('child_unconfirmed');
  const lines=r.stdout.trim().split('\n');
  if(marker){
