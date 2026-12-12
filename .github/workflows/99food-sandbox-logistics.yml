@@ -1,0 +1,19 @@
+name: 99Food sandbox logistics
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/_shared/99food-sandbox-logistics.mjs'
+      - 'tests/99food-sandbox-logistics.test.mjs'
+      - '.github/workflows/99food-sandbox-logistics.yml'
+permissions:
+  contents: read
+jobs:
+  logistics:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test logistics and existing transport contracts without network
+        run: node --test tests/99food-sandbox-logistics.test.mjs tests/99food-order-core.test.mjs tests/99food-sandbox-transport.test.mjs tests/99food-sandbox-courier-service.test.mjs
