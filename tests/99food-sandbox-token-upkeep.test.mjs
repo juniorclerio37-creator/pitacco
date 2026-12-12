@@ -55,3 +55,11 @@ test('probe without baseline does not request refresh',async()=>{
  assert.equal((await run(req,x.deps)).status,'review');
  assert.equal(x.calls.length,1);assert.equal(x.commits.length,0);
 });
+
+test('optional observation failure never prevents regular renewal',async()=>{
+ const seen=[];
+ const x=fixture([validOld,{errno:0,data:true},token],{inspect:async()=>({ready:true,expiration:1450}),requireOverlapBaseline:false,observeOldToken:async v=>{seen.push(v.stage);return false}});
+ assert.equal((await run(req,x.deps)).status,'renewed');
+ assert.deepEqual(seen,['before_refresh']);
+ assert.equal(x.commits.length,1);
+});
