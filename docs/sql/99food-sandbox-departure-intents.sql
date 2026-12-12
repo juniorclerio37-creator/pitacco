@@ -41,7 +41,7 @@ begin
  select o.store_id,o.id,d.id,c.id,new.actor,o.request_id,o.receipt->>'external_order_id'
  from public.deliveries d
  join public.orders o on o.id=d.order_id and o.store_id=d.store_id
- join public.couriers c on c.id=d.courier_id and c.store_id=d.store_id and c.active and c.fleet_type='propria' and c.user_id=new.actor
+ join public.couriers c on c.id=d.courier_id and (c.store_id=d.store_id or public.pitacco_courier_test_access(c.id,d.store_id)) and c.active and c.fleet_type='propria' and c.user_id=new.actor
  join pitacco_private.food99_departure_pilots p on p.store_id=o.store_id and p.enabled and o.created_at>=p.cutover_at
  where d.store_id=new.store_id and d.source='99food' and d.logistics_provider='loja' and d.status='retirada' and d.collected_at is not null
  and o.source='99food' and o.status='accepted' and o.preparation_status='ready' and o.request_id is not null
