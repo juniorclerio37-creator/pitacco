@@ -160,3 +160,41 @@ begin
  assert not has_function_privilege('authenticated','pitacco_private.food99_reserve_delivery_code_bound(uuid,uuid,uuid,text,uuid,uuid,integer,text,text,text,integer,text,bigint)','EXECUTE');
  raise notice 'PIN_CREDENTIAL_BINDING_OK';
 end $binding$;
+
+-- Exercise the sandbox exception without broadening home-store notifications.
+alter table public.orders add column created_at timestamptz default clock_timestamp();
+create table public.couriers(id uuid primary key,store_id uuid,active boolean,available boolean,fleet_type text);
+create table pitacco_private.food99_courier_pilots(store_id uuid primary key,enabled boolean,cutover_at timestamptz);
+create function public.pitacco_courier_test_access(uuid,uuid) returns boolean language sql as $$select true$$;
+create table public.deliveries(id uuid,store_id uuid,order_id uuid,courier_id uuid);
+create function pitacco_private.enqueue_courier_push() returns trigger language plpgsql security definer set search_path='' as $$
+begin
+ perform 1 from public.couriers c where c.id=new.courier_id and c.store_id=new.store_id;
+ return new;
+end $$;
+create function public.pitacco_claim_courier_push() returns integer language sql security definer set search_path='' as $$
+ select count(*)::integer from public.deliveries d join public.couriers c on c.id=d.courier_id and c.store_id=d.store_id
+$$;
+\ir ../docs/sql/99food-sandbox-test-courier-push.sql
+\ir ../docs/sql/99food-sandbox-test-courier-push.sql
+do $push$
+declare s uuid:='1481c0c6-5b87-4737-9d1a-96ae5c1615d9';
+ c uuid:='d2c2d04a-8545-449f-94f3-b67f5237d6c3';
+ o uuid:='11111111-1111-4111-8111-111111111111';
+ h uuid:='99999999-9999-4999-8999-999999999999';
+begin
+ insert into public.couriers values(c,h,true,true,'propria');
+ insert into pitacco_private.food99_courier_pilots values(s,true,clock_timestamp()-interval '1 hour');
+ update public.orders set receipt=receipt||'{"logistics":"loja"}'::jsonb where id=o;
+ assert pitacco_private.food99_test_courier_push_allowed(c,s,o);
+ assert not pitacco_private.food99_test_courier_push_allowed(c,h,o);
+ assert not pitacco_private.food99_test_courier_push_allowed(h,s,o);
+ insert into public.deliveries values(o,s,o,c);
+ assert public.pitacco_claim_courier_push()=1;
+ update public.orders set receipt=receipt||'{"is_test":false}'::jsonb where id=o;
+ assert public.pitacco_claim_courier_push()=0;
+ update public.deliveries set store_id=h where id=o;
+ assert public.pitacco_claim_courier_push()=1;
+ assert not has_function_privilege('authenticated','pitacco_private.food99_test_courier_push_allowed(uuid,uuid,uuid)','EXECUTE');
+ raise notice 'SANDBOX_COURIER_PUSH_SCOPE_OK';
+end $push$;
