@@ -73,3 +73,13 @@ test('uncertain, mismatched or previously committed reservations never reopen PI
  await assert.rejects(verifySandboxCourier(req,x.deps));
  assert.equal(x.http.filter(v=>v.o.method==='POST').length,0);
  });
+
+test('exact atomic token guard rejection is known not sent, other SQL failures remain uncertain',async()=>{
+ for(const code of ['55000','08006']){
+  const x=fixture();const query=x.deps.query;
+  x.deps.query=async(s,p)=>{if(s.includes('food99_reserve_delivery_code'))throw Object.assign(Error('99FOOD_TOKEN_UNAVAILABLE'),{code});return query(s,p);};
+  if(code==='55000')assert.deepEqual(await verifySandboxCourier(req,x.deps),{status:'not_sent'});
+  else await assert.rejects(verifySandboxCourier(req,x.deps));
+  assert.equal(x.http.filter(v=>v.o.method==='POST').length,0);
+ }
+});
