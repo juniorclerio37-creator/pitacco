@@ -14,7 +14,7 @@ export function mergeConfirmedStep(rows,fresh,scope,action){
  return rows.map(old=>{
   if(!same(old,fresh)||terminal(old))return old;
   if(action==='confirm'&&old.status==='pending'&&old.receipt.provider_status===100)return fresh;
-  if(action==='ready'&&old.status==='accepted'&&old.preparation_status==='preparing'&&old.receipt.provider_status===200)return fresh;
+  if(action==='ready'&&((old.status==='accepted'&&old.preparation_status==='preparing'&&old.receipt.provider_status===200)||(old.status==='pending'&&old.receipt.provider_status===100)))return fresh;
   return old;
  });
 }
