@@ -37,7 +37,7 @@ function official(raw,s){
 }
 function local(scope,state){
  const {order:o,delivery:d,courier:c}=state??{};
- if(!o||!d||!c||!uuid(o.id)||!uuid(d.id)||!uuid(c.id)||o.store_id!==scope.storeId||d.store_id!==scope.storeId||c.store_id!==scope.storeId||d.order_id!==o.id||d.courier_id!==c.id||c.active!==true||c.fleet_type!=='propria'||o.source!=='99food'||d.source!=='99food'||d.logistics_provider!=='loja'||o.status!=='accepted'||o.preparation_status!=='ready'||o.request_id!==sandboxRequestId(scope)||o.receipt?.provider_sandbox!==true||o.receipt?.is_test!==true||o.receipt?.test!==true||o.receipt?.environment!=='sandbox'||o.receipt?.logistics!=='loja'||o.receipt?.external_order_id!==scope.orderId||d.status!=='retirada'||!Number.isFinite(Date.parse(d.collected_at))||state.departureAuthorized!==true)fail('local_departure_not_authorized');
+ if(!o||!d||!c||!uuid(o.id)||!uuid(d.id)||!uuid(c.id)||o.store_id!==scope.storeId||d.store_id!==scope.storeId||(c.store_id!==scope.storeId&&state.courierStoreAuthorized!==true)||d.order_id!==o.id||d.courier_id!==c.id||c.active!==true||c.fleet_type!=='propria'||o.source!=='99food'||d.source!=='99food'||d.logistics_provider!=='loja'||o.status!=='accepted'||o.preparation_status!=='ready'||o.request_id!==sandboxRequestId(scope)||o.receipt?.provider_sandbox!==true||o.receipt?.is_test!==true||o.receipt?.test!==true||o.receipt?.environment!=='sandbox'||o.receipt?.logistics!=='loja'||o.receipt?.external_order_id!==scope.orderId||d.status!=='retirada'||!Number.isFinite(Date.parse(d.collected_at))||state.departureAuthorized!==true)fail('local_departure_not_authorized');
  return {o,d,c};
 }
 export function planSandboxLogistics({scope,state,provider,action,now=Math.floor(Date.now()/1000)}){
