@@ -63,3 +63,50 @@ test('optional observation failure never prevents regular renewal',async()=>{
  assert.deepEqual(seen,['before_refresh']);
  assert.equal(x.commits.length,1);
 });
+
+test('independent renewal publishes verified old cache only after refresh and before waiting',async()=>{
+ const events=[];
+ const x=fixture([validOld,{errno:0,data:true},token],{
+  inspect:async()=>({ready:true,expiration:1450}),
+  observeOldToken:async v=>{events.push(v.stage);return true;},
+  publishUsableOld:async v=>{events.push('publish');assert.equal(v.expiration,1450);return true;},
+  closeOverlap:async()=>{events.push('close');return true;},
+  sleep:async()=>{events.push('wait');}
+ });
+ assert.equal((await run(req,x.deps)).status,'renewed');
+ assert.deepEqual(events,['before_refresh','refresh_accepted','publish','wait','before_new_token_read','new_token_observed']);
+ assert.equal(x.commits[0].expiration,2500);
+});
+test('unconfirmed old token cannot open overlap; failed later read closes exact proof',async()=>{
+ for(const failStage of ['refresh_accepted','before_new_token_read']){
+  const events=[];
+  const x=fixture([validOld,{errno:0,data:true},token],{
+   inspect:async()=>({ready:true,expiration:1450}),
+   observeOldToken:async v=>v.stage!==failStage,
+   publishUsableOld:async()=>{events.push('publish');return true;},
+   closeOverlap:async v=>{events.push('close');assert.equal(v.expiration,1450);return true;}
+  });
+  assert.equal((await run(req,x.deps)).status,'renewed');
+  assert.deepEqual(events,failStage==='refresh_accepted'?[]:['publish','close']);
+ }
+});
+test('failed issuance closes the old proof, never advertises a new credential',async()=>{
+ const events=[];
+ const x=fixture([validOld,{errno:0,data:true},validOld,validOld],{
+  inspect:async()=>({ready:true,expiration:1450}),
+  observeOldToken:async()=>true,
+  publishUsableOld:async()=>{events.push('publish');return true;},
+  closeOverlap:async()=>{events.push('close');return true;}
+ });
+ assert.equal((await run(req,x.deps)).status,'review');
+ assert.deepEqual(events,['publish','close']);assert.equal(x.commits.length,0);
+});
+test('without official overlap observer the old cache is never published',async()=>{
+ let published=0;
+ const x=fixture([validOld,{errno:0,data:true},token],{
+  inspect:async()=>({ready:true,expiration:1450}),
+  publishUsableOld:async()=>{published++;return true;},
+  closeOverlap:async()=>true
+ });
+ assert.equal((await run(req,x.deps)).status,'renewed');assert.equal(published,0);
+});
