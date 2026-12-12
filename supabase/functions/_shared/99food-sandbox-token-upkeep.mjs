@@ -71,24 +71,39 @@ export async function renewSandboxToken({scope,enabled=false},deps){
     try{return await deps.observeOldToken({stage,token:old.auth_token,expiration:old.token_expiration_time})===true;}
     catch{return false;}
    };
+   const parallel=typeof deps.publishUsableOld==='function'&&typeof deps.closeOverlap==='function';
    if(!await observe('before_refresh')){
     if(deps.requireOverlapBaseline!==false)fail('overlap_baseline_unconfirmed');
-    probeEnabled=false;
+    // An optional baseline transport failure must not suppress all later
+    // observations in the independent renewal path.
+    if(!parallel)probeEnabled=false;
    }
    const refreshed=await api('refresh');
    if(refreshed.errno!==0||refreshed.data!==true)fail('refresh_unconfirmed');
-   const accepted=await observe('refresh_accepted');
-   // Keep the auth rate-limit lease. Only a positive official read with
-   // the exact old token after refresh can authorize its use in this lease.
-   if(probeEnabled&&accepted&&old&&old.token_expiration_time===cachedExpiration
-    &&old.token_expiration_time>=now()+300&&typeof deps.publishUsableOld==='function'&&typeof deps.closeOverlap==='function'){
+   const canOverlap=()=>probeEnabled&&parallel&&old
+    &&old.token_expiration_time===cachedExpiration&&old.token_expiration_time>=now()+300;
+   // Keep the auth rate-limit lease. Only an affirmative official read
+   // after refresh permits the exact old cache for this lease.
+   const openOverlap=async accepted=>{
+    if(!accepted||!canOverlap()||overlapExpiration!==null)return false;
     overlapExpiration=old.token_expiration_time;
     try{
-     if(await deps.publishUsableOld({scope,lease:lease.id,cipher:seal(old),expiration:overlapExpiration})!==true)await closeOverlap();
-    }catch{await closeOverlap();}
-   }
+     if(await deps.publishUsableOld({scope,lease:lease.id,cipher:seal(old),expiration:overlapExpiration})===true)return true;
+    }catch{/* ambiguous commit: revoke this exact proof before another attempt */}
+    await closeOverlap();
+    return false;
+   };
+   let usable=await openOverlap(await observe('refresh_accepted'));
    const sleep=deps.sleep??(ms=>new Promise(r=>setTimeout(r,ms)));
-   await sleep(REFRESH_SETTLE_MS);
+   // Recover from a transient read or cache failure early, without repeating
+   // refresh, shortening the provider propagation wait, or releasing leases.
+   // Three bounded read-only retries, only while the old cache is eligible.
+   let remaining=REFRESH_SETTLE_MS;
+   for(let retry=0;!usable&&canOverlap()&&overlapExpiration===null&&retry<3;retry++){
+    await sleep(10000);remaining-=10000;
+    usable=await openOverlap(await observe('refresh_accepted'));
+   }
+   await sleep(remaining);
    if(!await observe('before_new_token_read'))await closeOverlap();
    t=undefined;
    for(let i=0;i<2;i++){
