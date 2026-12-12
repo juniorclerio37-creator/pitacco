@@ -5,6 +5,8 @@
 import {execFileSync} from 'node:child_process';
 import {existsSync,lstatSync} from 'node:fs';
 import {processPreparationRequest} from '../supabase/functions/_shared/99food-sandbox-preparation-worker.mjs';
+import {processDepartureIntent} from '../supabase/functions/_shared/99food-sandbox-departure-worker.mjs';
+import {createSandboxDepartureAdapter} from '../supabase/functions/_shared/99food-sandbox-departure-adapter.mjs';
 const pilotScope=Object.freeze({environment:'sandbox',storeId:'1481c0c6-5b87-4737-9d1a-96ae5c1615d9',appId:'5764607563784521776',shopId:'5764620088700830453',appShopId:'10001',revision:3});
 const args=process.argv.slice(2);
 if(args.length!==1||!['--check','--once'].includes(args[0])){console.error('USO: node scripts/99food-sandbox-worker.mjs --check|--once');process.exit(2);}
@@ -55,6 +57,22 @@ async function legacyJournalExists({scope,action}){
  const st=lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink())return true;
  return existsSync(dir+'/'+scope.appId+'-'+scope.shopId+'-'+scope.orderId+'.json');
 }
+const logisticsEnabled=process.env.PITACCO_99FOOD_DEPARTURE_PILOT==='true'&&process.env.PITACCO_99FOOD_CYCLE_LOCK==='held';
+const getMasterKey=async()=>docker(['exec','supabase-edge-functions','printenv','PITACCO_INTEGRATION_MASTER_KEY'],'');
+async function consumeDeparture(){
+ if(!logisticsEnabled)return {status:'idle'};
+ // Preserve the legacy filesystem guards; a prior Ready may already have
+ // moved an old order to 400. Never dispatch such an order anew.
+ const checkLegacy=async({scope,action})=>{
+  if(action!=='dispatch'||!(/^[1-9][0-9]{0,18}$/).test(scope.orderId))return true;
+  if(await legacyJournalExists({scope,action:'ready'}))return true;
+  const dir='/root/pitacco-migration/99food-sandbox-dispatch-journal';
+  if(!existsSync(dir))return false;
+  const st=lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink())return true;
+  return existsSync(dir+'/'+scope.appId+'-'+scope.shopId+'-'+scope.orderId+'.json');
+ };
+ return processDepartureIntent({enabled:true,pilotScope,query,createAdapter:async({scope,intent})=>createSandboxDepartureAdapter({enabled:true,query,pilotScope:scope,intent,getMasterKey,legacyJournalExists:checkLegacy})});
+}
 try{
  const p=await preflight();
  if(args[0]==='--check'){console.log('99FOOD_PREFLIGHT',JSON.stringify(p));console.log('SEM_POST_SEM_GRAVACAO');}
@@ -64,9 +82,14 @@ try{
  else{
   if(Number(p.queued)===0||p.order_isolation===true){
    const {rows}=await query('SELECT pitacco_private.food99_enqueue_automatic($1::uuid)::text AS id',[pilotScope.storeId]);
-   if(!rows[0]?.id&&Number(p.queued)===0){console.log('FILA_VAZIA');process.exit(0);}
+   if(!rows[0]?.id&&Number(p.queued)===0){
+    const departure=await consumeDeparture();
+    if(departure.status==='idle')console.log('FILA_VAZIA');
+    else console.log('99FOOD_DEPARTURE_RESULT',departure.status);
+    process.exit(0);
+   }
   }
-  const result=await processPreparationRequest({query,pilotScope,enabled:true,authorize,legacyJournalExists,getMasterKey:async()=>docker(['exec','supabase-edge-functions','printenv','PITACCO_INTEGRATION_MASTER_KEY'],'')});
+  const result=await processPreparationRequest({query,pilotScope,enabled:true,authorize,legacyJournalExists,getMasterKey,localReadinessEnabled:logisticsEnabled});
   console.log('99FOOD_RESULTADO',result.status);
  }
 }catch(e){console.error('99FOOD_WORKER_BLOQUEADO',/^[a-z_]{1,80}$/.test(e?.message||'')?e.message:'internal_failure');process.exitCode=1;}
