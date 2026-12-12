@@ -18,3 +18,6 @@ test('uncertain intake does not proceed to merchant action',async()=>{const x=fi
 
 test('a completed token cooldown does not block order traffic',async()=>{const x=fixture({intake:{reservations:0,auth_reservations:2,token_seconds:700}},{intake:{reservations:0,auth_reservations:2,token_seconds:690}});assert.equal((await runCycle(x.deps,'once')).status,'cycle');assert.deepEqual(x.calls,['inspect','intake','inspect','prepare'])});
 test('short token during completed cooldown does not repeat authentication',async()=>{const x=fixture({intake:{reservations:0,auth_reservations:2,token_seconds:50}});assert.equal((await runCycle(x.deps,'once')).status,'waiting_auth_cooldown');assert.deepEqual(x.calls,['inspect'])});
+
+test('renewal starts before expiry at ten-minute margin',async()=>{const x=fixture({intake:{token_seconds:590}});assert.equal((await runCycle(x.deps,'once')).status,'renewal_cycle');assert.deepEqual(x.calls,['inspect','renew'])});
+test('confirmed cooldown permits order work above minimum despite preventive margin',async()=>{const x=fixture({intake:{token_seconds:450,auth_reservations:2}},{intake:{token_seconds:440,auth_reservations:2}});assert.equal((await runCycle(x.deps,'once')).status,'cycle');assert.deepEqual(x.calls,['inspect','intake','inspect','prepare'])});
