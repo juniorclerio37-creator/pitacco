@@ -71,3 +71,46 @@ begin
  assert (select upkeep_expiration_advanced_at=advanced from pitacco_99food_sandbox.token_cache where store_id=s);
  raise notice 'TOKEN_COOLDOWN_EXACT_COMMIT_AND_NEW_LEASE_OK';
 end $test$;
+
+-- Minimal isolated request queue: exercise the actual retry migration, without
+-- giving browser roles access or changing production data.
+alter table pitacco_private.food99_action_journal add column order_id uuid;
+create table public.orders(id uuid primary key,store_id uuid,source text,receipt jsonb);
+create table pitacco_private.food99_preparation_pilots(store_id uuid primary key,enabled boolean);
+create table pitacco_private.food99_preparation_requests(
+ id uuid primary key,order_id uuid,store_id uuid,actor_id uuid,action text,state text,
+ created_at timestamptz default clock_timestamp(),claimed_at timestamptz,resolved_at timestamptz
+);
+create function pitacco_private.food99_auto_policy(p_store uuid) returns boolean language sql as $$select true$$;
+create function pitacco_private.food99_claim_preparation(p_store uuid) returns jsonb language plpgsql as $claim$
+declare req pitacco_private.food99_preparation_requests%rowtype;
+begin
+ select * into req from pitacco_private.food99_preparation_requests where store_id=p_store and state='queued'
+ order by created_at,id limit 1 for update skip locked;
+ if not found then return null;end if;
+ update pitacco_private.food99_preparation_requests set state='claimed',claimed_at=clock_timestamp() where id=req.id;
+ return to_jsonb(req);
+end $claim$;
+\ir ../docs/sql/99food-sandbox-unsent-retry.sql
+do $retrytest$
+declare s uuid:='1481c0c6-5b87-4737-9d1a-96ae5c1615d9';
+ o uuid:='11111111-1111-4111-8111-111111111111';
+ r uuid:='22222222-2222-4222-8222-222222222222';
+ a uuid:='33333333-3333-4333-8333-333333333333';
+begin
+ insert into public.orders values(o,s,'99food','{"provider_sandbox":true,"is_test":true,"test":true,"environment":"sandbox"}');
+ insert into pitacco_private.food99_preparation_pilots values(s,true);
+ insert into pitacco_private.food99_preparation_requests(id,order_id,store_id,actor_id,action,state,claimed_at) values(r,o,s,a,'ready','claimed',clock_timestamp());
+ assert pitacco_private.food99_retry_unsent_preparation(r);
+ assert (select state='queued' and claimed_at is null and retry_not_before>clock_timestamp() from pitacco_private.food99_preparation_requests where id=r);
+ assert pitacco_private.food99_claim_preparation(s) is null;
+ update pitacco_private.food99_preparation_requests set retry_not_before=clock_timestamp()-interval '1 second' where id=r;
+ assert pitacco_private.food99_claim_preparation(s)->>'id'=r::text;
+ insert into pitacco_private.food99_action_journal(store_id,state,action,order_id) values(s,'unconfirmed','ready',o);
+ assert not pitacco_private.food99_retry_unsent_preparation(r);
+ assert (select state='claimed' from pitacco_private.food99_preparation_requests where id=r);
+ delete from pitacco_private.food99_action_journal where order_id=o;
+ update pitacco_private.food99_preparation_requests set actor_id=null,action='confirm',created_at=clock_timestamp()-interval '110 seconds' where id=r;
+ assert not pitacco_private.food99_retry_unsent_preparation(r);
+ raise notice 'UNSENT_RETRY_JOURNAL_AND_COOLDOWN_OK';
+end $retrytest$;
