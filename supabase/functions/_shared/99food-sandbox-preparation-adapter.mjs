@@ -3,6 +3,7 @@
 // supplies a dedicated DB connection and trusted server authorization check.
 // Legacy filesystem action journals must be reconciled before enabling it.
 import {createDecipheriv,hkdfSync} from 'node:crypto';
+import {Buffer} from 'node:buffer';
 import {sandboxRequestId} from './99food-sandbox-admission-plan.mjs';
 import {createSandboxTransport} from './99food-sandbox-transport.mjs';
 const fail=code=>{throw Error(code)};
