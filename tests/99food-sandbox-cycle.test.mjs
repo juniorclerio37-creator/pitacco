@@ -46,3 +46,15 @@ test('uncertain earlier action retains reconciliation priority',async()=>{
  assert.equal((await runCycle(x.deps,'once')).status,'intake_only');
  assert.deepEqual(x.calls,['inspect','intake','reconcile','inspect']);
 });
+
+test('independent queued actions continue only when SQL order isolation is verified',async()=>{
+ const x=fixture({worker:{review:1,queued:1,order_isolation:true}},{worker:{review:1,queued:1,order_isolation:true}});
+ x.deps.reconcile=async()=>{x.calls.push('reconcile');return 'idle'};
+ assert.equal((await runCycle(x.deps,'once')).status,'cycle');
+ assert.deepEqual(x.calls,['inspect','intake','inspect','prepare','reconcile']);
+});
+test('disappearing SQL isolation blocks further merchant actions',async()=>{
+ const x=fixture({worker:{review:1,queued:1,order_isolation:true}},{worker:{review:1,queued:1,order_isolation:false}});
+ assert.equal((await runCycle(x.deps,'once')).status,'intake_only');
+ assert.deepEqual(x.calls,['inspect','intake','inspect']);
+});
