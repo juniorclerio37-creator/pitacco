@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -68,7 +69,7 @@ def health():
 
 def food99():
     raw = sql("""SELECT json_build_object(
- 'token_min_seconds',(SELECT min(expiration_raw-floor(extract(epoch from now()))) FROM pitacco_99food_sandbox.token_cache),
+ 'token_min_seconds',(SELECT min(expiration_raw-floor(extract(epoch from now())))::bigint FROM pitacco_99food_sandbox.token_cache),
  'auth_reservations',(SELECT count(*) FROM pitacco_99food_sandbox.token_gate WHERE reserved_until>now()),
  'queued',(SELECT count(*) FROM pitacco_private.food99_preparation_requests WHERE state='queued'),
  'review',(SELECT count(*) FROM pitacco_private.food99_preparation_requests WHERE state IN ('claimed','review')),
@@ -151,9 +152,15 @@ def job(req):
         log=logdir/(req["name"]+"-"+req["sha256"]+".log")
         with log.open("x") as out:
             os.chmod(log,0o600)
-            p=subprocess.run(["/bin/bash","--noprofile","--norc",f.name],stdout=out,
-                stderr=subprocess.STDOUT,timeout=900,check=False,env=ENV,cwd="/")
-    return {"job": req["name"], "exit_code": p.returncode,"success":p.returncode==0}
+            p=subprocess.Popen(["/bin/bash","--noprofile","--norc",f.name],stdout=out,
+                stderr=subprocess.STDOUT,env=ENV,cwd="/",start_new_session=True)
+            try:
+                code=p.wait(timeout=900)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid,signal.SIGKILL)
+                p.wait()
+                raise RuntimeError("job_timeout_reconciliation_required")
+    return {"job": req["name"], "exit_code": code,"success":code==0}
 
 def dispatch(req):
     op = validate(req)
@@ -172,6 +179,7 @@ def dispatch(req):
     return job(req)
 
 def main():
+    os.umask(0o077)
     try:
         if os.geteuid()!=0 or len(sys.argv)!=1:
             raise ValueError("invalid_invocation")
