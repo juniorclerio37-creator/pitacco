@@ -25,8 +25,12 @@ try{
   const p=await inspect();console.log('99FOOD_TOKEN_PREFLIGHT',JSON.stringify({ready:p?.ready===true,seconds:Math.max(0,Number(p?.expiration??0)-Math.floor(Date.now()/1000))}));console.log('SEM_POST_SEM_GRAVACAO');
  }else{
   let observeOldToken;
-  if(process.argv[2]==='--probe-overlap'){
-   if(process.env.PITACCO_99FOOD_CYCLE_LOCK!=='held'||process.env.PITACCO_99FOOD_OVERLAP_PROBE!=='isolated')throw Error('probe_lock_required');
+  const strictProbe=process.argv[2]==='--probe-overlap';
+  if(strictProbe&&(process.env.PITACCO_99FOOD_CYCLE_LOCK!=='held'||process.env.PITACCO_99FOOD_OVERLAP_PROBE!=='isolated'))throw Error('probe_lock_required');
+  // Observe only a completed, sandbox-marked order when the pilot is idle.
+  // Normal renewal is never contingent on this optional measurement.
+  if(process.env.PITACCO_99FOOD_CYCLE_LOCK==='held'){
+   try{
    const p=await inspect(),seconds=Number(p?.expiration)-Math.floor(Date.now()/1000);
    if(p?.ready!==true||!Number.isFinite(seconds)||seconds<300||seconds>=600)throw Error('probe_window_unavailable');
    const eligible=query("SELECT (SELECT count(*) FROM public.orders WHERE store_id=$1::uuid AND source='99food' AND status IN ('pending','accepted') AND preparation_status<>'completed') AS active,(SELECT count(*) FROM pitacco_private.food99_action_journal WHERE store_id=$1::uuid AND state IN ('reserved','api_acknowledged')) AS pending,(SELECT count(*) FROM pitacco_private.food99_preparation_requests WHERE store_id=$1::uuid AND state IN ('queued','claimed','review')) AS queue,(SELECT receipt->>'external_order_id' FROM public.orders WHERE store_id=$1::uuid AND source='99food' AND receipt->'provider_sandbox'='true'::jsonb AND receipt->'is_test'='true'::jsonb AND receipt->'test'='true'::jsonb AND receipt->>'environment'='sandbox' AND receipt->>'provider_status'='600' AND preparation_status='completed' ORDER BY created_at DESC LIMIT 1) AS order_id",[scope.storeId]);
@@ -37,14 +41,15 @@ try{
     try{
      const transport=createSandboxTransport({getToken:async()=>({...probeScope,token,expiration}),fetchImpl:(url,options)=>fetch(url,{...options,signal:AbortSignal.timeout(3000)})});
      const detail=await transport.detail(probeScope);
-     accepted=normalize99FoodOrder(detail,probeScope).status===600;
+     accepted=(detail?.data?.is_test===true||detail?.data?.is_test===1)&&normalize99FoodOrder(detail,probeScope).status===600;
     }catch{}
     console.log('99FOOD_OLD_TOKEN_PROBE',stage,accepted?'accepted':'unconfirmed');
     return accepted;
    };
+   }catch(e){if(strictProbe)throw e;}
   }
   const r=await renewSandboxToken({scope,enabled:true},{
-   ...(observeOldToken?{observeOldToken}:{}),
+   ...(observeOldToken?{observeOldToken,requireOverlapBaseline:strictProbe}:{}),
    inspect,reserve:async()=>query("SELECT pitacco_private.food99_reserve_token_upkeep($1::uuid,$2,$3,$4,$5::integer) AS lease")?.lease,
    getMasterKey:async()=>docker(['exec','supabase-edge-functions','printenv','PITACCO_INTEGRATION_MASTER_KEY'],''),
    commit:async({lease,cipher,expiration})=>query("SELECT pitacco_private.food99_commit_token_upkeep($1::uuid,$2,$3,$4,$5::integer,$6::timestamptz,$7,$8::bigint) AS ok",[...params,lease,cipher,expiration])?.ok===true
