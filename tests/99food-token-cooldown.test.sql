@@ -18,13 +18,13 @@ create table pitacco_private.food99_action_journal(store_id uuid,state text,acti
 do $test$
 declare s uuid:='1481c0c6-5b87-4737-9d1a-96ae5c1615d9';
  a text:='5764607563784521776'; shop text:='5764620088700830453'; lease timestamptz;
- proof_count int; exp bigint:=extract(epoch from clock_timestamp())::bigint+800;
+ proof_count int; advanced timestamptz; exp bigint:=extract(epoch from clock_timestamp())::bigint+800;
 begin
  insert into pitacco_99food_sandbox.account values(s,a,shop,'10001',3,true,'synthetic');
  insert into pitacco_99food_sandbox.enrollment values(s);
  insert into pitacco_private.food99_intake_pilots values(s,true);
  lease:=(pitacco_private.food99_reserve_token_upkeep(s,a,shop,'10001',3)->>'id')::timestamptz;
- assert lease>clock_timestamp();
+ assert lease>clock_timestamp()+interval '220 seconds';
  assert (select count(*)=2 from pitacco_99food_sandbox.token_gate where app_id=a and reserved_until=lease);
  assert pitacco_private.food99_reserve_token_upkeep(s,a,shop,'10001',3) is null;
  assert not pitacco_private.food99_commit_token_upkeep(s,a,shop,'10001',3,lease+interval '1 second',repeat('A',40),exp);
@@ -60,5 +60,14 @@ begin
  exception when object_not_in_prerequisite_state then
   assert sqlerrm='99FOOD_TOKEN_UNAVAILABLE';
  end;
+ select max(reserved_until) into lease from pitacco_99food_sandbox.token_gate where app_id=a;
+ assert not pitacco_private.food99_commit_token_upkeep(s,a,shop,'10001',3,lease,repeat('B',40),exp-1);
+ assert pitacco_private.food99_commit_token_upkeep(s,a,shop,'10001',3,lease,repeat('B',40),exp);
+ assert (select upkeep_expiration_advanced_at is null from pitacco_99food_sandbox.token_cache where store_id=s);
+ assert pitacco_private.food99_commit_token_upkeep(s,a,shop,'10001',3,lease,repeat('C',40),exp+300);
+ select upkeep_expiration_advanced_at into advanced from pitacco_99food_sandbox.token_cache where store_id=s;
+ assert advanced is not null;
+ assert pitacco_private.food99_commit_token_upkeep(s,a,shop,'10001',3,lease,repeat('D',40),exp+300);
+ assert (select upkeep_expiration_advanced_at=advanced from pitacco_99food_sandbox.token_cache where store_id=s);
  raise notice 'TOKEN_COOLDOWN_EXACT_COMMIT_AND_NEW_LEASE_OK';
 end $test$;
