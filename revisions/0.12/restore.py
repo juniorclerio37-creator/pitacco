@@ -315,3 +315,6 @@ anchor='if(order)printBrowserOrder(order);'
 assert content.count(anchor)==1, 'Browser print action anchor changed'
 content=content.replace(anchor,"if(order)void openStoreBrowserPrint(order,visibleOrderNo(order),storeName,client,storeId).catch(e=>setError(e.message||String(e)));",1)
 printing.write_text(content,encoding='utf-8')
+
+# Read-only exact-order refresh after a confirmed 99Food merchant action.
+subprocess.run([sys.executable,'revisions/0.12/food99_step_refresh.py'],check=True)
