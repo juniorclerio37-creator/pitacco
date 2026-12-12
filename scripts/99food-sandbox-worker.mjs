@@ -5,6 +5,7 @@
 import {execFileSync} from 'node:child_process';
 import {existsSync,lstatSync} from 'node:fs';
 import {processPreparationRequest} from '../supabase/functions/_shared/99food-sandbox-preparation-worker.mjs';
+import {processTrackingSample} from '../supabase/functions/_shared/99food-sandbox-tracking-worker.mjs';
 import {processDepartureIntent} from '../supabase/functions/_shared/99food-sandbox-departure-worker.mjs';
 import {createSandboxDepartureAdapter} from '../supabase/functions/_shared/99food-sandbox-departure-adapter.mjs';
 const pilotScope=Object.freeze({environment:'sandbox',storeId:'1481c0c6-5b87-4737-9d1a-96ae5c1615d9',appId:'5764607563784521776',shopId:'5764620088700830453',appShopId:'10001',revision:3});
@@ -84,8 +85,11 @@ try{
    const {rows}=await query('SELECT pitacco_private.food99_enqueue_automatic($1::uuid)::text AS id',[pilotScope.storeId]);
    if(!rows[0]?.id&&Number(p.queued)===0){
     const departure=await consumeDeparture();
-    if(departure.status==='idle')console.log('FILA_VAZIA');
-    else console.log('99FOOD_DEPARTURE_RESULT',departure.status);
+    if(departure.status==='idle'){
+     const tracking=logisticsEnabled?await processTrackingSample({enabled:true,pilotScope,query,getMasterKey}):{status:'idle'};
+     if(tracking.status==='idle')console.log('FILA_VAZIA');
+     else console.log('99FOOD_TRACKING_RESULT',tracking.status);
+    }else console.log('99FOOD_DEPARTURE_RESULT',departure.status);
     process.exit(0);
    }
   }
