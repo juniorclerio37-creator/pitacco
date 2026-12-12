@@ -33,7 +33,13 @@ export function createSandboxDepartureAdapter({query,pilotScope,enabled=false,ge
   async reserve(x){
    verifyInput(x);
    if(x.expectedProviderStatus!==200||!loaded||reservationId||await legacyJournalExists({scope:x.scope,action:'dispatch'})!==false)return {acquired:false};
-   const credential=await getToken(x.scope);
+   let credential;
+   try{credential=await getToken(x.scope);}catch(e){
+    if(['sandbox_account_or_token_unavailable','token_expired'].includes(e?.message)){
+     const rejected=Error('99FOOD_TOKEN_UNAVAILABLE');rejected.code='55000';throw rejected;
+    }
+    throw e;
+   }
    const a=await rows("SELECT pitacco_private.food99_reserve_departure_bound($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,$6::integer,$7,$8,$9,$10::integer,$11,$12::bigint) AS result",[x.scope.storeId,intent.id,intent.delivery_id,intent.actor_id,x.scope.orderId,200,x.scope.appId,x.scope.shopId,x.scope.appShopId,x.scope.revision,credential.cacheFingerprint,credential.expiration]);
    const v=a[0]?.result;
    if(v?.token_unavailable===true){const e=Error('99FOOD_TOKEN_UNAVAILABLE');e.code='55000';throw e;}
