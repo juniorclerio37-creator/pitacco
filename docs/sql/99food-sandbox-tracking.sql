@@ -19,6 +19,7 @@ returns jsonb language sql stable security invoker set search_path='' as $candid
  'courier',jsonb_build_object('id',c.id,'store_id',c.store_id,'active',c.active,'fleet_type',c.fleet_type),
  'courierStoreAuthorized',true,'departureAuthorized',true,'dispatchConfirmed',true,'gpsCourierId',c.id,
  'limit_time',jsonb_build_object('pickup_time',floor(extract(epoch from d.collected_at))::bigint,'delivery_time',floor(extract(epoch from d.deliver_by))::bigint),
+ 'arrivalProbe',coalesce(d.arrived_at is not null and pos.observed_at>=d.arrived_at,false),
  'coordinate',jsonb_build_object('latitude',pos.latitude,'longitude',pos.longitude,'timestamp',floor(extract(epoch from pos.observed_at))::bigint))
  from pitacco_private.food99_departure_intents i
  join pitacco_private.food99_departure_pilots p on p.store_id=i.store_id and p.enabled
@@ -45,7 +46,7 @@ returns jsonb language sql stable security invoker set search_path='' as $candid
  and not exists(select 1 from pitacco_private.food99_action_journal z where z.order_id=o.id and z.state not in ('committed','invalid_code','superseded_cancelled'))
  and pitacco_private.control_store_order_gate(i.store_id)->>'orders_blocked'='false'
  and pitacco_private.control_store_order_gate(i.store_id)->>'plan_access'='ready'
- order by x.attempted_at nulls first,i.created_at,i.id limit 1;
+ order by (d.arrived_at is not null and pos.observed_at>=d.arrived_at and (x.attempted_at is null or x.attempted_at<d.arrived_at)) desc,x.attempted_at nulls first,i.created_at,i.id limit 1;
 $candidate$;
 
 -- Revalidate the exact sample just before sending. If a newer GPS point
