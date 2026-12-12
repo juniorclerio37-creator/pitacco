@@ -6,6 +6,10 @@ on:
       - 'tests/99food-sandbox-logistics.test.mjs'
       - 'docs/sql/99food-sandbox-departure-intents.sql'
       - 'docs/sql/99food-sandbox-departure-journal.sql'
+      - 'docs/sql/99food-sandbox-departure-token.sql'
+      - 'supabase/functions/_shared/99food-sandbox-departure-adapter.mjs'
+      - 'supabase/functions/_shared/99food-sandbox-preparation-adapter.mjs'
+      - 'tests/99food-sandbox-departure-adapter.test.mjs'
       - 'supabase/functions/_shared/99food-sandbox-departure-worker.mjs'
       - 'tests/99food-sandbox-departure-worker.test.mjs'
       - 'tests/99food-sandbox-departure-intents.test.sql'
@@ -27,7 +31,7 @@ jobs:
         with:
           node-version: '22'
       - name: Test logistics and existing transport contracts without network
-        run: node --test tests/99food-sandbox-logistics.test.mjs tests/99food-order-core.test.mjs tests/99food-sandbox-transport.test.mjs tests/99food-sandbox-courier-service.test.mjs tests/99food-sandbox-action-executor.test.mjs tests/99food-sandbox-departure-worker.test.mjs
+        run: node --test tests/99food-sandbox-logistics.test.mjs tests/99food-order-core.test.mjs tests/99food-sandbox-transport.test.mjs tests/99food-sandbox-courier-service.test.mjs tests/99food-sandbox-action-executor.test.mjs tests/99food-sandbox-departure-worker.test.mjs tests/99food-sandbox-departure-adapter.test.mjs tests/99food-sandbox-preparation-adapter.test.mjs
   departure-intents:
     runs-on: ubuntu-latest
     services:
