@@ -110,3 +110,39 @@ test('without official overlap observer the old cache is never published',async(
  });
  assert.equal((await run(req,x.deps)).status,'renewed');assert.equal(published,0);
 });
+
+test('temporary post-refresh read failure recovers overlap after ten seconds instead of waiting 125',async()=>{
+ const events=[];let after=0;
+ const x=fixture([validOld,{errno:0,data:true},token],{
+  inspect:async()=>({ready:true,expiration:1450}),
+  observeOldToken:async v=>{events.push(v.stage);return v.stage!=='refresh_accepted'||++after===2;},
+  publishUsableOld:async v=>{events.push('publish');assert.equal(v.expiration,1450);return true;},
+  closeOverlap:async()=>true,
+  sleep:async ms=>events.push(ms)
+ });
+ assert.equal((await run(req,x.deps)).status,'renewed');
+ assert.deepEqual(events,['before_refresh','refresh_accepted',10000,'refresh_accepted','publish',115000,'before_new_token_read','new_token_observed']);
+ assert.equal(x.calls.filter(v=>v.u.pathname.endsWith('/refresh')).length,1);
+});
+test('optional baseline failure may recover only with affirmative post-refresh proof',async()=>{
+ const events=[];
+ const x=fixture([validOld,{errno:0,data:true},token],{
+  inspect:async()=>({ready:true,expiration:1450}),requireOverlapBaseline:false,
+  observeOldToken:async v=>{events.push(v.stage);return v.stage!=='before_refresh';},
+  publishUsableOld:async()=>{events.push('publish');return true;},closeOverlap:async()=>true
+ });
+ assert.equal((await run(req,x.deps)).status,'renewed');
+ assert.deepEqual(events,['before_refresh','refresh_accepted','publish','before_new_token_read','new_token_observed']);
+});
+test('persistent failed read remains fail closed and retry budget is bounded',async()=>{
+ let after=0,published=0;
+ const x=fixture([validOld,{errno:0,data:true},token],{
+  inspect:async()=>({ready:true,expiration:1450}),
+  observeOldToken:async v=>{if(v.stage==='refresh_accepted'){after++;return false;}return true;},
+  publishUsableOld:async()=>{published++;return true;},closeOverlap:async()=>true
+ });
+ assert.equal((await run(req,x.deps)).status,'renewed');
+ assert.equal(after,4);assert.equal(published,0);
+ assert.deepEqual(x.sleeps,[10000,10000,10000,95000]);
+ assert.equal(x.calls.filter(v=>v.u.pathname.endsWith('/refresh')).length,1);
+});
