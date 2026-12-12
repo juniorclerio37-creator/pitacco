@@ -54,6 +54,7 @@ function script(name,mode,marker){
  const r=spawnSync(process.execPath,[resolve(here,name),mode],{encoding:'utf8',timeout:name==='99food-sandbox-token-upkeep.mjs'?225000:110000,maxBuffer:65536,stdio:['ignore','pipe','pipe']});
  if(r.error||r.status!==0)fail('child_unconfirmed');
  const lines=r.stdout.trim().split('\n');
+ if(name==='99food-sandbox-token-upkeep.mjs')for(const line of lines){if(/^99FOOD_OLD_TOKEN_PROBE (before_refresh|refresh_accepted|before_new_token_read|new_token_observed) (accepted|unconfirmed)$/.test(line))console.log(line);}
  if(marker){
   const line=lines.find(x=>x.startsWith(marker+' '));
   if(!line)fail('preflight_unconfirmed');return JSON.parse(line.slice(marker.length+1));
