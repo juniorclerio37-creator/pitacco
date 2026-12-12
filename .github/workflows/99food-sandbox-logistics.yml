@@ -7,6 +7,8 @@ on:
       - 'docs/sql/99food-sandbox-departure-intents.sql'
       - 'docs/sql/99food-sandbox-departure-journal.sql'
       - 'docs/sql/99food-sandbox-departure-token.sql'
+      - 'docs/sql/99food-sandbox-tracking.sql'
+      - 'supabase/functions/_shared/99food-sandbox-tracking-worker.mjs'
       - 'supabase/functions/_shared/99food-sandbox-departure-adapter.mjs'
       - 'supabase/functions/_shared/99food-sandbox-preparation-adapter.mjs'
       - 'tests/99food-sandbox-departure-adapter.test.mjs'
