@@ -1,0 +1,48 @@
+-- Disposable PostgreSQL only. No provider calls, real credentials or orders.
+\set ON_ERROR_STOP on
+create role anon;
+create role authenticated;
+create role service_role;
+create schema pitacco_private;
+create schema pitacco_99food_sandbox;
+create table pitacco_99food_sandbox.account(
+ store_id uuid primary key,app_id text,shop_id text,app_shop_id text,revision integer,enabled boolean,secret_cipher text
+);
+create table pitacco_99food_sandbox.enrollment(store_id uuid primary key);
+create table pitacco_99food_sandbox.token_gate(app_id text,operation text,reserved_until timestamptz,primary key(app_id,operation));
+create table pitacco_99food_sandbox.token_cache(store_id uuid primary key,revision integer,token_cipher text,expiration_raw bigint,updated_at timestamptz);
+create table pitacco_private.food99_intake_pilots(store_id uuid primary key,enabled boolean);
+create table pitacco_private.food99_action_journal(store_id uuid,state text);
+\ir ../docs/sql/99food-sandbox-token-upkeep.sql
+-- The fixture intentionally uses the sandbox scope required by the functions.
+do $test$
+declare s uuid:='1481c0c6-5b87-4737-9d1a-96ae5c1615d9';
+ a text:='5764607563784521776'; shop text:='5764620088700830453'; lease timestamptz;
+ proof_count int; exp bigint:=extract(epoch from clock_timestamp())::bigint+800;
+begin
+ insert into pitacco_99food_sandbox.account values(s,a,shop,'10001',3,true,'synthetic');
+ insert into pitacco_99food_sandbox.enrollment values(s);
+ insert into pitacco_private.food99_intake_pilots values(s,true);
+ lease:=(pitacco_private.food99_reserve_token_upkeep(s,a,shop,'10001',3)->>'id')::timestamptz;
+ assert lease>clock_timestamp();
+ assert (select count(*)=2 from pitacco_99food_sandbox.token_gate where app_id=a and reserved_until=lease);
+ assert pitacco_private.food99_reserve_token_upkeep(s,a,shop,'10001',3) is null;
+ assert not pitacco_private.food99_commit_token_upkeep(s,a,shop,'10001',3,lease+interval '1 second',repeat('A',40),exp);
+ assert (select count(*)=0 from pitacco_99food_sandbox.token_cache);
+ assert pitacco_private.food99_commit_token_upkeep(s,a,shop,'10001',3,lease,repeat('A',40),exp);
+ assert (select count(*)=2 from pitacco_99food_sandbox.token_gate where app_id=a and reserved_until=lease);
+ assert pitacco_private.food99_reserve_token_upkeep(s,a,shop,'10001',3) is null;
+ select count(*) into proof_count from pitacco_99food_sandbox.token_gate g
+ join pitacco_99food_sandbox.token_cache t on t.store_id=s and t.revision=3
+ where g.app_id=a and g.reserved_until>clock_timestamp() and g.operation in ('get','refresh')
+ and t.upkeep_confirmed_lease is not null and g.reserved_until=t.upkeep_confirmed_lease
+ and t.upkeep_confirmed_at is not null and t.updated_at=t.upkeep_confirmed_at;
+ assert proof_count=2;
+ update pitacco_99food_sandbox.token_cache set updated_at=updated_at+interval '1 second' where store_id=s;
+ assert not exists(select 1 from pitacco_99food_sandbox.token_cache t where t.store_id=s and t.updated_at=t.upkeep_confirmed_at);
+ -- Simulate expiration of the original cooldown, then acquire a new lease.
+ update pitacco_99food_sandbox.token_gate set reserved_until=clock_timestamp()-interval '1 second' where app_id=a;
+ assert (pitacco_private.food99_reserve_token_upkeep(s,a,shop,'10001',3)->>'id')::timestamptz>lease;
+ assert not exists(select 1 from pitacco_99food_sandbox.token_gate g join pitacco_99food_sandbox.token_cache t on t.store_id=s where g.app_id=a and g.reserved_until=t.upkeep_confirmed_lease);
+ raise notice 'TOKEN_COOLDOWN_EXACT_COMMIT_AND_NEW_LEASE_OK';
+end $test$;
