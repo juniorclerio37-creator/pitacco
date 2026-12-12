@@ -1,7 +1,7 @@
 -- Rollback-only integration against the existing staged SQL contracts.
 begin;
 do $test$
-declare s uuid:=gen_random_uuid(); a uuid:=gen_random_uuid(); c uuid; o uuid; d uuid; q uuid:=gen_random_uuid(); j uuid; k uuid; req uuid; route uuid; rejected boolean:=false;
+declare s uuid:=gen_random_uuid(); a uuid:=gen_random_uuid(); c uuid; o uuid; d uuid; q uuid:=gen_random_uuid(); j uuid; k uuid; ready_j uuid; req uuid; route uuid; rejected boolean:=false;
  r jsonb:='{"source":"99food","is_test":true,"test":true,"environment":"sandbox","provider_sandbox":true,"provider_status":100,"external_order_id":"9000000000000000001","display_number":"5","logistics":"loja","customer":"CI","address":"Rua Exemplo, 97, Bairro, Nova Iguaçu, RJ","payment":"CASH","payment_status":"pending","collect_on_delivery":true,"amount_to_collect":192.99,"subtotal":185,"discount":0,"delivery_fee_customer":1,"provider_service_fee":6.99,"total":192.99,"items":[{"name":"Item A","quantity":1,"unit_price":185,"modifiers":[]}]}'::jsonb;
 begin
  insert into auth.users(id,email) values(a,'99food-local-ready-ci@example.invalid');
@@ -27,6 +27,10 @@ begin
  assert public.pitacco_99food_request_preparation(o,'ready')->>'status'='queued';
  select id into strict req from pitacco_private.food99_preparation_requests where order_id=o and action='ready';
  assert pitacco_private.food99_claim_preparation(s)->>'id'=req::text;
+ assert not pitacco_private.food99_commit_local_ready(req,r->>'external_order_id',200,clock_timestamp());
+ ready_j:=pitacco_private.food99_reserve_action(s,o,q,r->>'external_order_id',a,'ready',200);
+ assert ready_j is not null;
+ assert pitacco_private.food99_record_action(ready_j,'api_acknowledged',0);
  assert pitacco_private.food99_commit_local_ready(req,r->>'external_order_id',200,clock_timestamp());
  assert pitacco_private.food99_has_local_ready(s,o);
  select id into strict d from public.deliveries where order_id=o;
@@ -38,8 +42,8 @@ begin
   perform public.assign_order_courier(d,c,false);
  exception when check_violation then rejected:=true;end;
  assert rejected,'assignment must fail without proof';
- insert into pitacco_private.food99_local_ready_proofs(order_id,store_id,request_id,actor_id,provider_order_id,observed_at)
- values(o,s,req,a,r->>'external_order_id',clock_timestamp());
+ insert into pitacco_private.food99_local_ready_proofs(order_id,store_id,request_id,actor_id,provider_order_id,observed_at,journal_id)
+ values(o,s,req,a,r->>'external_order_id',clock_timestamp(),ready_j);
  route:=public.assign_order_courier(d,c,false);
  assert route is not null,'manual allocation before external dispatch';
  assert (select status='atribuida' and courier_id=c and collected_at is null from public.deliveries where id=d);
