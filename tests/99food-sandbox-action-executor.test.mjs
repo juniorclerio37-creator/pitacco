@@ -49,7 +49,7 @@ test('cancel with unchanged or completed official status never commits',async()=
 test('cancel needs valid reason and matching current state; cannot send as automatic',async()=>{const x=fixture('cancel');await assert.rejects(run({...x.req,reasonId:1080},x.adapter),/reason_required/);assert.equal(calls(x,'send').length,0);const y=fixture('cancel');y.adapter.detail=async()=>y.detail(500);await assert.rejects(run({...y.req,reasonId:1080,reason:'Teste'},y.adapter),/provider_state_conflict/);assert.equal(calls(y,'send').length,0);await assert.rejects(run({...y.req,actorId:null,automatic:true,reasonId:1080,reason:'Teste'},y.adapter),/invalid_request/);});
 
 test('local ready 200 can cancel only through reserved official cancellation',async()=>{
- const x=fixture('cancel');x.local.receipt.provider_status=200;x.local.receipt.provider_ready_pending=true;
+ const x=fixture('cancel');x.local.receipt.provider_status=200;x.local.receipt.provider_ready_at_status_200=true;
  let reads=0;x.adapter.detail=async()=>x.detail(reads++?921:200);
  assert.deepEqual(await run({...x.req,reasonId:1010},x.adapter),{status:'confirmed',providerStatus:921});
  assert.equal(calls(x,'reserve')[0][1].expectedProviderState,200);
@@ -57,7 +57,7 @@ test('local ready 200 can cancel only through reserved official cancellation',as
  const y=fixture('cancel');y.local.receipt.provider_status=200;y.adapter.detail=async()=>y.detail(200);
  await assert.rejects(run({...y.req,reasonId:1010},y.adapter),/local_state_blocked/);
  assert.equal(calls(y,'send').length,0);
- const z=fixture('cancel');z.local.receipt.provider_status=200;z.local.receipt.provider_ready_pending=true;
+ const z=fixture('cancel');z.local.receipt.provider_status=200;z.local.receipt.provider_ready_at_status_200=true;
  z.adapter.detail=async()=>z.detail(200);z.adapter.reserve=async()=>({acquired:false});
  assert.equal((await run({...z.req,reasonId:1010},z.adapter)).status,'reconciliation_required');
  assert.equal(calls(z,'send').length,0);
