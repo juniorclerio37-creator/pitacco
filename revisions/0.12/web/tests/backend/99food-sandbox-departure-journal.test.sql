@@ -52,11 +52,18 @@ begin
  values(s,o,d,c,a,q,r->>'external_order_id') returning id into intent;
  assert pitacco_private.food99_claim_departure(s)->>'id'=intent::text;
  assert pitacco_private.food99_claim_departure(s) is null,'no duplicate claim';
+ assert pitacco_private.food99_retry_unsent_departure(intent),'unsent claim may retry';
+ assert pitacco_private.food99_claim_departure(s)->>'id'=intent::text;
+ update public.couriers set name='Teste Entregador',phone='21900000000' where id=c;
+ update public.deliveries set deliver_by=clock_timestamp()+interval '15 minutes' where id=d;
+ assert pitacco_private.food99_load_departure(intent,s,d,a,r->>'external_order_id')->>'departureAuthorized'='true';
+ assert pitacco_private.food99_load_departure(intent,s,d,gen_random_uuid(),r->>'external_order_id') is null;
  assert pitacco_private.food99_reserve_departure(intent,d,gen_random_uuid(),r->>'external_order_id',200) is null,'wrong actor';
  assert pitacco_private.food99_reserve_departure(intent,d,a,'9000000000000000002',200) is null,'wrong provider order';
  assert pitacco_private.food99_reserve_departure(intent,d,a,r->>'external_order_id',400) is null,'already dispatched';
  dispatch_journal:=pitacco_private.food99_reserve_departure(intent,d,a,r->>'external_order_id',200);
  assert dispatch_journal is not null,'shared reservation';
+ assert not pitacco_private.food99_retry_unsent_departure(intent),'journal prevents retry';
  assert pitacco_private.food99_reserve_departure(intent,d,a,r->>'external_order_id',200) is null,'no duplicate reservation';
  assert pitacco_private.food99_reserve_action(s,o,q,r->>'external_order_id',a,'cancel',200) is null,'shared journal blocks concurrent cancellation';
  assert not pitacco_private.food99_commit_departure(dispatch_journal,d,400),'ack required';
