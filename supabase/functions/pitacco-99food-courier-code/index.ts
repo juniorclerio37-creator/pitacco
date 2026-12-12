@@ -12,6 +12,7 @@ const origins=new Set(['https://entregador.pitacco.com.br','https://app.pitacco.
 const db=enabled?postgres(dbUrl,{max:2,idle_timeout:15,connect_timeout:5,prepare:false}):null;
 const headers=(r:Request)=>{
  const h=new Headers({'content-type':'application/json; charset=utf-8','cache-control':'no-store','vary':'Origin','x-content-type-options':'nosniff'});
+ h.set('x-pitacco-99food-revision','pin-bound-v1');
  const origin=r.headers.get('origin');if(origin&&origins.has(origin)){h.set('access-control-allow-origin',origin);h.set('access-control-allow-methods','POST, OPTIONS');h.set('access-control-allow-headers','authorization,apikey,content-type,x-client-info,x-supabase-api-version');}
  return h;
 };

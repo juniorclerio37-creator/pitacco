@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'docs/sql/99food-sandbox-token-upkeep.sql'
+      - 'docs/sql/99food-sandbox-unsent-retry.sql'
+      - 'supabase/functions/_shared/99food-sandbox-preparation-worker.mjs'
+      - 'tests/99food-sandbox-preparation-adapter.test.mjs'
+      - 'tests/99food-unsent-retry.test.sql'
       - 'supabase/functions/_shared/99food-sandbox-preparation-adapter.mjs'
       - 'scripts/99food-sandbox-*.mjs'
       - 'tests/99food-token-cooldown.test.sql'
@@ -31,7 +35,7 @@ jobs:
         with:
           node-version: '22'
       - name: Test renewal and cycle without network
-        run: node --test tests/99food-sandbox-token-upkeep.test.mjs tests/99food-sandbox-cycle.test.mjs tests/99food-sandbox-courier-service.test.mjs
+        run: node --test tests/99food-sandbox-token-upkeep.test.mjs tests/99food-sandbox-cycle.test.mjs tests/99food-sandbox-courier-service.test.mjs tests/99food-sandbox-preparation-adapter.test.mjs
       - name: Verify exact lease and cache proof
         env:
           PGPASSWORD: synthetic-ci-password

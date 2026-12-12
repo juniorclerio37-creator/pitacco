@@ -382,20 +382,32 @@ function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteW
     ctx.setBusy(false);
     input.value="";
     header(ctx,{kind:"code",title:"Aguardando confirmação da 99Food",
-     text:"Não envie o código novamente. Atualize a lista ou solicite à loja a conferência da entrega oficial.",
+     text:"Estamos consultando a confirmação oficial automaticamente. Não é necessário enviar o código novamente.",
      delivery});
+    let timer=null,reads=0,finished=false,checking=false;
+    const stop=()=>{clearTimeout(timer);timer=null;};
     const check=async()=>{
-     if(ctx.isRunning()||ctx.isClosed())return;
-     ctx.setBusy(true);
+     if(finished||checking||ctx.isClosed())return;
+     stop();checking=true;reads++;
      let status;try{status=await onCheckCompletion?.();}catch{}
+     checking=false;
      if(ctx.isClosed())return;
-     ctx.setBusy(false);
      if(status==="confirmed"){
-      try{await onMarketplaceConfirmed?.();}catch{}
+      finished=true;
       successStep(ctx,delivery);
-     }else ctx.fail("A confirmação oficial ainda está pendente. Não reenvie o código.");
+      try{await onMarketplaceConfirmed?.();}catch{}
+      return;
+     }
+     // A ready/unavailable result is NOT proof a previous request never
+     // reached the provider. Only read exact-delivery status, never POST.
+     if(reads<30&&typeof onCheckCompletion==="function"){
+      timer=setTimeout(check,reads<5?1500:10000);
+     }else{
+      ctx.fail("Ainda estamos sem confirmação oficial. Você pode fechar esta tela e consultar a entrega novamente.");
+     }
     };
-    buttons(ctx,[{label:"Fechar",onClick:()=>ctx.close()},{label:"Consultar confirmação",main:true,onClick:check}]);
+    ctx.dlg.addEventListener("close",()=>{finished=true;stop();},{once:true});
+    buttons(ctx,[{label:"Fechar",onClick:()=>ctx.close()},{label:"Consultar confirmação",main:true,onClick:()=>{reads=0;void check();}}]);
     void check();
     return;
    }

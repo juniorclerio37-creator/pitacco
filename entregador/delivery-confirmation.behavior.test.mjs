@@ -458,3 +458,22 @@ test("99Food uncertain code is never posted again; read-only proof can finish",a
  assert.match(textOf(dlg),/Entrega concluída!/);
  await find(dlg,".delivery-sheet-x").emit("click");
 });
+
+test("99Food polls pending delivery automatically, never re-sends PIN",async()=>{
+ const body=setup();let posts=0,checks=0,reflections=0;
+ showDeliveryFinish({delivery:{...order,source:"99food"},payment:{state:"paid"},
+  onCheckCompletion:async()=>++checks===1?"ready":checks===2?"unavailable":"confirmed",
+  onVerifyCode:async()=>{posts++;return "pending";},
+  onMarketplaceConfirmed:async()=>{reflections++;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog");
+ await Promise.resolve();await Promise.resolve();
+ const pin=find(dlg,".verify-input");assert.ok(pin);
+ pin.value="1234";await pin.emit("input");
+ await find(dlg,".delivery-sheet-code-form").emit("submit");
+ assert.match(textOf(dlg),/Aguardando confirmação da 99Food/);
+ await new Promise(resolve=>setTimeout(resolve,1700));
+ assert.match(textOf(dlg),/Entrega concluída!/);
+ assert.equal(posts,1);assert.equal(checks,3);assert.equal(reflections,1);
+ await buttonWith(dlg,"Fechar").emit("click");
+});

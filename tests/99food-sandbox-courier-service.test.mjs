@@ -15,7 +15,7 @@ const context={status:'ready',store_id:scope.storeId,order_id:localId,external_o
 const req={deliveryId,code:'0173',authorization:'Bearer synthetic'};
 function fixture(over={},errno=0){
  const calls=[],http=[];let status=400;
- const query=async(s,p)=>{calls.push({s,p});if(s.includes('token_cache'))return {rows:[{store_id:scope.storeId,app_id:scope.appId,shop_id:scope.shopId,app_shop_id:scope.appShopId,revision:3,token_cipher:cipher,expiration_raw:expiration}]};if(s.includes('FROM public.orders'))return {rows:[local]};if(s.includes('food99_reserve_delivery_code'))return {rows:[{id:jid}]};if(s.includes('food99_record_')||s.includes('food99_commit_delivery_code'))return {rows:[{ok:true}]};throw Error('unexpected_sql')};
+ const query=async(s,p)=>{calls.push({s,p});if(s.includes('token_cache'))return {rows:[{store_id:scope.storeId,app_id:scope.appId,shop_id:scope.shopId,app_shop_id:scope.appShopId,revision:3,token_cipher:cipher,expiration_raw:expiration}]};if(s.includes('FROM public.orders'))return {rows:[local]};if(s.includes('food99_reserve_delivery_code_bound'))return {rows:[{result:{id:jid}}]};if(s.includes('food99_record_')||s.includes('food99_commit_delivery_code'))return {rows:[{ok:true}]};throw Error('unexpected_sql')};
  const fetchImpl=async(u,o)=>{http.push({u,o});if(o.method==='POST'){if(errno===0)status=600;return new Response(JSON.stringify({errno,data:errno===0}))}return new Response(JSON.stringify({errno:0,data:{order_id:scope.orderId,shop:{shop_id:scope.shopId,app_shop_id:scope.appShopId},is_test:1,status,delivery_type:2,fulfillment_mode:0,pay_method:2,pay_channel:153,order_items:[]}}))};
  return {calls,http,deps:{enabled:true,pilotScope:scope,query,validateActor:async()=>actorId,lookupContext:async()=>context,legacyJournalExists:async()=>false,getMasterKey:async()=>master.toString('base64'),fetchImpl,...over}};
 }
@@ -82,4 +82,23 @@ test('exact atomic token guard rejection is known not sent, other SQL failures r
   else await assert.rejects(verifySandboxCourier(req,x.deps));
   assert.equal(x.http.filter(v=>v.o.method==='POST').length,0);
  }
+});
+
+test('PIN POST uses credential bound before reservation, even if next cache read is unavailable',async()=>{
+ const x=fixture();const query=x.deps.query;let reserved=false,posted=false;
+ x.deps.query=async(s,p)=>{
+  if(s.includes('food99_reserve_delivery_code_bound')){reserved=true;assert.match(p[11],/^[a-f0-9]{32}$/);assert.equal(p[12],expiration);}
+  if(s.includes('token_cache')&&reserved&&!posted)throw Error('cache_unavailable');
+  return query(s,p);
+ };
+ const fetchImpl=x.deps.fetchImpl;
+ x.deps.fetchImpl=async(u,o)=>{if(o.method==='POST'){assert.ok(reserved);posted=true;assert.match(o.body,/"auth_token":"synthetic-token"/);}return fetchImpl(u,o)};
+ assert.deepEqual(await verifySandboxCourier(req,x.deps),{status:'confirmed'});
+ assert.equal(x.http.filter(v=>v.o.method==='POST').length,1);
+});
+test('changed credential at atomic reservation is known not sent',async()=>{
+ const x=fixture();const query=x.deps.query;
+ x.deps.query=async(s,p)=>s.includes('food99_reserve_delivery_code_bound')?{rows:[{result:{token_unavailable:true}}]}:query(s,p);
+ assert.deepEqual(await verifySandboxCourier(req,x.deps),{status:'not_sent'});
+ assert.equal(x.http.filter(v=>v.o.method==='POST').length,0);
 });
