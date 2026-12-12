@@ -34,3 +34,15 @@ test('urgent renewal retains priority before minimum safe work budget',async()=>
  assert.equal((await runCycle(x.deps,'once')).status,'renewal_cycle');
  assert.deepEqual(x.calls,['inspect','renew']);
 });
+
+test('newly admitted order gets acceptance attempt before unrelated periodic reconciliation',async()=>{
+ const x=fixture();x.deps.reconcile=async()=>{x.calls.push('reconcile');return 'idle'};
+ await runCycle(x.deps,'once');
+ assert.deepEqual(x.calls,['inspect','intake','inspect','prepare','reconcile']);
+});
+test('uncertain earlier action retains reconciliation priority',async()=>{
+ const x=fixture({worker:{review:1,queued:1}},{worker:{review:1,queued:1}});
+ x.deps.reconcile=async()=>{x.calls.push('reconcile');return 'idle'};
+ assert.equal((await runCycle(x.deps,'once')).status,'intake_only');
+ assert.deepEqual(x.calls,['inspect','intake','reconcile','inspect']);
+});
