@@ -198,3 +198,25 @@ begin
  assert not has_function_privilege('authenticated','pitacco_private.food99_test_courier_push_allowed(uuid,uuid,uuid)','EXECUTE');
  raise notice 'SANDBOX_COURIER_PUSH_SCOPE_OK';
 end $push$;
+
+\ir ../docs/sql/99food-sandbox-overlap-close.sql
+do $overlap$
+declare s uuid:='1481c0c6-5b87-4737-9d1a-96ae5c1615d9';
+ a text:='5764607563784521776'; l timestamptz:=clock_timestamp()+interval '240 seconds';
+ exp bigint; advanced timestamptz;
+begin
+ select expiration_raw,upkeep_expiration_advanced_at into exp,advanced from pitacco_99food_sandbox.token_cache where store_id=s;
+ update pitacco_99food_sandbox.token_gate set reserved_until=l where app_id=a;
+ assert pitacco_private.food99_commit_token_upkeep(s,a,'5764620088700830453','10001',3,l,repeat('E',40),exp);
+ assert (select upkeep_confirmed_lease=l and upkeep_expiration_advanced_at is not distinct from advanced from pitacco_99food_sandbox.token_cache where store_id=s);
+ assert pitacco_private.food99_close_old_overlap(s,3,l+interval '1 second',exp);
+ assert (select upkeep_confirmed_lease=l from pitacco_99food_sandbox.token_cache where store_id=s);
+ assert pitacco_private.food99_close_old_overlap(s,3,l,exp);
+ assert (select upkeep_confirmed_lease is null from pitacco_99food_sandbox.token_cache where store_id=s);
+ assert (select count(*)=2 from pitacco_99food_sandbox.token_gate where app_id=a and reserved_until=l);
+ assert pitacco_private.food99_commit_token_upkeep(s,a,'5764620088700830453','10001',3,l,repeat('F',40),exp+300);
+ assert pitacco_private.food99_close_old_overlap(s,3,l,exp);
+ assert (select upkeep_confirmed_lease=l and expiration_raw=exp+300 from pitacco_99food_sandbox.token_cache where store_id=s);
+ assert not has_function_privilege('authenticated','pitacco_private.food99_close_old_overlap(uuid,integer,timestamptz,bigint)','EXECUTE');
+ raise notice 'OLD_CACHE_PROOF_REVOKED_WITHOUT_TOUCHING_NEW_TOKEN_OK';
+end $overlap$;
