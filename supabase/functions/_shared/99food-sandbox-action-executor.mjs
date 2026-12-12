@@ -13,7 +13,7 @@ function verifyLocal(scope, local, action) {
  || local.receipt?.provider_sandbox !== true || local.receipt?.environment !== 'sandbox'
  || local.receipt?.external_order_id !== scope.orderId || local.receipt?.logistics !== 'loja') fail('local_scope_mismatch');
  const state = local.receipt.provider_status;
- if(action==='cancel'&&!((state===100&&local.status==='pending'&&local.preparation_status==='preparing')||(state===200&&local.status==='accepted'&&local.preparation_status==='preparing')||([400,500].includes(state)&&local.status==='accepted'&&local.preparation_status==='ready')))fail('local_state_blocked');
+ if(action==='cancel'&&!((state===100&&local.status==='pending'&&local.preparation_status==='preparing')||(state===200&&local.status==='accepted'&&(local.preparation_status==='preparing'||(local.preparation_status==='ready'&&local.receipt.provider_ready_pending===true)))||([400,500].includes(state)&&local.status==='accepted'&&local.preparation_status==='ready')))fail('local_state_blocked');
  if (action === 'confirm' && !(local.status === 'pending' && state === 100)) fail('local_state_blocked');
  if (action === 'ready' && !(local.status === 'accepted' && local.preparation_status === 'preparing' && state === 200)) fail('local_state_blocked');
  if (action === 'verify_code' && !(local.status === 'accepted' && local.preparation_status === 'ready' && [400,500].includes(state))) fail('local_state_blocked');
