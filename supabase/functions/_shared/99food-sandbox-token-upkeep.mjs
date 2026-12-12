@@ -82,11 +82,10 @@ export async function renewSandboxToken({scope,enabled=false},deps){
    // the exact old token after refresh can authorize its use in this lease.
    if(probeEnabled&&accepted&&old&&old.token_expiration_time===cachedExpiration
     &&old.token_expiration_time>=now()+300&&typeof deps.publishUsableOld==='function'&&typeof deps.closeOverlap==='function'){
+    overlapExpiration=old.token_expiration_time;
     try{
-     if(await deps.publishUsableOld({scope,lease:lease.id,cipher:seal(old),expiration:old.token_expiration_time})===true){
-      overlapExpiration=old.token_expiration_time;
-     }
-    }catch{/* default remains blocked */}
+     if(await deps.publishUsableOld({scope,lease:lease.id,cipher:seal(old),expiration:overlapExpiration})!==true)await closeOverlap();
+    }catch{await closeOverlap();}
    }
    const sleep=deps.sleep??(ms=>new Promise(r=>setTimeout(r,ms)));
    await sleep(REFRESH_SETTLE_MS);
