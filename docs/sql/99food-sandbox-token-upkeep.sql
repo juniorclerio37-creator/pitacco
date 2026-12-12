@@ -14,12 +14,15 @@ begin
  if p_store is distinct from '1481c0c6-5b87-4737-9d1a-96ae5c1615d9'::uuid
  or p_app is distinct from '5764607563784521776' or p_shop is distinct from '5764620088700830453'
  or p_app_shop is distinct from '10001' or p_revision is distinct from 3 then return null;end if;
+ -- Shared transaction lock with journal insertion. Host flock alone cannot
+ -- serialize the separate courier Edge Runtime.
+ if not pg_try_advisory_xact_lock(995600,353) then return null;end if;
  select * into a from pitacco_99food_sandbox.account where store_id=p_store and app_id=p_app and shop_id=p_shop
  and app_shop_id=p_app_shop and revision=p_revision and enabled for update;
  if not found or not exists(select 1 from pitacco_99food_sandbox.enrollment where store_id=p_store)
  or not exists(select 1 from pitacco_private.food99_intake_pilots where store_id=p_store and enabled)
  then return null;end if;
- if exists(select 1 from pitacco_private.food99_action_journal where store_id=p_store and state in ('reserved','api_acknowledged'))
+ if exists(select 1 from pitacco_private.food99_action_journal where store_id=p_store and (state='reserved' or (state='api_acknowledged' and action is distinct from 'verify_code')))
  or exists(select 1 from pitacco_99food_sandbox.token_gate where app_id=p_app and reserved_until>clock_timestamp())
  then return null;end if;
  deadline:=clock_timestamp()+interval '90 seconds';
@@ -64,6 +67,33 @@ begin
  -- version may permit order traffic before the cooldown expires.
  return true;
 end $save$;
+-- Only a durable reservation can precede a provider POST. Reject insertion
+-- during a new/in-flight renewal, using the same transaction lock.
+-- Positive PIN acknowledgements may recover with a fresh token; no re-POST.
+create or replace function pitacco_private.food99_guard_token_action()
+returns trigger language plpgsql security invoker set search_path='' as $guard$
+begin
+ if new.store_id is distinct from '1481c0c6-5b87-4737-9d1a-96ae5c1615d9'::uuid or new.state is distinct from 'reserved' then return new;end if;
+ if not pg_try_advisory_xact_lock(995600,353) then
+  raise exception '99FOOD_TOKEN_UNAVAILABLE' using errcode='55000';
+ end if;
+ if not exists(
+  select 1 from pitacco_99food_sandbox.account a
+  join pitacco_99food_sandbox.token_cache t using(store_id,revision)
+  where a.store_id=new.store_id and a.app_id='5764607563784521776'
+  and a.shop_id='5764620088700830453' and a.app_shop_id='10001' and a.revision=3 and a.enabled
+  and t.expiration_raw>extract(epoch from clock_timestamp())+30
+  and not exists(select 1 from pitacco_99food_sandbox.token_gate g
+   where g.app_id=a.app_id and g.reserved_until>clock_timestamp()
+   and not coalesce(g.operation in ('get','refresh') and g.reserved_until=t.upkeep_confirmed_lease
+    and t.upkeep_confirmed_at is not null and t.updated_at=t.upkeep_confirmed_at,false))
+ ) then raise exception '99FOOD_TOKEN_UNAVAILABLE' using errcode='55000';end if;
+ return new;
+end $guard$;
+revoke all on function pitacco_private.food99_guard_token_action() from public,anon,authenticated,service_role;
+drop trigger if exists food99_guard_token_action on pitacco_private.food99_action_journal;
+create trigger food99_guard_token_action before insert on pitacco_private.food99_action_journal
+ for each row execute function pitacco_private.food99_guard_token_action();
 revoke all on function pitacco_private.food99_reserve_token_upkeep(uuid,text,text,text,integer),
  pitacco_private.food99_commit_token_upkeep(uuid,text,text,text,integer,timestamptz,text,bigint)
  from public,anon,authenticated,service_role;
