@@ -21,3 +21,8 @@ test('adapter failure preserves claim; no requeue or resend',async()=>{
  const calls=[];const result=await run({enabled:true,pilotScope,query:async(s,p)=>{calls.push(s);assert.deepEqual(p,[pilotScope.storeId]);return{rows:[{intent}]}},createAdapter:async({scope,intent:i})=>{assert.equal(scope.orderId,intent.external_order_id);assert.equal(i.id,intent.id);throw Error('uncertain')}});
  assert.equal(result.status,'reconciliation_required');assert.equal(calls.length,1);
 });
+
+test('known pre-send credential failure requeues only through private SQL guard',async()=>{
+ const calls=[];const result=await run({enabled:true,pilotScope,query:async(s,p)=>{calls.push(s);if(s.includes('food99_claim_departure'))return{rows:[{intent}]};assert.match(s,/food99_retry_unsent_departure/);assert.deepEqual(p,[intent.id]);return{rows:[{ok:true}]};},createAdapter:async()=>{throw Error('token_expired')}});
+ assert.equal(result.status,'queued_retry');assert.equal(calls.length,2);
+});
