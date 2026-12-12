@@ -65,7 +65,30 @@ def health():
         v = p.stdout.strip()
         containers[c] = v if v in ("running", "exited", "restarting", "created", "paused", "dead") else "unknown"
     d = shutil.disk_usage("/")
-    return {"units": units, "containers": containers, "disk_free_mib": d.free//1048576}
+    return {"units": units, "containers": containers, "disk_free_mib": d.free//1048576,
+            "courier_push": courier_push_health()}
+
+def courier_push_health():
+    # Aggregate only. Do not select device tokens, identities, raw logs or
+    # scheduler commands. A missing migration is reported, not bypassed.
+    try:
+        raw=sql("""SELECT json_build_object(
+ 'enabled',coalesce((SELECT enabled FROM pitacco_private.courier_push_settings WHERE singleton),false),
+ 'cron_active',exists(SELECT 1 FROM cron.job WHERE jobname='pitacco-courier-push' AND active),
+ 'cron_vault_configured',exists(SELECT 1 FROM vault.secrets WHERE name='pitacco_push_cron_secret'),
+ 'registered_devices',(SELECT count(*) FROM pitacco_private.courier_push_device WHERE expires_at>now()),
+ 'test_device_registered',exists(SELECT 1 FROM pitacco_private.courier_push_device WHERE courier_id='d2c2d04a-8545-449f-94f3-b67f5237d6c3' AND expires_at>now()),
+ 'test_native_registered',exists(SELECT 1 FROM pitacco_private.courier_push_device WHERE courier_id='d2c2d04a-8545-449f-94f3-b67f5237d6c3' AND expires_at>now() AND push_protocol='data_only'),
+ 'pending',(SELECT count(*) FROM pitacco_private.courier_push_outbox WHERE sent_at is null AND expires_at>now()),
+ 'sent_recent',(SELECT count(*) FROM pitacco_private.courier_push_outbox WHERE sent_at>now()-interval '30 minutes'),
+ 'test_scope_installed',to_regprocedure('pitacco_private.food99_test_courier_push_allowed(uuid,uuid,uuid)') is not null);
+""")
+        data=json.loads(raw)
+        if not isinstance(data,dict) or any(type(v) not in (bool,int) for v in data.values()):
+            raise ValueError("invalid_metrics")
+        return data
+    except Exception:
+        return {"available":False}
 
 def food99():
     raw = sql("""SELECT json_build_object(
@@ -86,7 +109,14 @@ def logs():
     if p.returncode:
         raise RuntimeError("journal_unavailable")
     # Aggregate only known markers; never publish raw log lines.
-    return {"counts": {m: sum(m in line for line in p.stdout.splitlines()) for m in MARKERS}}
+    lines=p.stdout.splitlines()
+    proof={}
+    for stage in ("before_refresh","refresh_accepted","before_new_token_read","new_token_observed"):
+        for outcome in ("accepted","unconfirmed"):
+            marker="99FOOD_OLD_TOKEN_PROBE "+stage+" "+outcome
+            proof[stage+"_"+outcome]=sum(line.strip()==marker for line in lines)
+    return {"counts": {m: sum(m in line for line in lines) for m in MARKERS},
+            "old_token_read_probe": proof}
 
 def backup():
     dest = DATA/"backups"
