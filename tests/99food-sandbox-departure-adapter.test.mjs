@@ -33,18 +33,18 @@ test('rotation guard rejection makes no POST',async()=>{const x=fixture({blocked
 test('missing required courier data blocks before provider call',async()=>{const x=fixture({missingPhone:true});await assert.rejects(run(x),/courier_identity_incomplete/);assert.equal(x.http.length,0)});
 
 import {processTrackingSample} from '../supabase/functions/_shared/99food-sandbox-tracking-worker.mjs';
-function trackingFixture({status=400,claim=true}={}){
+function trackingFixture({status=400,claim=true,arrival=false,after=status}={}){
  const x=fixture();
  x.state.order.receipt.provider_status=400;
  x.state.dispatchConfirmed=true;x.state.gpsCourierId=x.state.courier.id;
- x.state.coordinate={latitude:-22.7,longitude:-43.45,timestamp:now};
+ x.state.coordinate={latitude:-22.7,longitude:-43.45,timestamp:now};x.state.arrivalProbe=arrival;
  const query=async(s,p)=>{
   if(s.includes('food99_tracking_candidate'))return {rows:[{candidate:x.state}]};
   if(s.includes('food99_claim_tracking_sample'))return {rows:[{ok:claim}]};
   return x.query(s,p);
  };
- const calls=[];
- const fetchImpl=async(u,o)=>{calls.push({u,o});if(o.method==='POST')return new Response('{"errno":0}');return new Response(JSON.stringify({errno:0,data:{is_test:true,order_id:scope.orderId,shop:{shop_id:scope.shopId,app_shop_id:scope.appShopId},status,delivery_type:2,fulfillment_mode:0,pay_method:2,pay_channel:153,order_items:[]}}))};
+ const calls=[];let sent=false;
+ const fetchImpl=async(u,o)=>{calls.push({u,o});if(o.method==='POST'){sent=true;return new Response('{"errno":0}');}return new Response(JSON.stringify({errno:0,data:{is_test:true,order_id:scope.orderId,shop:{shop_id:scope.shopId,app_shop_id:scope.appShopId},status:sent?after:status,delivery_type:2,fulfillment_mode:0,pay_method:2,pay_channel:153,order_items:[]}}))};
  return {calls,deps:{enabled:true,pilotScope:scope,query,getMasterKey:async()=>master.toString('base64'),fetchImpl}};
 }
 test('tracking sends latest confirmed own-delivery coordinates once',async()=>{
@@ -54,5 +54,15 @@ test('tracking sends latest confirmed own-delivery coordinates once',async()=>{
 test('tracking stops on terminal provider state or lost sample claim',async()=>{
  for(const x of [trackingFixture({status:600}),trackingFixture({claim:false})]){
   assert.equal((await processTrackingSample(x.deps)).status,'tracking_deferred');assert.equal(x.calls.filter(v=>v.o.method==='POST').length,0);
+ }
+});
+
+test('arrival GPS probe distinguishes observed 400, transition to 500 and already 500, never sends completion',async()=>{
+ for(const [status,after,expected] of [[400,500,'tracking_arrival_400_to_500'],[400,400,'tracking_arrival_400_observed'],[500,500,'tracking_arrival_500_observed']]){
+  const x=trackingFixture({status,after,arrival:true});
+  assert.equal((await processTrackingSample(x.deps)).status,expected);
+  assert.equal(x.calls.filter(v=>v.o.method==='GET').length,2);
+  const posts=x.calls.filter(v=>v.o.method==='POST');
+  assert.equal(posts.length,1);assert.match(posts[0].u.pathname,/updateCourierTrack$/);
  }
 });
