@@ -36,7 +36,7 @@ returns trigger language plpgsql security definer set search_path='' as $capture
 begin
  if new.action not in ('courier_departed_single','route_departed') then return new;end if;
  if not exists(select 1 from pitacco_private.food99_departure_pilots p where p.store_id=new.store_id and p.enabled) then return new;end if;
- if auth.uid() is null or new.actor is distinct from auth.uid() or not public.pitacco_courier_session_ready() then return new;end if;
+ if auth.uid() is null or new.actor is distinct from auth.uid() or public.pitacco_courier_session_ready() is distinct from true then return new;end if;
  insert into pitacco_private.food99_departure_intents(store_id,order_id,delivery_id,courier_id,actor_id,request_id,external_order_id)
  select o.store_id,o.id,d.id,c.id,new.actor,o.request_id,o.receipt->>'external_order_id'
  from public.deliveries d
@@ -59,6 +59,8 @@ begin
 end $capture$;
 revoke all on function pitacco_private.food99_capture_departure() from public,anon,authenticated,service_role;
 drop trigger if exists food99_capture_departure on public.operation_audit;
+-- Before enabling, confirm the deployed audit table is not directly writable
+-- by clients, and only the departure RPCs can emit these action names.
 create trigger food99_capture_departure after insert on public.operation_audit
  for each row execute function pitacco_private.food99_capture_departure();
 -- No worker claim function yet: activation is intentionally impossible
