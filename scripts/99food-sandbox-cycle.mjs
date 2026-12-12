@@ -1,6 +1,7 @@
 // One bounded sandbox cycle; no activation, no unit changes, no production.
-// A single host lock must cover the entire cycle; token upkeep never overlaps
-// order work. Retire the legacy timer only in a separately verified cutover.
+// The order cycle has its own host lock. Independent renewal is explicitly
+// enabled only after installing the separate unit and SQL overlap revocation.
+// Exact database leases still protect every provider action.
 import {execFileSync,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {dirname,resolve} from 'node:path';
@@ -25,7 +26,8 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reco
  const pending=Number(p.intake.pending_events??0),queued=Number(p.worker.queued??0);
  if(!Number.isSafeInteger(pending)||pending<0||!Number.isSafeInteger(queued)||queued<0)return {status:'blocked'};
  const prioritizeWork=seconds>=360&&(pending>0||queued>0);
- // Renewal is serialized with both order workers. Never delete an active lease.
+ // Schedule independent renewal when enabled; otherwise retain serial fallback.
+ // Never delete an active lease.
  if(seconds<RENEWAL_MARGIN_SECONDS&&!prioritizeWork){
   const authLeases=Number(p.intake.auth_reservations??leases);
   if(!Number.isInteger(authLeases)||authLeases<0)return {status:'blocked'};
@@ -72,7 +74,11 @@ const deps={
  intake:()=>script('99food-sandbox-intake.mjs','--once'),
  reconcile:()=>script('99food-sandbox-reconcile.mjs','--once'),
  prepare:()=>script('99food-sandbox-worker.mjs','--once'),
- renew:()=>script('99food-sandbox-token-upkeep.mjs','--once'),
+ renew:()=>{
+  if(process.env.PITACCO_99FOOD_ASYNC_RENEWAL!=='true')return script('99food-sandbox-token-upkeep.mjs','--once');
+  execFileSync('systemctl',['start','--no-block','pitacco-99food-sandbox-upkeep.service'],{timeout:5000,stdio:['ignore','ignore','ignore']});
+  return '99FOOD_TOKEN_UPKEEP scheduled';
+ },
  legacyInactive
 };
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
