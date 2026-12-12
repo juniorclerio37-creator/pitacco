@@ -427,10 +427,10 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-legacy
 await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-merchant-history.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('99food-sandbox-legacy-completion.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS 99Food legacy and verified-code completion, route closure and privilege checks');
-for(const file of ['99food-sandbox-departure-intents.sql','99food-sandbox-local-readiness.sql','99food-sandbox-readiness-compatibility.sql']){
+for(const file of ['99food-sandbox-departure-intents.sql','99food-sandbox-local-readiness.sql','99food-sandbox-readiness-compatibility.sql','99food-sandbox-departure-journal.sql']){
  await db.exec(await fs.readFile(new URL('../../../docs/sql/'+file,import.meta.url),'utf8'));
 }
-for(const file of ['99food-sandbox-readiness-compatibility.test.sql','99food-sandbox-manual-dispatch.test.sql','99food-sandbox-merchant-cancel.test.sql']){
+for(const file of ['99food-sandbox-readiness-compatibility.test.sql','99food-sandbox-departure-journal.test.sql','99food-sandbox-manual-dispatch.test.sql','99food-sandbox-merchant-cancel.test.sql']){
  await db.exec(await fs.readFile(new URL(file,fixtureDirectory),'utf8'));
  console.log('PASS readiness compatibility',file);
 }
