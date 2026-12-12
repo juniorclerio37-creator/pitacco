@@ -37,7 +37,7 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reco
  const result=await intake();
  // Merchant actions recheck the official order before sending. An unrelated
  // periodic reconciliation must not delay a waiting action or a new order.
- const fast=Number(p.worker.review)===0&&(queued>0||result==='99FOOD_INTAKE_RESULT admitted');
+ const fast=(Number(p.worker.review)===0||p.worker.order_isolation===true)&&(queued>0||result==='99FOOD_INTAKE_RESULT admitted');
  let reconciliation=fast?null:await reconcile();
  // Before attempting any merchant POST, read the current scope/lease again.
  const q=await inspect();
@@ -45,7 +45,7 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reco
  ||q.intake.blocked!=='false'||q.intake.plan_access!=='ready'||q.intake.printer!==false
  ||q.intake.print_routes!==false||q.intake.push_devices!==false
  ||Number(q.intake.reservations)!==0||Number(q.intake.token_seconds)<120
- ||Number(q.worker?.pilot)!==1||Number(q.worker?.review)!==0)return {status:'intake_only',intake:result};
+ ||Number(q.worker?.pilot)!==1||(Number(q.worker?.review)!==0&&q.worker?.order_isolation!==true))return {status:'intake_only',intake:result};
  const action=await prepare();
  if(fast)reconciliation=await reconcile();
  return {status:'cycle',intake:result,action,reconciliation};
