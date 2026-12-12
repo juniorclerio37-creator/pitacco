@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {runCycle} from '../scripts/99food-sandbox-cycle.mjs';
+import {runCycle,inspectParallel} from '../scripts/99food-sandbox-cycle.mjs';
 function fixture(over={},after={}){
  const calls=[];
  const base={intake:{pilot:true,receiver:true,blocked:'false',plan_access:'ready',printer:false,print_routes:false,push_devices:false,token_seconds:600,reservations:0},worker:{pilot:1,push_devices:0,print_routes:0,review:0}};
@@ -89,4 +89,17 @@ test('new incoming events still run normal intake before merchant action',async(
  const x=fixture({intake:{pending_events:1},worker:{queued:1}});
  await runCycle(x.deps,'once');
  assert.deepEqual(x.calls,['inspect','intake','inspect','prepare']);
+});
+
+test('read-only preflights start together and retain their distinct results',async()=>{
+ const pending=[];
+ const p=inspectParallel((name,marker)=>new Promise(resolve=>pending.push({name,marker,resolve})));
+ assert.equal(pending.length,2);
+ assert.equal(pending[0].marker,'99FOOD_INTAKE_PREFLIGHT');
+ assert.equal(pending[1].marker,'99FOOD_PREFLIGHT');
+ pending[1].resolve({pilot:1});pending[0].resolve({pilot:true});
+ assert.deepEqual(await p,{intake:{pilot:true},worker:{pilot:1}});
+});
+test('any failed preflight blocks combined inspection',async()=>{
+ await assert.rejects(inspectParallel(async(name)=>{if(name.includes('worker'))throw Error('preflight_unconfirmed');return {pilot:true}}),/preflight_unconfirmed/);
 });
