@@ -76,6 +76,20 @@ begin
  assert (select state='committed' and provider_status=400 from pitacco_private.food99_action_journal where id=dispatch_journal);
  assert (select status='accepted' and preparation_status='ready' and receipt->'provider_status'='400'::jsonb from public.orders where id=o);
  assert (select status='retirada' and arrived_at is null and delivery_code_verified_at is null from public.deliveries where id=d),'dispatch never synthesizes arrival or completion';
+
+ assert pitacco_private.food99_tracking_candidate(s) is null,'no GPS sample';
+ insert into public.courier_positions(courier_id,latitude,longitude,accuracy_m,observed_at) values(c,-22.7,-43.45,10,clock_timestamp()-interval '70 seconds')
+ on conflict(courier_id) do update set observed_at=excluded.observed_at;
+ assert pitacco_private.food99_tracking_candidate(s) is null,'stale GPS excluded';
+ update public.courier_positions set observed_at=clock_timestamp() where courier_id=c;
+ assert pitacco_private.food99_tracking_candidate(s)->>'gpsCourierId'=c::text;
+ assert pitacco_private.food99_claim_tracking_sample(s,d,(pitacco_private.food99_tracking_candidate(s)->'coordinate'->>'timestamp')::bigint);
+ assert pitacco_private.food99_tracking_candidate(s) is null,'no repeat sample';
+ update pitacco_private.food99_tracking_cursor set attempted_at=clock_timestamp()-interval '20 seconds',observed_epoch=observed_epoch-10 where delivery_id=d;
+ assert pitacco_private.food99_tracking_candidate(s) is not null,'new sample after interval';
+ update pitacco_private.food99_departure_pilots set enabled=false where store_id=s;
+ assert pitacco_private.food99_tracking_candidate(s) is null,'disabled pilot stops GPS';
+ assert not has_function_privilege('authenticated','pitacco_private.food99_claim_tracking_sample(uuid,uuid,bigint)','EXECUTE');
  assert not has_function_privilege('authenticated','pitacco_private.food99_reserve_departure(uuid,uuid,uuid,text,integer)','EXECUTE');
  assert not has_function_privilege('service_role','pitacco_private.food99_commit_departure(uuid,uuid,integer)','EXECUTE');
 end $test$;
