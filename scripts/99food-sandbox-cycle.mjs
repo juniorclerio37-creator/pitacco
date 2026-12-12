@@ -19,7 +19,13 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reco
  if(!Number.isFinite(seconds)||!Number.isInteger(leases)||leases<0)return {status:'blocked'};
  if(leases!==0)return {status:'waiting_lease'};
  // Renewal is serialized with both order workers. Never delete an active lease.
- if(seconds<120){await renew();return {status:'renewal_cycle'};}
+ if(seconds<120){
+  const authLeases=Number(p.intake.auth_reservations??leases);
+  if(!Number.isInteger(authLeases)||authLeases<0)return {status:'blocked'};
+  if(authLeases!==0)return {status:'waiting_auth_cooldown'};
+  const renewal=await renew();
+  return {status:'renewal_cycle',renewal};
+ }
  const result=await intake();
  const reconciliation=await reconcile();
  // Before attempting any merchant POST, read the current scope/lease again.

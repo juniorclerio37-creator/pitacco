@@ -41,7 +41,8 @@ export async function verifySandboxCourier({deliveryId,code,authorization},deps)
   const reason=safe.has(e?.message)?e.message:/^[0-9A-Z]{5}$/.test(e?.code??'')?e.code:'other';
   // Never log exception text, SQL parameters, credentials or PIN.
   console.warn('99FOOD_PIN_FAILURE',JSON.stringify({phase,reason}));
-  if(!reservedPhase)return {status:'not_sent'};
+  // Exact server-side guard rejection rolls back the reservation before any PIN POST.
+  if(!reservedPhase||(phase==='reserve'&&e?.code==='55000'&&e?.message==='99FOOD_TOKEN_UNAVAILABLE'))return {status:'not_sent'};
   throw e;
  }
 }

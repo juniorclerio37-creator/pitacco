@@ -1,0 +1,38 @@
+name: 99Food token cooldown validation
+on:
+  pull_request:
+    paths:
+      - 'docs/sql/99food-sandbox-token-upkeep.sql'
+      - 'supabase/functions/_shared/99food-sandbox-preparation-adapter.mjs'
+      - 'scripts/99food-sandbox-*.mjs'
+      - 'tests/99food-token-cooldown.test.sql'
+      - 'tests/99food-sandbox-cycle.test.mjs'
+      - '.github/workflows/99food-token-cooldown.yml'
+permissions:
+  contents: read
+jobs:
+  token-cooldown:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test renewal and cycle without network
+        run: node --test tests/99food-sandbox-token-upkeep.test.mjs tests/99food-sandbox-cycle.test.mjs tests/99food-sandbox-courier-service.test.mjs
+      - name: Verify exact lease and cache proof
+        env:
+          PGPASSWORD: synthetic-ci-password
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/99food-token-cooldown.test.sql
