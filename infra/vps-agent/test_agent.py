@@ -43,6 +43,13 @@ class TestProtocol(unittest.TestCase):
         with patch.object(agent,"api",return_value={"private":False,"visibility":"public","id":3,"owner":{"id":42},"full_name":"owner/control"}):
             with self.assertRaises(ValueError):
                 agent.private_repo("fake",cfg)
+    def test_push_health_is_aggregate_and_fails_closed(self):
+        with patch.object(broker,"sql",return_value='{"enabled":true,"registered_devices":1}'):
+            self.assertEqual(broker.courier_push_health(),{"enabled":True,"registered_devices":1})
+        with patch.object(broker,"sql",return_value='{"token":"must-not-leave"}'):
+            self.assertEqual(broker.courier_push_health(),{"available":False})
+        with patch.object(broker,"sql",side_effect=RuntimeError("unavailable")):
+            self.assertEqual(broker.courier_push_health(),{"available":False})
     def test_replay_and_outbox(self):
         cfg={"repo":"owner/control","repo_id":3,"owner_id":42,"issue":1}
         with tempfile.TemporaryDirectory() as d:
