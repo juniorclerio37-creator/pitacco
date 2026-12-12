@@ -2,7 +2,7 @@
 // The order cycle has its own host lock. Independent renewal is explicitly
 // enabled only after installing the separate unit and SQL overlap revocation.
 // Exact database leases still protect every provider action.
-import {execFileSync,spawnSync} from 'node:child_process';
+import {execFile,execFileSync,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {dirname,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -83,8 +83,27 @@ const legacyInactive=()=>['pitacco-99food-token-renewal.timer','pitacco-99food-t
   return s==='inactive'||s==='failed';
  }catch{return false}
 });
+// Only read-only preflights run concurrently. Provider mutations, journals
+// and the second live authorization/lease check remain serialized.
+function readPreflight(name,marker){
+ return new Promise((ok,reject)=>execFile(process.execPath,[resolve(here,name),'--check'],{encoding:'utf8',timeout:20000,maxBuffer:65536},(error,stdout)=>{
+  if(error)return reject(Error('preflight_unconfirmed'));
+  try{
+   const line=stdout.trim().split('\n').find(x=>x.startsWith(marker+' '));
+   if(!line)fail('preflight_unconfirmed');
+   ok(JSON.parse(line.slice(marker.length+1)));
+  }catch{reject(Error('preflight_unconfirmed'));}
+ }));
+}
+export async function inspectParallel(read=readPreflight){
+ const [intake,worker]=await Promise.all([
+  read('99food-sandbox-intake.mjs','99FOOD_INTAKE_PREFLIGHT'),
+  read('99food-sandbox-worker.mjs','99FOOD_PREFLIGHT')
+ ]);
+ return {intake,worker};
+}
 const deps={
- inspect:()=>({intake:script('99food-sandbox-intake.mjs','--check','99FOOD_INTAKE_PREFLIGHT'),worker:script('99food-sandbox-worker.mjs','--check','99FOOD_PREFLIGHT')}),
+ inspect:()=>inspectParallel(),
  intake:()=>script('99food-sandbox-intake.mjs','--once'),
  reconcile:()=>script('99food-sandbox-reconcile.mjs','--once'),
  prepare:()=>script('99food-sandbox-worker.mjs','--once'),
