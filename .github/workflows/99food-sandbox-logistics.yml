@@ -6,6 +6,8 @@ on:
       - 'tests/99food-sandbox-logistics.test.mjs'
       - 'docs/sql/99food-sandbox-departure-intents.sql'
       - 'tests/99food-sandbox-departure-intents.test.sql'
+      - 'docs/sql/99food-sandbox-local-readiness.sql'
+      - 'tests/99food-sandbox-local-readiness.test.sql'
       - '.github/workflows/99food-sandbox-logistics.yml'
 permissions:
   contents: read
@@ -39,3 +41,23 @@ jobs:
         env:
           PGPASSWORD: isolated-logistics-test
         run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/99food-sandbox-departure-intents.test.sql
+  local-readiness:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-readiness-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test local ready without external dispatch
+        env:
+          PGPASSWORD: isolated-readiness-test
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/99food-sandbox-local-readiness.test.sql
