@@ -66,7 +66,7 @@ begin
  if not found or d.source is distinct from '99food' or d.logistics_provider is distinct from 'loja'
  or d.status is distinct from 'retirada' or d.collected_at is null or d.courier_id is distinct from i.courier_id
  or not exists(select 1 from public.couriers c join auth.users u on u.id=c.user_id
- where c.id=i.courier_id and c.store_id=i.store_id and c.user_id=i.actor_id and c.active and c.fleet_type='propria'
+ where c.id=i.courier_id and (c.store_id=i.store_id or public.pitacco_courier_test_access(c.id,i.store_id)) and c.user_id=i.actor_id and c.active and c.fleet_type='propria'
  and (u.banned_until is null or u.banned_until<=now()))
  or (d.batch_id is not null and not exists(select 1 from public.delivery_batches b where b.id=d.batch_id and b.store_id=d.store_id and b.courier_id=d.courier_id and b.departed_at is not null and b.completed_at is null))
  then return null;end if;
