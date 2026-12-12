@@ -49,4 +49,36 @@ begin
  return found;
 end $retry$;
 revoke all on function pitacco_private.food99_retry_unsent_departure(uuid) from public,anon,authenticated,service_role;
+
+-- Exact authorized order and assigned courier, using only real persisted facts.
+-- The existing manual allocation may omit ETA; fail closed until the provider
+-- supplies one or the store records a valid delivery estimate.
+create or replace function pitacco_private.food99_load_departure(
+ p_intent uuid,p_store uuid,p_delivery uuid,p_actor uuid,p_external text
+) returns jsonb language sql stable security invoker set search_path='' as $load$
+ select jsonb_build_object(
+ 'order',jsonb_build_object('id',o.id,'store_id',o.store_id,'source',o.source,'request_id',o.request_id,'status',o.status,'preparation_status',o.preparation_status,
+ 'receipt',jsonb_build_object('is_test',true,'test',true,'provider_sandbox',true,'environment','sandbox','logistics','loja','external_order_id',i.external_order_id,'provider_status',200)),
+ 'delivery',jsonb_build_object('id',d.id,'store_id',d.store_id,'order_id',d.order_id,'courier_id',d.courier_id,'source',d.source,'logistics_provider',d.logistics_provider,'status',d.status,'collected_at',d.collected_at),
+ 'courier',jsonb_build_object('id',c.id,'store_id',c.store_id,'active',c.active,'fleet_type',c.fleet_type,'name',c.name,'phone',c.phone),
+ 'courierStoreAuthorized',true,'departureAuthorized',true,
+ 'limit_time',jsonb_build_object('pickup_time',floor(extract(epoch from d.collected_at))::bigint,'delivery_time',floor(extract(epoch from d.deliver_by))::bigint))
+ from pitacco_private.food99_departure_intents i
+ join public.orders o on o.id=i.order_id and o.store_id=i.store_id and o.request_id=i.request_id
+ join public.deliveries d on d.id=i.delivery_id and d.store_id=i.store_id and d.order_id=i.order_id and d.courier_id=i.courier_id
+ join public.couriers c on c.id=i.courier_id and c.user_id=i.actor_id and c.active and c.fleet_type='propria'
+ and (c.store_id=i.store_id or public.pitacco_courier_test_access(c.id,i.store_id))
+ join auth.users u on u.id=c.user_id and (u.banned_until is null or u.banned_until<=now())
+ join pitacco_private.food99_departure_pilots p on p.store_id=i.store_id and p.enabled and o.created_at>=p.cutover_at
+ where i.id=p_intent and i.store_id=p_store and i.delivery_id=p_delivery and i.actor_id=p_actor and i.external_order_id=p_external
+ and i.state='claimed' and i.journal_id is null and o.receipt->>'external_order_id'=i.external_order_id
+ and pitacco_private.food99_has_local_ready(i.store_id,i.order_id)
+ and d.source='99food' and d.logistics_provider='loja' and d.status='retirada' and d.collected_at is not null
+ and d.deliver_by is not null and d.deliver_by>=d.collected_at
+ and (d.batch_id is null or exists(select 1 from public.delivery_batches b where b.id=d.batch_id and b.store_id=i.store_id and b.courier_id=i.courier_id and b.departed_at is not null and b.completed_at is null))
+ and pitacco_private.control_store_order_gate(i.store_id)->>'orders_blocked'='false'
+ and pitacco_private.control_store_order_gate(i.store_id)->>'plan_access'='ready'
+ and not exists(select 1 from pitacco_private.food99_preparation_requests q where q.order_id=o.id and q.action='cancel' and q.state in ('queued','claimed','review'));
+$load$;
+revoke all on function pitacco_private.food99_load_departure(uuid,uuid,uuid,uuid,text) from public,anon,authenticated,service_role;
 commit;
