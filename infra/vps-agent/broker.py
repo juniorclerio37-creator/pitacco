@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -I
 """Privileged, local-only broker. No network, arbitrary SQL, or remote shell."""
 import fcntl
 import hashlib
@@ -128,13 +128,32 @@ def job(req):
         data = f.read(1024*1024+1)
     if len(data)>1024*1024 or hashlib.sha256(data).hexdigest()!=req["sha256"]:
         raise RuntimeError("job_not_approved")
+    # Each approval is single-use. Consume it before executing, even on failure.
+    consumed=DATA/"consumed"
+    consumed.mkdir(mode=0o700,exist_ok=True)
+    marker=consumed/(req["name"]+"-"+req["sha256"])
+    try:
+        fd=os.open(marker,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,"w") as out:
+            out.write(str(time.time()))
+            out.flush()
+            os.fsync(out.fileno())
+    except FileExistsError:
+        raise RuntimeError("job_already_consumed")
     # A root-only immutable snapshot prevents changes between hash and execution.
     with tempfile.NamedTemporaryFile(dir=DATA, prefix="approved-", suffix=".sh") as f:
         f.write(data)
         f.flush()
         # Approved scripts must implement their own backup/rollback and scope.
-        p = run(["/bin/bash", "--noprofile", "--norc", f.name], timeout=900, stdout=subprocess.DEVNULL)
-    return {"job": req["name"], "exit_code": p.returncode}
+        # Keep output local, root-only; arbitrary job output can contain secrets.
+        logdir=DATA/"job-logs"
+        logdir.mkdir(mode=0o700,exist_ok=True)
+        log=logdir/(req["name"]+"-"+req["sha256"]+".log")
+        with log.open("x") as out:
+            os.chmod(log,0o600)
+            p=subprocess.run(["/bin/bash","--noprofile","--norc",f.name],stdout=out,
+                stderr=subprocess.STDOUT,timeout=900,check=False,env=ENV,cwd="/")
+    return {"job": req["name"], "exit_code": p.returncode,"success":p.returncode==0}
 
 def dispatch(req):
     op = validate(req)
