@@ -10,6 +10,9 @@ on:
       - 'supabase/functions/_shared/99food-sandbox-departure-adapter.mjs'
       - 'supabase/functions/_shared/99food-sandbox-preparation-adapter.mjs'
       - 'tests/99food-sandbox-departure-adapter.test.mjs'
+      - 'supabase/functions/_shared/99food-sandbox-preparation-worker.mjs'
+      - 'tests/99food-sandbox-preparation-adapter.test.mjs'
+      - 'scripts/99food-sandbox-worker.mjs'
       - 'supabase/functions/_shared/99food-sandbox-departure-worker.mjs'
       - 'tests/99food-sandbox-departure-worker.test.mjs'
       - 'tests/99food-sandbox-departure-intents.test.sql'
@@ -30,6 +33,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Validate VPS worker syntax
+        run: node --check scripts/99food-sandbox-worker.mjs
       - name: Test logistics and existing transport contracts without network
         run: node --test tests/99food-sandbox-logistics.test.mjs tests/99food-order-core.test.mjs tests/99food-sandbox-transport.test.mjs tests/99food-sandbox-courier-service.test.mjs tests/99food-sandbox-action-executor.test.mjs tests/99food-sandbox-departure-worker.test.mjs tests/99food-sandbox-departure-adapter.test.mjs tests/99food-sandbox-preparation-adapter.test.mjs
   departure-intents:
