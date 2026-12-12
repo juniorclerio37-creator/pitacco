@@ -1,0 +1,20 @@
+name: Pitacco VPS Agent — validação
+on:
+  pull_request:
+    paths:
+      - 'infra/vps-agent/**'
+      - '.github/workflows/vps-agent.yml'
+permissions:
+  contents: read
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax and isolated tests
+        working-directory: infra/vps-agent
+        run: |
+          bash -n install.sh
+          for job in jobs/*.sh; do bash -n "$job"; done
+          python3 -m py_compile agent.py broker.py
+          python3 -m unittest -v test_agent.py
