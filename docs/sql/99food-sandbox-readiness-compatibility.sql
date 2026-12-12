@@ -8,8 +8,9 @@ returns boolean language sql stable security invoker set search_path='' as $proo
  join pitacco_private.food99_local_ready_proofs p on p.order_id=o.id and p.store_id=o.store_id and p.provider_order_id=o.receipt->>'external_order_id'
  join pitacco_private.food99_preparation_requests q on q.id=p.request_id and q.order_id=o.id and q.store_id=o.store_id and q.actor_id=p.actor_id and q.action='ready' and q.state='confirmed'
  join pitacco_private.food99_action_journal j on j.order_id=o.id and j.store_id=o.store_id and j.request_id=o.request_id and j.provider_order_id=p.provider_order_id and j.action='confirm' and j.state='committed' and j.provider_status=200
+ join pitacco_private.food99_action_journal ready_j on ready_j.id=p.journal_id and ready_j.order_id=o.id and ready_j.store_id=o.store_id and ready_j.request_id=o.request_id and ready_j.provider_order_id=p.provider_order_id and ready_j.actor_id=p.actor_id and ready_j.action='ready' and ready_j.state='committed' and ready_j.provider_status=200 and ready_j.provider_errno=0
  where o.id=p_order and o.store_id=p_store and o.source='99food' and o.status='accepted' and o.preparation_status='ready'
- and o.receipt->'provider_status'='200'::jsonb and o.receipt->'provider_ready_pending'='true'::jsonb
+ and o.receipt->'provider_status'='200'::jsonb and o.receipt->'provider_ready_at_status_200'='true'::jsonb
  and o.receipt->'provider_sandbox'='true'::jsonb and o.receipt->'is_test'='true'::jsonb
  and o.receipt->'test'='true'::jsonb and o.receipt->>'environment'='sandbox' and o.receipt->>'logistics'='loja'
  );
