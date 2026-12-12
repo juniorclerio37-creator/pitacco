@@ -114,3 +114,30 @@ begin
  assert not pitacco_private.food99_retry_unsent_preparation(r);
  raise notice 'UNSENT_RETRY_JOURNAL_AND_COOLDOWN_OK';
 end $retrytest$;
+
+\ir ../docs/sql/99food-sandbox-order-isolation.sql
+\ir ../docs/sql/99food-sandbox-order-isolation.sql
+do $isolation$
+declare s uuid:='1481c0c6-5b87-4737-9d1a-96ae5c1615d9';
+ o uuid:='11111111-1111-4111-8111-111111111111';
+ other_o uuid:='44444444-4444-4444-8444-444444444444';
+ r uuid:='22222222-2222-4222-8222-222222222222';
+ blocked uuid:='55555555-5555-4555-8555-555555555555';
+ independent uuid:='66666666-6666-4666-8666-666666666666';
+ a uuid:='33333333-3333-4333-8333-333333333333';
+begin
+ update pitacco_private.food99_preparation_requests set state='review' where id=r;
+ insert into public.orders values(other_o,s,'99food','{"provider_sandbox":true,"is_test":true,"test":true,"environment":"sandbox"}');
+ insert into pitacco_private.food99_preparation_requests(id,order_id,store_id,actor_id,action,state,created_at) values
+ (blocked,o,s,a,'ready','queued',clock_timestamp()-interval '20 seconds'),
+ (independent,other_o,s,a,'ready','queued',clock_timestamp());
+ assert pitacco_private.food99_claim_preparation(s)->>'id'=independent::text;
+ assert (select state='queued' from pitacco_private.food99_preparation_requests where id=blocked);
+ assert pitacco_private.food99_claim_preparation(s) is null;
+ update pitacco_private.food99_preparation_requests set state='confirmed' where id=r;
+ insert into pitacco_private.food99_action_journal(store_id,state,action,order_id) values(s,'unconfirmed','confirm',o);
+ assert pitacco_private.food99_claim_preparation(s) is null;
+ update pitacco_private.food99_action_journal set state='committed' where order_id=o;
+ assert pitacco_private.food99_claim_preparation(s)->>'id'=blocked::text;
+ raise notice 'ORDER_SCOPED_QUEUE_ISOLATION_OK';
+end $isolation$;
