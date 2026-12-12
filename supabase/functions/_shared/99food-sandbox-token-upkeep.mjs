@@ -52,15 +52,20 @@ export async function renewSandboxToken({scope,enabled=false},deps){
   if(!t||(t.token_expiration_time<now()+RENEWAL_MARGIN_SECONDS&&t.token_expiration_time<=cachedExpiration)){
    const previousExp=Math.max(cachedExpiration,t?.token_expiration_time??0);
    const old=t;
-   // Only the explicit, isolated diagnostic supplies this observer.
-   // Probe failure never interrupts reconciliation after a refresh is sent.
+   // Observations are read-only. A routine renewal must still succeed
+   // when a completed-order probe is unavailable; strict manual probes
+   // retain their baseline requirement.
+   let probeEnabled=typeof deps.observeOldToken==='function';
    const observe=async stage=>{
-    if(typeof deps.observeOldToken!=='function')return true;
+    if(!probeEnabled)return true;
     if(!old)return false;
     try{return await deps.observeOldToken({stage,token:old.auth_token,expiration:old.token_expiration_time})===true;}
     catch{return false;}
    };
-   if(!await observe('before_refresh'))fail('overlap_baseline_unconfirmed');
+   if(!await observe('before_refresh')){
+    if(deps.requireOverlapBaseline!==false)fail('overlap_baseline_unconfirmed');
+    probeEnabled=false;
+   }
    const refreshed=await api('refresh');
    if(refreshed.errno!==0||refreshed.data!==true)fail('refresh_unconfirmed');
    await observe('refresh_accepted');
