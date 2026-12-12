@@ -59,12 +59,22 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
    await permitted(input);await readAccount(input.scope);return true;
   },
   async reserve(input){
-   await permitted(input);await readAccount(input.scope);
+   await permitted(input);
+   try{await readAccount(input.scope);}
+   catch(e){
+    if(courierDeliveryId&&e?.message==='sandbox_account_or_token_unavailable'){const rejected=Error('99FOOD_TOKEN_UNAVAILABLE');rejected.code='55000';throw rejected;}
+    throw e;
+   }
    if(input.expectedLocalState!==input.expectedProviderState)fail('provider_state_conflict');
    // Existing VPS scripts use filesystem reservations; never resend one.
    if(await legacyJournalExists(input)!==false)return {acquired:false};
    if(courierDeliveryId){
-    const credential=await getToken(input.scope);
+    let credential;
+    try{credential=await getToken(input.scope);}
+    catch(e){
+     if(['sandbox_account_or_token_unavailable','token_expired'].includes(e?.message)){const rejected=Error('99FOOD_TOKEN_UNAVAILABLE');rejected.code='55000';throw rejected;}
+     throw e;
+    }
     const a=await rows("SELECT pitacco_private.food99_reserve_delivery_code_bound($1::uuid,$2::uuid,$3::uuid,$4,$5::uuid,$6::uuid,$7::integer,$8,$9,$10,$11::integer,$12,$13::bigint) AS result",[input.scope.storeId,input.localId,check(input.scope),input.scope.orderId,input.actorId,courierDeliveryId,input.expectedProviderState,input.scope.appId,input.scope.shopId,input.scope.appShopId,input.scope.revision,credential.cacheFingerprint,credential.expiration]);
     const result=a[0]?.result;
     if(result?.token_unavailable===true){const e=Error('99FOOD_TOKEN_UNAVAILABLE');e.code='55000';throw e;}
