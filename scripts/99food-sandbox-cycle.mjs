@@ -19,8 +19,14 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reco
  const seconds=Number(p.intake.token_seconds),leases=Number(p.intake.reservations);
  if(!Number.isFinite(seconds)||!Number.isInteger(leases)||leases<0)return {status:'blocked'};
  if(leases!==0)return {status:'waiting_lease'};
+ // Do not start a long renewal while a received order or merchant intent
+ // is waiting, provided the remaining lifetime covers a bounded work cycle
+ // and a subsequent renewal. Below the hard margin renewal takes precedence.
+ const pending=Number(p.intake.pending_events??0),queued=Number(p.worker.queued??0);
+ if(!Number.isSafeInteger(pending)||pending<0||!Number.isSafeInteger(queued)||queued<0)return {status:'blocked'};
+ const prioritizeWork=seconds>=360&&(pending>0||queued>0);
  // Renewal is serialized with both order workers. Never delete an active lease.
- if(seconds<RENEWAL_MARGIN_SECONDS){
+ if(seconds<RENEWAL_MARGIN_SECONDS&&!prioritizeWork){
   const authLeases=Number(p.intake.auth_reservations??leases);
   if(!Number.isInteger(authLeases)||authLeases<0)return {status:'blocked'};
   if(authLeases===0){
