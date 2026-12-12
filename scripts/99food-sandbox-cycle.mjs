@@ -36,6 +36,16 @@ export async function runCycle({inspect,intake,prepare,renew,legacyInactive,reco
    if(renewal!=='99FOOD_TOKEN_UPKEEP reserved'||seconds<120)return {status:'renewal_cycle',renewal};
   }else if(seconds<120)return {status:'waiting_auth_cooldown'};
  }
+ // With a known empty intake queue, a waiting merchant intent can go
+ // directly to the worker's own live preflight. The worker rechecks scope,
+ // lease, authorization and journal before any provider mutation.
+ if(p.intake.pending_events===0&&queued>0&&seconds>=120
+ &&(Number(p.worker.review)===0||p.worker.order_isolation===true)){
+  if(!await legacyInactive())return {status:'blocked'};
+  const action=await prepare();
+  const reconciliation=await reconcile();
+  return {status:'cycle',intake:'NO_PENDING_INTAKE',action,reconciliation};
+ }
  const result=await intake();
  // Merchant actions recheck the official order before sending. An unrelated
  // periodic reconciliation must not delay a waiting action or a new order.
