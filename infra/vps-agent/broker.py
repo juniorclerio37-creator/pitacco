@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path("/etc/pitacco-vps-agent")
 DATA = Path("/var/lib/pitacco-vps-broker")
 UNITS = ("pitacco-99food-sandbox-cycle.timer", "pitacco-99food-sandbox-cycle.service",
-         "pitacco-99food-token-renewal.timer", "docker.service")
+         "pitacco-99food-token-renewal.timer", "docker.service", "pitacco-99food-sandbox-upkeep.service")
 CONTAINERS = ("supabase-db", "supabase-edge-functions", "supabase-auth",
               "supabase-rest", "supabase-realtime")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C", "HOME": "/root"}
@@ -25,7 +25,7 @@ JOB = re.compile(r"[a-z][a-z0-9-]{0,47}\Z")
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 MARKERS = ("waiting_lease", "waiting_auth_cooldown", "renewal_cycle",
            "intake_only", "renewed", "near_expiry", "review", "cycle",
-           "99FOOD_PIN_FAILURE", "99FOOD_INTAKE_BLOQUEADO", "99FOOD_WORKER_BLOQUEADO")
+           "99FOOD_PIN_FAILURE", "99FOOD_INTAKE_BLOQUEADO", "99FOOD_WORKER_BLOQUEADO", "99FOOD_OVERLAP_CACHE_CONFIRMED")
 
 def validate(req):
     if not isinstance(req, dict):
@@ -96,16 +96,18 @@ def food99():
  'auth_reservations',(SELECT count(*) FROM pitacco_99food_sandbox.token_gate WHERE reserved_until>now()),
  'queued',(SELECT count(*) FROM pitacco_private.food99_preparation_requests WHERE state='queued'),
  'review',(SELECT count(*) FROM pitacco_private.food99_preparation_requests WHERE state IN ('claimed','review')),
- 'pending_journals',(SELECT count(*) FROM pitacco_private.food99_action_journal WHERE state IN ('reserved','api_acknowledged')));
+ 'pending_journals',(SELECT count(*) FROM pitacco_private.food99_action_journal WHERE state IN ('reserved','api_acknowledged')),
+ 'latest_event_to_admission_seconds',(SELECT round(extract(epoch from r.processed_at)-i.event_timestamp)::bigint FROM pitacco_private.food99_intake_results r JOIN pitacco_99food_sandbox.inbox i ON i.id=r.inbox_id AND i.store_id=r.store_id WHERE r.store_id='1481c0c6-5b87-4737-9d1a-96ae5c1615d9' AND r.disposition='admitted' AND i.event_type='orderNew' ORDER BY r.processed_at DESC LIMIT 1),
+ 'latest_admitted_epoch',(SELECT floor(extract(epoch from max(processed_at)))::bigint FROM pitacco_private.food99_intake_results WHERE store_id='1481c0c6-5b87-4737-9d1a-96ae5c1615d9' AND disposition='admitted'));
 """)
     data = json.loads(raw)
-    keys = {"token_min_seconds","auth_reservations","queued","review","pending_journals"}
+    keys = {"token_min_seconds","auth_reservations","queued","review","pending_journals","latest_event_to_admission_seconds","latest_admitted_epoch"}
     if set(data) != keys or any(v is not None and type(v) is not int for v in data.values()):
         raise RuntimeError("invalid_metrics")
     return data
 
 def logs():
-    p = run(["/usr/bin/journalctl", "-u", UNITS[1], "--since", "-15min", "-n", "500", "--no-pager", "-o", "cat"])
+    p = run(["/usr/bin/journalctl", "-u", UNITS[1], "-u", "pitacco-99food-sandbox-upkeep.service", "--since", "-15min", "-n", "500", "--no-pager", "-o", "cat"])
     if p.returncode:
         raise RuntimeError("journal_unavailable")
     # Aggregate only known markers; never publish raw log lines.
