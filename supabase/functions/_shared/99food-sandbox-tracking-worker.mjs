@@ -2,7 +2,7 @@
 import {createSandboxCredentialReader} from './99food-sandbox-preparation-adapter.mjs';
 import {createSandboxTransport} from './99food-sandbox-transport.mjs';
 import {createSandboxLogisticsTransport,planSandboxLogistics} from './99food-sandbox-logistics.mjs';
-import {exactId} from './99food-order-core.mjs';
+import {exactId,normalize99FoodOrder} from './99food-order-core.mjs';
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x);
 export async function processTrackingSample({enabled=false,pilotScope,query,getMasterKey,fetchImpl}){
  if(enabled!==true||pilotScope?.environment!=='sandbox'||!uuid(pilotScope.storeId)||typeof query!=='function'||typeof getMasterKey!=='function')throw Error('tracking_worker_disabled');
@@ -14,9 +14,10 @@ export async function processTrackingSample({enabled=false,pilotScope,query,getM
  const scope={...pilotScope,orderId:external};
  const {getToken}=createSandboxCredentialReader({query,pilotScope:scope,getMasterKey});
  const detail=createSandboxTransport({getToken,...(fetchImpl?{fetchImpl}:{})});
- let credential,plan;
+ let credential,plan,before;
  try{
   const provider=await detail.detail(scope);
+  before=normalize99FoodOrder(provider,scope).status;
   plan=planSandboxLogistics({scope,state,provider,action:'track'});
   credential=await getToken(scope);
  }catch{return {status:'tracking_deferred'};}
@@ -27,6 +28,19 @@ export async function processTrackingSample({enabled=false,pilotScope,query,getM
  const transport=createSandboxLogisticsTransport({enabled:true,getToken:async()=>credential,...(fetchImpl?{fetchImpl}:{})});
  try{
   const ack=await transport.send(scope,plan);
-  return {status:ack?.httpOk===true&&ack.errno===0?'tracking_sent':'tracking_unconfirmed'};
+  if(ack?.httpOk!==true||ack.errno!==0)return {status:'tracking_unconfirmed'};
+  if(state.arrivalProbe===true){
+   try{
+    const response=await detail.detail(scope);
+    if(response?.data?.is_test!==true&&response?.data?.is_test!==1)return {status:'tracking_arrival_unconfirmed'};
+    const after=normalize99FoodOrder(response,scope);
+    if(after.mode!=='own')return {status:'tracking_arrival_unconfirmed'};
+    if(before===400&&after.status===500)return {status:'tracking_arrival_400_to_500'};
+    if(after.status===500)return {status:'tracking_arrival_500_observed'};
+    if(after.status===400)return {status:'tracking_arrival_400_observed'};
+    return {status:'tracking_arrival_unconfirmed'};
+   }catch{return {status:'tracking_arrival_unconfirmed'};}
+  }
+  return {status:'tracking_sent'};
  }catch{return {status:'tracking_unconfirmed'};}
 }
