@@ -30,7 +30,7 @@ def reconcile(row, db, reader, *, enabled=False, clock=time.time):
     if not 0 <= observed - started <= 25:
         return {"status": "deferred"}
     p = plan["projection"]
-    if p["mode"] != "own":
+    if p["mode"] not in ("own","platform"):
         return {"status": "review"}
     if p["provider_status"] not in CANCELLED:
         return {"status": "deferred"}
