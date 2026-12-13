@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Connect the private inbox to the production database, host-only.
 
-No receiver or acknowledgement is enabled here. All non-new events remain
-pending for the separate status reconciliation worker.
+No receiver or acknowledgement is enabled here. Cancellation is reconciled against official detail; other non-new events
+remain pending for further processing.
 """
 import argparse
 import fcntl
@@ -13,6 +13,7 @@ from database_adapter import Database
 from inbox import Inbox
 from event_codec import host_codec
 from admission_worker import process_new_order
+from cancel_reconciliation import reconcile
 from project_order import request_id
 from provider_reader import ProductionReader
 from token_reader import read_token
@@ -23,7 +24,7 @@ def cycle(inbox,db,reader,*,enabled=False):
         return {"status":"disabled"}
     row=inbox.pending_order()
     if row is None:
-        return {"status":"empty"}
+        return reconcile(inbox,db,reader)
     raw=row["payload"]
     digest=row["body_sha256"]
     if not isinstance(raw,bytes) or hashlib.sha256(raw).hexdigest()!=digest:
