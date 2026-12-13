@@ -119,7 +119,7 @@ begin
  if not found then return null;end if;
  perform 1 from public.orders where id=oid for update;
  select * into d from public.deliveries where id=p_delivery and order_id=oid for update;
- if not found or not pitacco_private.food99_prod_own_eligible(p_delivery,p_actor,p_action,p_expected) then return null;end if;
+ if not found or pitacco_private.food99_prod_own_eligible(p_delivery,p_actor,p_action,p_expected) is distinct from true then return null;end if;
  if p_action='track' and exists(select 1 from pitacco_private.food99_production_own_journal
  where order_id=oid and action='track' and reserved_at>clock_timestamp()-interval '15 seconds') then return null;end if;
  if p_action='verify_code' and (select count(*) from pitacco_private.food99_production_own_journal
