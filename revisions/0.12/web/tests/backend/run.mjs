@@ -141,6 +141,7 @@ await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-sandbox-print.
 await db.exec(await fs.readFile(new URL('99food-sandbox-print.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS 99Food confirmed printing');
 await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-production-admission.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-production-actions.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('99food-production-admission.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS 99Food production admission disabled-by-default, exact payments and deduplication');
 
