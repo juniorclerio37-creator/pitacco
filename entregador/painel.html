@@ -358,19 +358,20 @@ function handleAndroidGpsReply(status){
   nativeGpsRunning=["on","starting","waiting","stale"].includes(state);
   // A native bridge is not proof of an upload. Recover foreground GPS
   // when an installed build rejects the VPS or stops uploading.
-  nativeGpsFallback=["stale","invalid_session","error"].includes(state);
+  if(["stale","invalid_session","error"].includes(state))nativeGpsFallback=true;
+  if(state==="on"||state==="permission")nativeGpsFallback=false;
   $("verifyGpsUpload").hidden=false;
   if(state==="on"){
    stopGpsSharing();
    gpsStatus("GPS nativo ativo: o Android está enviando sua posição durante o plantão.");
   }else if(state==="waiting"){
-   stopGpsSharing();
+   if(!nativeGpsFallback)stopGpsSharing();
    gpsStatus("Serviço Android ativo. Aguardando confirmação do primeiro envio de GPS ao servidor.");
   }else if(state==="stale"){
    gpsStatus("GPS nativo sem envio recente. Tentando localização em primeiro plano.");
    syncGpsSharing();
   }else if(state==="starting"){
-   stopGpsSharing();
+   if(!nativeGpsFallback)stopGpsSharing();
    gpsStatus("Iniciando rastreamento contínuo do Android…");
    window.setTimeout(()=>window.PitaccoGps?.postMessage?.("tracking_status"),1200);
   }else if(state==="permission"){
@@ -383,6 +384,7 @@ function handleAndroidGpsReply(status){
    gpsStatus("GPS nativo indisponível. Tentando localização em primeiro plano.");
    syncGpsSharing();
   }else if(state==="off"){
+   if(nativeGpsFallback){syncGpsSharing();return;}
    gpsStatus(courier?.available?
      "GPS do plantão parado. Se necessário, fique offline e volte a ficar online para retomar.":
      "GPS do plantão parado. Fique online para iniciar o rastreamento.");
