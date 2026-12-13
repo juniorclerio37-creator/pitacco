@@ -118,8 +118,8 @@ test("native courier notifications play a high-importance sound when app is in b
  assert.ok(activity.includes('AssignmentMessagingService.showAssignment'));
  assert.doesNotMatch(page,/id="nativeNotificationSettings"/);
  assert.ok(page.includes('postMessage("test")'));
- assert.ok(build.includes('versionCode 42'));
- assert.ok(build.includes("versionName '2.0.22'"));
+ assert.ok(build.includes('versionCode 44'));
+ assert.ok(build.includes("versionName '2.0.23'"));
  assert.ok(generator.includes('duration = 1.78'));
 });
 
@@ -460,8 +460,8 @@ test("Android GPS authorization remains part of the original courier app upgrade
  const activity=read("android-app/app/src/main/java/br/com/pitacco/entregador/MainActivity.java");
  const screen=read("painel.html");
  assert.match(app,/applicationId 'br\.com\.pitacco\.entregador'/);
- assert.match(app,/versionCode 42/);
- assert.match(app,/versionName '2\.0\.22'/);
+ assert.match(app,/versionCode 44/);
+ assert.match(app,/versionName '2\.0\.23'/);
  assert.match(activity,/registerGpsBridge\(\)/);
  assert.match(activity,/WebViewCompat\.addWebMessageListener\(web, "PitaccoGps"/);
  assert.match(activity,/requestPermissions\(permissions, requestCode\)/);
@@ -476,8 +476,8 @@ test("Android update preserves GPS permission prompts and registers push after l
  const workflow=read("../.github/workflows/courier-apk.yml");
  const panel=read("painel.html");
  assert.match(build,/applicationId 'br\.com\.pitacco\.entregador'/);
- assert.match(build,/versionCode 42/);
- assert.match(build,/versionName '2\.0\.22'/);
+ assert.match(build,/versionCode 44/);
+ assert.match(build,/versionName '2\.0\.23'/);
  for(const name of ["ACCESS_FINE_LOCATION","ACCESS_COARSE_LOCATION","POST_NOTIFICATIONS"])
   assert.ok(manifest.includes("android.permission."+name));
  assert.match(main,/permission_setup_v2_step/);
@@ -620,7 +620,7 @@ test("native shift waits for precise GPS authorization and stops without a late 
     grant(){nativeGpsPermission="granted"},
     requested(){return gpsStartRequested}})`,{
   courier:{id:"courier",available:true},window:{PitaccoGps:{postMessage:value=>messages.push(value)}},
-  document:{hidden:false},navigator:{onLine:true},nativeGpsPermission:"denied",nativeGpsRunning:false,
+  document:{hidden:false},navigator:{onLine:true},nativeGpsPermission:"denied",nativeGpsRunning:false,nativeGpsFallback:false,
   gpsStartRequested:false,gpsStartTask:null,gpsStartGeneration:0,
   gpsStatus(){},showAndroidGpsSettings(){},SUPABASE_URL:"https://demo.invalid",
   SUPABASE_PUBLISHABLE_KEY:"test",
@@ -693,4 +693,16 @@ test("five tabs, a single current-stage action and merchant arrival sync",()=>{
  assert.match(source,/zIndexOffset:2000/);
  assert.match(fleet,/arrived_at,created_at/);
  assert.match(fleet,/Chegou ao cliente/);
+});
+
+
+test("native courier GPS uses the production VPS, with foreground fallback when native upload fails",()=>{
+ const service=read("android-app/app/src/main/java/br/com/pitacco/entregador/CourierLocationService.java");
+ const page=read("painel.html");
+ assert.ok(service.includes('EXPECTED_BACKEND = "https://api.pitacco.com.br"'));
+ assert.doesNotMatch(service,/mdevzehqcpcgxspwbiyz[.]supabase[.]co/);
+ assert.ok(page.includes('["stale","invalid_session","error"].includes(state)'));
+ assert.ok(page.includes('if(nativeGpsRunning&&!nativeGpsFallback)'));
+ assert.ok(page.includes('pitacco_courier_report_position'));
+ assert.ok(page.includes('Sincronização com a 99Food depende de localização atual e confirmação da plataforma.'));
 });

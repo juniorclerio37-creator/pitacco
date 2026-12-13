@@ -51,7 +51,7 @@ jobs:
           test -s "$apk"
           test -s "$aab"
           aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
-          "$aapt" dump badging "$apk" | grep -F "package: name='br.com.pitacco.entregador'" | grep -F "versionCode='43'" | grep -F "versionName='2.0.22'"
+          "$aapt" dump badging "$apk" | grep -F "package: name='br.com.pitacco.entregador'" | grep -F "versionCode='45'" | grep -F "versionName='2.0.23'"
           "$aapt" dump badging "$apk" | grep -F "targetSdkVersion:'36'"
           "$aapt" dump permissions "$apk" > /tmp/permissions.txt
           grep -F 'android.permission.ACCESS_FINE_LOCATION' /tmp/permissions.txt
