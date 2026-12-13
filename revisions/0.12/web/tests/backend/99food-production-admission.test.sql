@@ -226,6 +226,10 @@ begin
   assert (select status='accepted' and preparation_status='ready' from public.orders where id=native_id);
   assert not exists(select 1 from public.deliveries where order_id=native_id);
   assert (select count(*)=1 from public.print_jobs where order_id=native_id);
+  assert pitacco_private.food99_production_complete_native('9000000000000000022',nq,nt,nt)='advance';
+  assert (select status='accepted' and preparation_status='completed' and receipt->'provider_status'='600'::jsonb and gross=9.97 from public.orders where id=native_id);
+  assert pitacco_private.food99_production_complete_native('9000000000000000022',nq,nt,nt)='duplicate';
+  assert not exists(select 1 from public.deliveries where order_id=native_id);
   update pitacco_private.food99_production_pilot set partner_status_enabled=false where store_id=s;
  end;
 
