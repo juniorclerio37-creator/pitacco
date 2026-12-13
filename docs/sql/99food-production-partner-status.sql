@@ -119,6 +119,116 @@ begin
 end $partner$;
 revoke all on function pitacco_private.food99_production_record_partner(text,uuid,bigint,integer,integer,bigint) from public,anon,authenticated,service_role;
 
+-- Separate identity snapshot: its cursor is the authenticated delivery
+-- event timestamp, not the terminal order timestamp. No customer data.
+create table if not exists pitacco_private.food99_production_rider(
+ order_id uuid primary key references pitacco_private.food99_production_admissions(order_id),
+ event_at bigint not null check(event_at>0),
+ rider_name text check(char_length(rider_name)<=160),
+ rider_phone text check(char_length(rider_phone)<=32)
+);
+alter table pitacco_private.food99_production_rider enable row level security;
+revoke all on pitacco_private.food99_production_rider from public,anon,authenticated,service_role;
+
+create or replace function pitacco_private.food99_production_record_rider(
+ p_external text,p_request uuid,p_event bigint,p_delivery integer,p_status integer,p_observed bigint,p_name text,p_phone text
+) returns text language plpgsql security invoker set search_path='' as $rider$
+declare s constant uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9';
+ oid uuid; cutoff timestamptz; previous pitacco_private.food99_production_rider%rowtype;
+begin
+ if p_external is null or p_external!~'^[1-9][0-9]{0,18} Only active courier identity is returned to the authorized store manager;
+-- no raw webhook, payment data or operational controls are exposed.
+create or replace function public.pitacco_99food_partner_statuses(p_store uuid,p_orders uuid[])
+returns jsonb language plpgsql stable security definer set search_path='' as $read$
+begin
+ if auth.uid() is null or p_store is null or public.is_store_manager(p_store) is not true then
+  raise exception 'Loja indisponível' using errcode='42501';
+ end if;
+ if coalesce(cardinality(p_orders),0)>100 then raise exception '99FOOD_BATCH_LIMIT';end if;
+ return coalesce((select jsonb_agg(jsonb_build_object(
+  'order_id',x.order_id,'state',x.state,'provider_order_status',x.provider_order_status,
+  'provider_delivery_status',x.provider_delivery_status,'observed_at',x.observed_at,
+  'rider_name',case when x.provider_order_status in (100,200,400,500) and x.state not in ('reassigning','attention') and r.event_at=x.provider_timestamp and o.preparation_status is distinct from 'completed' and o.status in ('pending','accepted') then r.rider_name end,
+  'rider_phone',case when x.provider_order_status in (100,200,400,500) and x.state not in ('reassigning','attention') and r.event_at=x.provider_timestamp and o.preparation_status is distinct from 'completed' and o.status in ('pending','accepted') then r.rider_phone end)
+  order by x.order_id)
+ from pitacco_private.food99_production_partner_status x
+ left join pitacco_private.food99_production_rider r on r.order_id=x.order_id
+ join pitacco_private.food99_production_admissions a on a.order_id=x.order_id
+ join public.orders o on o.id=a.order_id and o.store_id=a.store_id and o.request_id=a.request_id
+ join pitacco_private.food99_production_pilot p on p.store_id=a.store_id and p.enabled and p.partner_status_enabled
+ where a.store_id=p_store and a.order_id=any(p_orders) and o.source='99food'
+ and o.created_at>=p.cutover_at and o.receipt->>'external_order_id'=a.provider_order_id
+ and o.receipt->>'environment'='production' and o.receipt->>'logistics'='marketplace'
+ and o.receipt->'provider_sandbox'='false'::jsonb and o.receipt->'is_test'='false'::jsonb
+ and o.receipt->'test'='false'::jsonb),'[]'::jsonb);
+end $read$;
+revoke all on function public.pitacco_99food_partner_statuses(uuid,uuid[]) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99food_partner_statuses(uuid,uuid[]) to authenticated;
+
+commit;
+ or p_request is null
+ or p_event is null or p_event<=0 or p_event>extract(epoch from clock_timestamp())+30
+ or p_observed is null or p_observed not between extract(epoch from clock_timestamp())-30 and extract(epoch from clock_timestamp())+5
+ or p_delivery is null or p_delivery not in (120,130,140,150,160,170,180,190)
+ or p_status is null or p_status not in (100,200,400,500,600,901,902,903,921,922,923,941,942,943,944,945,946,961,971,981)
+ then return 'review';end if;
+ select cutover_at into cutoff from pitacco_private.food99_production_pilot where store_id=s and enabled and partner_status_enabled for share;
+ if not found then return 'disabled';end if;
+ if p_event<extract(epoch from cutoff) then return 'review';end if;
+ select o.id into oid from public.orders o join pitacco_private.food99_production_admissions a
+ on a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id
+ where a.store_id=s and a.provider_order_id=p_external and a.request_id=p_request
+ and o.source='99food' and o.created_at>=cutoff and o.receipt->>'external_order_id'=p_external
+ and o.receipt->>'environment'='production' and o.receipt->>'logistics'='marketplace'
+ and o.receipt->'is_test'='false'::jsonb and o.receipt->'test'='false'::jsonb and o.receipt->'provider_sandbox'='false'::jsonb
+ and o.receipt->>'provider_app_id'='5764607618813790295' and o.receipt->>'provider_shop_id'='5764608224175853542'
+ and o.receipt->>'provider_app_shop_id'=s::text for update of o;
+ if not found then return 'not_admitted';end if;
+ -- A terminal order never exposes an active contact. Reassignment clears it.
+ if p_delivery=180 or p_status not in (100,200,400,500) then p_name:=null;p_phone:=null;end if;
+ if p_name is not null and (char_length(p_name)>160 or p_name~'[[:cntrl:]]') then p_name:=null;end if;
+ if p_phone is not null and p_phone!~'^\+?[0-9]{8,15} No courier PII,
+-- raw webhook, payment data or operational controls are exposed.
+create or replace function public.pitacco_99food_partner_statuses(p_store uuid,p_orders uuid[])
+returns jsonb language plpgsql stable security definer set search_path='' as $read$
+begin
+ if auth.uid() is null or p_store is null or public.is_store_manager(p_store) is not true then
+  raise exception 'Loja indisponível' using errcode='42501';
+ end if;
+ if coalesce(cardinality(p_orders),0)>100 then raise exception '99FOOD_BATCH_LIMIT';end if;
+ return coalesce((select jsonb_agg(jsonb_build_object(
+  'order_id',x.order_id,'state',x.state,'provider_order_status',x.provider_order_status,
+  'provider_delivery_status',x.provider_delivery_status,'observed_at',x.observed_at)
+  order by x.order_id)
+ from pitacco_private.food99_production_partner_status x
+ join pitacco_private.food99_production_admissions a on a.order_id=x.order_id
+ join public.orders o on o.id=a.order_id and o.store_id=a.store_id and o.request_id=a.request_id
+ join pitacco_private.food99_production_pilot p on p.store_id=a.store_id and p.enabled and p.partner_status_enabled
+ where a.store_id=p_store and a.order_id=any(p_orders) and o.source='99food'
+ and o.created_at>=p.cutover_at and o.receipt->>'external_order_id'=a.provider_order_id
+ and o.receipt->>'environment'='production' and o.receipt->>'logistics'='marketplace'
+ and o.receipt->'provider_sandbox'='false'::jsonb and o.receipt->'is_test'='false'::jsonb
+ and o.receipt->'test'='false'::jsonb),'[]'::jsonb);
+end $read$;
+revoke all on function public.pitacco_99food_partner_statuses(uuid,uuid[]) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99food_partner_statuses(uuid,uuid[]) to authenticated;
+
+commit;
+ then p_phone:=null;end if;
+ select * into previous from pitacco_private.food99_production_rider where order_id=oid;
+ if found and previous.event_at>p_event then return 'stale';end if;
+ if found and previous.event_at=p_event and p_status in (100,200,400,500) then
+  if previous.rider_name is not distinct from p_name and previous.rider_phone is not distinct from p_phone then return 'duplicate';end if;
+  -- Two different identities at the same timestamp: fail closed.
+  p_name:=null;p_phone:=null;
+ end if;
+ insert into pitacco_private.food99_production_rider(order_id,event_at,rider_name,rider_phone)
+ values(oid,p_event,p_name,p_phone)
+ on conflict(order_id) do update set event_at=excluded.event_at,rider_name=excluded.rider_name,rider_phone=excluded.rider_phone;
+ return 'advance';
+end $rider$;
+revoke all on function pitacco_private.food99_production_record_rider(text,uuid,bigint,integer,integer,bigint,text,text) from public,anon,authenticated,service_role;
+
 -- Read-only, bounded projection for the merchant panel. No courier PII,
 -- raw webhook, payment data or operational controls are exposed.
 create or replace function public.pitacco_99food_partner_statuses(p_store uuid,p_orders uuid[])
