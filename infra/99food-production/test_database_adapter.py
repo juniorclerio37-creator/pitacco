@@ -2,7 +2,7 @@ import json
 import subprocess
 import unittest
 from types import SimpleNamespace
-from database_adapter import Database
+from database_adapter import Database,BASE_PGOPTIONS,ADMISSION_PGOPTIONS
 
 class DatabaseTests(unittest.TestCase):
     def test_preflight_does_not_request_privileged_settings(self):
@@ -13,6 +13,32 @@ class DatabaseTests(unittest.TestCase):
             self.assertIn("capture_output",kwargs)
             return SimpleNamespace(stdout='{"enabled":false,"orders_blocked":"false","plan_access":"ready"}')
         self.assertFalse(Database(run=run).preflight()["enabled"])
+
+    def test_private_admission_options_only_on_receipt_connection(self):
+        calls=[]
+        def run(args,**kwargs):
+            calls.append((args,kwargs["input"]))
+            return SimpleNamespace(stdout='true' if len(calls)==1 else '{"status":"admitted"}' if len(calls)==2 else 'false')
+        db=Database(run=run)
+        self.assertTrue(db.admission_privacy_ready())
+        self.assertEqual(db.admit("8732707e-e0e4-47af-b930-3e7d2d9042b9","00000000-0000-0000-0000-000000000001","a"*64,1797157691,{"customer":"synthetic"}),{"status":"admitted"})
+        self.assertFalse(db.admission_enabled())
+        for args,script in calls[:2]:
+            self.assertIn("supabase_admin",args)
+            self.assertTrue(script.startswith("SET SESSION AUTHORIZATION postgres;\n"))
+            self.assertIn("session_user='postgres' AND current_user='postgres'",script)
+            self.assertIn("rolsuper",script)
+            self.assertIn("PGOPTIONS="+ADMISSION_PGOPTIONS,args)
+            self.assertIn("log_parameter_max_length=0",ADMISSION_PGOPTIONS)
+            self.assertIn("log_error_verbosity=terse",ADMISSION_PGOPTIONS)
+            self.assertIn("current_setting('log_parameter_max_length')='0'",script)
+            self.assertNotIn("ALTER SYSTEM",script)
+            self.assertNotIn("ALTER ROLE",script)
+        self.assertNotIn("supabase_admin",calls[2][0])
+        self.assertFalse(calls[2][1].startswith("SET SESSION AUTHORIZATION"))
+        self.assertIn("PGOPTIONS="+BASE_PGOPTIONS,calls[2][0])
+        self.assertNotIn("log_statement"," ".join(calls[2][0]))
+        self.assertNotIn("log_min_error_statement",ADMISSION_PGOPTIONS)
 
     def test_unsafe_logging_blocks_customer_payload(self):
         calls=[]
