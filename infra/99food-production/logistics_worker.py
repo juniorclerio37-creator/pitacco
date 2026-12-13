@@ -4,6 +4,7 @@ One bounded cycle; no activation, no invented ETA, no replay of uncertain POST.
 The production journal and credentials remain isolated.
 """
 import os
+import time
 import argparse
 import fcntl
 from database_adapter import Database
@@ -13,7 +14,7 @@ from token_renewal_host import mutation_token
 from own_delivery_executor import execute_own_delivery
 from courier_code_adapter import CourierCodeAdapter
 
-def cycle(db,reader,writer,*,enabled=False):
+def cycle(db,reader,writer,*,enabled=False,clock=time.time):
     if enabled is not True:return {"status":"disabled"}
     job=db.next_own_logistics()
     if job is None:return {"status":"idle"}
@@ -21,7 +22,7 @@ def cycle(db,reader,writer,*,enabled=False):
     d,a,action=job["delivery_id"],job["actor_id"],job["action"]
     try:
         return execute_own_delivery(d,a,action,
-            CourierCodeAdapter(db,reader,writer,d,a,action=action),enabled=True)
+            CourierCodeAdapter(db,reader,writer,d,a,clock=clock,action=action),enabled=True,clock=clock)
     except Exception:
         return {"status":"review"}
 
