@@ -84,7 +84,7 @@ class CourierCodeAdapter:
         return self.db.record_own(reservation,state,errno)
 
     def reject_invalid_code(self,reservation,expected,errno):
-        if not self.sent or reservation!=self.reservation or expected!=self.expected:return False
+        if not self.sent or reservation!=self.reservation or expected not in (400,500) or self.expected not in (400,500):return False
         return self.db.reject_own_code(reservation,expected,errno)
 
     def commit(self,reservation,delivery,actor,action,status):
