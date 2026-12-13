@@ -36,7 +36,9 @@ def main():
     with os.fdopen(fd,"w") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         with mutation_token() as token:
-            result=cycle(Database(),ProductionReader(lambda:token),
+            db=Database()
+            db.reap_stale_tracking()
+            result=cycle(db,ProductionReader(lambda:token),
                 ProductionWriter(lambda:token,own_delivery_enabled=True),enabled=True)
             print("99FOOD_PRODUCTION_LOGISTICS_"+result["status"].upper())
 if __name__=="__main__":
