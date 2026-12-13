@@ -16,6 +16,17 @@ class DatabaseTests(unittest.TestCase):
         self.assertIn("q.id NOT IN ('"+id+"'::uuid)",calls[0])
         with self.assertRaises(ValueError):db.next_action(exclude=["unsafe"])
         self.assertEqual(len(calls),1)
+    def test_tracking_queue_isolates_telemetry_and_rotates_orders(self):
+        calls=[]
+        def run(args,**kwargs):
+            calls.append(kwargs["input"])
+            return SimpleNamespace(stdout="null")
+        db=Database(run=run)
+        self.assertIsNone(db.next_own_logistics())
+        self.assertIn("j.action<>'track'",calls[0])
+        self.assertIn("max(j.reserved_at)",calls[0])
+        self.assertIn("j.reserved_at>=pos.observed_at",calls[0])
+        self.assertIn("interval '60 seconds'",calls[0])
     def test_preflight_does_not_request_privileged_settings(self):
         def run(args,**kwargs):
             self.assertIn("PGOPTIONS=-c statement_timeout=8000 -c lock_timeout=2000",args)
