@@ -35,7 +35,7 @@ end $patch$;
 -- Production orders have a different ready journal. Keep the existing
 -- sandbox guard intact for all other orders, including authorized test fleets.
 create or replace function pitacco_private.food99_prod_guard_assignment(
- p_delivery uuid,p_order uuid,p_store uuid,p_courier uuid,p_lat numeric,p_lng numeric,p_due timestamptz
+ p_delivery uuid,p_order uuid,p_store uuid,p_courier uuid,p_lat double precision,p_lng double precision,p_due timestamptz
 ) returns boolean language sql security invoker set search_path='' as $assignment$
  select exists(select 1 from public.orders o
  join pitacco_private.food99_production_admissions a on a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id
@@ -58,7 +58,7 @@ create or replace function pitacco_private.food99_prod_guard_assignment(
  or exists(select 1 from pitacco_private.food99_manual_dispatch_permits m
  where m.delivery_id=p_delivery and m.courier_id=p_courier and m.store_id=p_store and m.transaction_id=pg_catalog.txid_current())))
 $assignment$;
-revoke all on function pitacco_private.food99_prod_guard_assignment(uuid,uuid,uuid,uuid,numeric,numeric,timestamptz) from public,anon,authenticated,service_role;
+revoke all on function pitacco_private.food99_prod_guard_assignment(uuid,uuid,uuid,uuid,double precision,double precision,timestamptz) from public,anon,authenticated,service_role;
 do $patch$
 declare f text; updated text; needle text:='\n[[:blank:]]*begin[[:blank:]\r]*\n';
 begin
