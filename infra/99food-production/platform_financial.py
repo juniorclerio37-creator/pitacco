@@ -41,6 +41,18 @@ def native_financial_preview(response, order_id):
         blockers.append("provider_gross_not_provided")
     if p["payment_method"]==2 and p["collection_cents"] is None:
         blockers.append("platform_payment_amount_not_provided")
+    # Merchant-requested operational financial basis, not provider settlement.
+    # The named store freight field is distinct from customer freight (which
+    # can be zero); do not silently replace a missing value with zero.
+    # Customer service charges and merchant subsidy metadata are not deducted
+    # again; those subsidies are already components of the promotion amounts.
+    freight=a["store_charged_delivery_price"]
+    freight_discount=a["delivery_discount"]
+    financial_basis=None
+    if product_net is not None and freight is not None and freight_discount is not None:
+        financial_basis=max(0,product_net-freight_discount-freight)
+    else:
+        blockers.append("financial_basis_incomplete")
     return {
         "logistics":"marketplace",
         "provider_status":p["provider_status"],
@@ -51,6 +63,8 @@ def native_financial_preview(response, order_id):
         "product_subtotal_cents":subtotal,
         "product_discount_cents":discount,
         "product_net_cents":product_net,
+        "merchant_rule_basis_cents":financial_basis,
+        "merchant_rule_basis_kind":"products_minus_item_and_delivery_discounts_minus_store_freight",
         "item_shop_subsidy_cents":item_subsidy,
         "freight_shop_subsidy_cents":freight_subsidy,
         "store_charged_freight_cents":a["store_charged_delivery_price"],
