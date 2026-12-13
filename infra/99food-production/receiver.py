@@ -10,17 +10,19 @@ import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
-from verify_event import MAX_BODY, InvalidEvent
+from verify_event import MAX_BODY, InvalidEvent, verify
 
 PATH="/99food/production"
 class Receiver(ThreadingMixIn,HTTPServer):
     daemon_threads=True
     request_queue_size=16
-    def __init__(self,addr,inbox,secret,relay_key,*,enabled=False,signed_public=False):
+    def __init__(self,addr,inbox,secret,relay_key,*,enabled=False,signed_public=False,cutover=None):
         if addr[0]!="127.0.0.1":raise ValueError("loopback_required")
         if not isinstance(relay_key,str) or not re.fullmatch("[a-f0-9]{64}",relay_key):raise ValueError("relay_key_required")
         self.inbox=inbox;self.secret=secret;self.relay_key=relay_key
         if enabled is True and getattr(inbox,'codec',None) is None:raise ValueError('encrypted_inbox_required')
+        if cutover is not None and (type(cutover) is not int or cutover<=0):raise ValueError('invalid_cutover')
+        self.cutover=cutover
         self.enabled=enabled is True
         self.signed_public=signed_public is True
         self.slots=threading.BoundedSemaphore(8)
@@ -83,6 +85,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             raw=self.rfile.read(int(length))
             if len(raw)!=int(length):return self.reply(400,1,"incomplete")
+            if self.server.cutover is not None:
+                meta=verify(raw,signature,self.server.secret)
+                if meta["timestamp"]<self.server.cutover:
+                    return self.reply(409,1,"before cutover")
             evidence=self.server.inbox.record(raw,signature,self.server.secret)
             if evidence.get("recorded") is not True:raise RuntimeError("not durable")
         except InvalidEvent:
