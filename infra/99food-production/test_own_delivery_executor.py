@@ -60,6 +60,11 @@ class ExecutorTests(unittest.TestCase):
         b=Adapter(500,600,12040)
         self.assertEqual(run(b,"verify_code",code="0123")["status"],"review")
         self.assertNotIn("invalid",b.calls)
+    def test_pin_reservation_busy_never_sent(self):
+        a=Adapter(500,600)
+        a.reserved=True
+        self.assertEqual(run(a,"verify_code",code="1234"),{"status":"not_sent"})
+        self.assertNotIn("post",a.calls)
     def test_pin_positive_needs_600(self):
         for after,want in ((500,"review"),(600,"confirmed")):
             a=Adapter(500,after)
