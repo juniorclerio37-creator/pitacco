@@ -15,6 +15,7 @@ from event_codec import host_codec
 from admission_worker import process_new_order
 from cancel_reconciliation import reconcile
 from partner_reconciliation import reconcile_queue
+from native_recovery import recover as recover_native
 from project_order import request_id
 from provider_reader import ProductionReader
 from token_reader import read_token
@@ -30,6 +31,10 @@ def cycle(inbox,db,reader,*,enabled=False):
         if cancellation["status"]!="empty":
             return cancellation
         return reconcile_queue(inbox,db,reader)
+    return process_order(row,inbox,db,reader)
+
+def process_order(row,inbox,db,reader):
+    if row is None:return {"status":"empty"}
     raw=row["payload"]
     digest=row["body_sha256"]
     if not isinstance(raw,bytes) or hashlib.sha256(raw).hexdigest()!=digest:
@@ -59,6 +64,20 @@ def cycle(inbox,db,reader,*,enabled=False):
             raise RuntimeError("inbox_disposition_unconfirmed")
     return {"status":status}
 
+def run_round(inbox,db,reader,*,enabled=False):
+    # Each lane gets a turn, even if new orders or cancellation events pile up.
+    if not enabled or db.admission_enabled() is not True:
+        return {"status":"disabled"}
+    results={}
+    for lane,work in (
+        ("partner",lambda:reconcile_queue(inbox,db,reader)),
+        ("cancel",lambda:reconcile(inbox,db,reader)),
+        ("order",lambda:process_order(inbox.pending_order(),inbox,db,reader)),
+        ("recovery",lambda:recover_native(inbox,db,reader))):
+        try:results[lane]=work()["status"]
+        except Exception:results[lane]="retry"
+    return {"status":"round","lanes":results}
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("mode",choices=("check","once"))
@@ -79,8 +98,8 @@ def main():
             return
         inbox=Inbox(Path("/var/lib/pitacco-99food-production/inbox"),codec=host_codec())
         with mutation_token() as token:
-            result=cycle(inbox,db,ProductionReader(lambda:token),enabled=True)
-        print("99FOOD_PRODUCTION_INTAKE_"+result["status"].upper())
+            result=run_round(inbox,db,ProductionReader(lambda:token),enabled=True)
+        print("99FOOD_PRODUCTION_INTAKE_"+result["status"].upper(), " ".join(k+"="+v for k,v in result.get("lanes",{}).items()))
 
 if __name__=="__main__":
     try:main()
