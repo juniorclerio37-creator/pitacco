@@ -30,20 +30,33 @@ export default function DeliveryDialog({client,order,storeId,deliveryId,onClose,
  const clientDistance=kmBetween(store,delivery);
  const [shippingBusy,setShippingBusy]=useState(false);
  const actionLock=useRef(false);
- async function assign(){
-  if(actionLock.current||shippingBusy||selectedPartner)return;
-  actionLock.current=true;
-  try{await act(async()=>{
-   {
-    const latest=await load(),next=dispatchOptions({...latest,manual:true}).find(x=>x.c.id===selected);
+ function selectOwn(id){
+  if(actionLock.current||shippingBusy||busy)return;
+  const next=options.find(x=>x.c.id===id);
+  if(!next||next.blocked)return;
+  setSelectedPartner(null);setSelected(id);setConfirm(false);
+  // A courier with existing stops still requires the route/capacity safeguard.
+  if(!next.jobs.length)void assign(id,false,true);
+ }
+ async function assign(id=selected,confirmed=confirm,fromSelection=false){
+  if(actionLock.current||shippingBusy||busy||(!fromSelection&&selectedPartner))return;
+  if(typeof id!=='string'||!id)return;
+  actionLock.current=true;setBusy(true);setError('');
+  let assigned=false;
+  try{
+    const latest=await load(),next=dispatchOptions({...latest,manual:true}).find(x=>x.c.id===id);
     if(!latest.delivery||latest.delivery.id!==delivery.id||latest.delivery.status!=='pendente'||latest.delivery.courier_id||latest.delivery.logistics_provider!=='loja'||shippingReserved(latest.delivery))throw Error('O pedido mudou de situação. Confira antes de despachar.');
     if(!next||next.blocked)throw Error('O entregador não está mais disponível.');
-    if(group.map(d=>d.id).sort().join(',')!==next.jobs.map(d=>d.id).sort().join(',')){setConfirm(false);throw Error('A rota mudou. Confira novamente.');}
-    if(next.jobs.length&&!confirm)throw Error('Confira a rota antes de confirmar.');
-   }
-   const r=await client.rpc('assign_order_courier',{p_delivery:delivery.id,p_courier:selected,p_confirm_deviation:confirm});if(r.error)throw r.error;
-   setNotice('Despacho registrado. O pedido permanece Pronto até confirmar a saída da loja.');
-  });}finally{actionLock.current=false}
+    const before=options.find(x=>x.c.id===id);
+    if(!before||before.jobs.map(d=>d.id).sort().join(',')!==next.jobs.map(d=>d.id).sort().join(',')){setConfirm(false);throw Error('A rota mudou. Confira novamente.');}
+    if(next.jobs.length&&!confirmed)throw Error('Confira a rota antes de confirmar.');
+    const r=await client.rpc('assign_order_courier',{p_delivery:delivery.id,p_courier:id,p_confirm_deviation:confirmed});if(r.error)throw r.error;
+    assigned=true;
+    // The durable assignment is authoritative; a refresh failure must not
+    // offer a second assignment. The shared board refreshes independently.
+    try{await onUpdate?.()}finally{onClose?.()}
+  }catch(e){if(!assigned)setError(e.message||'Não foi possível alocar. Tente novamente.')}
+  finally{actionLock.current=false;if(!assigned)setBusy(false)}
  }
  function distance(c){const p=positions.find(p=>p.courier_id===c);if(!p||store?.latitude==null||store?.longitude==null)return 'Distância indisponível';const rad=Math.PI/180,a=Math.sin((p.latitude-store.latitude)*rad/2)**2+Math.cos(store.latitude*rad)*Math.cos(p.latitude*rad)*Math.sin((p.longitude-store.longitude)*rad/2)**2;return `${(6371*2*Math.asin(Math.sqrt(a))).toFixed(1)} km em linha reta`}
  return <dialog className={`delivery-dialog ${dispatchOnly?'dispatch-only':''}`} ref={ref} onCancel={onClose}><div className="modal-heading">{dispatchOnly&&<span className="dispatch-icon"><Bike size={23}/></span>}<div className="dispatch-title"><h2>{delivery?.courier_id||shippingReserved(delivery)||(order.source==='ifood'&&order.receipt?.ifood_shipping_state==='allocated')?'Gerenciar entrega':dispatchOnly?'Selecionar entregador':'Entrega e entregador'}</h2><span className="eyebrow">Pedido #{publicOrderNumber(order)} · {order.receipt?.customer||'Cliente'}{dispatchOnly&&receiptItems(order.receipt)[0]?' · '+receiptItems(order.receipt)[0].name:''}</span></div><button className="secondary" aria-label="Fechar detalhes" onClick={onClose}><X size={19}/></button></div><div className="modal-body">
@@ -69,18 +82,18 @@ export default function DeliveryDialog({client,order,storeId,deliveryId,onClose,
 
  {mayAssign&&<><div className={'delivery-choice'+(dispatchOnly?' dispatch-own-priority':'')}><div className="dispatch-own-heading"><div><h3>Entregadores próprios</h3><p>Escolha um entregador da sua loja.</p></div>{dispatchOnly&&<span className="dispatch-own-tag">Prioridade</span>}</div>{dispatchOnly?<><div className="dispatch-list-tools"><small>Distâncias em linha reta da loja</small><button type="button" className="secondary" disabled={busy||shippingBusy} onClick={()=>act(load)}><RefreshCw size={13}/> Atualizar</button></div><div className="courier-options dispatch-options">{options.map(x=><label key={x.c.id} className={'courier-option dispatch-option'+(selected===x.c.id?' selected':'')+(x.blocked?' is-blocked':'')+(recommended?.c.id===x.c.id?' recommended':'')}>
  {recommended?.c.id===x.c.id&&<span className="dispatch-recommended"><Star size={11}/> Recomendado</span>}
- <input type="radio" name="courier" disabled={x.blocked||busy||shippingBusy} checked={selected===x.c.id} onChange={()=>{setSelectedPartner(null);setSelected(x.c.id);setConfirm(false)}}/>
+ <input type="radio" name="courier" disabled={x.blocked||busy||shippingBusy} checked={selected===x.c.id} onChange={()=>selectOwn(x.c.id)}/>
  <span className="dispatch-courier-icon"><Bike size={18}/></span><span className="dispatch-courier-info"><b>{x.c.name}</b> <span className={'dispatch-status '+(!x.online?'offline':x.jobs.length?'route':'online')}>{!x.online?'Offline':x.inRoute?'Em entrega':x.full?'Limite automático atingido':x.jobs.length?'Em coleta':'Online agora'}</span><small>{x.jobs.length} pedido(s) ativo(s) · {formatKm(x.distance)}{x.distance!==null?' da loja':''}</small></span>
  <span className="dispatch-courier-note">{x.blocked?'Indisponível para despacho':x.jobs.length?'Rota em coleta · conferir percurso':'Sem rota ativa'}{x.fresh?<small>GPS há {x.age}s</small>:x.online?<small>GPS desatualizado — alocação manual disponível</small>:null}</span></label>)}
  {!options.length&&<p>Nenhum entregador próprio cadastrado.</p>}</div>
  {options.length>0&&!options.some(x=>!x.blocked)&&<p className="notice">Nenhum entregador disponível agora.</p>}
- {['automatico','misto'].includes(store?.dispatch_mode)&&<p className="dispatch-auto-note">Alocação automática ativa. Você também pode selecionar manualmente.</p>}</>:<><div className="courier-options">{options.map(x=>{const c=x.c,jobs=x.jobs,fresh=x.fresh,blocked=x.blocked;return <label className={'courier-option '+(selected===c.id?'selected':'')} key={c.id}><input type="radio" name="courier" disabled={blocked||busy} checked={selected===c.id} onChange={()=>{setSelectedPartner(null);setSelected(c.id);setConfirm(false)}}/><span><b>{c.name}</b><small>{c.available&&fresh?'Online · GPS recente':c.available?'GPS desatualizado':'Offline'} · {formatKm(options.find(x=>x.c.id===c.id)?.distance??null)}</small><small>{jobs.length} pedido(s) ativo(s) · {blocked?'Ocupado':jobs.length?'Rota em coleta '+(jobs[0].batch_id?.slice(0,8)||''):'Sem rota ativa'}</small></span></label>})}</div>{!couriers.length&&<p>Nenhum entregador cadastrado. Acesse Entregadores para cadastrar.</p>}
+ {['automatico','misto'].includes(store?.dispatch_mode)&&<p className="dispatch-auto-note">Alocação automática ativa. Você também pode selecionar manualmente.</p>}</>:<><div className="courier-options">{options.map(x=>{const c=x.c,jobs=x.jobs,fresh=x.fresh,blocked=x.blocked;return <label className={'courier-option '+(selected===c.id?'selected':'')} key={c.id}><input type="radio" name="courier" disabled={blocked||busy} checked={selected===c.id} onChange={()=>selectOwn(c.id)}/><span><b>{c.name}</b><small>{c.available&&fresh?'Online · GPS recente':c.available?'GPS desatualizado':'Offline'} · {formatKm(options.find(x=>x.c.id===c.id)?.distance??null)}</small><small>{jobs.length} pedido(s) ativo(s) · {blocked?'Ocupado':jobs.length?'Rota em coleta '+(jobs[0].batch_id?.slice(0,8)||''):'Sem rota ativa'}</small></span></label>})}</div>{!couriers.length&&<p>Nenhum entregador cadastrado. Acesse Entregadores para cadastrar.</p>}
  </>}
  {group.length>0&&<div className="notice"><p>{routeDestinationMessage(routeDestinationSummary([delivery,...group]))}</p>{group.length+1>(store?.max_orders_per_trip||1)&&<p>Acima do limite automático. Confirme a capacidade de transporte antes de incluir o pedido.</p>}{group.map(d=><small className="route-stop" key={d.id}>{d.customer_name} · {d.address}</small>)}<label><input type="checkbox" checked={confirm} onChange={e=>setConfirm(e.target.checked)}/> Conferi o percurso, os prazos e a capacidade de transporte; autorizo a inclusão manual.</label></div>}
- {!dispatchOnly&&<button disabled={busy||shippingBusy||!choice||choice.blocked||(group.length>0&&!confirm)} onClick={assign}>Confirmar despacho</button>}</div>
+ {!dispatchOnly&&<button disabled={busy||shippingBusy||!choice||choice.blocked||(group.length>0&&!confirm)} onClick={()=>assign()}>Confirmar despacho</button>}</div>
  {hubEligible&&<PartnerQuotePreview key={storeId+':'+order.id} client={client} storeId={storeId} orderId={order.id} disabled={busy||shippingBusy} selectedQuoteId={selectedPartner} onSelectQuote={id=>{setSelectedPartner(id);if(id){setSelected('');setConfirm(false)}}}/>}
  {!hubEligible&&<>{order.source==='ifood'&&order.receipt?.ifood_test===true&&order.status==='accepted'&&delivery&&!delivery.courier_id&&delivery.status==='pendente'?<IfoodShippingOrder key={order.id} client={client} store={storeId} order={order.id} autoQuote={dispatchOnly&&mayAssign} prePickupEligible={nativeIfoodCancelCandidate(order,delivery)} disabled={busy} onBusy={setShippingBusy} onUpdate={()=>{load().catch(e=>setError(e.message));onUpdate?.()}}/>:mayAssign&&<div className="delivery-choice dispatch-partner"><h3>iFood Sob Demanda</h3><p>{order.source==='ifood'?'Cotação e contratação comercial aguardam liberação oficial do módulo Shipping.':'Envio de pedidos próprios pelo iFood Sob Demanda aguarda homologação do fluxo externo.'}</p><button type="button" className="secondary" disabled>Indisponível</button></div>}
  <div className="delivery-choice unavailable"><h3>Outras entregas sob demanda</h3><p>Uber Direct · 99 Entregas</p><span className="badge neutral">Integrações não configuradas</span><p>Não há cotação ou contratação disponível. Conecte um serviço oficial antes de solicitar uma entrega.</p></div></>}
  {order.source==='99food'?<p className="notice">Se a 99Food não informar coordenadas ou prazo, selecione um entregador próprio livre manualmente. A coleta só será registrada quando o entregador confirmar a saída.</p>:<details className="delivery-choice"><summary>Coordenadas e prazo para alocação automática</summary><p>Confira as coordenadas do endereço. Sem estes dados, a alocação automática fica aguardando validação.</p><form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);act(async()=>{const r=await client.rpc('save_delivery_location',{p_delivery:delivery.id,p_lat:Number(f.get('lat')),p_lng:Number(f.get('lng')),p_deadline:new Date(f.get('deadline')).toISOString()});if(r.error)throw r.error;setNotice('Destino e prazo salvos.')})}}><label className="field">Latitude<input name="lat" type="number" step="any" min="-90" max="90" defaultValue={delivery.latitude??''} required/></label><label className="field">Longitude<input name="lng" type="number" step="any" min="-180" max="180" defaultValue={delivery.longitude??''} required/></label><label className="field">Entregar até<input name="deadline" type="datetime-local" required/></label><button disabled={busy}>Salvar destino</button></form></details>}</>}
- </div><footer><button className="secondary" onClick={onClose}>{dispatchOnly&&mayAssign?'Cancelar':'Fechar'}</button>{dispatchOnly&&mayAssign&&<button type="button" className="dispatch-confirm" disabled={busy||shippingBusy||!!selectedPartner||!choice||choice.blocked||(group.length>0&&!confirm)} onClick={assign}>Confirmar entregador próprio</button>}</footer></dialog>
+ </div><footer><button className="secondary" onClick={onClose}>{dispatchOnly&&mayAssign?'Cancelar':'Fechar'}</button>{dispatchOnly&&mayAssign&&<button type="button" className="dispatch-confirm" disabled={busy||shippingBusy||!!selectedPartner||!choice||choice.blocked||(group.length>0&&!confirm)} onClick={()=>assign()}>Confirmar entregador próprio</button>}</footer></dialog>
 }
