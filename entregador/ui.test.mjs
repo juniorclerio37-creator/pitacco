@@ -274,8 +274,8 @@ test("card mantém rota e abre PIN apenas ao clicar em Concluir",()=>{
  assert.doesNotMatch(page,/createAction\("Abrir rota"/);
  assert.match(page,/courierActionStage\(d\)/);
  assert.doesNotMatch(page,/courierProgress\(d\)/);
- assert.match(page,/createAction\("Coletar"/);
- assert.match(page,/collectButton\.setAttribute\("aria-label","Coletar pedido"\)/);
+ assert.match(page,/createAction\("Cheguei à loja"/);
+ assert.match(page,/collectButton\.setAttribute\("aria-label","Cheguei à loja"\)/);
  assert.match(page,/createAction\("Concluir","primary compact-finish",\(\)=>openDeliveryFinish\(d\)\)/);
  assert.doesNotMatch(page,/stageExtras\.append\(verify\)/);
  assert.match(modal,/Confirmar entrega/);

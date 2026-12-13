@@ -36,7 +36,7 @@ test("coleta local não despacha ao iFood; saída está no botão próprio",()=>
  assert.match(collect,/pitacco_driver_collect/);
  assert.doesNotMatch(collect,/ifoodDriverAction/);
  assert.doesNotMatch(collect,/sendIfoodDispatch/);
- assert.match(page,/createAction\("Sair para entrega","primary",\(\)=>departCourierRoute\(d\)\)/);
+ assert.match(page,/createAction\("Coletar e sair para entrega","primary",\(\)=>departCourierRoute\(d\)\)/);
  assert.match(page,/recordDepartureAndDispatch\(/);
  assert.match(page,/sendIfoodArrival\(d\)/);
  assert.match(page,/ifoodDriverAction\(d\.id,"verify",digits\)/);
