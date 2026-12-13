@@ -33,3 +33,21 @@ def reconcile_partner(row, db, reader, *, enabled=False, clock=time.time):
     if result not in ("advance", "duplicate", "stale", "review", "disabled", "not_admitted"):
         raise ValueError("partner_commit_unconfirmed")
     return {"status": result}
+
+
+def reconcile_queue(inbox, db, reader, *, clock=time.time):
+    row = inbox.pending_partner()
+    if row is None:
+        return {"status": "empty"}
+    result = reconcile_partner(row, db, reader, enabled=True, clock=clock)
+    status = result["status"]
+    digest = row["body_sha256"]
+    if status in ("advance", "duplicate", "stale", "not_partner", "review"):
+        if not inbox.finish_partner(digest, "review" if status == "review" else "done"):
+            raise RuntimeError("partner_disposition_unconfirmed")
+    elif status in ("deferred", "not_admitted", "disabled"):
+        if not inbox.defer_partner(digest):
+            raise RuntimeError("partner_retry_unconfirmed")
+    else:
+        raise ValueError("unsupported_partner_disposition")
+    return result
