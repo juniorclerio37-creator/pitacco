@@ -50,8 +50,11 @@ class Inbox:
             pass
         else:
             os.close(fd)
-        with self._connect() as db:
+        db = self._connect()
+        try:
             db.executescript(SCHEMA)
+        finally:
+            db.close()
 
     def _check_directory(self):
         s = self.directory.lstat()
