@@ -62,7 +62,9 @@ begin
  assert not has_table_privilege('authenticated','pitacco_private.food99_production_actions','INSERT');
  perform set_config('request.jwt.claim.sub',u::text,true);
  assert public.pitacco_99food_production_capabilities(s,array[o])='[]'::jsonb;
- update pitacco_private.food99_production_pilot set actions_enabled=true where store_id=s;
+ insert into public.print_sectors(store_id,sector,printer,width,copies,enabled,sources)
+ values(s,'balcao','CI',80,1,true,array['99food']::text[]),(s,'ifood_only','CI',80,1,true,array['ifood']::text[]);
+ update pitacco_private.food99_production_pilot set actions_enabled=true,print_enabled=true,delivery_enabled=true where store_id=s;
  assert public.pitacco_99food_production_capabilities(s,array[o])=jsonb_build_array(o);
  assert public.pitacco_99food_production_request(o,'confirm')->>'status'='queued';
  assert public.pitacco_99food_production_request(o,'confirm')->>'status'='queued';
@@ -71,10 +73,14 @@ begin
  assert not pitacco_private.food99_production_reserve(action_id);
  assert not pitacco_private.food99_production_commit_preparation(action_id,200);
  assert pitacco_private.food99_production_record(action_id,'acknowledged',0);
+ assert not exists(select 1 from public.print_jobs where order_id=o);
  assert not pitacco_private.food99_production_commit_preparation(action_id,400);
  assert pitacco_private.food99_production_commit_preparation(action_id,200);
  assert pitacco_private.food99_production_commit_preparation(action_id,200);
  assert (select status='accepted' and receipt->'provider_status'='200'::jsonb from public.orders where id=o);
+ assert (select count(*)=1 from public.print_jobs where order_id=o and sector='balcao');
+ assert not exists(select 1 from public.print_jobs where order_id=o and sector='ifood_only');
+ assert not exists(select 1 from public.deliveries where order_id=o);
  assert public.pitacco_99food_production_request(o,'ready')->>'status'='queued';
  select id into action_id from pitacco_private.food99_production_actions where order_id=o and action='ready';
  assert pitacco_private.food99_production_reserve(action_id);
@@ -82,6 +88,10 @@ begin
  assert pitacco_private.food99_production_commit_preparation(action_id,200);
  assert (select preparation_status='ready' from public.orders where id=o);
  assert not exists(select 1 from public.deliveries where order_id=o and status in ('retirada','entregue'));
+ assert (select count(*)=1 from public.deliveries where order_id=o and status='pendente' and courier_id is null and requires_delivery_code and latitude=-22.74 and longitude=-43.42);
+ assert pitacco_private.food99_production_commit_preparation(action_id,200);
+ assert (select count(*)=1 from public.deliveries where order_id=o);
+ assert (select count(*)=1 from public.print_jobs where order_id=o);
 
  -- Synthetic rows test only the logistics guard, not production admission.
  insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
