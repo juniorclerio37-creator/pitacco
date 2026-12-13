@@ -7,9 +7,9 @@ test('Play is a separate API 36 project sharing the real courier implementation'
  const direct=read('./android-app/app/build.gradle');
  assert.match(play,/applicationId 'br\.com\.pitacco\.entregador'/);
  assert.match(play,/targetSdk 36/);
- assert.match(play,/versionCode 43/);
+ assert.match(play,/versionCode 45/);
  assert.match(play,/java\.exclude '\*\*\/CourierAppUpdater\.java'/);
- assert.match(direct,/versionCode 42/);
+ assert.match(direct,/versionCode 44/);
  assert.equal(play.match(/versionName '([^']+)'/)[1],direct.match(/versionName '([^']+)'/)[1]);
  assert.match(direct,/targetSdk 35/);
 });
@@ -41,7 +41,7 @@ test('official AAB signing is explicit, main-only and separate from distribution
 
 import {verifyApproval} from './android-play/approval-gate.mjs';
 test('official bundle requires explicit approval of an already published exact APK',()=>{
- const revision='a'.repeat(40),digest='b'.repeat(64),version='2.0.22';
+ const revision='a'.repeat(40),digest='b'.repeat(64),version='2.0.23';
  const approval={approved:true,revision,version,apk_sha256:digest,approved_at:'2026-12-08T13:00:00Z',approval_reference:'owner approval'};
  const release={draft:false,prerelease:false,tag_name:'pitacco-entregador-v'+version+'-'+revision.slice(0,12),published_at:'2026-12-08T12:00:00Z',assets:[{name:'Pitacco-Entregador-'+version+'.apk',digest:'sha256:'+digest,state:'uploaded',size:2000000},{name:'ASSINATURA-ANDROID.txt',state:'uploaded'},{name:'SHA256-ANDROID.txt',state:'uploaded'}]};
  assert.equal(verifyApproval(approval,release,revision).sha256,digest);
