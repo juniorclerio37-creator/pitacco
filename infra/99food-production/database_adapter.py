@@ -19,11 +19,14 @@ class Database:
     def query(self,sql):
         if not sql.startswith("SELECT ") or ";" in sql:
             raise ValueError("invalid_statement")
+        return self._execute(sql+"\n")
+
+    def _execute(self,script):
         try:
             p=self.run(["docker","exec","-i","-e",
                 "PGOPTIONS=-c statement_timeout=8000 -c lock_timeout=2000",
                 "supabase-db","psql","-X","-w","-qAt","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1"],
-                input=sql+"\n",text=True,capture_output=True,timeout=12,check=True)
+                input=script,text=True,capture_output=True,timeout=12,check=True)
             return json.loads(p.stdout)
         except Exception:
             raise RuntimeError("database_unavailable") from None
@@ -59,15 +62,31 @@ class Database:
             raise ValueError("invalid_scope")
         if type(timestamp) is not int or not 0<timestamp<=253402300799:
             raise ValueError("invalid_timestamp")
-        # Do not submit customer payloads if server SQL logging is enabled.
-        # Checking these settings does not require changing privileged GUCs.
-        policy=self.query("SELECT jsonb_build_object('statement',current_setting('log_statement'),'duration',current_setting('log_min_duration_statement'),'sample',current_setting('log_min_duration_sample',true),'error',current_setting('log_min_error_statement'))")
-        if policy.get("statement")!="none" or policy.get("duration")!="-1" or policy.get("sample") not in (None,"-1") or policy.get("error")!="panic":
-            raise RuntimeError("database_payload_logging_not_safe")
         raw=json.dumps(receipt,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
         if not 0<len(raw)<=1048576:raise ValueError("invalid_receipt")
         payload=base64.b64encode(raw).decode("ascii")
-        return self.query("SELECT pitacco_private.food99_production_admit("+uid(store)+","+uid(request)+",'"+digest+"',"+str(timestamp)+",convert_from(decode('"+payload+"','base64'),'UTF8')::jsonb)")
+        # psql >=16 \bind sends values in the extended protocol, not SQL text.
+        # All values have an independently validated safe alphabet; no shell
+        # interpolation, no client-side literal substitution, no fallback.
+        uid(store);uid(request)
+        if not re.fullmatch("[A-Za-z0-9+/=]+",payload):raise ValueError("invalid_payload")
+        # Check the policy in the SAME connection that submits the bound values.
+        # Keep DDL logging and ordinary error reporting enabled.
+        script=(
+            "SELECT (current_setting('log_statement') IN ('none','ddl') "
+            "AND current_setting('log_min_duration_statement')='-1' "
+            "AND coalesce(current_setting('log_min_duration_sample',true),'-1')='-1' "
+            "AND current_setting('log_parameter_max_length_on_error')='0' "
+            "AND coalesce(current_setting('pgaudit.log',true),'none') IN ('','none') "
+            "AND coalesce(current_setting('auto_explain.log_min_duration',true),'-1')='-1') AS safe\n"
+            "\\gset\n\\if :safe\n"
+            "SELECT pitacco_private.food99_production_admit($1::uuid,$2::uuid,$3::text,$4::bigint,convert_from(decode($5::text,'base64'),'UTF8')::jsonb)\n"
+            "\\bind '"+store+"' '"+request+"' '"+digest+"' '"+str(timestamp)+"' '"+payload+"'\n"
+            "\\g\n\\else\nSELECT jsonb_build_object('status','logging_blocked');\n\\endif\n"
+        )
+        result=self._execute(script)
+        if result=={"status":"logging_blocked"}:raise RuntimeError("database_payload_logging_not_safe")
+        return result
     def admitted(self,order_id,request_id):
         from verify_event import exact_id
         oid=exact_id(order_id)
