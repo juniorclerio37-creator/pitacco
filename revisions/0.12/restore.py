@@ -334,3 +334,54 @@ replace_native99("!iFoodProviderClosed(order)&&delivery?.logistics_provider==='l
 replace_native99("stage(o)==='ready'&&delivery?.logistics_provider==='marketplace'&&(o.source!=='ifood'","stage(o)==='ready'&&(delivery?.logistics_provider==='marketplace'||native99FoodLogistics(o)==='marketplace')&&(o.source!=='ifood'")
 replace_native99("stage(current)==='ready'&&currentDelivery?.logistics_provider==='marketplace'","stage(current)==='ready'&&(currentDelivery?.logistics_provider==='marketplace'||native99FoodLogistics(current)==='marketplace')")
 p.write_text(s,encoding='utf-8')
+
+
+# Route only authorized real 99Food orders into the distinct production queue.
+p=pathlib.Path('web/Operations.jsx')
+s=p.read_text(encoding='utf-8')
+def replace_prod99(old,new):
+ global s
+ assert s.count(old)==1, f'99Food production action anchor changed: {old[:100]}'
+ s=s.replace(old,new,1)
+s="import {native99FoodLogistics} from './native99FoodLogistics.mjs';\n"+s
+replace_prod99(" const rpc=async(name,args)=>",""" const [production99Caps,setProduction99Caps]=useState({store:null,ids:[]});
+ const production99Key=orders.filter(o=>o.store_id===storeId&&native99FoodLogistics(o)&&['pending','accepted'].includes(o.status)).map(o=>o.id).sort().slice(0,100).join(',');
+ useEffect(()=>{
+  let live=true,busy=false;
+  setProduction99Caps({store:storeId,ids:[]});
+  if(!manager||!storeId||!production99Key)return;
+  async function refreshCaps(){
+   if(!live||busy)return;busy=true;
+   try{
+    const {data,error}=await client.rpc('pitacco_99food_production_capabilities',{p_store:storeId,p_orders:production99Key.split(',')});
+    if(live)setProduction99Caps({store:storeId,ids:!error&&Array.isArray(data)?data.filter(id=>production99Key.split(',').includes(id)):[]});
+   }catch{if(live)setProduction99Caps({store:storeId,ids:[]})}finally{busy=false}
+  }
+  void refreshCaps();const timer=setInterval(refreshCaps,5000);
+  return()=>{live=false;clearInterval(timer)};
+ },[client,storeId,manager,production99Key]);
+ const production99Allowed=id=>production99Caps.store===storeId&&production99Caps.ids.includes(id);
+ async function request99Preparation(order,action){
+  if(order?.source!=='99food'||order.store_id!==storeId)throw Error('Pedido indisponível.');
+  const production=order.receipt?.environment==='production';
+  if(production&&!production99Allowed(order.id))throw Error('Integração de produção ainda não liberada.');
+  const result=await rpc(production?'pitacco_99food_production_request':'pitacco_99food_request_preparation',{p_order:order.id,p_action:action});
+  if(['review','uncertain'].includes(result?.status))throw Error('A ação 99Food precisa de reconciliação. Não reenvie.');
+  return production&&['reserved','acknowledged','committed'].includes(result?.status)?{status:'claimed'}:result;
+ }
+ const rpc=async(name,args)=>""")
+replace_prod99("await rpc('pitacco_99food_request_preparation',{p_order:id,p_action:'confirm'})","await request99Preparation(orders.find(o=>o.id===id&&o.store_id===storeId),'confirm')")
+replace_prod99("await rpc('pitacco_99food_request_preparation',{p_order:order.id,p_action:'ready'})","await request99Preparation(order,'ready')")
+replace_prod99("onAccept99Food={id=>act(async()=>{","production99Allowed={production99Allowed} onAccept99Food={id=>act(async()=>{")
+p.write_text(s,encoding='utf-8')
+p=pathlib.Path('web/Pedidos.jsx')
+s=p.read_text(encoding='utf-8')
+replace_prod99("onAccept99Food,onAcceptIfood","onAccept99Food,production99Allowed=()=>false,onAcceptIfood")
+for name in ('o','current'):
+ old=f"{name}.source==='99food'&&{name}.status==='pending'&&{name}.receipt?.provider_sandbox===true&&{name}.receipt?.is_test===true"
+ new=f"{name}.source==='99food'&&{name}.status==='pending'&&(({name}.receipt?.provider_sandbox===true&&{name}.receipt?.is_test===true)||production99Allowed({name}.id))"
+ replace_prod99(old,new)
+# Do not offer Ready for a production order before explicit server capability.
+replace_prod99("stage(o)==='preparing'&&<button type=\"button\" className=\"primary pedidos-step-button\"","stage(o)==='preparing'&&(o.receipt?.environment!=='production'||o.source!=='99food'||production99Allowed(o.id))&&<button type=\"button\" className=\"primary pedidos-step-button\"")
+replace_prod99("stage(current)==='preparing'&&current.status==='accepted'&&<button className=\"primary\"","stage(current)==='preparing'&&current.status==='accepted'&&(current.receipt?.environment!=='production'||current.source!=='99food'||production99Allowed(current.id))&&<button className=\"primary\"")
+p.write_text(s,encoding='utf-8')
