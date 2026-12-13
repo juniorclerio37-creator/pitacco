@@ -366,10 +366,15 @@ begin
  where id=o.id;
  update public.deliveries set status='cancelada',updated_at=clock_timestamp()
  where order_id=o.id and store_id=s and status not in ('entregue','cancelada');
- if exists(select 1 from unnest(collected_ids) x(id) where not exists(
- select 1 from pitacco_private.own_delivery_returns q where q.delivery_id=x.id and q.order_id=o.id
- and q.store_id=s and q.reason='customer_cancelled' and q.state in ('returning','at_store','received')))
- then raise exception '99FOOD_PRODUCTION_RETURN_NOT_PRESERVED';end if;
+ -- Only collected deliveries depend on the separately installed return workflow.
+ if cardinality(collected_ids)>0 then
+  if to_regclass('pitacco_private.own_delivery_returns') is null then
+   raise exception '99FOOD_PRODUCTION_RETURN_WORKFLOW_MISSING';end if;
+  if exists(select 1 from unnest(collected_ids) x(id) where not exists(
+   select 1 from pitacco_private.own_delivery_returns q where q.delivery_id=x.id and q.order_id=o.id
+   and q.store_id=s and q.reason='customer_cancelled' and q.state in ('returning','at_store','received')))
+  then raise exception '99FOOD_PRODUCTION_RETURN_NOT_PRESERVED';end if;
+ end if;
  update pitacco_private.food99_production_actions set state='review',provider_status=p_status
  where order_id=o.id and store_id=s and state<>'committed' and action<>'cancel';
  update pitacco_private.food99_production_actions set state='committed',provider_status=p_status,committed_at=clock_timestamp()
