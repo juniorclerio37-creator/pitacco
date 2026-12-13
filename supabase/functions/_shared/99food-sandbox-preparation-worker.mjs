@@ -22,7 +22,9 @@ export async function processPreparationRequest({query,pilotScope,enabled=false,
    const {rows:pilot}=await query("SELECT EXISTS(SELECT 1 FROM pitacco_private.food99_departure_pilots p JOIN public.orders o ON o.store_id=p.store_id AND o.created_at>=p.cutover_at WHERE p.store_id=$1::uuid AND o.id=$2::uuid AND p.enabled) AS enabled",[scope.storeId,r.order_id]);
    readyRequires200=pilot[0]?.enabled===true;
    if(readyRequires200){
+    const legacyCommit=adapter.commit;
     adapter.commit=async input=>{
+     if(input.action==='ready'&&[400,500].includes(input.providerStatus))return legacyCommit(input);
      if(input.action!=='ready'||input.providerStatus!==200)return false;
      if(await authorize({...input,phase:'commit'})!==true)return false;
      const {rows:done}=await query('SELECT pitacco_private.food99_commit_local_ready($1::uuid,$2,$3::integer,to_timestamp($4::bigint)) AS ok',[r.id,scope.orderId,200,Math.floor(Date.now()/1000)]);
@@ -33,7 +35,7 @@ export async function processPreparationRequest({query,pilotScope,enabled=false,
   const reserve=adapter.reserve;
   adapter.reserve=async input=>{reservationStarted=true;const result=await reserve(input);reservationFinished=true;return result;};
   const result=await executeSandboxAction({scope,localId:r.order_id,actorId:r.actor_id,action:r.action,automatic:r.actor_id===null,readyRequires200,...(r.action==='cancel'?{reasonId:r.cancel_reason_id,...(r.cancel_reason==null?{}:{reason:r.cancel_reason})}:{})},adapter);
-  if(result.status==='confirmed'){if(readyRequires200)return {status:'confirmed'};status='confirmed';}
+  if(result.status==='confirmed'){if(readyRequires200&&result.providerStatus===200)return {status:'confirmed'};status='confirmed';}
  }catch(e){
   // Only known pre-send failures may return to the queue. Never retry an
   // uncertain reservation or POST. The exact SQL guard rejects atomically.
