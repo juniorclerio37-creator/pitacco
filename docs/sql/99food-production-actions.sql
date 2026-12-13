@@ -253,4 +253,70 @@ returns boolean language sql stable security invoker set search_path='' as $send
 $send$;
 revoke all on function pitacco_private.food99_production_enqueue_auto(),pitacco_private.food99_production_can_send(uuid,boolean) from public,anon,authenticated,service_role;
 
+-- Explicit printing and ready-delivery permissions, independent of admission.
+-- No backfill. Android uses the existing accepted-order device fanout.
+alter table pitacco_private.food99_production_pilot
+ add column if not exists print_enabled boolean not null default false,
+ add column if not exists delivery_enabled boolean not null default false;
+
+create or replace function pitacco_private.food99_production_action_effects()
+returns trigger language plpgsql security definer set search_path='' as $effects$
+declare o public.orders%rowtype; g pitacco_private.food99_production_pilot%rowtype;
+ d public.deliveries%rowtype; dest text; lat numeric; lng numeric;
+begin
+ if new.state<>'committed' or old.state='committed' then return new;end if;
+ select * into g from pitacco_private.food99_production_pilot
+ where store_id=new.store_id and enabled and actions_enabled;
+ if not found then return new;end if;
+ select p.* into o from public.orders p
+ join pitacco_private.food99_production_admissions a
+ on a.order_id=p.id and a.store_id=p.store_id and a.request_id=p.request_id
+ and a.provider_order_id=p.receipt->>'external_order_id'
+ where p.id=new.order_id and p.store_id=new.store_id and p.source='99food'
+ and p.created_at>=g.cutover_at and p.status='accepted'
+ and p.receipt->>'environment'='production'
+ and p.receipt->'provider_sandbox'='false'::jsonb
+ and p.receipt->'is_test'='false'::jsonb and p.receipt->'test'='false'::jsonb
+ and p.receipt->'provider_status'=to_jsonb(new.provider_status);
+ if not found then return new;end if;
+ if new.action='confirm' and g.print_enabled and new.provider_status=200
+ and o.preparation_status='preparing' and o.accepted_at>=g.cutover_at
+ and o.accepted_at between now()-interval '5 minutes' and now()+interval '1 minute' then
+  insert into public.print_jobs(store_id,order_id,sector,printer,width,copy_no,receipt,receipt_text,request_id)
+  select o.store_id,o.id,s.sector,s.printer,s.width,n,
+   o.receipt||jsonb_build_object('source','99food','number',o.receipt->>'display_number'),
+   public.dg_receipt_text(o.receipt||jsonb_build_object('source','99food','number',o.receipt->>'display_number'))
+     ||'Setor: '||public.dg_clean_text(s.sector)||' Via: '||n::text||chr(10),
+   '00000000-0000-0000-0000-000000000000'::uuid
+  from public.print_sectors s cross join lateral generate_series(1,s.copies) n
+  where s.store_id=o.store_id and s.enabled and (cardinality(s.sources)=0 or '99food'=any(s.sources))
+  and not exists(select 1 from public.print_jobs j where j.order_id=o.id and j.sector=s.sector and j.copy_no=n)
+  on conflict do nothing;
+ elsif new.action='ready' and g.delivery_enabled and new.provider_status in (200,400,500)
+ and o.preparation_status='ready' and o.receipt->>'logistics'='loja' then
+  dest:=nullif(btrim(o.receipt->>'address'),'');
+  if dest is null or length(dest)>500
+   or jsonb_typeof(o.receipt#>'{provider_dispatch,latitude}') is distinct from 'number'
+   or jsonb_typeof(o.receipt#>'{provider_dispatch,longitude}') is distinct from 'number'
+  then raise exception '99FOOD_PRODUCTION_DESTINATION_REVIEW';end if;
+  lat:=(o.receipt#>>'{provider_dispatch,latitude}')::numeric;
+  lng:=(o.receipt#>>'{provider_dispatch,longitude}')::numeric;
+  if lat not between -34 and 6 or lng not between -74 and -28 then
+   raise exception '99FOOD_PRODUCTION_DESTINATION_REVIEW';end if;
+  select * into d from public.deliveries where order_id=o.id limit 1;
+  if found then
+   if d.store_id is distinct from o.store_id or d.source is distinct from '99food'
+   or d.logistics_provider is distinct from 'loja' then raise exception '99FOOD_PRODUCTION_DELIVERY_CONFLICT';end if;
+  else
+   insert into public.deliveries(store_id,order_id,customer_name,address,source,logistics_provider,status,requires_delivery_code,latitude,longitude)
+   values(o.store_id,o.id,coalesce(nullif(btrim(o.receipt->>'customer'),''),'Cliente'),dest,'99food','loja','pendente',true,lat,lng);
+  end if;
+ end if;
+ return new;
+end $effects$;
+revoke all on function pitacco_private.food99_production_action_effects() from public,anon,authenticated,service_role;
+drop trigger if exists food99_production_action_effects on pitacco_private.food99_production_actions;
+create trigger food99_production_action_effects after update of state on pitacco_private.food99_production_actions
+ for each row execute function pitacco_private.food99_production_action_effects();
+
 commit;
