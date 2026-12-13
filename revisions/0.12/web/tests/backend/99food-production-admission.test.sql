@@ -5,7 +5,7 @@ declare
  s uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9';
  u uuid:=gen_random_uuid(); q uuid:=gen_random_uuid(); other uuid:=gen_random_uuid();
  ts bigint:=floor(extract(epoch from clock_timestamp()))::bigint;
- rev text; terms jsonb; v jsonb; o uuid; partner uuid; pickup uuid;
+ rev text; terms jsonb; v jsonb; o uuid; partner uuid; pickup uuid; action_id uuid;
  r jsonb:='{"source":"99food","environment":"production","is_test":false,"test":false,"provider_sandbox":false,"provider_app_id":"5764607618813790295","provider_shop_id":"5764608224175853542","provider_app_shop_id":"8732707e-e0e4-47af-b930-3e7d2d9042b9","external_order_id":"9000000000000000001","display_number":"12","external_order_number":"12","provider_status":100,"logistics":"loja","customer":"Cliente sintético","address":"Endereço sintético","provider_dispatch":{"latitude":-22.74,"longitude":-43.42},"items":[{"name":"Item","quantity":2,"unit_price":14,"total":30,"modifiers":[{"name":"Complemento","quantity":1,"unit_price":1,"total":2,"modifiers":[]}]}],"subtotal":30,"discount":0,"delivery_fee_customer":3,"provider_service_fee":1.5,"total":34.5,"payment":"CASH","payment_status":"pending","payment_on_delivery":true,"collect_on_delivery":true,"amount_to_collect":34.5,"change_for":50,"provider_payment_review":false,"provider_settlement_unverified":true}'::jsonb;
 begin
  assert not has_function_privilege('anon','pitacco_private.food99_production_admit(uuid,uuid,text,bigint,jsonb)','EXECUTE');
@@ -55,6 +55,31 @@ begin
  assert (select status='pending' and gross=34.5 from public.orders where id=o);
  assert not exists(select 1 from public.deliveries where order_id=o);
  assert not exists(select 1 from public.print_jobs where order_id=o);
+
+ -- A merchant requests an action; only the private worker reserves and commits.
+ assert not has_function_privilege('anon','public.pitacco_99food_production_request(uuid,text,integer,text)','EXECUTE');
+ assert not has_function_privilege('authenticated','pitacco_private.food99_production_reserve(uuid)','EXECUTE');
+ assert not has_table_privilege('authenticated','pitacco_private.food99_production_actions','INSERT');
+ perform set_config('request.jwt.claim.sub',u::text,true);
+ assert public.pitacco_99food_production_request(o,'confirm')->>'status'='queued';
+ assert public.pitacco_99food_production_request(o,'confirm')->>'status'='queued';
+ select id into action_id from pitacco_private.food99_production_actions where order_id=o and action='confirm';
+ assert pitacco_private.food99_production_reserve(action_id);
+ assert not pitacco_private.food99_production_reserve(action_id);
+ assert not pitacco_private.food99_production_commit_preparation(action_id,200);
+ assert pitacco_private.food99_production_record(action_id,'acknowledged',0);
+ assert not pitacco_private.food99_production_commit_preparation(action_id,400);
+ assert pitacco_private.food99_production_commit_preparation(action_id,200);
+ assert pitacco_private.food99_production_commit_preparation(action_id,200);
+ assert (select status='accepted' and receipt->'provider_status'='200'::jsonb from public.orders where id=o);
+ assert public.pitacco_99food_production_request(o,'ready')->>'status'='queued';
+ select id into action_id from pitacco_private.food99_production_actions where order_id=o and action='ready';
+ assert pitacco_private.food99_production_reserve(action_id);
+ assert pitacco_private.food99_production_record(action_id,'acknowledged',0);
+ assert pitacco_private.food99_production_commit_preparation(action_id,200);
+ assert (select preparation_status='ready' from public.orders where id=o);
+ assert not exists(select 1 from public.deliveries where order_id=o and status in ('retirada','entregue'));
+
  -- Synthetic rows test only the logistics guard, not production admission.
  insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
  values(s,'99Food','99food','pending','preparing',34.5,gen_random_uuid(),r||'{"logistics":"marketplace","external_order_id":"9000000000000000002"}'::jsonb) returning id into partner;
