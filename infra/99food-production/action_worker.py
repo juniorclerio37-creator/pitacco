@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Host-only production preparation worker. Default mode is read-only check.
 Run --once only after the independent production admission/actions gates are on.
-No cancellation, delivery dispatch, or webhook acknowledgement is implemented.
+Cancellation requires confirmed official terminal status and preserves custody.
 """
 import argparse
 import fcntl
 import os
+import time
 from pathlib import Path
 from database_adapter import Database
 from provider_reader import ProductionReader
@@ -36,6 +37,8 @@ class Adapter:
     def commit(self,id,local,status,transition):
         if not self.reserved or id!=self.job["id"] or local!=self.job["local"]:
             raise ValueError("reservation_scope")
+        if self.job['action']=='cancel':
+            return self.db.reconcile_cancel(local['receipt']['external_order_id'],local['request_id'],status,int(time.time())).get('status') in ('cancelled','duplicate')
         return self.db.commit(id,status)
 
 def cycle(db,reader,writer,*,enabled=False):
@@ -48,9 +51,9 @@ def cycle(db,reader,writer,*,enabled=False):
         db.enqueue_auto()
         job=db.next_action()
     if job is None:return {"status":"empty"}
-    if job.get("action") not in ("confirm","ready"):return {"status":"review"}
+    if job.get("action") not in ("confirm","ready","cancel"):return {"status":"review"}
     return execute(job["local"],job["action"],Adapter(db,reader,writer,job),
-                   enabled=True,automatic=job["automatic"])
+                   enabled=True,automatic=job["automatic"],reason_id=job.get("reason_id"),reason=job.get("reason"))
 
 def main():
     parser=argparse.ArgumentParser()
