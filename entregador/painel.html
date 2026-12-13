@@ -1267,8 +1267,12 @@ async function openDeliveryFinish(d){
   if(!error&&Array.isArray(data)){
    const row=data.find(item=>item.delivery_id===d.id);
    if(row?.payment){payment=row.payment;paymentCards.set(d.id,payment);}
-  }
- }catch{/* A verificação final no servidor continuará obrigatória. */}
+   else if(d.source==="99food")payment={state:"unknown",method:"Não informada",amount:null};
+  }else if(d.source==="99food")payment={state:"unknown",method:"Não informada",amount:null};
+ }catch{
+  // For 99Food, never use cached payment to skip a required collection.
+  if(d.source==="99food")payment={state:"unknown",method:"Não informada",amount:null};
+ }
  let codeLength,manual=false;
  if(d.source==="proprio"){
   try{
