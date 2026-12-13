@@ -163,6 +163,38 @@ begin
  where id=p_id and state='acknowledged' and action='track' and provider_errno=0;
  return found;
 end $track$;
+-- Dispatch confirmation changes only provider evidence, not physical custody.
+-- Reconcile acknowledged POST even if a gate was subsequently turned off.
+create or replace function pitacco_private.food99_prod_own_commit_dispatch(p_id uuid,p_delivery uuid,p_actor uuid,p_status integer,p_observed bigint)
+returns boolean language plpgsql security invoker set search_path='' as $dispatch$
+declare j pitacco_private.food99_production_own_journal%rowtype; o public.orders%rowtype; d public.deliveries%rowtype;
+begin
+ if p_status is null or p_status not in (400,500) or p_observed is null
+ or p_observed not between extract(epoch from clock_timestamp())-30 and extract(epoch from clock_timestamp())+5 then return false;end if;
+ select * into j from pitacco_private.food99_production_own_journal where id=p_id;
+ if not found then return false;end if;
+ select * into o from public.orders where id=j.order_id and store_id=j.store_id for update;
+ if not found then return false;end if;
+ select * into d from public.deliveries where id=j.delivery_id and order_id=o.id and store_id=o.store_id for update;
+ if not found then return false;end if;
+ select * into j from pitacco_private.food99_production_own_journal where id=p_id for update;
+ if j.action is distinct from 'dispatch' or j.delivery_id is distinct from p_delivery or j.actor_id is distinct from p_actor then return false;end if;
+ if j.state='committed' then return j.provider_status is not distinct from p_status;end if;
+ if j.state is distinct from 'acknowledged' or j.provider_errno is distinct from 0 or j.acknowledged_at is null
+ or d.courier_id is distinct from j.courier_id or d.status is distinct from 'retirada' or d.collected_at is null
+ or d.source is distinct from '99food' or d.logistics_provider is distinct from 'loja'
+ or o.source is distinct from '99food' or o.status is distinct from 'accepted' or o.preparation_status is distinct from 'ready'
+ or o.receipt->>'environment' is distinct from 'production' or o.receipt->'provider_sandbox' is distinct from 'false'::jsonb
+ or o.receipt->'is_test' is distinct from 'false'::jsonb or o.receipt->'test' is distinct from 'false'::jsonb
+ or o.receipt->'provider_status' is distinct from '200'::jsonb
+ or not exists(select 1 from pitacco_private.food99_production_admissions a where a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id and a.provider_order_id=o.receipt->>'external_order_id')
+ then return false;end if;
+ update public.orders set receipt=receipt||jsonb_build_object('provider_status',p_status,'provider_dispatch_confirmed_at',clock_timestamp()) where id=o.id;
+ update pitacco_private.food99_production_own_journal set state='committed',provider_status=p_status,resolved_at=clock_timestamp() where id=j.id;
+ return true;
+end $dispatch$;
+revoke all on function pitacco_private.food99_prod_own_commit_dispatch(uuid,uuid,uuid,integer,bigint) from public,anon,authenticated,service_role;
+
 -- Positive PIN acknowledgement remains reserved until the canonical courier
 -- completion transaction is integrated. No direct delivery completion here.
 revoke all on function pitacco_private.food99_prod_own_merchant_guard(),
