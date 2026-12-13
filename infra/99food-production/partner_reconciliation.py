@@ -51,7 +51,16 @@ def reconcile_queue(inbox, db, reader, *, clock=time.time):
     row = inbox.pending_partner()
     if row is None:
         return {"status": "empty"}
-    result = reconcile_partner(row, db, reader, enabled=True, clock=clock)
+    try:
+        result = reconcile_partner(row, db, reader, enabled=True, clock=clock)
+    except (RuntimeError, OSError, TimeoutError):
+        if not inbox.defer_partner(row["body_sha256"]):
+            raise RuntimeError("retry_unconfirmed")
+        return {"status":"deferred"}
+    except ValueError:
+        if not inbox.finish_partner(row["body_sha256"],"review"):
+            raise RuntimeError("review_unconfirmed")
+        return {"status":"review"}
     status = result["status"]
     digest = row["body_sha256"]
     if status in ("advance", "duplicate", "stale", "not_partner", "review"):
