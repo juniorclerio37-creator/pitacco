@@ -157,3 +157,32 @@ class Inbox:
             raise
         finally:
             db.close()
+
+    def pending_cancel(self):
+        db=self._connect()
+        try:
+            db.row_factory=sqlite3.Row
+            row=db.execute("SELECT * FROM production_inbox WHERE state='pending' AND event_type='orderCancel' ORDER BY received_at,body_sha256 LIMIT 1").fetchone()
+            if row is None:return None
+            result=dict(row)
+            if self.codec is not None:
+                result["payload"]=self.codec.open(result["payload"],result["body_sha256"])
+            return result
+        finally:
+            db.close()
+
+    def finish_cancel(self,digest,state):
+        import re
+        if not isinstance(digest,str) or not re.fullmatch("[a-f0-9]{64}",digest) or state not in ("done","review"):
+            raise ValueError("invalid_disposition")
+        db=self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            count=db.execute("UPDATE production_inbox SET state=? WHERE body_sha256=? AND event_type='orderCancel' AND state='pending'",(state,digest)).rowcount
+            db.commit()
+            return count==1
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
