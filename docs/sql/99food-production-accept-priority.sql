@@ -22,6 +22,8 @@ begin
   elsif sig like '%enqueue_auto()' then
    f:=replace(f,$a$ and p.created_at>=clock_timestamp()-interval '120 seconds'$a$,'');
    f:=replace(f,$a$ and a.created_at>=clock_timestamp()-interval '120 seconds'$a$,'');
+   f:=replace(f,'order by p.created_at,p.id limit 1','order by p.created_at desc,p.id limit 1');
+   if strpos(f,'order by p.created_at desc,p.id limit 1')=0 then raise exception 'AUTO_QUEUE_PRIORITY_UNEXPECTED';end if;
   elsif sig like '%reserve(uuid)' then
    f:=replace(f,$a$ or q.created_at<clock_timestamp()-interval '120 seconds'$a$,'');
   else
