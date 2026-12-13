@@ -70,6 +70,8 @@ def prepare_platform_receipt(response, order_id, raw):
        "subtotal":brl(a["order_price"]),"discount":brl(a["items_discount"]),
        "provider_product_net":brl(v["product_net_cents"]),
        "provider_gross_basis":"product_net_after_customer_discount",
+       "provider_merchant_rule_basis":money(v["merchant_rule_basis_cents"]),
+       "provider_merchant_rule_basis_kind":v["merchant_rule_basis_kind"],
        "provider_customer_total":money(known("real_pay_price")),
        "total":money(known("real_pay_price")),
        "provider_gross":money(known("real_price")),
