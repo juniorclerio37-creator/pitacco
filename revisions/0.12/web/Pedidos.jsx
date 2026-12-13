@@ -17,6 +17,7 @@ import OrderDetails from './OrderDetails.jsx';
 import {deliveryLabel,sourceLabel} from './DeliveryDialog.jsx';
 import {shippingReserved} from './IfoodShippingOrder.jsx';
 import {receiptItems} from './receiptItems.mjs';
+import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment} from './native99FoodLogistics.mjs';
 import {orderAddress,publicOrderNumber,validLocalizer} from './orderDisplay.mjs';
 const scheduledTime=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'});
 const stages=[['scheduled','Agendados'],['analysis','Em análise'],['preparing','Em preparo'],['ready','Pronto'],['delivery','Em entrega'],['completed','Concluído'],['cancelled','Cancelados'],['rejected','Recusados']];
@@ -49,13 +50,14 @@ const readableModifiers=modifiers=>Array.isArray(modifiers)?modifiers.map(mod=>{
 }).filter(Boolean).join(', '):'';
 
 const deliveryType=(order,delivery)=>{
+ const native=native99FoodBadge(order);if(native)return native;
  const mode=delivery?.logistics_provider??order.receipt?.logistics;
  if(mode==='retirada')return {type:'pickup',label:'Retirada na loja'};
  if(mode==='marketplace')return {type:'partner',label:'Entrega via '+(sourceLabel(delivery?.source??order.source)||'parceiro')};
  if(mode==='loja')return {type:'own',label:delivery?.status==='retirada'&&delivery.arrived_at?deliveryLabel(delivery):'Entrega própria'};
  return {type:'unknown',label:'Logística a confirmar'};
 };
-const canAssign=(order,delivery)=>order.receipt?.logistics!=='retirada'&&order.status==='accepted'&&order.preparation_status==='ready'&&delivery?.logistics_provider==='loja'&&delivery.status==='pendente'&&!delivery.courier_id&&!shippingReserved(delivery);
+const canAssign=(order,delivery)=>order.receipt?.logistics!=='retirada'&&order.status==='accepted'&&order.preparation_status==='ready'&&allowOwnAssignment(order,delivery)&&delivery.status==='pendente'&&!delivery.courier_id&&!shippingReserved(delivery);
 const isAutomaticDispatch=mode=>mode==='automatico';
 const canDispatch=(order,delivery)=>canAssign(order,delivery);
 const canConcludeOnWindows=(order,delivery,step)=>(
@@ -382,7 +384,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
      {stage(o)==='ready'&&delivery&&(delivery.courier_id||shippingReserved(delivery)||(o.source==='ifood'&&o.receipt?.ifood_test===true&&o.receipt?.ifood_shipping_state==='allocated'))&&<button type="button" className="secondary pedidos-step-button" disabled={busy} onClick={()=>onDetail(o)}>Gerenciar entrega</button>}
      {stage(o)==='ready'&&canAssign(o,delivery)&&isAutomaticDispatch(dispatchMode)&&!delivery.manual_dispatch_hold&&<span role="status">Atribuição automática ativa · seleção manual também disponível</span>}
      {stage(o)==='ready'&&delivery?.courier_id&&<span role="status">Entregador selecionado · aguardando saída</span>}
-     {stage(o)==='ready'&&delivery?.logistics_provider==='marketplace'&&<span className="pedidos-partner-wait" role="status">{popupLayout&&<Truck size={17} aria-hidden="true"/>}Aguardando coleta pelo parceiro</span>}
+     {stage(o)==='ready'&&(delivery?.logistics_provider==='marketplace'||native99FoodLogistics(o)==='marketplace')&&<span className="pedidos-partner-wait" role="status">{popupLayout&&<Truck size={17} aria-hidden="true"/>}Aguardando coleta pelo parceiro</span>}
      
      {stage(o)==='delivery'&&<button type="button" className="secondary pedidos-step-button pedidos-track-button" disabled={busy} onClick={()=>onDetail(o)}>Acompanhar entrega</button>}
      {o.source==='ifood'&&delivery?.logistics_provider==='loja'&&
@@ -431,7 +433,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   </>}>
 {stage(current)==='ready'&&current.source==='proprio'&&current.receipt?.logistics==='retirada'&&<p role="status" className="order-detail-note">Disponível para retirada. Clique em Finalizar somente após entregar o pedido ao cliente.</p>}
 {stage(current)==='ready'&&currentDelivery?.courier_id&&<p role="status" className="order-detail-note">Entregador atribuído · aguardando saída</p>}
-{stage(current)==='ready'&&currentDelivery?.logistics_provider==='marketplace'&&<p role="status" className="order-detail-note">Aguardando retirada pelo parceiro</p>}
+{stage(current)==='ready'&&(currentDelivery?.logistics_provider==='marketplace'||native99FoodLogistics(current)==='marketplace')&&<p role="status" className="order-detail-note">Aguardando retirada pelo parceiro</p>}
 {current.source==='ifood'&&currentDelivery?.logistics_provider==='loja'&&current.status==='accepted'&&current.receipt?.ifood_status!=='DISPATCHED'&&['ready','delivery'].includes(stage(current))&&<p role="status" className="order-detail-note">O despacho só é confirmado quando o iFood enviar DISPATCHED. No aplicativo do entregador, registre a coleta e toque em Sair para entrega. Se a saída já foi registrada, confira Sincronizar despacho com iFood.</p>}
 {stage(current)==='delivery'&&<p role="status" className="order-detail-note">A conclusão exige chegada e comprovação registradas pelo entregador; pedidos de marketplaces aguardam a confirmação oficial.</p>}
 {canAssign(current,currentDelivery)&&isAutomaticDispatch(dispatchMode)&&!currentDelivery.manual_dispatch_hold&&<p role="status" className="order-detail-note">Atribuição automática ativa · você pode selecionar manualmente</p>}
