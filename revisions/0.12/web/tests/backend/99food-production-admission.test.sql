@@ -56,6 +56,29 @@ begin
  assert not exists(select 1 from public.deliveries where order_id=o);
  assert not exists(select 1 from public.print_jobs where order_id=o);
 
+ -- Paid own delivery with item and freight promotions; already accepted on 99Food.
+ declare paid jsonb; recovered_order uuid; rq uuid:=gen_random_uuid();
+ begin
+  paid:=(r-'change_for')||jsonb_build_object('external_order_id','9000000000000000088','display_number','88','external_order_number','88',
+   'provider_status',200,'discount',9,'delivery_fee_customer',0,'delivery_fee_discount',3,'total',22.5,
+   'payment','ONLINE','payment_status','paid','payment_online',true,'payment_on_delivery',false,'collect_on_delivery',false,'amount_to_collect',0,
+   'provider_pay_channel',260,'provider_paid_own_verified',true,'provider_original_payment_time',ts-10,'provider_recovery_observed_epoch',ts);
+  v:=pitacco_private.food99_production_admit(s,rq,repeat('8',64),ts,paid);
+  assert v->>'status'='admitted';
+  recovered_order:=(v->>'order_id')::uuid;
+  assert (select status='accepted' and preparation_status='preparing' and gross=22.5 and receipt->'provider_status'='200'::jsonb from public.orders where id=recovered_order);
+  assert pitacco_private.commission_product_base_by_source('99food',paid)=2100;
+  assert pitacco_private.food99_production_admit(s,rq,repeat('8',64),ts,paid)->>'status'='duplicate';
+  assert not exists(select 1 from pitacco_private.food99_production_actions where order_id=recovered_order and action='confirm');
+  assert not exists(select 1 from public.deliveries where order_id=recovered_order);
+  begin
+   perform pitacco_private.food99_production_admit(s,gen_random_uuid(),repeat('9',64),ts,paid||'{"external_order_id":"9000000000000000089","amount_to_collect":22.5}'::jsonb);
+   raise exception 'TEST paid collection bypass';
+  exception when raise_exception then
+   if sqlerrm<>'99FOOD_PAID_OWN_REVIEW' then raise;end if;
+  end;
+ end;
+
  -- A merchant requests an action; only the private worker reserves and commits.
  assert not has_function_privilege('anon','public.pitacco_99food_production_request(uuid,text,integer,text)','EXECUTE');
  assert not has_function_privilege('authenticated','pitacco_private.food99_production_reserve(uuid)','EXECUTE');
