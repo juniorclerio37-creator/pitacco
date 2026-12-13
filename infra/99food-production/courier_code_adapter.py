@@ -38,7 +38,7 @@ class CourierCodeAdapter:
                 parts=name.split(" ")
                 phone=re.sub(r"[()\s.\-]","",c.get("phone") or "")
                 if re.fullmatch(r"\+55\d{10,11}",phone):phone=phone[3:]
-                if re.fullmatch(r"\+55\d{10,11}",phone):phone=phone[3:]
+                elif re.fullmatch(r"55\d{10,11}",phone):phone=phone[2:]
                 if len(parts)<2 or not re.fullmatch(r"\d{10,11}",phone):raise ValueError("courier_identity_incomplete")
                 c["provider_info"]={"courier_name":name,"courier_first_name":parts[0],
                     "courier_last_name":" ".join(parts[1:]),"courier_phone_code":"+55","courier_phone":phone}
