@@ -6,8 +6,10 @@ const page=()=>readFileSync(new URL("./painel.html",import.meta.url),"utf8");
 test("every assigned origin follows collection, departure, arrival, code and finish",()=>{
  for(const source of ["proprio","ifood","99food","keeta"]){
   const base={source,logistics_provider:"loja"};
-  assert.equal(courierActionStage({...base,status:"atribuida"}),"collect");
-  assert.equal(courierActionStage({...base,status:"aceita",collected_at:null}),"collect");
+  const initial=source==="99food"?"store_arrive":"collect";
+  assert.equal(courierActionStage({...base,status:"atribuida"}),initial);
+  assert.equal(courierActionStage({...base,status:"aceita",collected_at:null}),initial);
+  assert.equal(courierActionStage({...base,status:"aceita",store_arrived_at:"recorded",collected_at:null}),"collect");
   assert.equal(courierActionStage({...base,status:"aceita",collected_at:"2026-11-22T12:00:00Z"}),"depart");
   assert.equal(courierActionStage({...base,status:"retirada",collected_at:"x"}),"arrive");
   assert.equal(courierActionStage({...base,status:"retirada",arrived_at:"x"}),"code");
@@ -54,4 +56,28 @@ test("single order departs by authorized standalone RPC; batches use existing RP
  assert.match(sql,/d\.status='retirada'/);
  assert.match(sql,/c\.user_id=\(select auth\.uid\(\)\)/);
  assert.match(sql,/revoke all on function public\.pitacco_driver_depart_single\(uuid\) from public,anon/);
+});
+
+test("99Food store arrival is separate and never reopens an existing delivery",()=>{
+ const own={source:"99food",logistics_provider:"loja"};
+ assert.equal(courierActionStage({...own,status:"atribuida"}),"store_arrive");
+ assert.equal(courierActionStage({...own,status:"atribuida",store_arrived_at:"recorded"}),"collect");
+ assert.equal(courierActionStage({...own,status:"aceita",collected_at:"recorded"}),"depart");
+ assert.equal(courierActionStage({...own,status:"retirada"}),"arrive");
+ assert.equal(courierActionStage({...own,status:"entregue"}),"terminal");
+ assert.equal(courierActionStage({...own,logistics_provider:"platform",status:"atribuida"}),"collect");
+ const html=page();
+ assert.match(html,/createAction\("Cheguei na loja","primary",\(\)=>markStoreArrival\(d\),!storeArrivalReady\)/);
+ assert.match(html,/sb\.rpc\("pitacco_driver_store_arrive",\{p_delivery:d\.id\}\)/);
+ assert.match(html,/sb\.rpc\("pitacco_driver_store_arrival_snapshot"\)/);
+ assert.match(html,/"Cheguei no cliente"/);
+ assert.match(html,/Chegada à loja registrada no Pitacco/);
+ const sql=readFileSync(new URL("../supabase/migrations/20261213224000_courier_store_arrival_local.sql",import.meta.url),"utf8");
+ assert.match(sql,/c\.user_id=\(select auth\.uid\(\)\)/);
+ assert.match(sql,/src\.source='99food' and src\.logistics_provider='loja'/);
+ assert.match(sql,/d\.collected_at is not null/);
+ assert.match(sql,/for update of src/);
+ assert.match(sql,/reset_courier_store_arrival/);
+ assert.match(sql,/revoke all on pitacco_private\.courier_store_arrivals from public,anon,authenticated,service_role/);
+ assert.match(sql,/courier_store_arrived/);
 });

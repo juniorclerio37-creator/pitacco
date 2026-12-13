@@ -992,6 +992,23 @@ async function ifoodDriverAction(delivery,action,code){
  }
  return out;
 }
+let storeArrivalReady=false;
+async function markStoreArrival(d){
+ if(busy||!storeArrivalReady)return false;
+ if(!window.confirm("Confirma que chegou à loja?"))return false;
+ busy=true;message("");
+ try{
+  const {error}=await sb.rpc("pitacco_driver_store_arrive",{p_delivery:d.id});
+  if(error)throw Error(error.message||"Chegada à loja não registrada");
+  // This is local evidence only; do not claim an external arrival ACK.
+  try{await refresh(true);}catch{
+   message("Chegada à loja registrada no Pitacco. Atualize a lista para coletar.","warning");return true;
+  }
+  message("Chegada à loja registrada no Pitacco.","success");
+  return true;
+ }catch(e){message(String(e?.message||"Não foi possível registrar a chegada à loja"));return false;}
+ finally{busy=false;}
+}
 let checkingPickupPayment=false;
 async function requestCourierPickup(d){
  if(busy||checkingPickupPayment)return false;
@@ -1464,6 +1481,10 @@ function card(d){
  // O cartão exibe somente a ação que corresponde à etapa atual.
  const stage=courierActionStage(d);
  const actions=element("div","actions");
+ if(stage==="store_arrive"){
+  actions.append(createAction("Cheguei na loja","primary",()=>markStoreArrival(d),!storeArrivalReady));
+  if(!storeArrivalReady)stageExtras.append(element("p","compact-arrival-notice","Registro de chegada indisponível. Atualize a lista."));
+ }
  const collecting=stage==="collect";
  if(collecting){
   const collectButton=createAction("Coletar","primary",()=>requestCourierPickup(d));
@@ -1483,7 +1504,7 @@ function card(d){
    const closeToCustomer=nearbyArrival?.deliveryId===d.id;
    if(closeToCustomer)stageExtras.append(element("p","compact-arrival-notice",
     "⌖ Você está próximo ao cliente ("+nearbyArrival.distanceMeters+" m)."));
-   actions.append(createAction(closeToCustomer?"Confirmar chegada":"Cheguei na entrega",
+   actions.append(createAction(d.source==="99food"&&d.logistics_provider==="loja"?"Cheguei no cliente":(closeToCustomer?"Confirmar chegada":"Cheguei na entrega"),
      "primary",()=>requestArrivalConfirmation(d)));
   }else{
    const when=new Date(d.arrived_at);
@@ -1663,7 +1684,7 @@ async function refreshSnapshot(){
  void refreshControlNotices();
  void reportControlNativeVersion();
  // Independent, RLS-protected reads run concurrently to shorten launch time.
- const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult]=await Promise.all([
+ const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult]=await Promise.all([
   driver.myAllowedStores(),
   driver.myDeliveries([courier.id]),
   sb.rpc("pitacco_driver_card_badges"),
@@ -1673,6 +1694,7 @@ async function refreshSnapshot(){
   sb.rpc("pitacco_driver_payment_cards"),
   Promise.resolve(sb.from("pitacco_delivery_incidents").select("id,delivery_id,kind,state").eq("courier_id",courier.id).in("state",["open","acknowledged"])).catch(()=>({error:true})),
   Promise.resolve(sb.rpc("pitacco_incident_whatsapp_contacts")).catch(()=>({error:true})),
+  Promise.resolve(sb.rpc("pitacco_driver_store_arrival_snapshot")).catch(()=>({error:true})),
   refreshOwnReturns()
  ]);
  incidentContacts.clear();if(!incidentContactResult?.error)for(const c of incidentContactResult?.data||[])incidentContacts.set(c.incident_id,c);
@@ -1712,8 +1734,10 @@ async function refreshSnapshot(){
  paymentCards=new Map(!paymentsResult.error&&Array.isArray(paymentsResult.data)
    ?paymentsResult.data.filter(x=>x?.delivery_id).map(x=>[x.delivery_id,x.payment]):[]);
  list.sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
+ storeArrivalReady=!storeArrivalResult?.error&&Array.isArray(storeArrivalResult?.data);
+ const storeArrivals=new Map(storeArrivalReady?storeArrivalResult.data.map(a=>[a.delivery_id,a.arrived_at]):[]);
  const current=list.filter(d=>!["entregue","cancelada"].includes(d.status)&&!isNotificationDiagnostic(d))
-  .map(d=>({...d,store_name:permittedStores.get(d.store_id)||"Loja de origem"}));
+  .map(d=>({...d,store_arrived_at:storeArrivals.get(d.id)||null,store_name:permittedStores.get(d.store_id)||"Loja de origem"}));
  $("active").textContent=String(splitCourierReturns(current,ownReturnRows).ordinary.length+splitCourierReturns(current,ownReturnRows).active.length);
  // Finished deliveries are never included in the raw private order list.
  announceAssignments(current,courier);
