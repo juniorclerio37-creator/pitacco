@@ -1,4 +1,7 @@
 import unittest
+import copy
+import hashlib
+from test_verify_event import fixture, encoded
 from admission_worker import process_new_order
 from test_pitacco_receipt import simple
 from test_plan_event import row
@@ -25,6 +28,46 @@ class AdmissionWorkerTest(unittest.TestCase):
         return {"status":"admitted"}
     def run_worker(self,reader,enabled=True):
         return process_new_order(self.row,reader,self.admit,enabled=enabled,now=self.now)
+    def paid_promoted(self,free_freight=False):
+        response=simple(True)
+        o=response["data"]["order_info"]
+        o["pay_channel"]=260 if free_freight else 212
+        o["promotions"]=[{"promo_type":2,"promo_discount":900,"shop_subside_price":900}]
+        if free_freight:o["promotions"].append({"promo_type":3,"promo_discount":300,"shop_subside_price":300})
+        freight=0 if free_freight else 300
+        total=2100+freight+150
+        o["price"].update(items_discount=900,delivery_discount=300 if free_freight else 0,delivery_price=freight,store_charged_delivery_price=300,real_price=total,real_pay_price=total,customer_need_paying_money=total)
+        o["price"]["others_fees"]["coupon_discount"]=1200 if free_freight else 900
+        e=fixture(type="orderNew",data=response["data"],timestamp=self.row["provider_timestamp"])
+        raw=encoded(e)
+        self.row.update(payload=raw,body_sha256=hashlib.sha256(raw).hexdigest())
+        return response
+
+    def test_paid_promotion_imports_without_customer_collection(self):
+        for free in (False,True):
+            r=self.paid_promoted(free)
+            self.assertEqual(self.run_worker(Reader([r,r]))["status"],"admitted")
+            receipt=self.calls[-1][4]
+            self.assertEqual(receipt["discount"],9)
+            self.assertEqual(receipt["delivery_fee_customer"],0 if free else 3)
+            self.assertEqual(receipt["amount_to_collect"],0)
+            self.assertTrue(receipt["provider_paid_own_verified"])
+            self.assertEqual(receipt["payment_status"],"paid")
+
+    def test_accepted_paid_order_recovered_from_original(self):
+        r=self.paid_promoted()
+        r["data"]["order_info"]["status"]=200
+        self.now=lambda:1797158691
+        self.assertEqual(process_new_order(self.row,Reader([r,r]),self.admit,enabled=True,now=self.now,recover_accepted=True)["status"],"admitted")
+        self.assertEqual(self.calls[-1][4]["provider_status"],200)
+        self.assertEqual(self.calls[-1][4]["provider_recovery_observed_epoch"],1797158691)
+
+    def test_paid_conflicting_evidence_not_admitted(self):
+        r=self.paid_promoted()
+        r["data"]["order_info"]["price"]["customer_need_paying_money"]=1
+        self.assertEqual(self.run_worker(Reader([r]))["status"],"review")
+        self.assertEqual(self.calls,[])
+
     def test_default_disabled(self):
         reader=Reader([])
         self.assertEqual(self.run_worker(reader,False),{"status":"disabled"})
