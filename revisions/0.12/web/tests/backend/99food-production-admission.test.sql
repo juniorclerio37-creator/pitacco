@@ -134,6 +134,23 @@ begin
  assert (select count(*)=1 from public.print_jobs where order_id=auto_order);
  assert (select count(*)=1 from pitacco_private.food99_production_actions where order_id=auto_order and action='confirm');
 
+
+ -- Cancellation is confirmed by fresh scoped detail, never a callback alone.
+ assert not has_function_privilege('authenticated','pitacco_private.food99_production_reconcile_cancel(text,uuid,integer,bigint)','EXECUTE');
+ assert pitacco_private.food99_production_reconcile_cancel('9000000000000000001',q,921,ts-100)->>'status'='review';
+ assert pitacco_private.food99_production_reconcile_cancel('9000000000000000001',gen_random_uuid(),921,ts)->>'status'='not_admitted';
+ assert public.pitacco_99food_production_request(o,'cancel',1010)->>'status'='queued';
+ select id into action_id from pitacco_private.food99_production_actions where order_id=o and action='cancel';
+ assert pitacco_private.food99_production_can_send(action_id,false);
+ assert pitacco_private.food99_production_reserve(action_id);
+ assert pitacco_private.food99_production_can_send(action_id,true);
+ assert pitacco_private.food99_production_record(action_id,'acknowledged',0);
+ assert pitacco_private.food99_production_reconcile_cancel('9000000000000000001',q,921,floor(extract(epoch from clock_timestamp()))::bigint)->>'status'='cancelled';
+ assert (select status='cancelled' and receipt->'provider_status'='921'::jsonb and receipt->'provider_refund_review_required'='true'::jsonb from public.orders where id=o);
+ assert (select status='cancelada' from public.deliveries where order_id=o);
+ assert (select state='committed' from pitacco_private.food99_production_actions where id=action_id);
+ assert pitacco_private.food99_production_reconcile_cancel('9000000000000000001',q,921,floor(extract(epoch from clock_timestamp()))::bigint)->>'status'='duplicate';
+
  -- Synthetic rows test only the logistics guard, not production admission.
  insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
  values(s,'99Food','99food','pending','preparing',34.5,gen_random_uuid(),r||'{"logistics":"marketplace","external_order_id":"9000000000000000002"}'::jsonb) returning id into partner;
