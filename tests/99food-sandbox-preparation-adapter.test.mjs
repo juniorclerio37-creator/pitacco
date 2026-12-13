@@ -75,3 +75,26 @@ test('worker leaves an ambiguous database reservation failure for reconciliation
  assert.deepEqual(await processPreparationRequest(x.deps),{status:'review'});
  assert.deepEqual(x.states,['review']);assert.equal(x.http.filter(v=>v.o.method==='POST').length,0);
 });
+
+test('explicit local ready pilot sends official Ready and commits ACK with GET 200 or official 400',async()=>{
+ for(const after of [200,400]){
+  const http=[];let sent=false;
+  const x=workerFixture({fetchImpl:async(u,o)=>{
+   http.push({u,o});if(o.method==='POST'){sent=true;return new Response('{"errno":0,"data":{}}')}
+   return new Response(JSON.stringify({errno:0,data:{order_id:scope.orderId,shop:{shop_id:scope.shopId,app_shop_id:scope.appShopId},is_test:1,status:sent?after:200,delivery_type:2,fulfillment_mode:0,pay_method:2,pay_channel:153,order_items:[]}}));
+  }}),q=x.deps.query,calls=[];
+  const query=async(s,p)=>{calls.push({s,p});if(s.includes('food99_departure_pilots'))return {rows:[{enabled:true}]};if(s.includes('food99_commit_local_ready'))return {rows:[{ok:true}]};return q(s,p)};
+  assert.deepEqual(await processPreparationRequest({...x.deps,query,localReadinessEnabled:true}),{status:'confirmed'});
+  assert.equal(http.filter(v=>v.o.method==='POST').length,1);
+  assert.equal(http.filter(v=>v.o.method==='GET').length,2);
+  assert.equal(calls.filter(v=>v.s.includes('food99_commit_local_ready')).length,after===200?1:0);
+  assert.equal(calls.filter(v=>v.s.includes('food99_commit_preparation')).length,after===400?1:0);
+  assert.deepEqual(x.states,after===200?[]:['confirmed']);
+ }
+});
+test('disabled local ready pilot preserves old behavior without accessing the new tables',async()=>{
+ const x=workerFixture(),q=x.deps.query;
+ const query=async(s,p)=>{assert.ok(!s.includes('food99_departure_pilots'));return q(s,p)};
+ assert.deepEqual(await processPreparationRequest({...x.deps,query}),{status:'confirmed'});
+ assert.equal(x.http.filter(v=>v.o.method==='POST').length,1);
+});

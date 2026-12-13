@@ -1,0 +1,111 @@
+name: 99Food sandbox logistics
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/_shared/99food-sandbox-logistics.mjs'
+      - 'tests/99food-sandbox-logistics.test.mjs'
+      - 'docs/sql/99food-sandbox-departure-intents.sql'
+      - 'docs/sql/99food-sandbox-departure-journal.sql'
+      - 'docs/sql/99food-sandbox-departure-token.sql'
+      - 'docs/sql/99food-sandbox-tracking.sql'
+      - 'docs/sql/99food-sandbox-arrival-probe.sql'
+      - 'supabase/functions/_shared/99food-sandbox-arrival-probe.mjs'
+      - 'supabase/functions/_shared/99food-sandbox-tracking-worker.mjs'
+      - 'supabase/functions/_shared/99food-sandbox-departure-adapter.mjs'
+      - 'supabase/functions/_shared/99food-sandbox-preparation-adapter.mjs'
+      - 'tests/99food-sandbox-departure-adapter.test.mjs'
+      - 'supabase/functions/_shared/99food-sandbox-preparation-worker.mjs'
+      - 'tests/99food-sandbox-preparation-adapter.test.mjs'
+      - 'scripts/99food-sandbox-worker.mjs'
+      - 'supabase/functions/_shared/99food-sandbox-departure-worker.mjs'
+      - 'tests/99food-sandbox-departure-worker.test.mjs'
+      - 'tests/99food-sandbox-departure-intents.test.sql'
+      - 'docs/sql/99food-sandbox-local-readiness.sql'
+      - 'tests/99food-sandbox-local-readiness.test.sql'
+      - 'docs/sql/99food-sandbox-readiness-compatibility.sql'
+      - 'supabase/functions/_shared/99food-sandbox-action-executor.mjs'
+      - 'tests/99food-sandbox-action-executor.test.mjs'
+      - 'revisions/0.12/web/tests/backend/**'
+      - '.github/workflows/99food-sandbox-logistics.yml'
+permissions:
+  contents: read
+jobs:
+  logistics:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate VPS worker syntax
+        run: node --check scripts/99food-sandbox-worker.mjs
+      - name: Test logistics and existing transport contracts without network
+        run: node --test tests/99food-sandbox-logistics.test.mjs tests/99food-order-core.test.mjs tests/99food-sandbox-transport.test.mjs tests/99food-sandbox-courier-service.test.mjs tests/99food-sandbox-action-executor.test.mjs tests/99food-sandbox-departure-worker.test.mjs tests/99food-sandbox-departure-adapter.test.mjs tests/99food-sandbox-preparation-adapter.test.mjs
+  departure-intents:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-logistics-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test durable departure intents on disposable PostgreSQL
+        env:
+          PGPASSWORD: isolated-logistics-test
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/99food-sandbox-departure-intents.test.sql
+  local-readiness:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-readiness-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test local ready without external dispatch
+        env:
+          PGPASSWORD: isolated-readiness-test
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/99food-sandbox-local-readiness.test.sql
+  readiness-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PITACCO_WEB_ONLY: '1'
+      DATABASE_URL: postgres://postgres:isolated-ci-password@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python3 -X utf8 revisions/0.12/restore.py
+      - run: npm ci --prefix web/tests/backend
+      - run: npm install --prefix web/tests/backend --no-save --package-lock=false pg@8.16.3
+      - name: Test staged migrations and legacy regressions on disposable PostgreSQL
+        run: node web/tests/backend/run.mjs

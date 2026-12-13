@@ -71,6 +71,19 @@ function script(name,mode,marker){
  if(r.error||r.status!==0)fail('child_unconfirmed');
  const lines=r.stdout.trim().split('\n');
  if(name==='99food-sandbox-token-upkeep.mjs')for(const line of lines){if(/^99FOOD_OLD_TOKEN_PROBE (before_refresh|refresh_accepted|before_new_token_read|new_token_observed) (accepted|unconfirmed)$/.test(line))console.log(line);}
+ if(name==='99food-sandbox-worker.mjs'){
+  for(const line of lines){
+   if(/^99FOOD_ARRIVAL_PROBE /.test(line)){
+    try{
+     const v=JSON.parse(line.slice('99FOOD_ARRIVAL_PROBE '.length));
+     if(['probe_observed','probe_rejected','probe_uncertain','probe_unconfirmed'].includes(v.status)&&['allocation','store_arrival','customer_arrival'].includes(v.phase)&&['info','pretrack'].includes(v.method)&&[200,400,500].includes(v.before)&&(v.after===null||Number.isSafeInteger(v.after))){
+      console.log('99FOOD_ARRIVAL_PROBE',JSON.stringify({status:v.status,phase:v.phase,method:v.method,before:v.before,after:v.after}));
+      return '99FOOD_ARRIVAL_PROBE '+v.status;
+     }
+    }catch{/* no raw output */}
+   }
+  }
+ }
  if(marker){
   const line=lines.find(x=>x.startsWith(marker+' '));
   if(!line)fail('preflight_unconfirmed');return JSON.parse(line.slice(marker.length+1));

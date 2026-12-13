@@ -13,7 +13,7 @@ function verifyLocal(scope, local, action) {
  || local.receipt?.provider_sandbox !== true || local.receipt?.environment !== 'sandbox'
  || local.receipt?.external_order_id !== scope.orderId || local.receipt?.logistics !== 'loja') fail('local_scope_mismatch');
  const state = local.receipt.provider_status;
- if(action==='cancel'&&!((state===100&&local.status==='pending'&&local.preparation_status==='preparing')||(state===200&&local.status==='accepted'&&local.preparation_status==='preparing')||([400,500].includes(state)&&local.status==='accepted'&&local.preparation_status==='ready')))fail('local_state_blocked');
+ if(action==='cancel'&&!((state===100&&local.status==='pending'&&local.preparation_status==='preparing')||(state===200&&local.status==='accepted'&&(local.preparation_status==='preparing'||(local.preparation_status==='ready'&&local.receipt.provider_ready_at_status_200===true)))||([400,500].includes(state)&&local.status==='accepted'&&local.preparation_status==='ready')))fail('local_state_blocked');
  if (action === 'confirm' && !(local.status === 'pending' && state === 100)) fail('local_state_blocked');
  if (action === 'ready' && !(local.status === 'accepted' && local.preparation_status === 'preparing' && state === 200)) fail('local_state_blocked');
  if (action === 'verify_code' && !(local.status === 'accepted' && local.preparation_status === 'ready' && [400,500].includes(state))) fail('local_state_blocked');
@@ -27,7 +27,7 @@ function official(response,scope) {
 // Only trusted server adapters may call this. The delivery-code value is sent
 // directly to the provider, never included in the reservation or committed evidence.
 // Reservation must be durable before send; on ambiguous responses never resend.
-export async function executeSandboxAction({scope,localId,actorId,action,code,reasonId,reason,automatic=false}, adapter) {
+export async function executeSandboxAction({scope,localId,actorId,action,code,reasonId,reason,automatic=false,readyRequires200=false}, adapter) {
  if (scope?.environment !== 'sandbox' || !uuid(localId) || !(uuid(actorId)&&automatic===false||actorId===null&&automatic===true&&action==='confirm') || !supported.has(action)) fail('invalid_request');
  if (action === 'verify_code' && (typeof code !== 'string' || !/^\d{4}$/.test(code))) fail('invalid_code_format');
  const local = await adapter.authorizeAndLoad({scope,localId,actorId,action});
@@ -70,7 +70,7 @@ export async function executeSandboxAction({scope,localId,actorId,action,code,re
   if(action!=='verify_code')await adapter.record({...evidence,state:'unconfirmed'});
   return {status:'reconciliation_required'};
  }
- const expected = action==='confirm'?[200]:action==='ready'?[400,500]:[600];
+ const expected = action==='confirm'?[200]:action==='ready'?(readyRequires200===true?[200,400,500]:[400,500]):[600];
  if (action==='cancel'?after.state!=='cancelled':!expected.includes(after.status)) {
   if(action!=='verify_code')await adapter.record({...evidence,state:'unconfirmed',providerStatus:after.status});
   return {status:'reconciliation_required'};

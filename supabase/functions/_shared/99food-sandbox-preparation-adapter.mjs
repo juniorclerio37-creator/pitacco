@@ -10,9 +10,9 @@ const fail=code=>{throw Error(code)};
 const keys=['environment','storeId','appId','shopId','appShopId','revision'];
 const scopeValues=s=>[s.storeId,s.appId,s.shopId,s.appShopId,s.revision];
 const accountSql="SELECT a.store_id::text AS store_id,a.app_id::text AS app_id,a.shop_id::text AS shop_id,a.app_shop_id::text AS app_shop_id,a.revision,t.token_cipher,t.expiration_raw FROM pitacco_99food_sandbox.account a JOIN pitacco_99food_sandbox.token_cache t USING(store_id,revision) WHERE a.store_id=$1::uuid AND a.app_id=$2 AND a.shop_id=$3 AND a.app_shop_id=$4 AND a.revision=$5 AND a.enabled AND EXISTS(SELECT 1 FROM pitacco_99food_sandbox.enrollment e WHERE e.store_id=a.store_id) AND NOT EXISTS(SELECT 1 FROM pitacco_99food_sandbox.token_gate g WHERE g.app_id=a.app_id AND g.reserved_until>clock_timestamp() AND NOT COALESCE((g.operation IN ('get','refresh') AND t.upkeep_confirmed_lease IS NOT NULL AND g.reserved_until=t.upkeep_confirmed_lease AND t.upkeep_confirmed_at IS NOT NULL AND t.updated_at=t.upkeep_confirmed_at),false)) AND pitacco_private.control_store_order_gate(a.store_id)->>'orders_blocked'='false' AND pitacco_private.control_store_order_gate(a.store_id)->>'plan_access'='ready' LIMIT 2";
-export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,getMasterKey,authorize,legacyJournalExists,fetchImpl,courierDeliveryId=null}){
- if(enabled!==true||pilotScope?.environment!=='sandbox'||![query,getMasterKey,authorize,legacyJournalExists].every(x=>typeof x==='function'))fail('worker_disabled');
- if(courierDeliveryId!==null&&(typeof courierDeliveryId!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(courierDeliveryId)))fail('invalid_delivery');
+// Same scoped encrypted cache reader for preparation, PIN and staged logistics.
+export function createSandboxCredentialReader({query,pilotScope,getMasterKey}){
+ if(pilotScope?.environment!=='sandbox'||typeof query!=='function'||typeof getMasterKey!=='function')fail('worker_disabled');
  const check=s=>{if(!keys.every(k=>s?.[k]===pilotScope[k]))fail('pilot_scope_mismatch');return sandboxRequestId(s)};
  const rows=async(q,p)=>(await query(q,p)).rows;
  const readAccount=async s=>{check(s);const a=await rows(accountSql,scopeValues(s));if(a.length!==1)fail('sandbox_account_or_token_unavailable');return a[0]};
@@ -32,6 +32,12 @@ export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,
    return {...s,token:plain.toString('utf8'),expiration,cacheFingerprint:createHash('md5').update(a.token_cipher).digest('hex')};
   }catch{fail('token_decryption_failed')}finally{master?.fill(0);key?.fill(0);plain?.fill(0);}
  };
+ return {check,rows,readAccount,getToken};
+}
+export function createSandboxPreparationAdapter({query,pilotScope,enabled=false,getMasterKey,authorize,legacyJournalExists,fetchImpl,courierDeliveryId=null}){
+ if(enabled!==true||pilotScope?.environment!=='sandbox'||![query,getMasterKey,authorize,legacyJournalExists].every(x=>typeof x==='function'))fail('worker_disabled');
+ if(courierDeliveryId!==null&&(typeof courierDeliveryId!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(courierDeliveryId)))fail('invalid_delivery');
+ const {check,rows,readAccount,getToken}=createSandboxCredentialReader({query,pilotScope,getMasterKey});
  const transport=createSandboxTransport({getToken,...(fetchImpl?{fetchImpl}:{})});
  // The courier POST uses only the credential bound to its successful
  // reservation. A new database read between reserve and POST could fail
