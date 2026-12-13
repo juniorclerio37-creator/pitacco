@@ -133,3 +133,17 @@ test('optional delivery responsibility alert is restricted to merchant logistics
   assert.match(approvedReceipt({receipt:{...receipt,source:'proprio'}},width,opts),/ENTREGA PELA LOJA/);
  }
 });
+
+test('native 99Food prints calculated basis without fabricating unknown customer total',()=>{
+ const s=approvedReceipt({receipt:{source:'99food',environment:'production',logistics:'marketplace',
+  display_number:'22',items:[{name:'Produto',quantity:1,total:39.90}],
+  subtotal:39.90,discount:19.95,delivery_fee_discount:4.99,provider_store_charged_delivery:4.99,
+  provider_merchant_rule_basis_kind:'products_minus_item_and_delivery_discounts_minus_store_freight',
+  provider_merchant_rule_basis:9.97,provider_customer_total_unknown:true,total:null,
+  payment:'PIX',payment_status:'paid',payment_online:true,payment_on_delivery:false,collect_on_delivery:false,
+  amount_to_collect:0}},80);
+ assert.match(s,/BASE CALCULADA:.*9,97/);
+ assert.match(s,/Total cliente: nao informado/);
+ assert.match(s,/NAO COBRAR NA ENTREGA/);
+ assert.doesNotMatch(s,/^TOTAL:\s+R\$\s?0,00/m);
+});
