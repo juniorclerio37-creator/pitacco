@@ -1,0 +1,144 @@
+-- Production preparation intent queue. No activation, provider calls or
+-- mutations of existing sandbox tables. Only admitted orders may be queued.
+begin;
+create table if not exists pitacco_private.food99_production_actions(
+ id uuid primary key default gen_random_uuid(),
+ store_id uuid not null references public.stores(id),
+ order_id uuid not null references public.orders(id),
+ action text not null check(action in ('confirm','ready','cancel')),
+ actor_id uuid,
+ reason_id integer,
+ reason text,
+ state text not null default 'queued' check(state in ('queued','reserved','acknowledged','review','uncertain','committed')),
+ provider_errno integer,
+ provider_status integer,
+ created_at timestamptz not null default clock_timestamp(),
+ reserved_at timestamptz,
+ acknowledged_at timestamptz,
+ committed_at timestamptz,
+ check(actor_id is not null or action='confirm'),
+ check((action='cancel' and reason_id in (1010,1020,1030,1040,1050,1060,1070,1071,1072,1073,1074,1080)
+ and reason_id is not null and (reason_id<>1080 or nullif(btrim(reason),'') is not null))
+ or (action<>'cancel' and reason_id is null and reason is null)),
+ check(reason is null or length(reason)<=200),
+ unique(order_id,action)
+);
+alter table pitacco_private.food99_production_actions enable row level security;
+revoke all on pitacco_private.food99_production_actions from public,anon,authenticated,service_role;
+
+create or replace function pitacco_private.food99_production_auto_policy(p_store uuid)
+returns boolean language sql stable security invoker set search_path='' as $policy$
+ select exists(select 1 from public.acceptance_settings a where a.store_id=p_store
+ and a.source='99food' and a.enabled and a.mode='automatic')
+ and exists(select 1 from pitacco_private.food99_production_pilot p where p.store_id=p_store and p.enabled)
+$policy$;
+revoke all on function pitacco_private.food99_production_auto_policy(uuid) from public,anon,authenticated,service_role;
+
+-- Internal enqueue helper. Only an authenticated merchant RPC or trusted
+-- worker can invoke it; NULL actor represents the existing automatic policy.
+create or replace function pitacco_private.food99_production_enqueue(
+ p_order uuid,p_actor uuid,p_action text,p_reason_id integer default null,p_reason text default null
+) returns jsonb language plpgsql security invoker set search_path='' as $enqueue$
+declare o public.orders%rowtype; q pitacco_private.food99_production_actions%rowtype;
+begin
+ if p_action is null or p_action not in ('confirm','ready','cancel') then raise exception '99FOOD_ACTION_INVALID';end if;
+ select * into o from public.orders where id=p_order for update;
+ if not found or o.store_id is distinct from '8732707e-e0e4-47af-b930-3e7d2d9042b9'::uuid
+ or o.source is distinct from '99food'
+ or o.receipt->>'environment' is distinct from 'production'
+ or o.receipt->'is_test' is distinct from 'false'::jsonb
+ or o.receipt->'test' is distinct from 'false'::jsonb
+ or o.receipt->'provider_sandbox' is distinct from 'false'::jsonb
+ or not exists(select 1 from pitacco_private.food99_production_admissions a
+ where a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id
+ and a.provider_order_id=o.receipt->>'external_order_id')
+ or not exists(select 1 from pitacco_private.food99_production_pilot p
+ where p.store_id=o.store_id and p.enabled and o.created_at>=p.cutover_at)
+ then raise exception '99FOOD_PRODUCTION_ACTION_DISABLED' using errcode='42501';end if;
+ if p_actor is null and (p_action<>'confirm' or not pitacco_private.food99_production_auto_policy(o.store_id)
+ or o.created_at<clock_timestamp()-interval '120 seconds' or o.scheduled_for is not null)
+ then raise exception '99FOOD_AUTO_NOT_ALLOWED' using errcode='42501';end if;
+ if pitacco_private.control_store_order_gate(o.store_id)->>'orders_blocked' is distinct from 'false'
+ or pitacco_private.control_store_order_gate(o.store_id)->>'plan_access' is distinct from 'ready'
+ then raise exception '99FOOD_COMMERCIAL_GATE';end if;
+ if p_action='cancel' then
+  if p_actor is null or p_reason_id is null or p_reason_id not in (1010,1020,1030,1040,1050,1060,1070,1071,1072,1073,1074,1080)
+  or (p_reason_id in (1060,1071,1072) and o.receipt->>'logistics' is distinct from 'loja')
+  or (p_reason_id=1080 and nullif(btrim(p_reason),'') is null)
+  or length(p_reason)>200 then raise exception '99FOOD_INVALID_REASON';end if;
+ elsif p_reason_id is not null or p_reason is not null then raise exception '99FOOD_INVALID_REASON';end if;
+ select * into q from pitacco_private.food99_production_actions where order_id=o.id and action=p_action;
+ if found then
+  if q.reason_id is distinct from p_reason_id or q.reason is distinct from p_reason then
+   raise exception '99FOOD_ACTION_CONFLICT';end if;
+  if p_actor is not null and q.actor_id is null and q.state='queued'
+  and not pitacco_private.food99_production_auto_policy(o.store_id) then
+   update pitacco_private.food99_production_actions set actor_id=p_actor where id=q.id and state='queued' returning * into q;
+  end if;
+  return jsonb_build_object('status',q.state);
+ end if;
+ if not coalesce((
+ (p_action='confirm' and o.status='pending' and o.preparation_status='preparing' and o.receipt->'provider_status'='100'::jsonb)
+ or (p_action='ready' and o.status='accepted' and o.preparation_status='preparing' and o.receipt->'provider_status'='200'::jsonb)
+ or (p_action='cancel' and o.status in ('pending','accepted') and o.receipt->'provider_status' in ('100'::jsonb,'200'::jsonb,'400'::jsonb,'500'::jsonb))
+ ),false) then raise exception '99FOOD_ACTION_STATE';end if;
+ if exists(select 1 from pitacco_private.food99_production_actions a where a.order_id=o.id and a.state<>'committed')
+ then raise exception '99FOOD_ACTION_PENDING';end if;
+ insert into pitacco_private.food99_production_actions(store_id,order_id,action,actor_id,reason_id,reason)
+ values(o.store_id,o.id,p_action,p_actor,p_reason_id,p_reason) returning * into q;
+ return jsonb_build_object('status',q.state);
+end $enqueue$;
+revoke all on function pitacco_private.food99_production_enqueue(uuid,uuid,text,integer,text) from public,anon,authenticated,service_role;
+
+-- Merchant RPC accepts intent, never provider IDs or confirmation evidence.
+create or replace function public.pitacco_99food_production_request(
+ p_order uuid,p_action text,p_reason_id integer default null,p_reason text default null
+) returns jsonb language plpgsql security definer set search_path='' as $request$
+declare a uuid:=auth.uid(); s uuid;
+begin
+ select store_id into s from public.orders where id=p_order;
+ if a is null or s is null or not public.is_store_manager(s) then
+  raise exception 'Pedido indisponível' using errcode='42501';end if;
+ return pitacco_private.food99_production_enqueue(p_order,a,p_action,p_reason_id,p_reason);
+end $request$;
+revoke all on function public.pitacco_99food_production_request(uuid,text,integer,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99food_production_request(uuid,text,integer,text) to authenticated;
+
+-- Reserve exact queue row durably. An ambiguous or interrupted send is never
+-- requeued; only a separate read-only reconciliation may resolve it.
+create or replace function pitacco_private.food99_production_reserve(p_id uuid)
+returns boolean language plpgsql security invoker set search_path='' as $reserve$
+declare q pitacco_private.food99_production_actions%rowtype; o public.orders%rowtype;
+begin
+ select * into q from pitacco_private.food99_production_actions where id=p_id;
+ if not found then return false;end if;
+ select * into o from public.orders where id=q.order_id and store_id=q.store_id for update;
+ if not found then return false;end if;
+ select * into q from pitacco_private.food99_production_actions where id=p_id for update;
+ if q.state<>'queued'
+ or not exists(select 1 from pitacco_private.food99_production_pilot p where p.store_id=q.store_id and p.enabled and o.created_at>=p.cutover_at)
+ or (q.actor_id is null and (not pitacco_private.food99_production_auto_policy(q.store_id)
+ or q.created_at<clock_timestamp()-interval '120 seconds'))
+ or (q.actor_id is not null and not exists(select 1 from public.store_members m
+ where m.store_id=q.store_id and m.user_id=q.actor_id and m.role='gestor'))
+ or pitacco_private.control_store_order_gate(q.store_id)->>'orders_blocked' is distinct from 'false'
+ or pitacco_private.control_store_order_gate(q.store_id)->>'plan_access' is distinct from 'ready'
+ or not coalesce(((q.action='confirm' and o.status='pending' and o.receipt->'provider_status'='100'::jsonb)
+ or (q.action='ready' and o.status='accepted' and o.preparation_status='preparing' and o.receipt->'provider_status'='200'::jsonb)
+ or (q.action='cancel' and o.status in ('pending','accepted') and o.receipt->'provider_status' in ('100'::jsonb,'200'::jsonb,'400'::jsonb,'500'::jsonb))),false)
+ then return false;end if;
+ update pitacco_private.food99_production_actions set state='reserved',reserved_at=clock_timestamp() where id=q.id;
+ return true;
+end $reserve$;
+create or replace function pitacco_private.food99_production_record(p_id uuid,p_state text,p_errno integer)
+returns boolean language plpgsql security invoker set search_path='' as $record$
+begin
+ if p_state is null or p_state not in ('acknowledged','uncertain','review')
+ or (p_state='acknowledged' and p_errno is distinct from 0) then raise exception '99FOOD_JOURNAL_STATE';end if;
+ update pitacco_private.food99_production_actions set state=p_state,provider_errno=p_errno,
+ acknowledged_at=case when p_state='acknowledged' then clock_timestamp() else null end
+ where id=p_id and state='reserved';
+ return found;
+end $record$;
+revoke all on function pitacco_private.food99_production_reserve(uuid),pitacco_private.food99_production_record(uuid,text,integer) from public,anon,authenticated,service_role;
+commit;
