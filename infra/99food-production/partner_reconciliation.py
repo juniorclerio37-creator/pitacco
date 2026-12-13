@@ -15,8 +15,8 @@ def rider_fields(event):
     phone=data.get("rider_phone")
     name=name.strip() if isinstance(name,str) else None
     if not name or len(name)>160 or any(unicodedata.category(ch).startswith("C") for ch in name):name=None
-    phone=re.sub(r"[().\\s-]","",phone) if isinstance(phone,str) else None
-    if not phone or not re.fullmatch(r"\\+?[0-9]{8,15}",phone):phone=None
+    phone=re.sub(r"[().\s-]","",phone) if isinstance(phone,str) else None
+    if not phone or not re.fullmatch(r"\+?[0-9]{8,15}",phone):phone=None
     if data.get("delivery_status") in (170,180,190):return None,None
     return name,phone
 
