@@ -27,6 +27,7 @@ class NativeReceiptTests(unittest.TestCase):
         r=r["receipt"]
         self.assertEqual(r["logistics"],"marketplace")
         self.assertEqual(r["provider_product_net"],19.95)
+        self.assertEqual(r["provider_merchant_rule_basis"],9.97)
         self.assertIsNone(r["total"])
         self.assertIsNone(r["provider_gross"])
         self.assertEqual(r["delivery_fee_customer"],0)
