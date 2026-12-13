@@ -74,3 +74,37 @@ def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
     if adapter.commit(reservation,delivery_id,actor_id,action,status) is not True:
         return {"status":"review"}
     return {"status":"confirmed","provider_status":status}
+
+
+def recover_own_delivery(delivery_id, actor_id, adapter, *, enabled=False, clock=time.time):
+    """Recover only a durable positive PIN acknowledgement, using GET alone.
+
+    The trusted adapter authenticates the actor and returns only a matching
+    reservation. Commit independently checks its scope, payment and custody.
+    """
+    if enabled is not True:
+        return {"status":"disabled"}
+    if not valid_uuid(delivery_id) or not valid_uuid(actor_id):
+        raise ValueError("invalid_scope")
+    evidence=adapter.recovery_context(delivery_id,actor_id)
+    if not isinstance(evidence,dict):
+        return {"status":"blocked"}
+    if evidence.get("delivery_id")!=delivery_id or evidence.get("actor_id")!=actor_id:
+        return {"status":"blocked"}
+    if evidence.get("state")=="committed" and evidence.get("proof_confirmed") is True:
+        return {"status":"confirmed","provider_status":600}
+    if (evidence.get("action")!="verify_code" or evidence.get("state")!="acknowledged"
+        or type(evidence.get("provider_errno")) is not int or evidence["provider_errno"]!=0
+        or not valid_uuid(evidence.get("id"))):
+        return {"status":"review"}
+    try:
+        oid=exact_id(evidence["external_order_id"])
+        start=clock()
+        current=project(adapter.detail(oid),oid)
+        if not 0<=clock()-start<=25 or current["mode"]!="own" or current["provider_status"]!=600:
+            return {"status":"review"}
+        if adapter.commit(evidence["id"],delivery_id,actor_id,"verify_code",600) is True:
+            return {"status":"confirmed","provider_status":600}
+    except Exception:
+        pass
+    return {"status":"review"}
