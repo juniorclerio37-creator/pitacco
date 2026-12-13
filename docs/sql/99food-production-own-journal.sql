@@ -192,7 +192,7 @@ begin
  if p_errno is distinct from 12040 or p_status is null or p_status not in (400,500) then return false;end if;
  update pitacco_private.food99_production_own_journal set state='invalid_code',
  provider_errno=p_errno,provider_status=p_status,resolved_at=clock_timestamp()
- where id=p_id and state='reserved' and action='verify_code' and expected_status=p_status;
+ where id=p_id and state='reserved' and action='verify_code' and expected_status in (400,500);
  return found;
 end $reject$;
 create or replace function pitacco_private.food99_prod_own_commit_track(p_id uuid)
