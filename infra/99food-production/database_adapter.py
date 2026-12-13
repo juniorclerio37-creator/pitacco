@@ -18,7 +18,9 @@ ADMISSION_PGOPTIONS=BASE_PGOPTIONS+(
     " -c pgaudit.log=none -c auto_explain.log_min_duration=-1"
 )
 ADMISSION_LOG_SAFE=(
-    "current_setting('log_statement') IN ('none','ddl') "
+    "session_user='postgres' AND current_user='postgres' "
+    "AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND rolsuper) "
+    "AND current_setting('log_statement') IN ('none','ddl') "
     "AND current_setting('log_min_duration_statement')='-1' "
     "AND coalesce(current_setting('log_min_duration_sample',true),'-1')='-1' "
     "AND current_setting('log_parameter_max_length')='0' "
@@ -42,10 +44,17 @@ class Database:
         return self._execute(sql+"\n")
 
     def _execute(self,script,*,private_admission=False):
+        # Supabase's local postgres role is not a superuser. Configure the
+        # isolated connection at startup as the existing local Supabase
+        # administrator, then drop session authorization BEFORE any payload.
+        # ON_ERROR_STOP prevents the bound statement on any failed downgrade.
+        if private_admission:
+            script="SET SESSION AUTHORIZATION postgres;\n"+script
         try:
             p=self.run(["docker","exec","-i","-e",
                 "PGOPTIONS="+(ADMISSION_PGOPTIONS if private_admission else BASE_PGOPTIONS),
-                "supabase-db","psql","-X","-w","-qAt","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1"],
+                "supabase-db","psql","-X","-w","-qAt","-U",
+                ("supabase_admin" if private_admission else "postgres"),"-d","postgres","-v","ON_ERROR_STOP=1"],
                 input=script,text=True,capture_output=True,timeout=12,check=True)
             return json.loads(p.stdout)
         except Exception:
