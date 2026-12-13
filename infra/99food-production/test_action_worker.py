@@ -10,6 +10,7 @@ class DB:
         self.calls.append("next")
         if self.job and not self.reserved and 'job' not in exclude:
             return {"id":"job","action":"confirm","automatic":False,"local":local()}
+    def defer_preflight(self,id):self.calls.append(("defer",id));return True
     def enqueue_auto(self):self.calls.append("auto")
     def can_send(self,id,reserved):
         self.calls.append(("auth",reserved));return self.reserved==reserved
@@ -68,6 +69,21 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(w.calls,1)
         self.assertEqual(db.calls[0],"auto")
         self.assertEqual(r.calls,3)
+        self.assertIn(("defer","old"),db.calls)
+    def test_preflight_error_does_not_block_other_jobs(self):
+        class Queue(DB):
+            def next_action(self,exclude=()):
+                if self.reserved:return None
+                return {"id":"new" if "old" in exclude else "old","action":"confirm","automatic":False,"local":local()}
+        class Official(Reader):
+            def detail(self,oid):
+                self.calls+=1
+                if self.calls==1:raise TimeoutError()
+                return detail(100 if self.calls==2 else 200)
+        db=Queue();r=Official();w=Writer()
+        self.assertEqual(cycle(db,r,w,enabled=True)["status"],"confirmed")
+        self.assertIn(("defer","old"),db.calls)
+        self.assertEqual(w.calls,1)
     def test_empty_tries_existing_auto_policy(self):
         db=DB(job=False)
         self.assertEqual(cycle(db,Reader(),Writer(),enabled=True)["status"],"empty")
