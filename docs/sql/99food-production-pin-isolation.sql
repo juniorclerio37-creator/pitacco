@@ -19,25 +19,42 @@ begin
   end if;
  end loop;
 end $patch$;
--- Preserve exclusive unresolved custody/PIN actions. A tracking record
--- remains in its actual state; do not fabricate a GPS acknowledgement.
--- Independent tracking reservation also prevents two concurrent GPS sends.
-do $indexes$
-declare predicate text;
-begin
- select pg_get_expr(i.indpred,i.indrelid) into predicate
- from pg_index i where i.indexrelid=to_regclass('pitacco_private.food99_prod_own_one_unresolved');
- if predicate is null or strpos(predicate,'reserved')=0 or strpos(predicate,'acknowledged')=0
- or strpos(predicate,'uncertain')=0 or strpos(predicate,'review')=0
- then raise exception 'PIN_JOURNAL_INDEX_UNEXPECTED';end if;
-end $indexes$;
-create unique index if not exists food99_prod_own_one_custody_unresolved
+-- Keep a single active reservation across tracking and custody/PIN.
+-- An uncertain/acknowledged tracking POST does not certify custody and must
+-- not block a later PIN. The same GPS sample is never resent.
+create unique index if not exists food99_prod_own_active_reservation
  on pitacco_private.food99_production_own_journal(order_id)
- where action<>'track' and state in ('reserved','acknowledged','uncertain','review');
-create unique index if not exists food99_prod_own_one_track_reserved
- on pitacco_private.food99_production_own_journal(order_id)
- where action='track' and state='reserved';
+ where state='reserved' or (action<>'track' and state in ('acknowledged','uncertain','review'));
 drop index if exists pitacco_private.food99_prod_own_one_unresolved;
+
+-- Only the serial logistics worker calls this while holding its host lock.
+-- A crashed tracking sender cannot use a reservation after the 30s send gate.
+create or replace function pitacco_private.food99_reap_stale_tracking()
+returns integer language plpgsql security invoker set search_path='' as $reap$
+declare n integer;
+begin
+ if session_user<>'postgres' or current_user<>'postgres' then return 0;end if;
+ update pitacco_private.food99_production_own_journal
+ set state='uncertain',resolved_at=clock_timestamp()
+ where action='track' and state='reserved'
+ and reserved_at<clock_timestamp()-interval '2 minutes';
+ get diagnostics n=row_count;
+ return n;
+end $reap$;
+revoke all on function pitacco_private.food99_reap_stale_tracking() from public,anon,authenticated,service_role;
+
+-- Stale telemetry does not block merchant cancellation or preparation.
+do $merchant$
+declare f text; old text:=$old$j.order_id=new.order_id and j.state in ('reserved','acknowledged','uncertain','review')$old$;
+ replacement text:=$new$j.order_id=new.order_id and j.state in ('reserved','acknowledged','uncertain','review')
+ and (j.action<>'track' or j.state='reserved')$new$;
+begin
+ f:=pg_get_functiondef('pitacco_private.food99_prod_own_merchant_guard()'::regprocedure);
+ if strpos(f,replacement)=0 then
+  if strpos(f,old)=0 then raise exception 'TRACK_MERCHANT_GUARD_UNEXPECTED';end if;
+  execute replace(f,old,replacement);
+ end if;
+end $merchant$;
 -- The sender still checks current status and authorization before sending;
 -- do not start a new tracking POST while a custody mutation is unresolved.
 do $track$
