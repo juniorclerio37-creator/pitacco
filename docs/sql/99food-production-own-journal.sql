@@ -46,6 +46,39 @@ create trigger food99_prod_own_merchant_guard before insert or update of state
  on pitacco_private.food99_production_actions for each row
  execute function pitacco_private.food99_prod_own_merchant_guard();
 
+-- Compatibility with the deployed sandbox Ready/400 hotfix. A Ready ACK
+-- alone is never evidence of departure: require the exact physical audit
+-- (or active departed batch) as well. Do not manufacture a dispatch journal.
+create or replace function pitacco_private.food99_prod_ready_departed(
+ p_delivery uuid,p_actor uuid
+) returns boolean language sql stable security invoker set search_path='' as $compat$
+ select exists(select 1 from public.deliveries d
+ join public.orders o on o.id=d.order_id and o.store_id=d.store_id
+ join pitacco_private.food99_production_admissions a on a.order_id=o.id and a.store_id=o.store_id
+ and a.request_id=o.request_id and a.provider_order_id=o.receipt->>'external_order_id'
+ join public.couriers c on c.id=d.courier_id and c.store_id=d.store_id and c.user_id=p_actor and c.active and c.fleet_type='propria'
+ join pitacco_private.food99_production_actions j on j.order_id=o.id and j.store_id=o.store_id
+ and j.action='ready' and j.state='committed' and j.provider_errno=0
+ and j.provider_status in (400,500) and j.acknowledged_at is not null and j.committed_at is not null
+ where d.id=p_delivery and d.store_id='8732707e-e0e4-47af-b930-3e7d2d9042b9'::uuid
+ and d.source='99food' and d.logistics_provider='loja' and d.status='retirada' and d.collected_at is not null
+ and o.source='99food' and o.status='accepted' and o.preparation_status='ready'
+ and o.receipt->>'environment'='production' and o.receipt->'provider_status' in ('400'::jsonb,'500'::jsonb)
+ and o.receipt->'test'='false'::jsonb and o.receipt->'is_test'='false'::jsonb and o.receipt->'provider_sandbox'='false'::jsonb
+ and o.receipt->>'logistics'='loja'
+ and o.receipt->>'provider_app_id'='5764607618813790295'
+ and o.receipt->>'provider_shop_id'='5764608224175853542'
+ and o.receipt->>'provider_app_shop_id'=o.store_id::text
+ and not exists(select 1 from pitacco_private.food99_production_own_journal x where x.order_id=o.id and x.action='dispatch')
+ and ((d.batch_id is null and exists(select 1 from public.operation_audit x
+ where x.store_id=d.store_id and x.order_id=o.id and x.actor=p_actor and x.action='courier_departed_single'
+ and x.details->>'delivery'=d.id::text and x.details->>'courier'=d.courier_id::text))
+ or (d.batch_id is not null and exists(select 1 from public.delivery_batches b
+ where b.id=d.batch_id and b.store_id=d.store_id and b.courier_id=d.courier_id
+ and b.departed_at is not null and b.completed_at is null))))
+$compat$;
+revoke all on function pitacco_private.food99_prod_ready_departed(uuid,uuid) from public,anon,authenticated,service_role;
+
 -- Trusted adapter must supply the authenticated courier actor, never a
 -- browser-supplied authorization flag. Local departure evidence is separate
 -- from Ready. This function returns no customer data or PIN.
@@ -99,8 +132,9 @@ begin
     where b.id=d.batch_id and b.store_id=d.store_id and b.courier_id=d.courier_id
     and b.departed_at is not null and b.completed_at is null)));
  end if;
- if p_expected not in (400,500) or not exists(select 1 from pitacco_private.food99_production_own_journal j
+ if p_expected not in (400,500) or (not exists(select 1 from pitacco_private.food99_production_own_journal j
  where j.order_id=o.id and j.delivery_id=d.id and j.courier_id=d.courier_id and j.action='dispatch' and j.state='committed')
+ and not pitacco_private.food99_prod_ready_departed(d.id,p_actor))
  then return false;end if;
  if p_action='track' then return true;end if;
  -- The same canonical collection check used by the sandbox courier flow.
