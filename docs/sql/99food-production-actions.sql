@@ -329,58 +329,7 @@ create or replace function pitacco_private.food99_production_reconcile_cancel(
 ) returns jsonb language plpgsql security invoker set search_path='' as $cancel$
 declare o public.orders%rowtype; s constant uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9'; collected_ids uuid[];
 begin
- if p_external is null or p_external!~'^[1-9][0-9]{0,18} or p_request is null or p_status is null or p_status not in (901,902,903,921,922,923,941,942,943,944,945,946,961,971,981)
- or p_observed is null or p_observed not between extract(epoch from clock_timestamp())-30 and extract(epoch from clock_timestamp())+5
- or not exists(select 1 from pitacco_private.food99_production_pilot where store_id=s and enabled)
- then return jsonb_build_object('status','review');end if;
- select p.* into o from public.orders p join pitacco_private.food99_production_admissions a
- on a.order_id=p.id and a.store_id=p.store_id and a.request_id=p.request_id
- where a.store_id=s and a.provider_order_id=p_external and a.request_id=p_request
- and p.source='99food' and p.receipt->>'external_order_id'=p_external
- and p.receipt->>'environment'='production' and p.receipt->'provider_sandbox'='false'::jsonb
- and p.receipt->'is_test'='false'::jsonb and p.receipt->'test'='false'::jsonb
- and p.receipt->>'provider_app_id'='5764607618813790295'
- and p.receipt->>'provider_shop_id'='5764608224175853542'
- and p.receipt->>'provider_app_shop_id'=s::text for update of p;
- if not found then return jsonb_build_object('status','not_admitted');end if;
- if o.status='cancelled' and o.receipt->'provider_status'=to_jsonb(p_status)
- and o.receipt ? 'provider_cancel_confirmed_at' then return jsonb_build_object('status','duplicate');end if;
- if o.status not in ('pending','accepted') or o.preparation_status='completed'
- or o.receipt->'provider_status' not in ('100'::jsonb,'200'::jsonb,'400'::jsonb,'500'::jsonb)
- or o.receipt->>'logistics' is distinct from 'loja'
- or exists(select 1 from pitacco_private.food99_production_actions j where j.order_id=o.id
- and j.state in ('reserved','acknowledged') and j.action<>'cancel'
- and greatest(j.created_at,coalesce(j.acknowledged_at,j.created_at))>clock_timestamp()-interval '2 minutes')
- then return jsonb_build_object('status','review');end if;
- perform 1 from public.deliveries d where d.order_id=o.id order by d.id for update;
- if exists(select 1 from public.deliveries d where d.order_id=o.id and
- (d.store_id is distinct from o.store_id or d.source is distinct from '99food' or d.logistics_provider is distinct from 'loja'
- or d.status='entregue' or d.delivery_code_verified_at is not null
- or (d.collected_at is not null and not exists(select 1 from public.couriers c where c.id=d.courier_id and c.store_id=d.store_id and c.fleet_type='propria'))))
- then return jsonb_build_object('status','review');end if;
- select coalesce(array_agg(d.id),'{}'::uuid[]) into collected_ids from public.deliveries d
- where d.order_id=o.id and d.collected_at is not null;
- update public.orders set status='cancelled',
- receipt=receipt||jsonb_build_object('provider_status',p_status,'provider_cancel_confirmed_at',clock_timestamp(),'provider_refund_review_required',true)
- where id=o.id;
- update public.deliveries set status='cancelada',updated_at=clock_timestamp()
- where order_id=o.id and store_id=s and status not in ('entregue','cancelada');
- if exists(select 1 from unnest(collected_ids) x(id) where not exists(
- select 1 from pitacco_private.own_delivery_returns q where q.delivery_id=x.id and q.order_id=o.id
- and q.store_id=s and q.reason='customer_cancelled' and q.state in ('returning','at_store','received')))
- then raise exception '99FOOD_PRODUCTION_RETURN_NOT_PRESERVED';end if;
- update pitacco_private.food99_production_actions set state='review',provider_status=p_status
- where order_id=o.id and store_id=s and state<>'committed' and action<>'cancel';
- update pitacco_private.food99_production_actions set state='committed',provider_status=p_status,committed_at=clock_timestamp()
- where order_id=o.id and store_id=s and action='cancel' and state='acknowledged' and provider_errno=0;
- insert into public.operation_audit(store_id,order_id,action,details)
- values(s,o.id,'99food_production_cancel_confirmed',jsonb_build_object('provider_status',p_status,'official_observed_epoch',p_observed,'refund_review_required',true));
- return jsonb_build_object('status','cancelled');
-end $cancel$;
-revoke all on function pitacco_private.food99_production_reconcile_cancel(text,uuid,integer,bigint) from public,anon,authenticated,service_role;
-
-commit;
-
+ if p_external is null or p_external!~'^[1-9][0-9]{0,18}$'
  or p_request is null or p_status is null or p_status not in (901,902,903,921,922,923,941,942,943,944,945,946,961,971,981)
  or p_observed is null or p_observed not between extract(epoch from clock_timestamp())-30 and extract(epoch from clock_timestamp())+5
  or not exists(select 1 from pitacco_private.food99_production_pilot where store_id=s and enabled)
