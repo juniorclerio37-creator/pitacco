@@ -59,7 +59,7 @@ public final class CourierLocationService extends Service implements LocationLis
         return lastCombinedMotion;
     }
     static final String CHANNEL = "pitacco_gps_shift_v1";
-    static final String EXPECTED_BACKEND = "https://mdevzehqcpcgxspwbiyz.supabase.co";
+    static final String EXPECTED_BACKEND = "https://api.pitacco.com.br";
     private static final int NOTIFICATION_ID = 20811;
     private static final long INTERVAL_MS = 12_000L;
     private static final long ORDER_WATCH_MS = 8_000L;
