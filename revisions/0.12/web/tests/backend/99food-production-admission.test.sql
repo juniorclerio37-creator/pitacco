@@ -94,6 +94,41 @@ begin
  assert (select count(*)=1 from public.print_jobs where order_id=o);
 
 
+ -- Synthetic journal tests, independent of courier movement and provider network.
+ -- The real return workflow is installed later in the isolated test runner.
+ declare
+  driver uuid:=gen_random_uuid(); courier uuid:=gen_random_uuid(); delivery uuid; journal uuid;
+ begin
+  insert into auth.users(id,email) values(driver,driver::text||'@example.invalid');
+  insert into public.couriers(id,user_id,name,fleet_type,store_id,active,available)
+  values(courier,driver,'Synthetic driver','propria',s,true,true);
+  select id into delivery from public.deliveries where order_id=o;
+  assert not has_table_privilege('authenticated','pitacco_private.food99_production_own_journal','INSERT');
+  assert not has_function_privilege('service_role','pitacco_private.food99_prod_own_reserve(uuid,uuid,text,integer)','EXECUTE');
+  assert pitacco_private.food99_prod_own_reserve(delivery,driver,'dispatch',200) is null;
+  assert (select not own_logistics_enabled from pitacco_private.food99_production_pilot where store_id=s);
+  insert into pitacco_private.food99_production_own_journal(store_id,order_id,delivery_id,courier_id,actor_id,action,expected_status)
+  values(s,o,delivery,courier,driver,'dispatch',200) returning id into journal;
+  assert not pitacco_private.food99_prod_own_can_send(journal,delivery,driver,'dispatch',200);
+  assert not pitacco_private.food99_prod_own_commit_dispatch(journal,delivery,driver,400,ts);
+  begin
+   perform public.pitacco_99food_production_request(o,'cancel',1010);
+   raise exception 'TEST competing merchant operation';
+  exception when raise_exception then if sqlerrm<>'99FOOD_OWN_OPERATION_UNRESOLVED' then raise;end if;end;
+  begin
+   insert into pitacco_private.food99_production_own_journal(store_id,order_id,delivery_id,courier_id,actor_id,action,expected_status)
+   values(s,o,delivery,courier,driver,'verify_code',400);
+   raise exception 'TEST concurrent reservation';
+  exception when unique_violation then null;end;
+  assert pitacco_private.food99_prod_own_record(journal,'acknowledged',0);
+  assert not pitacco_private.food99_prod_own_record(journal,'acknowledged',0);
+  assert not pitacco_private.food99_prod_own_commit_dispatch(journal,delivery,driver,400,ts);
+  assert not pitacco_private.food99_prod_own_reject_code(journal,400,12040);
+  assert (select status='pendente' from public.deliveries where id=delivery);
+  -- Test-only cleanup, no production journal deletion API.
+  delete from pitacco_private.food99_production_own_journal where id=journal;
+ end;
+
  -- Exercise the exact persisted setting consumed by the existing 99Food button.
  -- No real provider requests: all data and acknowledgements here are synthetic.
  insert into public.acceptance_settings(store_id,source,mode,enabled)
