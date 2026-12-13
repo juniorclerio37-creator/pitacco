@@ -104,6 +104,11 @@ class Database:
             raise ValueError("invalid_dispatch_evidence")
         return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_commit_dispatch("+uid(reservation)+","+uid(delivery)+","+uid(actor)+","+str(status)+","+str(observed)+"))")
 
+    def commit_own_code(self,reservation,delivery,actor,status,observed):
+        if type(status) is not int or status!=600 or type(observed) is not int or not 0<observed<=253402300799:
+            raise ValueError("invalid_code_evidence")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_commit_code("+uid(reservation)+","+uid(delivery)+","+uid(actor)+",600,"+str(observed)+"))")
+
     def admission_enabled(self):
         return self.query("SELECT to_jsonb(coalesce((SELECT enabled FROM pitacco_private.food99_production_pilot WHERE store_id="+uid(APP_SHOP_ID)+"),false))")
     def admit(self,store,request,digest,timestamp,receipt):
