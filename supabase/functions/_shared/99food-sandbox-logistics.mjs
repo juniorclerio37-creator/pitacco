@@ -6,7 +6,7 @@ import {exactId,normalize99FoodOrder} from './99food-order-core.mjs';
 import {sandboxRequestId} from './99food-sandbox-admission-plan.mjs';
 const fail=code=>{throw Error(code)};
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
-const paths=Object.freeze({dispatch:'/v1/order/selfdelivery/dispatch',track:'/v1/order/selfdelivery/updateCourierTrack'});
+const paths=Object.freeze({dispatch:'/v1/order/selfdelivery/dispatch',track:'/v1/order/selfdelivery/updateCourierTrack',info:'/v1/order/selfdelivery/updateCourierInfo'});
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const sec=x=>Number.isSafeInteger(x)&&x>=1000000000&&x<=9999999999;
 const name=x=>typeof x==='string'&&x.trim().length>0&&x.length<=160&&!/[\u0000-\u001f\u007f]/.test(x);
@@ -35,25 +35,39 @@ function official(raw,s){
  if(o.mode!=='own'||o.terminal)fail('provider_state_blocked');
  return o;
 }
-function local(scope,state){
+function local(scope,state,action){
  const {order:o,delivery:d,courier:c}=state??{};
- if(!o||!d||!c||!uuid(o.id)||!uuid(d.id)||!uuid(c.id)||o.store_id!==scope.storeId||d.store_id!==scope.storeId||(c.store_id!==scope.storeId&&state.courierStoreAuthorized!==true)||d.order_id!==o.id||d.courier_id!==c.id||c.active!==true||c.fleet_type!=='propria'||o.source!=='99food'||d.source!=='99food'||d.logistics_provider!=='loja'||o.status!=='accepted'||o.preparation_status!=='ready'||o.request_id!==sandboxRequestId(scope)||o.receipt?.provider_sandbox!==true||o.receipt?.is_test!==true||o.receipt?.test!==true||o.receipt?.environment!=='sandbox'||o.receipt?.logistics!=='loja'||o.receipt?.external_order_id!==scope.orderId||d.status!=='retirada'||!Number.isFinite(Date.parse(d.collected_at))||state.departureAuthorized!==true)fail('local_departure_not_authorized');
+ if(!o||!d||!c||!uuid(o.id)||!uuid(d.id)||!uuid(c.id)||o.store_id!==scope.storeId||d.store_id!==scope.storeId||(c.store_id!==scope.storeId&&state.courierStoreAuthorized!==true)||d.order_id!==o.id||d.courier_id!==c.id||c.active!==true||c.fleet_type!=='propria'||o.source!=='99food'||d.source!=='99food'||d.logistics_provider!=='loja'||o.status!=='accepted'||o.preparation_status!=='ready'||o.request_id!==sandboxRequestId(scope)||o.receipt?.provider_sandbox!==true||o.receipt?.is_test!==true||o.receipt?.test!==true||o.receipt?.environment!=='sandbox'||o.receipt?.logistics!=='loja'||o.receipt?.external_order_id!==scope.orderId)fail('local_departure_not_authorized');
+ if(action==='info'||action==='pretrack'){
+  const phase=state.probePhase;
+  if(state.probeAuthorized!==true||!['allocation','store_arrival','customer_arrival'].includes(phase))fail('probe_not_authorized');
+  if(phase==='allocation'&&!(d.status==='atribuida'&&d.collected_at==null)||phase==='store_arrival'&&!(d.status==='aceita'&&Number.isFinite(Date.parse(d.collected_at)))||phase==='customer_arrival'&&!(d.status==='retirada'&&state.dispatchConfirmed===true&&Number.isFinite(Date.parse(d.arrived_at))))fail('probe_phase_blocked');
+  if(action==='pretrack'&&phase==='customer_arrival')fail('probe_phase_blocked');
+ }else if(d.status!=='retirada'||!Number.isFinite(Date.parse(d.collected_at))||state.departureAuthorized!==true)fail('local_departure_not_authorized');
  return {o,d,c};
 }
 export function planSandboxLogistics({scope,state,provider,action,now=Math.floor(Date.now()/1000)}){
  checkScope(scope);
- const {o,d,c}=local(scope,state);
+ const {o,d,c}=local(scope,state,action);
  const p=official(provider,scope);
  if(!sec(now))fail('invalid_clock');
  let parameters;
  if(action==='dispatch'){
   if(p.status!==200||o.receipt.provider_status!==200)fail('dispatch_state_blocked');
   parameters={courier_info:courierInfo(c.provider_info),limit_time:timeLimits(state.limit_time,now)};
+ }else if(action==='info'||action==='pretrack'){
+  const allowed=state.probePhase==='customer_arrival'?[400,500]:[200];
+  if(!allowed.includes(p.status)||!allowed.includes(o.receipt.provider_status))fail('probe_provider_state_blocked');
+  if(action==='info')parameters={courier_info:courierInfo(c.provider_info),limit_time:timeLimits(state.limit_time,now)};
+  else{
+   if(state.infoConfirmed!==true||state.gpsCourierId!==c.id)fail('probe_tracking_not_authorized');
+   parameters={limit_time:timeLimits(state.limit_time,now),coordinate:coordinate(state.coordinate,now)};
+  }
  }else if(action==='track'){
   if(![400,500].includes(p.status)||![400,500].includes(o.receipt.provider_status)||state.dispatchConfirmed!==true||state.gpsCourierId!==c.id)fail('tracking_state_blocked');
   parameters={limit_time:timeLimits(state.limit_time,now),coordinate:coordinate(state.coordinate,now)};
  }else fail('unknown_logistics_action');
- return {path:paths[action],method:'POST',orderId:scope.orderId,parameters,deliveryId:d.id};
+ return {path:paths[action==='pretrack'?'track':action],method:'POST',orderId:scope.orderId,parameters,deliveryId:d.id};
 }
 // Explicit opt-in, independent from existing ready, cancel and PIN transport.
 export function createSandboxLogisticsTransport({enabled=false,getToken,fetchImpl=fetch}={}){
@@ -63,7 +77,7 @@ export function createSandboxLogisticsTransport({enabled=false,getToken,fetchImp
   if(plan?.method!=='POST'||plan.orderId!==scope.orderId||!uuid(plan.deliveryId)||!Object.values(paths).includes(plan.path))fail('invalid_logistics_plan');
   const now=Math.floor(Date.now()/1000),p=plan.parameters;
   let params;
-  if(plan.path===paths.dispatch){
+  if(plan.path===paths.dispatch||plan.path===paths.info){
    if(!keysOnly(p,['courier_info','limit_time']))fail('invalid_logistics_plan');
    params={courier_info:courierInfo(p.courier_info),limit_time:timeLimits(p.limit_time,now)};
   }else{
