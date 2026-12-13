@@ -90,7 +90,7 @@ def plan_own_delivery(state, response, action, *, now, code=None):
     p = project(response, oid)
     status = p["provider_status"]
     require(p["mode"] == "own" and not p["terminal"]
-            and status == r.get("provider_status"), "provider_state")
+            and (status == r.get("provider_status") or (action in ("track","verify_code") and status in (400,500) and r.get("provider_status") in (400,500))), "provider_state")
     params = {"order_id": int(oid)}
     if action == "dispatch":
         # Ready may already report 400; do not guess that dispatch is allowed
@@ -101,13 +101,13 @@ def plan_own_delivery(state, response, action, *, now, code=None):
                       limit_time=limits(state.get("limit_time"), now))
         path = DISPATCH
     elif action == "track":
-        require(status in (400, 500) and state.get("dispatch_confirmed") is True
+        require(status in (400, 500) and (state.get("dispatch_confirmed") is True or state.get("ready_after_departure") is True)
                 and state.get("gps_courier_id") == c["id"], "tracking_state")
         params.update(coordinate=coordinate(state.get("coordinate"), now),
                       limit_time=limits(state.get("limit_time"), now))
         path = TRACK
     elif action == "verify_code":
-        require(status in (400, 500) and state.get("dispatch_confirmed") is True
+        require(status in (400, 500) and (state.get("dispatch_confirmed") is True or state.get("ready_after_departure") is True)
                 and state.get("arrival_confirmed") is True
                 and d.get("arrived_at") is not None
                 and d.get("requires_delivery_code") is True, "code_state")
