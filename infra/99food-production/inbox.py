@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS production_inbox (
 );
 CREATE INDEX IF NOT EXISTS production_inbox_state
 ON production_inbox(state,received_at,body_sha256);
+CREATE TABLE IF NOT EXISTS production_cancel_retry (
+ body_sha256 TEXT PRIMARY KEY REFERENCES production_inbox(body_sha256) ON DELETE CASCADE,
+ retry_at INTEGER NOT NULL
+);
 """
 
 
@@ -162,7 +166,7 @@ class Inbox:
         db=self._connect()
         try:
             db.row_factory=sqlite3.Row
-            row=db.execute("SELECT * FROM production_inbox WHERE state='pending' AND event_type='orderCancel' ORDER BY received_at,body_sha256 LIMIT 1").fetchone()
+            row=db.execute("SELECT i.* FROM production_inbox i LEFT JOIN production_cancel_retry r ON r.body_sha256=i.body_sha256 WHERE i.state='pending' AND i.event_type='orderCancel' AND coalesce(r.retry_at,0)<=? ORDER BY i.received_at,i.body_sha256 LIMIT 1",(int(time.time()),)).fetchone()
             if row is None:return None
             result=dict(row)
             if self.codec is not None:
@@ -181,6 +185,21 @@ class Inbox:
             count=db.execute("UPDATE production_inbox SET state=? WHERE body_sha256=? AND event_type='orderCancel' AND state='pending'",(state,digest)).rowcount
             db.commit()
             return count==1
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def defer_cancel(self,digest):
+        import re
+        if not isinstance(digest,str) or not re.fullmatch("[a-f0-9]{64}",digest):
+            raise ValueError("invalid_digest")
+        db=self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO production_cancel_retry(body_sha256,retry_at) SELECT body_sha256,? FROM production_inbox WHERE body_sha256=? AND state='pending' AND event_type='orderCancel' ON CONFLICT(body_sha256) DO UPDATE SET retry_at=excluded.retry_at",(int(time.time())+10,digest))
+            db.commit()
         except BaseException:
             db.rollback()
             raise
