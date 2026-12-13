@@ -6,7 +6,7 @@ The result is a preview; not a write to public.orders or an ACK to 99Food.
 """
 import hashlib
 import json
-from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, unique_object
+from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, decode_event
 from project_order import project
 from partner_logistics import partner_status
 
@@ -17,7 +17,7 @@ def plan_event(row, reader):
     raw=row.get("payload")
     if not isinstance(raw,bytes) or hashlib.sha256(raw).hexdigest()!=row.get("body_sha256"):
         raise ValueError("event_integrity")
-    event=json.loads(raw,object_pairs_hook=unique_object)
+    event=decode_event(raw)
     if exact_id(event.get("app_id"))!=APP_ID or event.get("app_shop_id")!=APP_SHOP_ID or event.get("type")!=row.get("event_type"):
         raise ValueError("event_scope")
     kind=row["event_type"]
