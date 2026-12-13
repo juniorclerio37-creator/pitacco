@@ -5,7 +5,7 @@ declare
  s uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9';
  u uuid:=gen_random_uuid(); q uuid:=gen_random_uuid(); other uuid:=gen_random_uuid();
  ts bigint:=floor(extract(epoch from clock_timestamp()))::bigint;
- rev text; terms jsonb; v jsonb; o uuid;
+ rev text; terms jsonb; v jsonb; o uuid; partner uuid; pickup uuid;
  r jsonb:='{"source":"99food","environment":"production","is_test":false,"test":false,"provider_sandbox":false,"provider_app_id":"5764607618813790295","provider_shop_id":"5764608224175853542","provider_app_shop_id":"8732707e-e0e4-47af-b930-3e7d2d9042b9","external_order_id":"9000000000000000001","display_number":"12","external_order_number":"12","provider_status":100,"logistics":"loja","customer":"Cliente sintético","address":"Endereço sintético","provider_dispatch":{"latitude":-22.74,"longitude":-43.42},"items":[{"name":"Item","quantity":2,"unit_price":14,"total":30,"modifiers":[{"name":"Complemento","quantity":1,"unit_price":1,"total":2,"modifiers":[]}]}],"subtotal":30,"discount":0,"delivery_fee_customer":3,"provider_service_fee":1.5,"total":34.5,"payment":"CASH","payment_status":"pending","payment_on_delivery":true,"collect_on_delivery":true,"amount_to_collect":34.5,"change_for":50,"provider_payment_review":false,"provider_settlement_unverified":true}'::jsonb;
 begin
  assert not has_function_privilege('anon','pitacco_private.food99_production_admit(uuid,uuid,text,bigint,jsonb)','EXECUTE');
@@ -55,5 +55,22 @@ begin
  assert (select status='pending' and gross=34.5 from public.orders where id=o);
  assert not exists(select 1 from public.deliveries where order_id=o);
  assert not exists(select 1 from public.print_jobs where order_id=o);
+ -- Synthetic rows test only the logistics guard, not production admission.
+ insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
+ values(s,'99Food','99food','pending','preparing',34.5,gen_random_uuid(),r||'{"logistics":"marketplace","external_order_id":"9000000000000000002"}'::jsonb) returning id into partner;
+ begin
+  insert into public.deliveries(store_id,order_id,customer_name,address,source,logistics_provider,status)
+  values(s,partner,'Fixture','Fixture','99food','loja','pendente');
+  raise exception 'TEST partner assigned to own fleet';
+ exception when check_violation then if sqlerrm<>'99FOOD_NATIVE_PARTNER_NO_OWN_DISPATCH' then raise;end if;end;
+ insert into public.deliveries(store_id,order_id,customer_name,address,source,logistics_provider,status)
+ values(s,partner,'Fixture','Fixture','99food','marketplace','pendente');
+ insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
+ values(s,'99Food','99food','pending','preparing',34.5,gen_random_uuid(),r||'{"logistics":"retirada","external_order_id":"9000000000000000003"}'::jsonb) returning id into pickup;
+ begin
+  insert into public.deliveries(store_id,order_id,customer_name,address,source,logistics_provider,status)
+  values(s,pickup,'Fixture','Fixture','99food','loja','pendente');
+  raise exception 'TEST pickup incorrectly dispatched';
+ exception when check_violation then if sqlerrm<>'99FOOD_NO_DELIVERY_FOR_PICKUP_OR_UNKNOWN' then raise;end if;end;
 end $test$;
 rollback;
