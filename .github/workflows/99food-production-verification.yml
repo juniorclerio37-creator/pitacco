@@ -6,12 +6,16 @@ on:
       - 'infra/99food-production/**'
       - 'cloudflare/99food-production-relay.mjs'
       - 'tests/99food-production-relay.test.mjs'
+      - 'entregador/99food-courier-routing*'
+      - 'entregador/painel.html'
       - '.github/workflows/99food-production-verification.yml'
   pull_request:
     paths:
       - 'infra/99food-production/**'
       - 'cloudflare/99food-production-relay.mjs'
       - 'tests/99food-production-relay.test.mjs'
+      - 'entregador/99food-courier-routing*'
+      - 'entregador/painel.html'
       - '.github/workflows/99food-production-verification.yml'
 permissions:
   contents: read
@@ -28,4 +32,4 @@ jobs:
           bash -n infra/99food-production/verify-authorization.sh
           python3 -m unittest discover -s infra/99food-production -p 'test_*.py' -v
       - name: Verify public webhook relay
-        run: node --test tests/99food-production-relay.test.mjs
+        run: node --test tests/99food-production-relay.test.mjs entregador/99food-courier-routing.test.mjs
