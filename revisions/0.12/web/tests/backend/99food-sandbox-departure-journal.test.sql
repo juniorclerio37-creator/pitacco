@@ -49,6 +49,21 @@ begin
  assert (select status='atribuida' and courier_id=c and collected_at is null from public.deliveries where id=d);
  assert not exists(select 1 from pitacco_private.food99_departure_intents where order_id=o),'allocation is not departure';
  assert (select receipt->'provider_status'='200'::jsonb from public.orders where id=o);
+ -- Enrollment is explicit, time bounded and no GPS required for info.
+ assert pitacco_private.food99_arrival_probe_candidate(s,'info') is null,'not enrolled';
+ update public.couriers set name='Teste Entregador',phone='21900000000' where id=c;
+ update public.deliveries set deliver_by=clock_timestamp()+interval '15 minutes' where id=d;
+ insert into pitacco_private.food99_arrival_probe_enrollment(order_id,store_id,pickup_eta,expires_at) values(o,s,clock_timestamp()+interval '2 minutes',clock_timestamp()+interval '1 hour');
+ assert pitacco_private.food99_arrival_probe_candidate(s,'info') is null,'disabled enrollment';
+ update pitacco_private.food99_arrival_probe_enrollment set enabled=true where order_id=o;
+ assert pitacco_private.food99_arrival_probe_candidate(s,'info')->>'probePhase'='allocation';
+ assert pitacco_private.food99_arrival_probe_candidate(s,'pretrack') is null,'no GPS on allocation';
+ insert into pitacco_private.food99_arrival_probe_attempts(order_id,delivery_id,courier_id,phase,method,before_status,after_status,provider_errno,state)
+ values(o,d,c,'allocation','info',200,200,0,'observed');
+ assert pitacco_private.food99_arrival_probe_candidate(s,'info') is null,'no duplicate allocation';
+ update public.deliveries set status='aceita',collected_at=clock_timestamp() where id=d;
+ assert pitacco_private.food99_arrival_probe_candidate(s,'info')->>'probePhase'='store_arrival';
+ assert pitacco_private.food99_arrival_probe_candidate(s,'pretrack') is null,'GPS opt-in separate';
  -- Synthetic intent only: departure capture has a separate dedicated test.
  update public.delivery_batches set departed_at=clock_timestamp() where id=route;
  update public.deliveries set status='retirada',collected_at=clock_timestamp() where id=d;
@@ -91,6 +106,16 @@ begin
  assert pitacco_private.food99_tracking_candidate(s) is null,'no repeat sample';
  update pitacco_private.food99_tracking_cursor set attempted_at=clock_timestamp()-interval '20 seconds',observed_epoch=observed_epoch-10 where delivery_id=d;
  assert pitacco_private.food99_tracking_candidate(s) is not null,'new sample after interval';
+ update public.deliveries set arrived_at=clock_timestamp() where id=d;
+ assert pitacco_private.food99_arrival_probe_candidate(s,'info')->>'probePhase'='customer_arrival';
+ assert pitacco_private.food99_tracking_candidate(s) is null,'no-GPS arrival probe precedes tracking';
+ insert into pitacco_private.food99_arrival_probe_attempts(order_id,delivery_id,courier_id,phase,method,before_status,after_status,provider_errno,state)
+ values(o,d,c,'customer_arrival','info',400,400,0,'observed');
+ assert pitacco_private.food99_arrival_probe_candidate(s,'info') is null,'one attempt per phase';
+ assert pitacco_private.food99_tracking_candidate(s) is not null,'tracking resumes after observation';
+ assert (select receipt->'provider_status'='400'::jsonb from public.orders where id=o),'probe never changes order status';
+ assert not has_table_privilege('authenticated','pitacco_private.food99_arrival_probe_enrollment','INSERT');
+ assert not has_function_privilege('authenticated','pitacco_private.food99_claim_arrival_probe(uuid,uuid,uuid,text,text,integer,text,bigint,bigint)','EXECUTE');
  update pitacco_private.food99_departure_pilots set enabled=false where store_id=s;
  assert pitacco_private.food99_tracking_candidate(s) is null,'disabled pilot stops GPS';
  assert not has_function_privilege('authenticated','pitacco_private.food99_claim_tracking_sample(uuid,uuid,bigint)','EXECUTE');
