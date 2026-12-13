@@ -16,7 +16,7 @@ const paymentNames={dinheiro:'Dinheiro',cash:'Dinheiro',pix:'Pix',pix_manual:'Pi
  credit_card:'Cartão de crédito',debit_card:'Cartão de débito',online:'Online'};
 
 export default function OrderDetails({order,delivery,number,stage,stageLabel,platform,origin,localizer,items,
- modifiers,deliveryBadge,courierName,onClose,actions,actionError,decisionOpen,children,historyMode=false}){
+ modifiers,deliveryBadge,courierName,partnerRider,onClose,actions,actionError,decisionOpen,children,historyMode=false}){
  const ref=useRef(null), closeRef=useRef(null);
  useEffect(()=>{
   const dialog=ref.current, trigger=document.activeElement;
@@ -101,7 +101,7 @@ export default function OrderDetails({order,delivery,number,stage,stageLabel,pla
     </section>}
     {(delivery||pickup||receipt.logistics==='loja'||receipt.logistics==='marketplace')&&
      <section className="order-detail-fulfillment" aria-label="Logística">
-      {deliveryBadge}{courier&&<span>Entregador: <strong>{courier}</strong></span>}
+      {deliveryBadge}{partnerRider?<><span>Entregador 99Food: <strong>{partnerRider.name||'Não informado'}</strong></span>{partnerRider.phone&&<a className="order-detail-link" href={'tel:'+partnerRider.phone}><Phone size={15} aria-hidden="true"/> {partnerRider.phone}</a>}</>:courier&&<span>Entregador: <strong>{courier}</strong></span>}
       {delivery?.completion_without_code_at&&<span className="pitacco-without-code">Concluído sem código · {new Date(delivery.completion_without_code_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>}
      </section>}
     <section className="order-detail-section order-detail-finance" aria-label="Resumo financeiro">
