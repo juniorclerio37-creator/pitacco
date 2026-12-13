@@ -102,7 +102,8 @@ begin
  or o.receipt->'provider_status' is distinct from to_jsonb(j.expected_status)
  or not exists(select 1 from pitacco_private.food99_production_admissions a where a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id and a.provider_order_id=o.receipt->>'external_order_id')
  or not exists(select 1 from public.couriers c where c.id=d.courier_id and c.store_id=d.store_id and c.user_id=p_actor and c.fleet_type='propria' and c.active)
- or not exists(select 1 from pitacco_private.food99_production_own_journal x where x.order_id=o.id and x.delivery_id=d.id and x.courier_id=d.courier_id and x.action='dispatch' and x.state='committed')
+ or (not exists(select 1 from pitacco_private.food99_production_own_journal x where x.order_id=o.id and x.delivery_id=d.id and x.courier_id=d.courier_id and x.action='dispatch' and x.state='committed')
+ and not pitacco_private.food99_prod_ready_departed(d.id,p_actor))
  or exists(select 1 from pitacco_private.own_delivery_returns r where r.delivery_id=d.id)
  then return false;end if;
  payment:=pitacco_private.courier_payment_details(o.receipt,o.gross);
