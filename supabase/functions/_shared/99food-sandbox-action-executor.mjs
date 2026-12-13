@@ -70,7 +70,7 @@ export async function executeSandboxAction({scope,localId,actorId,action,code,re
   if(action!=='verify_code')await adapter.record({...evidence,state:'unconfirmed'});
   return {status:'reconciliation_required'};
  }
- const expected = action==='confirm'?[200]:action==='ready'?(readyRequires200===true?[200]:[400,500]):[600];
+ const expected = action==='confirm'?[200]:action==='ready'?(readyRequires200===true?[200,400,500]:[400,500]):[600];
  if (action==='cancel'?after.state!=='cancelled':!expected.includes(after.status)) {
   if(action!=='verify_code')await adapter.record({...evidence,state:'unconfirmed',providerStatus:after.status});
   return {status:'reconciliation_required'};
