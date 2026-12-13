@@ -5,7 +5,16 @@ from reconcile_cancel_event import reconcile as reconcile_row
 def reconcile(inbox,db,reader,*,now=time.time):
     row=inbox.pending_cancel()
     if row is None:return {"status":"empty"}
-    result=reconcile_row(row,db,reader,enabled=True,clock=now)
+    try:
+        result=reconcile_row(row,db,reader,enabled=True,clock=now)
+    except (RuntimeError, OSError, TimeoutError):
+        if not inbox.defer_cancel(row["body_sha256"]):
+            raise RuntimeError("retry_unconfirmed")
+        return {"status":"deferred"}
+    except ValueError:
+        if not inbox.finish_cancel(row["body_sha256"],"review"):
+            raise RuntimeError("review_unconfirmed")
+        return {"status":"review"}
     status=result["status"]
     digest=row["body_sha256"]
     if status in ("cancelled","duplicate","review"):
