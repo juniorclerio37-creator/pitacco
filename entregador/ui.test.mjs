@@ -620,7 +620,7 @@ test("native shift waits for precise GPS authorization and stops without a late 
     grant(){nativeGpsPermission="granted"},
     requested(){return gpsStartRequested}})`,{
   courier:{id:"courier",available:true},window:{PitaccoGps:{postMessage:value=>messages.push(value)}},
-  document:{hidden:false},navigator:{onLine:true},nativeGpsPermission:"denied",nativeGpsRunning:false,
+  document:{hidden:false},navigator:{onLine:true},nativeGpsPermission:"denied",nativeGpsRunning:false,nativeGpsFallback:false,
   gpsStartRequested:false,gpsStartTask:null,gpsStartGeneration:0,
   gpsStatus(){},showAndroidGpsSettings(){},SUPABASE_URL:"https://demo.invalid",
   SUPABASE_PUBLISHABLE_KEY:"test",
@@ -693,4 +693,16 @@ test("five tabs, a single current-stage action and merchant arrival sync",()=>{
  assert.match(source,/zIndexOffset:2000/);
  assert.match(fleet,/arrived_at,created_at/);
  assert.match(fleet,/Chegou ao cliente/);
+});
+
+
+test("native courier GPS uses the production VPS, with foreground fallback when native upload fails",()=>{
+ const service=read("android-app/app/src/main/java/br/com/pitacco/entregador/CourierLocationService.java");
+ const page=read("painel.html");
+ assert.ok(service.includes('EXPECTED_BACKEND = "https://api.pitacco.com.br"'));
+ assert.doesNotMatch(service,/mdevzehqcpcgxspwbiyz[.]supabase[.]co/);
+ assert.ok(page.includes('["stale","invalid_session","error"].includes(state)'));
+ assert.ok(page.includes('if(nativeGpsRunning&&!nativeGpsFallback)'));
+ assert.ok(page.includes('pitacco_courier_report_position'));
+ assert.ok(page.includes('Sincronização com a 99Food depende de localização atual e confirmação da plataforma.'));
 });
