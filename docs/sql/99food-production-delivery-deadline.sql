@@ -56,18 +56,6 @@ begin
  and exists(select 1 from public.orders o join pitacco_private.food99_production_admissions a on a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id and a.provider_order_id=o.receipt->>'external_order_id' where o.id=rec.order_id and o.store_id=s and o.source='99food' and o.receipt->>'environment'='production' and o.receipt->>'logistics'='loja'))))$auth$);
  execute f;
 end $patch$;
--- A LEFT JOIN produces one null row for an idle courier. bool_and on
--- that row is false (b.id IS NOT NULL), so explicitly handle zero load.
-do $idle$
-declare f text;
- old_guard text:=$old$coalesce(bool_and(a.store_id=s and b.id is not null and b.departed_at is null and b.completed_at is null and a.status in ('atribuida','aceita')),true)$old$;
- new_guard text:=$new$(count(a.id)=0 or coalesce(bool_and(a.store_id=s and b.id is not null and b.departed_at is null and b.completed_at is null and a.status in ('atribuida','aceita')),false))$new$;
-begin
- select pg_get_functiondef('pitacco_private.group_auto_one(uuid)'::regprocedure) into f;
- if strpos(f,new_guard)>0 then return;end if;
- if strpos(f,old_guard)=0 then raise exception '99FOOD_IDLE_CANDIDATE_UNEXPECTED';end if;
- execute replace(f,old_guard,new_guard);
-end $idle$;
 -- Only open, uncollected own deliveries without a deadline; no resets of ETA.
 update public.deliveries d set deliver_by=null
 from public.orders o
