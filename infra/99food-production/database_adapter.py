@@ -60,6 +60,9 @@ class Database:
             raise ValueError("invalid_cancel_evidence")
         return self.query("SELECT pitacco_private.food99_production_reconcile_cancel('"+oid+"',"+uid(request)+","+str(status)+","+str(observed)+")")
 
+    def partner_enabled(self):
+        return self.query("SELECT to_jsonb(coalesce((SELECT enabled AND partner_status_enabled FROM pitacco_private.food99_production_pilot WHERE store_id="+uid(APP_SHOP_ID)+"),false))")
+
     def record_partner(self,oid,request,event,delivery,status,observed):
         from verify_event import exact_id
         from project_order import CANCELLED
