@@ -83,7 +83,7 @@ begin
  if not found then raise exception '99FOOD_PRODUCTION_DISABLED';end if;
  paid_own:=coalesce(p_receipt->'provider_paid_own_verified'='true'::jsonb and p_receipt->>'logistics'='loja',false);
  verified_own:=paid_own or coalesce(p_receipt->'provider_verified_own'='true'::jsonb and p_receipt->>'logistics'='loja',false);
- recovered:=verified_own and coalesce(p_receipt->'provider_status'='200'::jsonb,false);
+ recovered:=(verified_own or coalesce(p_receipt->'provider_verified_platform'='true'::jsonb and p_receipt->>'logistics'='marketplace',false)) and coalesce(p_receipt->'provider_status'='200'::jsonb,false);
  if p_request is null or coalesce(p_event_digest,'') !~ '^[a-f0-9]{64}$'
  or p_event_time is null or p_event_time<extract(epoch from cutoff)
  or p_event_time<extract(epoch from clock_timestamp())-(case when recovered then 86400 else 250 end)
@@ -121,8 +121,14 @@ begin
   if basis is null or pitacco_private.commission_product_base_by_source('99food',p_receipt) is distinct from basis then
    raise exception '99FOOD_PRODUCTION_FINANCIAL';end if;
   total:=basis::numeric/100;
-  if not coalesce((p_receipt->>'payment' in ('PIX','ONLINE')
-   and p_receipt->>'payment_status'='paid' and p_receipt->'payment_online'='true'::jsonb
+  if not coalesce((((p_receipt->>'payment' in ('PIX','ONLINE')
+   and p_receipt->>'payment_status'='paid' and p_receipt->'payment_online'='true'::jsonb)
+   or (p_receipt->'provider_verified_platform'='true'::jsonb
+   and p_receipt->'provider_platform_payment_on_delivery'='true'::jsonb
+   and p_receipt->>'provider_pay_channel' in ('153','154','262','263','264')
+   and p_receipt->>'payment'=case when p_receipt->>'provider_pay_channel'='153' then 'CASH' else 'card_on_delivery' end
+   and p_receipt->>'payment_status'='pending' and p_receipt->'payment_online'='false'::jsonb
+   and coalesce(p_receipt->>'provider_platform_store_collection','') ~ '^[0-9]{1,10}([.][0-9]{1,2})?$'))
    and p_receipt->'collect_on_delivery'='false'::jsonb and p_receipt->'payment_on_delivery'='false'::jsonb
    and p_receipt->'amount_to_collect'='0'::jsonb
    and p_receipt->'provider_customer_total_unknown'=to_jsonb(p_receipt->>'provider_customer_total' is null)
