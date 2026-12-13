@@ -203,4 +203,54 @@ end $caps$;
 revoke all on function public.pitacco_99food_production_capabilities(uuid,uuid[]) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_99food_production_capabilities(uuid,uuid[]) to authenticated;
 
+-- Trusted worker: automatic queue is bounded to a recent admitted new order.
+-- No automatic acceptance of old imports or scheduled orders.
+create or replace function pitacco_private.food99_production_enqueue_auto()
+returns jsonb language plpgsql security invoker set search_path='' as $auto$
+declare o uuid; s constant uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9';
+begin
+ if not pitacco_private.food99_production_auto_policy(s)
+ or pitacco_private.control_store_order_gate(s)->>'orders_blocked' is distinct from 'false'
+ or pitacco_private.control_store_order_gate(s)->>'plan_access' is distinct from 'ready'
+ then return null;end if;
+ select p.id into o from public.orders p
+ join pitacco_private.food99_production_admissions a on a.order_id=p.id and a.store_id=p.store_id and a.request_id=p.request_id
+ join pitacco_private.food99_production_pilot g on g.store_id=p.store_id and g.enabled and g.actions_enabled
+ where p.store_id=s and p.source='99food' and p.status='pending'
+ and p.preparation_status='preparing' and p.receipt->'provider_status'='100'::jsonb
+ and p.created_at>=g.cutover_at and p.created_at>=clock_timestamp()-interval '120 seconds'
+ and a.created_at>=clock_timestamp()-interval '120 seconds' and p.scheduled_for is null
+ and not exists(select 1 from pitacco_private.food99_production_actions q where q.order_id=p.id)
+ order by p.created_at,p.id limit 1 for update of p skip locked;
+ if not found then return null;end if;
+ return pitacco_private.food99_production_enqueue(o,null,'confirm');
+end $auto$;
+
+-- Read-only authorization check performed immediately before POST, including
+-- a second check after the durable reservation. It returns no personal data.
+create or replace function pitacco_private.food99_production_can_send(p_id uuid,p_reserved boolean)
+returns boolean language sql stable security invoker set search_path='' as $send$
+ select exists(
+ select 1 from pitacco_private.food99_production_actions q
+ join public.orders o on o.id=q.order_id and o.store_id=q.store_id
+ join pitacco_private.food99_production_admissions a on a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id
+ join pitacco_private.food99_production_pilot p on p.store_id=o.store_id and p.enabled and p.actions_enabled
+ where q.id=p_id and q.state=case when p_reserved then 'reserved' else 'queued' end
+ and q.action in ('confirm','ready')
+ and o.created_at>=p.cutover_at and o.source='99food'
+ and o.receipt->>'environment'='production'
+ and o.receipt->'provider_sandbox'='false'::jsonb and o.receipt->'is_test'='false'::jsonb and o.receipt->'test'='false'::jsonb
+ and a.provider_order_id=o.receipt->>'external_order_id'
+ and ((q.actor_id is null and q.action='confirm' and pitacco_private.food99_production_auto_policy(q.store_id)
+ and q.created_at>=clock_timestamp()-interval '120 seconds' and o.created_at>=clock_timestamp()-interval '120 seconds')
+ or (q.actor_id is not null and exists(select 1 from public.store_members m
+ where m.store_id=q.store_id and m.user_id=q.actor_id and m.role='gestor')))
+ and pitacco_private.control_store_order_gate(q.store_id)->>'orders_blocked'='false'
+ and pitacco_private.control_store_order_gate(q.store_id)->>'plan_access'='ready'
+ and ((q.action='confirm' and o.status='pending' and o.preparation_status='preparing'
+ and o.receipt->'provider_status'='100'::jsonb and a.created_at>=clock_timestamp()-interval '250 seconds')
+ or (q.action='ready' and o.status='accepted' and o.preparation_status='preparing' and o.receipt->'provider_status'='200'::jsonb)))
+$send$;
+revoke all on function pitacco_private.food99_production_enqueue_auto(),pitacco_private.food99_production_can_send(uuid,boolean) from public,anon,authenticated,service_role;
+
 commit;
