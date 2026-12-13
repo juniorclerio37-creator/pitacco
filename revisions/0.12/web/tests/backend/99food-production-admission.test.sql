@@ -1,0 +1,59 @@
+-- Disposable CI fixture only. Never run against the real production database.
+begin;
+do $test$
+declare
+ s uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9';
+ u uuid:=gen_random_uuid(); q uuid:=gen_random_uuid(); other uuid:=gen_random_uuid();
+ ts bigint:=floor(extract(epoch from clock_timestamp()))::bigint;
+ rev text; terms jsonb; v jsonb; o uuid;
+ r jsonb:='{"source":"99food","environment":"production","is_test":false,"test":false,"provider_sandbox":false,"provider_app_id":"5764607618813790295","provider_shop_id":"5764608224175853542","provider_app_shop_id":"8732707e-e0e4-47af-b930-3e7d2d9042b9","external_order_id":"9000000000000000001","display_number":"12","external_order_number":"12","provider_status":100,"logistics":"loja","customer":"Cliente sintético","address":"Endereço sintético","provider_dispatch":{"latitude":-22.74,"longitude":-43.42},"items":[{"name":"Item","quantity":2,"unit_price":14,"total":30,"modifiers":[{"name":"Complemento","quantity":1,"unit_price":1,"total":2,"modifiers":[]}]}],"subtotal":30,"discount":0,"delivery_fee_customer":3,"provider_service_fee":1.5,"total":34.5,"payment":"CASH","payment_status":"pending","payment_on_delivery":true,"collect_on_delivery":true,"amount_to_collect":34.5,"change_for":50,"provider_payment_review":false,"provider_settlement_unverified":true}'::jsonb;
+begin
+ assert not has_function_privilege('anon','pitacco_private.food99_production_admit(uuid,uuid,text,bigint,jsonb)','EXECUTE');
+ assert not has_function_privilege('authenticated','pitacco_private.food99_production_admit(uuid,uuid,text,bigint,jsonb)','EXECUTE');
+ assert not has_function_privilege('service_role','pitacco_private.food99_production_admit(uuid,uuid,text,bigint,jsonb)','EXECUTE');
+ assert not has_table_privilege('authenticated','pitacco_private.food99_production_pilot','UPDATE');
+ assert not has_table_privilege('service_role','pitacco_private.food99_production_admissions','INSERT');
+ insert into auth.users(id,email) values(u,u::text||'@example.invalid');
+ insert into public.stores(id,name) values(s,'Synthetic production fixture'),(other,'Synthetic other fixture');
+ insert into public.store_members(store_id,user_id,role) values(s,u,'gestor');
+ select revision into rev from public.pitacco_plan_catalog_signal where singleton;
+ select x into terms from pitacco_private.plan_catalog_versions v0 cross join lateral jsonb_array_elements(v0.plans) x where v0.revision=rev and x->>'code'='free';
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by)
+ values(s,rev,'free',(now() at time zone 'America/Sao_Paulo')::date-7,terms,u);
+ begin
+  perform pitacco_private.food99_production_admit(s,q,repeat('a',64),ts,r);
+  raise exception 'TEST disabled bypass';
+ exception when raise_exception then
+  if sqlerrm<>'99FOOD_PRODUCTION_DISABLED' then raise;end if;
+ end;
+ insert into pitacco_private.food99_production_pilot(store_id,enabled,cutover_at) values(s,true,now()-interval '1 minute');
+ begin
+  perform pitacco_private.food99_production_admit(other,q,repeat('a',64),ts,r);
+  raise exception 'TEST cross store bypass';
+ exception when raise_exception then
+  if sqlerrm<>'99FOOD_PRODUCTION_SCOPE' then raise;end if;
+ end;
+ begin
+  perform pitacco_private.food99_production_admit(s,q,repeat('a',64),ts,r||'{"is_test":true}'::jsonb);
+  raise exception 'TEST sandbox bypass';
+ exception when raise_exception then
+  if sqlerrm<>'99FOOD_PRODUCTION_RECEIPT' then raise;end if;
+ end;
+ begin
+  perform pitacco_private.food99_production_admit(s,q,repeat('a',64),ts,r||'{"amount_to_collect":30}'::jsonb);
+  raise exception 'TEST financial bypass';
+ exception when raise_exception then
+  if sqlerrm<>'99FOOD_PRODUCTION_PAYMENT' then raise;end if;
+ end;
+ assert pitacco_private.control_store_order_gate(s)->>'orders_blocked'='false';
+ assert pitacco_private.control_store_order_gate(s)->>'plan_access'='ready';
+ v:=pitacco_private.food99_production_admit(s,q,repeat('a',64),ts,r);
+ assert v->>'status'='admitted';
+ o:=(v->>'order_id')::uuid;
+ assert pitacco_private.food99_production_admit(s,q,repeat('b',64),ts,r)->>'status'='duplicate';
+ assert (select count(*)=1 from public.orders where store_id=s and receipt->>'external_order_id'='9000000000000000001');
+ assert (select status='pending' and gross=34.5 from public.orders where id=o);
+ assert not exists(select 1 from public.deliveries where order_id=o);
+ assert not exists(select 1 from public.print_jobs where order_id=o);
+end $test$;
+rollback;
