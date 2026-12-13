@@ -318,3 +318,19 @@ printing.write_text(content,encoding='utf-8')
 
 # Read-only exact-order refresh after a confirmed 99Food merchant action.
 subprocess.run([sys.executable,'revisions/0.12/food99_step_refresh.py'],check=True)
+
+
+# Production 99Food native logistics: after all historical overlays.
+# Existing iFood readiness and dispatch protections remain intact.
+p=pathlib.Path('web/Pedidos.jsx')
+s=p.read_text(encoding='utf-8')
+def replace_native99(old,new):
+ global s
+ assert s.count(old)==1, f'99Food native logistics anchor changed: {old[:100]}'
+ s=s.replace(old,new,1)
+s="import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment} from './native99FoodLogistics.mjs';\n"+s
+replace_native99("const deliveryType=(order,delivery)=>{\n","const deliveryType=(order,delivery)=>{\n const native=native99FoodBadge(order);if(native)return native;\n")
+replace_native99("!iFoodProviderClosed(order)&&delivery?.logistics_provider==='loja'&&delivery.status==='pendente'","!iFoodProviderClosed(order)&&allowOwnAssignment(order,delivery)&&delivery.status==='pendente'")
+replace_native99("stage(o)==='ready'&&delivery?.logistics_provider==='marketplace'&&(o.source!=='ifood'","stage(o)==='ready'&&(delivery?.logistics_provider==='marketplace'||native99FoodLogistics(o)==='marketplace')&&(o.source!=='ifood'")
+replace_native99("stage(current)==='ready'&&currentDelivery?.logistics_provider==='marketplace'","stage(current)==='ready'&&(currentDelivery?.logistics_provider==='marketplace'||native99FoodLogistics(current)==='marketplace')")
+p.write_text(s,encoding='utf-8')
