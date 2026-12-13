@@ -73,7 +73,7 @@ declare
  oid text; existing public.orders%rowtype; prev pitacco_private.food99_production_admissions%rowtype;
  total numeric; subtotal numeric; freight numeric; service numeric; collect numeric;
  pay jsonb; new_order uuid; cutoff timestamptz; native boolean; basis bigint;
- paid_own boolean; recovered boolean; product_discount numeric;
+ paid_own boolean; verified_own boolean; recovered boolean; product_discount numeric;
 begin
  if p_store is distinct from '8732707e-e0e4-47af-b930-3e7d2d9042b9'::uuid then
   raise exception '99FOOD_PRODUCTION_SCOPE';
@@ -82,7 +82,8 @@ begin
  where store_id=p_store and enabled for share;
  if not found then raise exception '99FOOD_PRODUCTION_DISABLED';end if;
  paid_own:=coalesce(p_receipt->'provider_paid_own_verified'='true'::jsonb and p_receipt->>'logistics'='loja',false);
- recovered:=paid_own and coalesce(p_receipt->'provider_status'='200'::jsonb,false);
+ verified_own:=paid_own or coalesce(p_receipt->'provider_verified_own'='true'::jsonb and p_receipt->>'logistics'='loja',false);
+ recovered:=verified_own and coalesce(p_receipt->'provider_status'='200'::jsonb,false);
  if p_request is null or coalesce(p_event_digest,'') !~ '^[a-f0-9]{64}$'
  or p_event_time is null or p_event_time<extract(epoch from cutoff)
  or p_event_time<extract(epoch from clock_timestamp())-(case when recovered then 86400 else 250 end)
@@ -129,7 +130,7 @@ begin
    and (p_receipt->>'provider_customer_total' is null or p_receipt->>'provider_customer_total' ~ '^[0-9]{1,10}([.][0-9]{1,2})?$')
    and not (p_receipt?'provider_dispatch')),false) then raise exception '99FOOD_PRODUCTION_PAYMENT';end if;
  else
- if (not paid_own and p_receipt->'discount' is distinct from '0'::jsonb) or nullif(btrim(p_receipt->>'address'),'') is null then
+ if (not verified_own and p_receipt->'discount' is distinct from '0'::jsonb) or nullif(btrim(p_receipt->>'address'),'') is null then
   raise exception '99FOOD_PRODUCTION_RECEIPT';end if;
  if coalesce(p_receipt->>'total','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
  or coalesce(p_receipt->>'subtotal','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
@@ -144,17 +145,27 @@ begin
  collect:=(p_receipt->>'amount_to_collect')::numeric;
  pay:=pitacco_private.courier_payment_details(p_receipt,total);
  product_discount:=0;
+ if verified_own then
+  if coalesce(p_receipt->>'discount','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$' then
+   raise exception '99FOOD_OWN_DISCOUNT_REVIEW';end if;
+  product_discount:=(p_receipt->>'discount')::numeric;
+  if not paid_own and not coalesce((
+   p_receipt->>'provider_pay_channel' in ('153','154','262','263','264')
+   and p_receipt->>'payment'=case when p_receipt->>'provider_pay_channel'='153' then 'CASH' else 'card_on_delivery' end
+   and p_receipt->'payment_online'='false'::jsonb
+   and p_receipt->>'payment_status'='pending'
+   and coalesce(p_receipt->>'provider_original_payment_time','0')='0'
+  ),false) then raise exception '99FOOD_OFFLINE_OWN_REVIEW';end if;
+ end if;
  if paid_own then
-  if coalesce(p_receipt->>'discount','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
-   or coalesce(p_receipt->>'provider_original_payment_time','') !~ '^[0-9]{10}$'
-   or p_receipt->>'provider_pay_channel' not in ('212','260','280')
+  if coalesce(p_receipt->>'provider_original_payment_time','') !~ '^[0-9]{10}$'
+   or coalesce(p_receipt->>'provider_pay_channel','') !~ '^[1-9][0-9]{0,11}$'
    or p_receipt->>'payment' not in ('PIX','ONLINE')
    or p_receipt->'payment_online' is distinct from 'true'::jsonb
    or p_receipt->>'payment_status' is distinct from 'paid'
    or p_receipt->'collect_on_delivery' is distinct from 'false'::jsonb
    or p_receipt->'payment_on_delivery' is distinct from 'false'::jsonb
    or collect<>0 then raise exception '99FOOD_PAID_OWN_REVIEW';end if;
-  product_discount:=(p_receipt->>'discount')::numeric;
  end if;
  if subtotal<=0 or product_discount<0 or product_discount>=subtotal or total<>subtotal-product_discount+freight+service
  or pitacco_private.commission_product_base_by_source('99food',p_receipt) is distinct from ((subtotal-product_discount)*100)::bigint
