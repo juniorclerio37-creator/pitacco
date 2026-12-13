@@ -10,16 +10,30 @@ from verify_event import exact_id, unique_object, invalid_constant
 PATHS=frozenset(("/v1/order/order/confirm","/v1/order/order/ready","/v1/order/order/cancel"))
 
 class ProductionWriter:
-    def __init__(self,read_token,opener=None):
+    def __init__(self,read_token,opener=None,*,own_delivery_enabled=False,clock=None):
+        import time
+        self.own_delivery_enabled=own_delivery_enabled is True
+        self.clock=clock or time.time
         self.read_token=read_token
         self.opener=opener or urllib.request.build_opener(
             urllib.request.ProxyHandler({}),NoRedirect(),
             urllib.request.HTTPSHandler(context=ssl.create_default_context()))
 
     def send(self,path,params):
-        if path not in PATHS or not isinstance(params,dict):
+        from own_delivery_plan import DISPATCH, TRACK, VERIFY, courier_info, coordinate, limits
+        own=path in (DISPATCH,TRACK,VERIFY)
+        if not isinstance(params,dict) or (path not in PATHS and not (own and self.own_delivery_enabled)):
             raise ValueError("unsupported_mutation")
-        if path.endswith("/cancel"):
+        if own:
+            now=int(self.clock())
+            if path==DISPATCH and set(params)=={"order_id","courier_info","limit_time"}:
+                courier_info(params["courier_info"]);limits(params["limit_time"],now)
+            elif path==TRACK and set(params)=={"order_id","coordinate","limit_time"}:
+                coordinate(params["coordinate"],now);limits(params["limit_time"],now)
+            elif path==VERIFY and set(params)=={"order_id","delivery_code"} and type(params["delivery_code"]) is int and 0<=params["delivery_code"]<=9999:
+                pass
+            else:raise ValueError("unsupported_mutation")
+        elif path.endswith("/cancel"):
             from order_actions import REASONS
             if set(params) not in ({"order_id","reason_id"},{"order_id","reason_id","reason"}) or type(params.get("reason_id")) is not int or params["reason_id"] not in REASONS:
                 raise ValueError("invalid_reason")
