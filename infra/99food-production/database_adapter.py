@@ -110,6 +110,32 @@ class Database:
             raise ValueError("invalid_partner_status")
         return self.query("SELECT to_jsonb(pitacco_private.food99_production_record_partner('"+oid+"',"+uid(request)+","+str(event)+","+str(delivery)+","+str(status)+","+str(observed)+"))")
 
+    def record_rider(self,oid,request,event,delivery,status,observed,name,phone):
+        # Contact fields use the same privacy-protected bound transport as
+        # admission. Never interpolate them into SQL or normal logs.
+        import base64
+        from verify_event import exact_id
+        from partner_logistics import STATES
+        from project_order import CANCELLED
+        oid=exact_id(oid);uid(request)
+        if any(type(x) is not int or not 0<x<=253402300799 for x in (event,observed)):
+            raise ValueError("invalid_rider_timestamp")
+        if type(delivery) is not int or delivery not in STATES or type(status) is not int or status not in CANCELLED | {100,200,400,500,600}:
+            raise ValueError("invalid_rider_status")
+        if any(x is not None and not isinstance(x,str) for x in (name,phone)):
+            raise ValueError("invalid_contact")
+        raw=json.dumps({"name":name,"phone":phone},ensure_ascii=False,separators=(",",":")).encode()
+        if len(raw)>2048:raise ValueError("invalid_contact_length")
+        payload=base64.b64encode(raw).decode("ascii")
+        script=("SELECT ("+ADMISSION_LOG_SAFE+") AS safe\n"
+                "\\gset\n\\if :safe\n"
+                "SELECT to_jsonb(pitacco_private.food99_production_record_rider($1::text,$2::uuid,$3::bigint,$4::integer,$5::integer,$6::bigint,(convert_from(decode($7::text,'base64'),'UTF8')::jsonb)->>'name',(convert_from(decode($7::text,'base64'),'UTF8')::jsonb)->>'phone'))\n"
+                "\\bind '"+oid+"' '"+request+"' '"+str(event)+"' '"+str(delivery)+"' '"+str(status)+"' '"+str(observed)+"' '"+payload+"'\n"
+                "\\g\n\\else\nSELECT to_jsonb('logging_blocked'::text);\n\\endif\n")
+        result=self._execute(script,private_admission=True)
+        if result=="logging_blocked":raise RuntimeError("database_payload_logging_not_safe")
+        return result
+
     @staticmethod
     def _own_args(delivery,actor,action,expected):
         if action not in ("dispatch","track","verify_code") or type(expected) is not int or expected not in (200,400,500):

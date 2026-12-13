@@ -1,9 +1,34 @@
 """Staged host-only native logistics event reconciler; no scheduler or POST."""
 import time
+import re
+import unicodedata
 from plan_event import plan_event
 from project_order import request_id
 from verify_event import decode_event, exact_id, reject_test_marker
 
+
+def rider_fields(event):
+    data=event["data"]
+    # Never infer contact from customer fields. Missing/invalid fields clear
+    # an old identity rather than attaching a prior rider to a new delivery.
+    name=data.get("rider_name")
+    phone=data.get("rider_phone")
+    name=name.strip() if isinstance(name,str) else None
+    if not name or len(name)>160 or any(unicodedata.category(ch).startswith("C") for ch in name):name=None
+    phone=re.sub(r"[().\s-]","",phone) if isinstance(phone,str) else None
+    if not phone or not re.fullmatch(r"\+?[0-9]{8,15}",phone):phone=None
+    if data.get("delivery_status") in (170,180,190):return None,None
+    return name,phone
+
+def persist_rider(db,oid,rid,ts,partner,observed,event):
+    # Optional rollout capability keeps old test doubles and installations
+    # with no rider identity functional, but actual adapter writes are strict.
+    if not hasattr(db,"record_rider"):return
+    name,phone=rider_fields(event)
+    result=db.record_rider(oid,rid,ts,partner["provider_delivery_status"],
+                         partner["provider_order_status"],observed,name,phone)
+    if result not in ("advance","duplicate","stale"):
+        raise RuntimeError("rider_persistence_unconfirmed")
 
 def reconcile_partner(row, db, reader, *, enabled=False, clock=time.time):
     if enabled is not True or db.partner_enabled() is not True:
@@ -44,6 +69,8 @@ def reconcile_partner(row, db, reader, *, enabled=False, clock=time.time):
                                partner["provider_order_status"], int(observed))
     if result not in ("advance", "duplicate", "stale", "review", "disabled", "not_admitted"):
         raise ValueError("partner_commit_unconfirmed")
+    if result in ("advance","duplicate","stale"):
+        persist_rider(db,oid,rid,ts,partner,int(observed),event)
     return {"status": result}
 
 
@@ -66,6 +93,12 @@ def reconcile_queue(inbox, db, reader, *, clock=time.time):
     if status in ("advance", "duplicate", "stale", "not_partner", "review"):
         if not inbox.finish_partner(digest, "review" if status == "review" else "done"):
             raise RuntimeError("partner_disposition_unconfirmed")
+    elif status=="not_admitted" and type(row.get("received_at")) is int and clock()-row["received_at"]>=900:
+        # Quarantine old unmatched events, never delete them. If admission is
+        # recovered later, the periodic native recovery still reads originals.
+        if not inbox.finish_partner(digest,"review"):
+            raise RuntimeError("unmatched_review_unconfirmed")
+        return {"status":"review"}
     elif status in ("deferred", "not_admitted", "disabled"):
         if not inbox.defer_partner(digest):
             raise RuntimeError("partner_retry_unconfirmed")

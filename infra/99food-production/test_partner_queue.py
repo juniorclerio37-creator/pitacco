@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from inbox import Inbox
 from intake_worker import cycle
+from partner_reconciliation import reconcile_queue
 from project_order import request_id
 from test_project_order import fixture as detail_fixture
 from test_verify_event import fixture, encoded, sign, SECRET, ORDER
@@ -45,6 +46,13 @@ class PartnerQueueTests(unittest.TestCase):
                      data={"order_id": ORDER, "delivery_status": code}))
         self.inbox.record(raw, sign(raw), SECRET)
         return raw
+
+    def test_old_unmatched_event_retained_in_review(self):
+        self.record()
+        db=DB(admitted=False)
+        self.assertEqual(reconcile_queue(self.inbox,db,Reader(),clock=lambda:time.time()+901),{"status":"review"})
+        self.assertEqual(self.inbox.counts()["review"],1)
+        self.assertIsNotNone(self.inbox.original_native_event(str(ORDER),"deliveryStatus"))
 
     def test_confirmed_and_repeated(self):
         raw = self.record()

@@ -57,3 +57,10 @@ export function native99FoodBoardStage(order,baseStage,snapshot){
     (snapshot.state==='checking'&&snapshot.provider_delivery_status===160))return 'delivery';
  return baseStage;
 }
+
+export function native99FoodRider(order,snapshot){
+ if(!partnerStatusLabel(order,snapshot)||!['pending','accepted'].includes(order.status)||order.preparation_status==='completed'||!['courier_on_way','courier_arrived','in_delivery','customer_arrived','checking'].includes(snapshot.state)||![100,200,400,500].includes(snapshot.provider_order_status))return null;
+ const name=typeof snapshot.rider_name==='string'?snapshot.rider_name.trim():'';
+ const phone=typeof snapshot.rider_phone==='string'&&/^\+?[0-9]{8,15}$/.test(snapshot.rider_phone)?snapshot.rider_phone:'';
+ return name||phone?{name:name.slice(0,160),phone}:null;
+}

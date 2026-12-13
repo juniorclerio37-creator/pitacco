@@ -1,6 +1,6 @@
 import hashlib
 import unittest
-from partner_reconciliation import reconcile_partner
+from partner_reconciliation import reconcile_partner, rider_fields
 from project_order import request_id
 from test_project_order import fixture as detail_fixture, ORDER
 from test_verify_event import fixture, encoded
@@ -45,6 +45,29 @@ class DB:
 
 
 class PartnerReconciliationTests(unittest.TestCase):
+    def test_rider_fields_and_reassignment(self):
+        data={"rider_name":" Test Rider ","rider_phone":"+55 (11) 99999-9999","delivery_status":140}
+        self.assertEqual(rider_fields({"data":data}),("Test Rider","+5511999999999"))
+        self.assertEqual(rider_fields({"data":dict(data,delivery_status=180)}),(None,None))
+        self.assertEqual(rider_fields({"data":{"customer_name":"Customer","customer_phone":"11999999999"}}),(None,None))
+        self.assertEqual(rider_fields({"data":dict(data,rider_phone="invalid")} ),("Test Rider",None))
+
+    def test_verified_identity_persisted(self):
+        class RiderDB(DB):
+            def record_rider(self,*args):
+                self.rider=args
+                return "advance"
+        db=RiderDB()
+        r=row()
+        e=fixture(type="deliveryStatus",data={"order_id":ORDER,"delivery_status":140,"rider_name":"Test Rider","rider_phone":"11999999999"})
+        raw=encoded(e)
+        r.update(payload=raw,body_sha256=hashlib.sha256(raw).hexdigest(),provider_timestamp=e["timestamp"])
+        self.assertEqual(reconcile_partner(r,db,Reader(),enabled=True,clock=lambda:1797160000),{"status":"advance"})
+        self.assertEqual(db.rider[-2:],("Test Rider","11999999999"))
+        denied=RiderDB(admitted=False)
+        self.assertEqual(reconcile_partner(r,denied,Reader(),enabled=True),{"status":"not_admitted"})
+        self.assertFalse(hasattr(denied,"rider"))
+
     def test_disabled(self):
         db, reader = DB(False), Reader()
         self.assertEqual(reconcile_partner(row(), db, reader, enabled=True), {"status":"disabled"})
