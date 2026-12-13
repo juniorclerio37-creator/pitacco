@@ -10,7 +10,7 @@ import stat
 import time
 from pathlib import Path
 
-from verify_event import verify
+from verify_event import verify, exact_id as exact_native_id
 
 MAX_PENDING = 10000
 MAX_BYTES = 256 * 1024 * 1024
@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS production_order_retry (
 );
 CREATE TABLE IF NOT EXISTS production_partner_retry (
  body_sha256 TEXT PRIMARY KEY REFERENCES production_inbox(body_sha256) ON DELETE CASCADE,
+ retry_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS production_native_recovery (
+ order_id TEXT PRIMARY KEY,
  retry_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS production_cancel_retry (
@@ -228,6 +232,39 @@ class Inbox:
             raise
         finally:
             db.close()
+
+    def reserve_native_recovery(self,rows,now,interval):
+        # Durable per-order cooldown and a global bound of one fallback GET
+        # every five seconds, even when the service restarts.
+        db=self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            last=db.execute("SELECT retry_at FROM production_native_recovery WHERE order_id='global'").fetchone()
+            if last is not None and last[0]>now:
+                db.commit();return None
+            for row in rows:
+                oid=exact_native_id(row["oid"])
+                due=db.execute("SELECT retry_at FROM production_native_recovery WHERE order_id=?",(oid,)).fetchone()
+                if due is not None and due[0]>now:continue
+                for key,when in ((oid,now+interval),("global",now+5)):
+                    db.execute("INSERT INTO production_native_recovery(order_id,retry_at) VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET retry_at=excluded.retry_at",(key,when))
+                db.execute("DELETE FROM production_native_recovery WHERE retry_at<?",(now-86400,))
+                db.commit();return row
+            db.commit();return None
+        finally:db.close()
+
+    def original_native_event(self,oid,kind):
+        if kind not in ("orderNew","deliveryStatus","orderFinish"):raise ValueError("event_kind")
+        db=self._connect()
+        try:
+            db.row_factory=sqlite3.Row
+            row=db.execute("SELECT * FROM production_inbox WHERE order_id=? AND event_type=? ORDER BY provider_timestamp DESC,received_at DESC,body_sha256 DESC LIMIT 1",(exact_native_id(oid),kind)).fetchone()
+            if row is None:return None
+            result=dict(row)
+            if self.codec is not None:
+                result["payload"]=self.codec.open(result["payload"],result["body_sha256"])
+            return result
+        finally:db.close()
 
     def pending_partner(self):
         db=self._connect()
