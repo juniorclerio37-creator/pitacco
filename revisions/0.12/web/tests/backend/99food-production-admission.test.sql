@@ -267,6 +267,19 @@ begin
  assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts,150,200,ts)='review';
  assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts+1,160,200,ts)='advance';
  assert (select state='checking' from pitacco_private.food99_production_partner_status where order_id=partner);
+ assert not has_table_privilege('authenticated','pitacco_private.food99_production_rider','SELECT');
+ assert not has_function_privilege('authenticated','pitacco_private.food99_production_record_rider(text,uuid,bigint,integer,integer,bigint,text,text)','EXECUTE');
+ assert not has_function_privilege('service_role','pitacco_private.food99_production_record_rider(text,uuid,bigint,integer,integer,bigint,text,text)','EXECUTE');
+ assert pitacco_private.food99_production_record_rider('9000000000000000002',q,ts+1,160,200,ts,'Fixture','11999999999')='not_admitted';
+ assert pitacco_private.food99_production_record_rider('9000000000000000002',(select request_id from public.orders where id=partner),ts+1,160,200,ts,'Fixture','11999999999')='advance';
+ assert public.pitacco_99food_partner_statuses(s,array[partner])->0->>'rider_name'='Fixture';
+ assert public.pitacco_99food_partner_statuses(s,array[partner])->0->>'rider_phone'='11999999999';
+ assert pitacco_private.food99_production_record_rider('9000000000000000002',(select request_id from public.orders where id=partner),ts,140,200,ts,'Old','11888888888')='stale';
+ assert public.pitacco_99food_partner_statuses(s,array[partner])->0->>'rider_name'='Fixture';
+ assert pitacco_private.food99_production_record_rider('9000000000000000002',(select request_id from public.orders where id=partner),ts+1,180,200,ts,'Old','11888888888')='advance';
+ assert public.pitacco_99food_partner_statuses(s,array[partner])->0->>'rider_name' is null;
+ assert public.pitacco_99food_partner_statuses(s,array[partner])->0->>'rider_phone' is null;
+
  assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts,120,600,ts)='advance';
  assert (select state='delivered' and provider_timestamp=ts+1 from pitacco_private.food99_production_partner_status where order_id=partner);
  assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts+2,140,200,ts)='review';
