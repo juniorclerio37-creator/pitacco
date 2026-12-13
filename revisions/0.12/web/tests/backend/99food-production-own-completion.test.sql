@@ -39,6 +39,13 @@ begin
   update public.deliveries set status='entregue',delivery_code_verified_at=clock_timestamp() where id=d;
   raise exception 'TEST fabricated PIN proof';
  exception when check_violation then null;end;
+ -- Ready/400 is not a physical departure. The installed sandbox hotfix
+ -- is supported only after the existing authenticated departure audit.
+ assert not pitacco_private.food99_prod_ready_departed(d,actor);
+ insert into public.operation_audit(store_id,order_id,actor,action,details)
+ values(s,o,actor,'courier_departed_single',jsonb_build_object('delivery',d,'courier',c));
+ assert pitacco_private.food99_prod_ready_departed(d,actor);
+ assert not pitacco_private.food99_prod_ready_departed(d,manager);
  -- Synthetic confirmed departure and reserved PIN; test evidence only.
  insert into pitacco_private.food99_production_own_journal(store_id,order_id,delivery_id,courier_id,actor_id,action,expected_status,state,provider_errno,provider_status,acknowledged_at,resolved_at)
  values(s,o,d,c,actor,'dispatch',200,'committed',0,400,now(),now());
