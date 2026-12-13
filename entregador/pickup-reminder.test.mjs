@@ -37,8 +37,8 @@ test("não registra coleta antes do consentimento no modal; mantém RPC do lojis
  assert.match(html,/collectCourierOrder\(d\)/);
  assert.match(html,/pitacco_driver_collect/);
  assert.match(html,/ifoodDriverAction\(d\.id,"dispatch"\)/);
- assert.match(html,/const collectButton=createAction\("Coletar","primary",\(\)=>requestCourierPickup\(d\)\)/);
- assert.match(html,/collectButton\.setAttribute\("aria-label","Coletar pedido"\)/);
+ assert.match(html,/const collectButton=createAction\("Cheguei à loja","primary",\(\)=>requestCourierPickup\(d\)\)/);
+ assert.match(html,/collectButton\.setAttribute\("aria-label","Cheguei à loja"\)/);
 });
 
 test("voucher displays the machine reminder and correct payment label",()=>{assert.match(moduleCode,/Voucher na entrega/);assert.match(moduleCode,/maquininha habilitada para voucher/);assert.match(moduleCode,/isVoucher\?voucherLabel\(payment.method\)/);});
