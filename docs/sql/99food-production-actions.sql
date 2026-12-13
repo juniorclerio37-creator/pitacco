@@ -1,6 +1,7 @@
 -- Production preparation intent queue. No activation, provider calls or
 -- mutations of existing sandbox tables. Only admitted orders may be queued.
 begin;
+alter table pitacco_private.food99_production_pilot add column if not exists actions_enabled boolean not null default false;
 create table if not exists pitacco_private.food99_production_actions(
  id uuid primary key default gen_random_uuid(),
  store_id uuid not null references public.stores(id),
@@ -30,7 +31,7 @@ create or replace function pitacco_private.food99_production_auto_policy(p_store
 returns boolean language sql stable security invoker set search_path='' as $policy$
  select exists(select 1 from public.acceptance_settings a where a.store_id=p_store
  and a.source='99food' and a.enabled and a.mode='automatic')
- and exists(select 1 from pitacco_private.food99_production_pilot p where p.store_id=p_store and p.enabled)
+ and exists(select 1 from pitacco_private.food99_production_pilot p where p.store_id=p_store and p.enabled and p.actions_enabled)
 $policy$;
 revoke all on function pitacco_private.food99_production_auto_policy(uuid) from public,anon,authenticated,service_role;
 
@@ -53,7 +54,7 @@ begin
  where a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id
  and a.provider_order_id=o.receipt->>'external_order_id')
  or not exists(select 1 from pitacco_private.food99_production_pilot p
- where p.store_id=o.store_id and p.enabled and o.created_at>=p.cutover_at)
+ where p.store_id=o.store_id and p.enabled and p.actions_enabled and o.created_at>=p.cutover_at)
  then raise exception '99FOOD_PRODUCTION_ACTION_DISABLED' using errcode='42501';end if;
  if p_actor is null and (p_action<>'confirm' or not pitacco_private.food99_production_auto_policy(o.store_id)
  or o.created_at<clock_timestamp()-interval '120 seconds' or o.scheduled_for is not null)
@@ -116,7 +117,7 @@ begin
  if not found then return false;end if;
  select * into q from pitacco_private.food99_production_actions where id=p_id for update;
  if q.state<>'queued'
- or not exists(select 1 from pitacco_private.food99_production_pilot p where p.store_id=q.store_id and p.enabled and o.created_at>=p.cutover_at)
+ or not exists(select 1 from pitacco_private.food99_production_pilot p where p.store_id=q.store_id and p.enabled and p.actions_enabled and o.created_at>=p.cutover_at)
  or (q.actor_id is null and (not pitacco_private.food99_production_auto_policy(q.store_id)
  or q.created_at<clock_timestamp()-interval '120 seconds'))
  or (q.actor_id is not null and not exists(select 1 from public.store_members m
@@ -179,5 +180,27 @@ begin
  return true;
 end $commit$;
 revoke all on function pitacco_private.food99_production_commit_preparation(uuid,integer) from public,anon,authenticated,service_role;
+
+-- Capabilities are returned only for admitted orders of the authenticated
+-- manager's store. Preparation is not advertised until the operator confirms
+-- the production worker and callback are operational. Default is OFF.
+alter table pitacco_private.food99_production_pilot
+ add column if not exists actions_enabled boolean not null default false;
+create or replace function public.pitacco_99food_production_capabilities(p_store uuid,p_orders uuid[])
+returns jsonb language plpgsql stable security definer set search_path='' as $caps$
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then
+  raise exception 'Loja indisponível' using errcode='42501';end if;
+ if coalesce(cardinality(p_orders),0)>100 then raise exception '99FOOD_BATCH_LIMIT';end if;
+ return coalesce((select jsonb_agg(a.order_id) from pitacco_private.food99_production_admissions a
+ join pitacco_private.food99_production_pilot p on p.store_id=a.store_id and p.enabled and p.actions_enabled
+ join public.orders o on o.id=a.order_id and o.store_id=a.store_id and o.request_id=a.request_id
+ where a.store_id=p_store and a.order_id=any(p_orders) and o.source='99food'
+ and o.status in ('pending','accepted') and o.receipt->>'environment'='production'
+ and o.receipt->'provider_sandbox'='false'::jsonb and o.receipt->'is_test'='false'::jsonb
+ and o.receipt->'test'='false'::jsonb),'[]'::jsonb);
+end $caps$;
+revoke all on function public.pitacco_99food_production_capabilities(uuid,uuid[]) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99food_production_capabilities(uuid,uuid[]) to authenticated;
 
 commit;
