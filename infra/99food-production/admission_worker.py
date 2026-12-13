@@ -8,7 +8,7 @@ import hashlib
 import json
 import time
 
-from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, unique_object
+from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, decode_event
 from pitacco_receipt import prepare_receipt
 
 
@@ -23,7 +23,7 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time):
     digest=row.get("body_sha256")
     if not isinstance(raw,bytes) or hashlib.sha256(raw).hexdigest()!=digest:
         raise ValueError("event_integrity")
-    e=json.loads(raw,object_pairs_hook=unique_object)
+    e=decode_event(raw)
     ts=e.get("timestamp")
     if type(ts) is not int or ts!=row.get("provider_timestamp"):
         raise ValueError("event_timestamp")
