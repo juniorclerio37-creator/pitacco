@@ -3,7 +3,7 @@
 set +x
 set -euo pipefail
 umask 077
-REF=d41f1a4a7b5ae610459f2fd67869e205f38a4635
+REF=c837196b01b61b5a8f5f8ca9e037ad9c505eeb95
 REPO=juniorclerio37-creator/pitacco
 ROOT=/root/pitacco-migration
 BASE=/opt/pitacco-99food-production
@@ -11,7 +11,7 @@ TARGET="$BASE/v4"
 [[ $(id -u) == 0 && -d "$BASE/v2" && ! -L "$BASE/v2" && ! -L "$BASE" ]]
 exec 9>"$ROOT/99food-production-stage.lock"
 flock -n 9
-for name in intake action renewal courier; do
+for name in intake action renewal courier logistics; do
  for kind in service timer; do
   if systemctl is-active --quiet "pitacco-99food-production-$name.$kind"; then echo ACTIVE_PRODUCTION_WORKER_BLOCKED; exit 1; fi
  done
@@ -21,7 +21,7 @@ WORK=$(mktemp -d "$ROOT/.food99-v4-XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 mkdir -m 0700 "$WORK/new"
 while read -r hash path; do
- [[ "$path" == infra/99food-production/*.py ]]
+ case "$path" in infra/99food-production/*.py|docs/sql/99food-production-own-journal.sql|docs/sql/99food-production-own-completion.sql) ;; *) exit 1;; esac
  dest="$WORK/new/${path##*/}"
  gh api "repos/$REPO/contents/$path?ref=$REF" --jq '.content' | base64 -d > "$dest"
  [[ $(git hash-object "$dest") == "$hash" ]]
@@ -31,15 +31,16 @@ done <<'MANIFEST'
 d9624d3b0e27e64cec0c599e61bf7dbcc85ec8a4 infra/99food-production/cache_current_token.py
 d18174e080e20a6bf6bbae086d9166121d9cbd39 infra/99food-production/cancel_reconciliation.py
 0b31df2649ce63657794fba41ae806895625df48 infra/99food-production/courier_api.py
-000177c8b63c9071a68e3928452a75188110cfa7 infra/99food-production/courier_code_adapter.py
+9bd0dd37750871589b7f3d6102c0654858d33813 infra/99food-production/courier_code_adapter.py
 e3870a7899cf7388804f65df5516d46cb906b541 infra/99food-production/courier_service.py
-cea37a4ab74062e1e29725fa2e5343f97fcd942d infra/99food-production/database_adapter.py
+fdcfb81f187c0de20940a0f3713e253813d53c44 infra/99food-production/database_adapter.py
 5f2a9bdffb64b772f0919a8881abf04fae85beac infra/99food-production/event_codec.py
 beabb768633195a8dfc3661efe3eb6a2bf6d0dd8 infra/99food-production/inbox.py
 ec60505d90b12f3ff3927ac81bcf044339b1ee4a infra/99food-production/intake_worker.py
+83d263e08fcc8a399a0a69218c5cc160df260d8c infra/99food-production/logistics_worker.py
 06fdb3fa6e2f16f33c227d582455864330f369a5 infra/99food-production/order_actions.py
-c0a789b9593bfb6d208a454bee5aa76e3fa159e7 infra/99food-production/own_delivery_executor.py
-5714bbd983a5d181b9316e28648e514108ab4160 infra/99food-production/own_delivery_plan.py
+f4f0753443e83985a857f3bec2feb419a882be8b infra/99food-production/own_delivery_executor.py
+ad39ecaed7e59ed82252ba1017350880bfecc955 infra/99food-production/own_delivery_plan.py
 4788f99b4b14ad774c28a0fc04454ef77e7ad055 infra/99food-production/partner_logistics.py
 9111bb0f9a5892daf95c0efd274e488c3ce4980f infra/99food-production/partner_reconciliation.py
 4c2369725ff38e78046a7b9e5fd880152ae7b257 infra/99food-production/partner_snapshot.py
@@ -60,9 +61,10 @@ a2a1ce445760727c80f8a7367d72922401a2f70b infra/99food-production/project_order.p
 bbad7b16e54741adeff341ad0a4d70d7bf223129 infra/99food-production/test_event_codec.py
 ca9513f39519ecb2a001f0a1844cb009a983df5a infra/99food-production/test_inbox.py
 9162a877f84f8a0c4ddf4c82e006c9e391cb4b4f infra/99food-production/test_intake_worker.py
+0b0ec1f82688340414023482e8ec593bcc9eee76 infra/99food-production/test_logistics_worker.py
 d9ed75002348ec7be7b4cc17dcd223668662164d infra/99food-production/test_order_actions.py
 70ba7a34e112e3b16762e50b35952f82fd1aa7bb infra/99food-production/test_own_delivery_executor.py
-321b2f57565007a4fd8c86d756e6218efc0dd1df infra/99food-production/test_own_delivery_plan.py
+fdb1c2436834fdfc64fdd4e441e5c5ee39480409 infra/99food-production/test_own_delivery_plan.py
 b2b5419c65820a769f9110fc4a27d56c88e1536f infra/99food-production/test_partner_logistics.py
 cc0d196c68b45fb859ab808462d153a3264277e6 infra/99food-production/test_partner_queue.py
 d0036bbdc043f1b1c0353fc5afe368fa66e84a66 infra/99food-production/test_partner_reconciliation.py
@@ -79,6 +81,8 @@ c7ca7954b00fa69157da0ee74fda252605f94080 infra/99food-production/test_partner_sn
 76ad2e6bfdd0e3a6fb9100267945aa6c318c5707 infra/99food-production/token_renewal.py
 978c5f46bd6b77c21e87dee37b8c6509f2b28c99 infra/99food-production/token_renewal_host.py
 991ceaa256c920ad90e51c19711f92f004423f2d infra/99food-production/verify_event.py
+ae222830d4112bcd9e17eb48404836acc82b394d docs/sql/99food-production-own-journal.sql
+9444e7f3405a2203edf26e483e2ff677507fef74 docs/sql/99food-production-own-completion.sql
 MANIFEST
 (cd "$WORK/new"; PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s . -p 'test_*.py' -q)
 gh api "repos/$REPO/actions/runs?head_sha=$REF&event=pull_request&per_page=100" > "$WORK/ci.json"
@@ -115,6 +119,32 @@ remaining=HostRenewal().inspect()["expiry"]-int(time.time())
 print("TOKEN_SEGUNDOS_RESTANTES="+str(remaining))
 PY
 )
+# Rehearse exactly the two compatible logistics SQL overlays before commit.
+# Preserve existing production gates, all sandbox tables, and all real orders.
+BACKUP=$(mktemp -d "$ROOT/99food-production-v4-backup-XXXXXX")
+docker exec supabase-db pg_dump -U postgres -d postgres --schema-only --schema=pitacco_private --no-owner --no-privileges > "$BACKUP/private-schema.sql"
+{
+ echo 'BEGIN;'
+ echo "SET LOCAL lock_timeout='2s'; SET LOCAL statement_timeout='45s';"
+ for f in 99food-production-own-journal.sql 99food-production-own-completion.sql; do
+  sed -e '/^begin;$/d' -e '/^commit;$/d' "$WORK/new/$f"
+ done
+ cat <<'SQL'
+DO $check$
+BEGIN
+ IF EXISTS(SELECT 1 FROM pitacco_private.food99_production_pilot WHERE enabled OR actions_enabled OR print_enabled OR delivery_enabled OR partner_status_enabled OR own_logistics_enabled)
+ OR EXISTS(SELECT 1 FROM pitacco_private.food99_production_admissions)
+ OR EXISTS(SELECT 1 FROM pitacco_private.food99_production_actions)
+ OR EXISTS(SELECT 1 FROM pitacco_private.food99_production_own_journal)
+ OR has_function_privilege('authenticated','pitacco_private.food99_prod_ready_departed(uuid,uuid)','EXECUTE')
+ THEN RAISE EXCEPTION '99FOOD_PRODUCTION_V4_POSTCHECK_FAILED'; END IF;
+END $check$;
+COMMIT;
+SQL
+} > "$WORK/logistics.sql"
+sed 's/^COMMIT;$/ROLLBACK;/' "$WORK/logistics.sql" | docker exec -i supabase-db psql -X -w -q -U postgres -d postgres -v ON_ERROR_STOP=1
+echo ENSAIO_LOGISTICA_V4_ROLLBACK_OK
+docker exec -i supabase-db psql -X -w -q -U postgres -d postgres -v ON_ERROR_STOP=1 < "$WORK/logistics.sql"
 # Install separate version, retain V3 and existing receiver.
 install -d -o root -g root -m 0700 "$TARGET"
 for f in "$WORK/new/"*.py; do install -o root -g root -m 0600 "$f" "$TARGET/"; done
@@ -160,12 +190,55 @@ AccuracySec=1s
 [Install]
 WantedBy=timers.target
 UNIT
+cat > "$WORK/pitacco-99food-production-logistics.service" <<'UNIT'
+[Unit]
+Description=Pitacco 99Food production logistics (disabled)
+After=docker.service
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/pitacco-99food-production/v4
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PITACCO_99FOOD_PRODUCTION_LOGISTICS_ENABLED=false
+ExecStart=/usr/bin/python3 /opt/pitacco-99food-production/v4/logistics_worker.py once
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=90
+UNIT
+cat > "$WORK/pitacco-99food-production-logistics.timer" <<'UNIT'
+[Unit]
+Description=Pitacco 99Food production logistics timer (not enabled)
+[Timer]
+OnActiveSec=2s
+OnUnitInactiveSec=2s
+AccuracySec=250ms
+[Install]
+WantedBy=timers.target
+UNIT
 systemd-analyze verify "$WORK"/pitacco-99food-production-*
 for f in "$WORK"/pitacco-99food-production-*; do
  [[ ! -e "/etc/systemd/system/${f##*/}" && ! -L "/etc/systemd/system/${f##*/}" ]]
  install -o root -g root -m 0644 "$f" /etc/systemd/system/
 done
+# The existing order workers retain their timer and service identity; use
+# the same V4 adapter and token generation lock as courier and renewal.
+for type in intake action; do
+ dir="/etc/systemd/system/pitacco-99food-production-$type.service.d"
+ conf="$dir/90-v4.conf"
+ [[ ! -e "$conf" && ! -L "$conf" ]]
+ install -d -m 0755 "$dir"
+ cat > "$WORK/$type.conf" <<UNIT
+[Service]
+WorkingDirectory=/opt/pitacco-99food-production/v4
+ExecStart=
+ExecStart=/usr/bin/python3 /opt/pitacco-99food-production/v4/${type}_worker.py once
+UNIT
+ install -m 0644 "$WORK/$type.conf" "$conf"
+done
 systemctl daemon-reload
+for type in intake action; do
+ [[ $(systemctl show -p WorkingDirectory --value "pitacco-99food-production-$type.service") == "$TARGET" ]]
+done
 systemctl start pitacco-99food-production-courier.service
 ok=false
 for i in $(seq 1 20); do
