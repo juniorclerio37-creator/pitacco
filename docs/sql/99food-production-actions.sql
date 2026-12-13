@@ -236,7 +236,7 @@ returns boolean language sql stable security invoker set search_path='' as $send
  join pitacco_private.food99_production_admissions a on a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id
  join pitacco_private.food99_production_pilot p on p.store_id=o.store_id and p.enabled and p.actions_enabled
  where q.id=p_id and q.state=case when p_reserved then 'reserved' else 'queued' end
- and q.action in ('confirm','ready')
+ and q.action in ('confirm','ready','cancel')
  and o.created_at>=p.cutover_at and o.source='99food'
  and o.receipt->>'environment'='production'
  and o.receipt->'provider_sandbox'='false'::jsonb and o.receipt->'is_test'='false'::jsonb and o.receipt->'test'='false'::jsonb
@@ -249,7 +249,10 @@ returns boolean language sql stable security invoker set search_path='' as $send
  and pitacco_private.control_store_order_gate(q.store_id)->>'plan_access'='ready'
  and ((q.action='confirm' and o.status='pending' and o.preparation_status='preparing'
  and o.receipt->'provider_status'='100'::jsonb and a.created_at>=clock_timestamp()-interval '250 seconds')
- or (q.action='ready' and o.status='accepted' and o.preparation_status='preparing' and o.receipt->'provider_status'='200'::jsonb)))
+ or (q.action='ready' and o.status='accepted' and o.preparation_status='preparing' and o.receipt->'provider_status'='200'::jsonb)
+ or (q.action='cancel' and q.actor_id is not null and o.status in ('pending','accepted')
+ and o.preparation_status<>'completed' and o.receipt->>'logistics'='loja'
+ and o.receipt->'provider_status' in ('100'::jsonb,'200'::jsonb,'400'::jsonb,'500'::jsonb))))
 $send$;
 revoke all on function pitacco_private.food99_production_enqueue_auto(),pitacco_private.food99_production_can_send(uuid,boolean) from public,anon,authenticated,service_role;
 
