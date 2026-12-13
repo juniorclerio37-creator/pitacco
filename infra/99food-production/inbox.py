@@ -38,9 +38,10 @@ class InboxUnavailable(RuntimeError):
 
 
 class Inbox:
-    def __init__(self, directory):
+    def __init__(self, directory, *, codec=None):
         self.directory = Path(directory)
-        self.path = self.directory / "production-inbox.sqlite3"
+        self.codec = codec
+        self.path = self.directory / ("production-inbox-encrypted.sqlite3" if codec is not None else "production-inbox.sqlite3")
         self._check_directory()
         # Create the database with mode 0600 before SQLite opens it.
         flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
@@ -83,6 +84,7 @@ class Inbox:
     def record(self, raw, signature, secret):
         # Always validate the signature and scope, including exact retries.
         m = verify(raw, signature, secret)
+        payload = self.codec.seal(raw,m["body_sha256"]) if self.codec is not None else raw
         db = self._connect()
         try:
             db.execute("BEGIN IMMEDIATE")
@@ -97,7 +99,7 @@ class Inbox:
                 "SELECT count(*),coalesce(sum(length(payload)),0) FROM production_inbox"
             ).fetchone()
             # Fail closed at the configured capacity, never drop a pending order.
-            if count >= MAX_PENDING or size + len(raw) > MAX_BYTES:
+            if count >= MAX_PENDING or size + len(payload) > MAX_BYTES:
                 raise InboxUnavailable("capacity_reached")
             db.execute(
                 """INSERT INTO production_inbox
@@ -105,7 +107,7 @@ class Inbox:
                  provider_timestamp,received_at,payload)
                 VALUES(?,?,?,?,?,?,?,?,?)""",
                 (m["body_sha256"], m["app_id"], m["app_shop_id"], m["shop_id"],
-                 m["event_type"], m["order_id"], m["timestamp"], int(time.time()), raw),
+                 m["event_type"], m["order_id"], m["timestamp"], int(time.time()), payload),
             )
             db.commit()
             # A successful return is only persistence evidence, NOT an API ACK.
@@ -132,7 +134,11 @@ class Inbox:
         try:
             db.row_factory=sqlite3.Row
             row=db.execute("SELECT * FROM production_inbox WHERE state='pending' AND event_type='orderNew' ORDER BY received_at,body_sha256 LIMIT 1").fetchone()
-            return dict(row) if row is not None else None
+            if row is None: return None
+            result=dict(row)
+            if self.codec is not None:
+                result['payload']=self.codec.open(result['payload'],result['body_sha256'])
+            return result
         finally:
             db.close()
 
