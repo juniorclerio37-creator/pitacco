@@ -390,27 +390,49 @@ p.write_text(s,encoding='utf-8')
 # Read-only native partner status, scoped to the current merchant board.
 p=pathlib.Path('web/Pedidos.jsx')
 s=p.read_text(encoding='utf-8')
-replace_prod99("import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment}","import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots}")
+replace_prod99("import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment}","import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots,native99FoodBoardStage}")
 replace_prod99("function DeliveryBadge({order,delivery}){","function DeliveryBadge({order,delivery,partnerSnapshot}){\n const partnerLabel=partnerStatusLabel(order,partnerSnapshot);\n if(partnerLabel)return <span className=\"pedidos-delivery-badge\" data-delivery=\"partner\"><Bike size={15} aria-hidden=\"true\"/>{partnerLabel}</span>;")
 replace_prod99(" const [actingOrder,setActingOrder]=useState(null);",""" const [partnerView,setPartnerView]=useState({store:null,key:'',rows:{}});
- const partnerKey=orders.filter(o=>o.store_id===storeId&&native99FoodLogistics(o)==='marketplace').map(o=>o.id).sort().slice(0,100).join(',');
+ const partnerKey=[...new Set(orders.filter(o=>o.store_id===storeId&&o.status==='accepted'&&o.preparation_status!=='completed'&&native99FoodLogistics(o)==='marketplace').map(o=>o.id))].sort().join(',');
  useEffect(()=>{
   let stopped=false,running=false;
-  setPartnerView({store:storeId,key:partnerKey,rows:{}});
-  if(!client||!storeId||!partnerKey)return;
+  if(!client||!storeId||!partnerKey){setPartnerView({store:storeId,key:partnerKey,rows:{}});return;}
   const ids=partnerKey.split(',');
   async function refreshPartner(){
    if(stopped||running)return;running=true;
    try{
-    const {data,error}=await client.rpc('pitacco_99food_partner_statuses',{p_store:storeId,p_orders:ids});
-    if(!stopped)setPartnerView({store:storeId,key:partnerKey,rows:error?{}:scopedPartnerSnapshots(data,ids)});
-   }catch{if(!stopped)setPartnerView({store:storeId,key:partnerKey,rows:{}})}finally{running=false}
+    const rows=[];
+    for(let i=0;i<ids.length;i+=100){
+     const {data,error}=await client.rpc('pitacco_99food_partner_statuses',{p_store:storeId,p_orders:ids.slice(i,i+100)});
+     if(stopped||error||!Array.isArray(data))return;
+     rows.push(...data);
+    }
+    if(!stopped)setPartnerView({store:storeId,key:partnerKey,rows:scopedPartnerSnapshots(rows,ids)});
+   }catch{}finally{running=false}
   }
-  void refreshPartner();const timer=setInterval(refreshPartner,5000);
-  return()=>{stopped=true;clearInterval(timer)};
+  const visible=()=>{if(document.visibilityState==='visible')void refreshPartner()};
+  void refreshPartner();const timer=setInterval(visible,3000);
+  document.addEventListener('visibilitychange',visible);window.addEventListener('focus',visible);
+  return()=>{stopped=true;clearInterval(timer);document.removeEventListener('visibilitychange',visible);window.removeEventListener('focus',visible)};
  },[client,storeId,partnerKey]);
- const partnerFor=id=>partnerView.store===storeId&&partnerView.key===partnerKey?partnerView.rows[id]:null;
+ const requestedPartnerIds=useMemo(()=>new Set(partnerKey.split(',')),[partnerKey]);
+ const partnerFor=id=>partnerView.store===storeId&&requestedPartnerIds.has(id)?partnerView.rows[id]:null;
+ const stage=useMemo(()=>o=>native99FoodBoardStage(o,baseStage(o),partnerFor(o?.id)),[baseStage,partnerView,storeId,requestedPartnerIds]);
  const [actingOrder,setActingOrder]=useState(null);""")
 replace_prod99("<DeliveryBadge order={o} delivery={delivery}/>","<DeliveryBadge order={o} delivery={delivery} partnerSnapshot={partnerFor(o.id)}/>")
 replace_prod99("<DeliveryBadge order={current} delivery={currentDelivery}/>","<DeliveryBadge order={current} delivery={currentDelivery} partnerSnapshot={partnerFor(current.id)}/>")
+p.write_text(s,encoding='utf-8')
+
+# Native partner state must drive the board, not just its badge. Apply after
+# all historical anchors to preserve the established iFood and own-delivery rules.
+replace_prod99(",stage,onAccept,",",stage:baseStage,onAccept,")
+replace_prod99("stage(o)==='ready'&&(delivery?.logistics_provider==='marketplace'||native99FoodLogistics(o)==='marketplace')&&(o.source!=='ifood'","stage(o)==='ready'&&(delivery?.logistics_provider==='marketplace'||native99FoodLogistics(o)==='marketplace')&&!partnerStatusLabel(o,partnerFor(o.id))&&(o.source!=='ifood'")
+replace_prod99("stage(current)==='ready'&&(currentDelivery?.logistics_provider==='marketplace'||native99FoodLogistics(current)==='marketplace')","stage(current)==='ready'&&(currentDelivery?.logistics_provider==='marketplace'||native99FoodLogistics(current)==='marketplace')&&!partnerStatusLabel(current,partnerFor(current.id))")
+p.write_text(s,encoding='utf-8')
+
+# A confirmed native completion is durable and must survive a reload even when
+# no local courier record exists. Do not infer completion from kitchen Ready.
+p=pathlib.Path('web/orderBoard.mjs')
+s=p.read_text(encoding='utf-8')
+replace_prod99(" // The kitchen finishing preparation MUST NOT mark a delivery as completed."," // Native 99Food partner completion has an official, durable receipt marker.\n if(order.source==='99food'&&order.status==='accepted'&&order.preparation_status==='completed'&&order.receipt?.environment==='production'&&order.receipt?.provider_sandbox===false&&order.receipt?.is_test===false&&order.receipt?.test===false&&order.receipt?.logistics==='marketplace'&&order.receipt?.provider_status===600&&order.receipt?.provider_native_completion_confirmed_at&&!delivery)return 'completed';\n // The kitchen finishing preparation MUST NOT mark a delivery as completed.")
 p.write_text(s,encoding='utf-8')

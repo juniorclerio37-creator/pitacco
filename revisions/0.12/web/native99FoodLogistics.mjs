@@ -45,3 +45,15 @@ export function scopedPartnerSnapshots(rows,ids){
  }
  return out;
 }
+
+ // Only the authenticated, store-scoped native snapshot can advance the board.
+ // Provider order status 400 alone is NOT proof of physical collection.
+export function native99FoodBoardStage(order,baseStage,snapshot){
+ if(!['preparing','ready','delivery'].includes(baseStage)||order?.status!=='accepted'||!partnerStatusLabel(order,snapshot))return baseStage;
+ if(snapshot.state==='delivered'&&snapshot.provider_order_status===600)return 'completed';
+ if(![100,200,400,500].includes(snapshot.provider_order_status))return baseStage;
+ if((snapshot.state==='in_delivery'&&snapshot.provider_delivery_status===140)||
+    (snapshot.state==='customer_arrived'&&snapshot.provider_delivery_status===150)||
+    (snapshot.state==='checking'&&snapshot.provider_delivery_status===160))return 'delivery';
+ return baseStage;
+}

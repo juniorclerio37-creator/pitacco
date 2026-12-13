@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {native99FoodLogistics,native99FoodBadge,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots} from '../native99FoodLogistics.mjs';
+import {native99FoodLogistics,native99FoodBadge,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots,native99FoodBoardStage} from '../native99FoodLogistics.mjs';
 const order=logistics=>({source:'99food',receipt:{environment:'production',provider_sandbox:false,is_test:false,test:false,logistics}});
 test('native partner stays partner even with conflicting own delivery row',()=>{
  const o=order('marketplace');
@@ -34,4 +34,27 @@ test('partner result is limited to requested IDs and duplicate conflicts fail cl
  assert.deepEqual({...scopedPartnerSnapshots([a,b,{order_id:'other'}],['a'])},{a});
  assert.deepEqual({...scopedPartnerSnapshots([a,{...a,state:'delivered'},b],['a','b'])},{b});
  assert.deepEqual({...scopedPartnerSnapshots(null,['a'])},{});
+});
+
+test('native delivery advances only on confirmed physical pickup and preserves terminal stages',()=>{
+ const o={...order('marketplace'),id:'real-order',status:'accepted'};
+ const snap=(state,delivery,status=400)=>({order_id:o.id,state,provider_delivery_status:delivery,provider_order_status:status});
+ assert.equal(native99FoodBoardStage(o,'ready',snap('courier_on_way',120)),'ready');
+ assert.equal(native99FoodBoardStage(o,'ready',snap('courier_arrived',130)),'ready');
+ assert.equal(native99FoodBoardStage(o,'ready',snap('in_delivery',140)),'delivery');
+ assert.equal(native99FoodBoardStage(o,'preparing',snap('in_delivery',140)),'delivery');
+ assert.equal(native99FoodBoardStage(o,'ready',snap('customer_arrived',150,500)),'delivery');
+ assert.equal(native99FoodBoardStage(o,'ready',snap('checking',160,500)),'delivery');
+ assert.equal(native99FoodBoardStage(o,'ready',snap('in_delivery',130)),'ready');
+ assert.equal(native99FoodBoardStage(o,'ready',snap('in_delivery',140,921)),'ready');
+ assert.equal(native99FoodBoardStage(o,'delivery',snap('delivered',160,600)),'completed');
+ assert.equal(native99FoodBoardStage(o,'delivery',snap('delivered',160,400)),'delivery');
+ for(const terminal of ['completed','cancelled','rejected'])
+  assert.equal(native99FoodBoardStage(o,terminal,snap('in_delivery',140)),terminal);
+ assert.equal(native99FoodBoardStage(o,'ready',{...snap('in_delivery',140),order_id:'another'}),'ready');
+ assert.equal(native99FoodBoardStage({...o,receipt:{...o.receipt,logistics:'loja'}},'ready',snap('in_delivery',140)),'ready');
+ assert.equal(native99FoodBoardStage({...o,receipt:{...o.receipt,is_test:true}},'ready',snap('in_delivery',140)),'ready');
+ assert.equal(native99FoodBoardStage({...o,source:'ifood'},'ready',snap('in_delivery',140)),'ready');
+ assert.equal(native99FoodBoardStage({...o,status:'pending'},'analysis',snap('in_delivery',140)),'analysis');
+ assert.equal(native99FoodBoardStage(o,'ready',null),'ready');
 });
