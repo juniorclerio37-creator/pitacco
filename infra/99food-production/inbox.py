@@ -125,3 +125,29 @@ class Inbox:
             return result
         finally:
             db.close()
+
+    def pending_order(self):
+        """Single consumer only; the host worker holds an exclusive flock."""
+        db=self._connect()
+        try:
+            db.row_factory=sqlite3.Row
+            row=db.execute("SELECT * FROM production_inbox WHERE state='pending' AND event_type='orderNew' ORDER BY received_at,body_sha256 LIMIT 1").fetchone()
+            return dict(row) if row is not None else None
+        finally:
+            db.close()
+
+    def finish_order(self,digest,state):
+        import re
+        if not isinstance(digest,str) or not re.fullmatch("[a-f0-9]{64}",digest) or state not in ("done","review"):
+            raise ValueError("invalid_disposition")
+        db=self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            count=db.execute("UPDATE production_inbox SET state=? WHERE body_sha256=? AND event_type='orderNew' AND state='pending'",(state,digest)).rowcount
+            db.commit()
+            return count==1
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
