@@ -28,4 +28,4 @@ export async function relay(request,fetcher=fetch){
   return reply(503,"receiver unavailable");
  }catch{return reply(503,"receiver unavailable")}
 }
-export default {fetch:relay};
+export default {fetch(request){return relay(request)}};
