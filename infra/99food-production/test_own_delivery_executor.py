@@ -1,5 +1,5 @@
 import unittest
-from own_delivery_executor import execute_own_delivery
+from own_delivery_executor import execute_own_delivery, recover_own_delivery
 from test_own_delivery_plan import state, DID, CID, NOW
 from test_order_actions import detail
 
@@ -72,6 +72,24 @@ class ExecutorTests(unittest.TestCase):
         self.assertIn("track",a.calls)
         self.assertNotIn("commit",a.calls)
         self.assertEqual(a.calls.count("get"),1)
+
+    def test_recovery_get_only(self):
+        a=Adapter(500,600)
+        a.responses=[detail(600)]
+        from test_project_order import ORDER
+        proof={"id":RID,"action":"verify_code","state":"acknowledged","provider_errno":0,
+               "delivery_id":DID,"actor_id":CID,"external_order_id":str(ORDER)}
+        a.recovery_context=lambda *args: proof
+        self.assertEqual(recover_own_delivery(DID,CID,a,enabled=True,clock=lambda:NOW),
+                         {"status":"confirmed","provider_status":600})
+        self.assertEqual(a.calls,["get","commit"])
+        a.calls.clear()
+        proof["state"]="uncertain"
+        self.assertEqual(recover_own_delivery(DID,CID,a,enabled=True,clock=lambda:NOW),{"status":"review"})
+        self.assertEqual(a.calls,[])
+        proof["state"]="committed";proof["proof_confirmed"]=True
+        self.assertEqual(recover_own_delivery(DID,CID,a,enabled=True,clock=lambda:NOW)["status"],"confirmed")
+        self.assertEqual(a.calls,[])
 
 if __name__=="__main__":
     unittest.main()
