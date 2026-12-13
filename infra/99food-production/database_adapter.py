@@ -8,6 +8,26 @@ import subprocess
 import uuid
 from verify_event import APP_SHOP_ID
 
+# Restrict payload logging only on the short-lived admission connection.
+# Do not alter server/role/database defaults or suppress ordinary errors.
+BASE_PGOPTIONS="-c statement_timeout=8000 -c lock_timeout=2000"
+ADMISSION_PGOPTIONS=BASE_PGOPTIONS+(
+    " -c log_statement=ddl -c log_min_duration_statement=-1"
+    " -c log_min_duration_sample=-1 -c log_parameter_max_length=0"
+    " -c log_parameter_max_length_on_error=0 -c log_error_verbosity=terse"
+    " -c pgaudit.log=none -c auto_explain.log_min_duration=-1"
+)
+ADMISSION_LOG_SAFE=(
+    "current_setting('log_statement') IN ('none','ddl') "
+    "AND current_setting('log_min_duration_statement')='-1' "
+    "AND coalesce(current_setting('log_min_duration_sample',true),'-1')='-1' "
+    "AND current_setting('log_parameter_max_length')='0' "
+    "AND current_setting('log_parameter_max_length_on_error')='0' "
+    "AND current_setting('log_error_verbosity')='terse' "
+    "AND coalesce(current_setting('pgaudit.log',true),'none') IN ('','none') "
+    "AND coalesce(current_setting('auto_explain.log_min_duration',true),'-1')='-1'"
+)
+
 def uid(value):
     if not isinstance(value,str) or str(uuid.UUID(value))!=value:
         raise ValueError("invalid_uuid")
@@ -21,10 +41,10 @@ class Database:
             raise ValueError("invalid_statement")
         return self._execute(sql+"\n")
 
-    def _execute(self,script):
+    def _execute(self,script,*,private_admission=False):
         try:
             p=self.run(["docker","exec","-i","-e",
-                "PGOPTIONS=-c statement_timeout=8000 -c lock_timeout=2000",
+                "PGOPTIONS="+(ADMISSION_PGOPTIONS if private_admission else BASE_PGOPTIONS),
                 "supabase-db","psql","-X","-w","-qAt","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1"],
                 input=script,text=True,capture_output=True,timeout=12,check=True)
             return json.loads(p.stdout)
@@ -146,20 +166,20 @@ class Database:
         # Check the policy in the SAME connection that submits the bound values.
         # Keep DDL logging and ordinary error reporting enabled.
         script=(
-            "SELECT (current_setting('log_statement') IN ('none','ddl') "
-            "AND current_setting('log_min_duration_statement')='-1' "
-            "AND coalesce(current_setting('log_min_duration_sample',true),'-1')='-1' "
-            "AND current_setting('log_parameter_max_length_on_error')='0' "
-            "AND coalesce(current_setting('pgaudit.log',true),'none') IN ('','none') "
-            "AND coalesce(current_setting('auto_explain.log_min_duration',true),'-1')='-1') AS safe\n"
+            "SELECT ("+ADMISSION_LOG_SAFE+") AS safe\n"
             "\\gset\n\\if :safe\n"
             "SELECT pitacco_private.food99_production_admit($1::uuid,$2::uuid,$3::text,$4::bigint,convert_from(decode($5::text,'base64'),'UTF8')::jsonb)\n"
             "\\bind '"+store+"' '"+request+"' '"+digest+"' '"+str(timestamp)+"' '"+payload+"'\n"
             "\\g\n\\else\nSELECT jsonb_build_object('status','logging_blocked');\n\\endif\n"
         )
-        result=self._execute(script)
+        result=self._execute(script,private_admission=True)
         if result=={"status":"logging_blocked"}:raise RuntimeError("database_payload_logging_not_safe")
         return result
+    def admission_privacy_ready(self):
+        # Synthetic, read-only probe on the identical connection profile.
+        return self._execute("SELECT to_jsonb(("+ADMISSION_LOG_SAFE+"))\n",
+                             private_admission=True) is True
+
     def admitted(self,order_id,request_id):
         from verify_event import exact_id
         oid=exact_id(order_id)
