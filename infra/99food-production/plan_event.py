@@ -8,6 +8,7 @@ import hashlib
 import json
 from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, unique_object
 from project_order import project
+from partner_logistics import partner_status
 
 
 def plan_event(row, reader):
@@ -26,7 +27,9 @@ def plan_event(row, reader):
     oid=exact_id(row.get("order_id"))
     if exact_id(event["data"]["order_id"])!=oid:
         raise ValueError("order_scope")
-    projection=project(reader.detail(oid),oid)
+    response=reader.detail(oid)
+    projection=project(response,oid)
+    partner=partner_status(event,response) if kind=='deliveryStatus' else None
     # Even a signed Ready event plus provider 400 does NOT prove a local
     # pickup. Terminal conflicts and financial effects require reconciliation.
     if projection["terminal"]:
@@ -37,4 +40,4 @@ def plan_event(row, reader):
         disposition="preview"
     return {"disposition":disposition,"projection":projection,
             "operational_write_allowed":False,
-            "never_infer_courier_departure":True}
+            "never_infer_courier_departure":True,"partner_logistics":partner}
