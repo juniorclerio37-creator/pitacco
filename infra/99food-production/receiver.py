@@ -20,6 +20,7 @@ class Receiver(ThreadingMixIn,HTTPServer):
         if addr[0]!="127.0.0.1":raise ValueError("loopback_required")
         if not isinstance(relay_key,str) or not re.fullmatch("[a-f0-9]{64}",relay_key):raise ValueError("relay_key_required")
         self.inbox=inbox;self.secret=secret;self.relay_key=relay_key
+        if enabled is True and getattr(inbox,'codec',None) is None:raise ValueError('encrypted_inbox_required')
         self.enabled=enabled is True
         self.slots=threading.BoundedSemaphore(8)
         super().__init__(addr,Handler)
@@ -64,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
         key=self.single("X-Pitacco-Production-Relay")
         if not isinstance(key,str) or not hmac.compare_digest(key,self.server.relay_key):
             return self.reply(403,1,"forbidden")
-        if not self.server.enabled:
+        if not self.server.enabled or getattr(self.server.inbox,'codec',None) is None:
             return self.reply(503,1,"disabled")
         if self.headers.get_all("Transfer-Encoding") or self.headers.get_all("Content-Encoding"):
             return self.reply(400,1,"invalid encoding")
