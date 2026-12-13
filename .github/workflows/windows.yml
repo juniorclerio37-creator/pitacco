@@ -145,7 +145,13 @@ jobs:
           assert '*' not in directives['connect-src']
           assert directives['object-src'] == ["'none'"]
           assert directives['default-src'] == ["'self'"]
-          assert config['version'] == '0.12.70'
+          import ast
+          tree = ast.parse(Path('scripts/configure-windows-vps.py').read_text(encoding='utf-8'))
+          versions = [n.value.value for n in tree.body if isinstance(n, ast.Assign)
+                      and any(isinstance(t, ast.Name) and t.id == 'version' for t in n.targets)
+                      and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)]
+          assert len(versions) == 1, 'Expected one target Windows version'
+          assert config['version'] == versions[0], 'Windows version mismatch'
           print('CSP production endpoint, WebSocket and security restrictions validated.')
       - name: Instalador NSIS
         env:
@@ -391,7 +397,7 @@ jobs:
           tag=os.environ['PITACCO_TAG']
           signature=Path('release-ready/Pitacco-Windows-Setup.exe.sig').read_text(encoding='utf-8').strip()
           version=Path('release-ready/WINDOWS-VERSION.txt').read_text(encoding='ascii').strip()
-          manifest={'version':version,'notes':'Atualização Pitacco Windows: alerta opcional de entrega pela loja na nota padrão, compartilhado entre os dispositivos.',
+          manifest={'version':version,'notes':'Atualização Pitacco Windows: melhorias de recebimento e impressão de pedidos 99Food com logística da plataforma.',
              'platforms':{'windows-x86_64':{
                  'url':f'https://github.com/juniorclerio37-creator/pitacco/releases/download/{tag}/Pitacco-Windows-Setup.exe',
                  'signature':signature}}}
