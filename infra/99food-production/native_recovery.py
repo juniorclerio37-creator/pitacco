@@ -5,6 +5,7 @@ physical progress. No provider POST, no admission, no courier creation.
 """
 import time
 from plan_event import plan_event
+from partner_reconciliation import persist_rider
 from project_order import request_id, CANCELLED
 from verify_event import APP_SHOP_ID, decode_event, exact_id, reject_test_marker
 
@@ -69,4 +70,7 @@ def recover(inbox,db,reader,*,clock=time.time):
     partner=plan["partner_logistics"]
     if partner is None:
         return {"status":"review"}
-    return {"status":db.record_partner(oid,rid,ts,partner["provider_delivery_status"],status,int(observed))}
+    result=db.record_partner(oid,rid,ts,partner["provider_delivery_status"],status,int(observed))
+    if result in ("advance","duplicate","stale"):
+        persist_rider(db,oid,rid,ts,partner,int(observed),event)
+    return {"status":result}
