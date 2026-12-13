@@ -385,3 +385,32 @@ for name in ('o','current'):
 replace_prod99("stage(o)==='preparing'&&<button type=\"button\" className=\"primary pedidos-step-button\"","stage(o)==='preparing'&&(o.receipt?.environment!=='production'||o.source!=='99food'||production99Allowed(o.id))&&<button type=\"button\" className=\"primary pedidos-step-button\"")
 replace_prod99("stage(current)==='preparing'&&current.status==='accepted'&&<button className=\"primary\"","stage(current)==='preparing'&&current.status==='accepted'&&(current.receipt?.environment!=='production'||current.source!=='99food'||production99Allowed(current.id))&&<button className=\"primary\"")
 p.write_text(s,encoding='utf-8')
+
+
+# Read-only native partner status, scoped to the current merchant board.
+p=pathlib.Path('web/Pedidos.jsx')
+s=p.read_text(encoding='utf-8')
+replace_prod99("import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment}","import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots}")
+replace_prod99("function DeliveryBadge({order,delivery}){","function DeliveryBadge({order,delivery,partnerSnapshot}){\n const partnerLabel=partnerStatusLabel(order,partnerSnapshot);\n if(partnerLabel)return <span className=\"pedidos-delivery-badge\" data-delivery=\"partner\"><Bike size={15} aria-hidden=\"true\"/>{partnerLabel}</span>;")
+replace_prod99(" const [actingOrder,setActingOrder]=useState(null);",""" const [partnerView,setPartnerView]=useState({store:null,key:'',rows:{}});
+ const partnerKey=orders.filter(o=>o.store_id===storeId&&native99FoodLogistics(o)==='marketplace').map(o=>o.id).sort().slice(0,100).join(',');
+ useEffect(()=>{
+  let stopped=false,running=false;
+  setPartnerView({store:storeId,key:partnerKey,rows:{}});
+  if(!client||!storeId||!partnerKey)return;
+  const ids=partnerKey.split(',');
+  async function refreshPartner(){
+   if(stopped||running)return;running=true;
+   try{
+    const {data,error}=await client.rpc('pitacco_99food_partner_statuses',{p_store:storeId,p_orders:ids});
+    if(!stopped)setPartnerView({store:storeId,key:partnerKey,rows:error?{}:scopedPartnerSnapshots(data,ids)});
+   }catch{if(!stopped)setPartnerView({store:storeId,key:partnerKey,rows:{}})}finally{running=false}
+  }
+  void refreshPartner();const timer=setInterval(refreshPartner,5000);
+  return()=>{stopped=true;clearInterval(timer)};
+ },[client,storeId,partnerKey]);
+ const partnerFor=id=>partnerView.store===storeId&&partnerView.key===partnerKey?partnerView.rows[id]:null;
+ const [actingOrder,setActingOrder]=useState(null);""")
+replace_prod99("<DeliveryBadge order={o} delivery={delivery}/>","<DeliveryBadge order={o} delivery={delivery} partnerSnapshot={partnerFor(o.id)}/>")
+replace_prod99("<DeliveryBadge order={current} delivery={currentDelivery}/>","<DeliveryBadge order={current} delivery={currentDelivery} partnerSnapshot={partnerFor(current.id)}/>")
+p.write_text(s,encoding='utf-8')
