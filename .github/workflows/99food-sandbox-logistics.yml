@@ -8,6 +8,8 @@ on:
       - 'docs/sql/99food-sandbox-departure-journal.sql'
       - 'docs/sql/99food-sandbox-departure-token.sql'
       - 'docs/sql/99food-sandbox-tracking.sql'
+      - 'docs/sql/99food-sandbox-arrival-probe.sql'
+      - 'supabase/functions/_shared/99food-sandbox-arrival-probe.mjs'
       - 'supabase/functions/_shared/99food-sandbox-tracking-worker.mjs'
       - 'supabase/functions/_shared/99food-sandbox-departure-adapter.mjs'
       - 'supabase/functions/_shared/99food-sandbox-preparation-adapter.mjs'
