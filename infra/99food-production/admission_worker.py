@@ -40,7 +40,14 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time, recov
         p=project(detail,oid)
         if p["mode"]=="platform":
             return prepare_platform_receipt(detail,oid,raw)
-        if p["mode"]=="own" and (p["price_cents"]["items_discount"]!=0 or p["price_cents"]["delivery_discount"]!=0 or p["provider_status"]==200 or (p["payment_method"]==1 and p["collection_cents"] not in (None,0))):
+        if p["mode"]=="own":
+            # Preserve the validated old exact no-promotion contract. If that
+            # contract does not fit, use original+fresh reconciliation for
+            # promotions, alternate totals and externally accepted orders.
+            if p["provider_status"]==100:
+                legacy=prepare_receipt(detail,oid)
+                if legacy["receipt"] is not None and not legacy["review"]:
+                    return legacy
             return prepare_verified_own(detail,oid,raw)
         return prepare_receipt(detail,oid)
     candidate=prepare(reader.detail(oid))
