@@ -50,14 +50,22 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time, recov
                     return legacy
             return prepare_verified_own(detail,oid,raw)
         return prepare_receipt(detail,oid)
-    candidate=prepare(reader.detail(oid))
+    detail=reader.detail(oid)
+    try:
+        candidate=prepare(detail)
+    except ValueError:
+        return {"status":"review","reason":"receipt_not_verified"}
     if candidate["review"] or candidate["receipt"] is None:
         return {"status":"review","reason":"receipt_not_verified"}
     status=candidate["receipt"]["provider_status"]
     recovered=status==200 and (candidate["receipt"].get("provider_verified_own") is True or candidate["receipt"].get("provider_verified_platform") is True)
     if status!=100 and not recovered:
         return {"status":"review","reason":"not_new"}
-    fresh=prepare(reader.detail(oid))
+    detail=reader.detail(oid)
+    try:
+        fresh=prepare(detail)
+    except ValueError:
+        return {"status":"review","reason":"provider_detail_changed"}
     if fresh!=candidate:
         return {"status":"review","reason":"provider_detail_changed"}
     observed=int(now())
