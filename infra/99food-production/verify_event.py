@@ -52,6 +52,21 @@ def reject_test_marker(obj):
             raise InvalidEvent("test_or_unknown_environment")
 
 
+def decode_event(raw):
+    """Decode a verified raw envelope; official data may be an object or JSON string."""
+    try:
+        event=json.loads(raw.decode("utf-8"),object_pairs_hook=unique_object,parse_constant=invalid_constant)
+        if not isinstance(event,dict):
+            raise InvalidEvent("invalid_envelope")
+        if isinstance(event.get("data"),str):
+            event["data"]=json.loads(event["data"],object_pairs_hook=unique_object,parse_constant=invalid_constant)
+        if not isinstance(event.get("data"),dict):
+            raise InvalidEvent("invalid_data")
+        return event
+    except (ValueError,RecursionError,UnicodeError) as exc:
+        raise InvalidEvent("invalid_json") from exc
+
+
 def verify(raw, signature, secret):
     if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BODY:
         raise InvalidEvent("invalid_body")
@@ -64,11 +79,7 @@ def verify(raw, signature, secret):
     expected = hashlib.md5(raw + secret).hexdigest()
     if not hmac.compare_digest(expected, signature.lower()):
         raise InvalidEvent("invalid_signature")
-    try:
-        event = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
-                           parse_constant=invalid_constant)
-    except (ValueError, RecursionError, UnicodeError) as exc:
-        raise InvalidEvent("invalid_json") from exc
+    event = decode_event(raw)
     if not isinstance(event, dict) or exact_id(event.get("app_id")) != APP_ID:
         raise InvalidEvent("app_scope")
     if event.get("app_shop_id") != APP_SHOP_ID:
