@@ -73,4 +73,31 @@ begin
  return 'advance';
 end $partner$;
 revoke all on function pitacco_private.food99_production_record_partner(text,uuid,bigint,integer,integer,bigint) from public,anon,authenticated,service_role;
+
+-- Read-only, bounded projection for the merchant panel. No courier PII,
+-- raw webhook, payment data or operational controls are exposed.
+create or replace function public.pitacco_99food_partner_statuses(p_store uuid,p_orders uuid[])
+returns jsonb language plpgsql stable security definer set search_path='' as $read$
+begin
+ if auth.uid() is null or p_store is null or public.is_store_manager(p_store) is not true then
+  raise exception 'Loja indisponível' using errcode='42501';
+ end if;
+ if coalesce(cardinality(p_orders),0)>100 then raise exception '99FOOD_BATCH_LIMIT';end if;
+ return coalesce((select jsonb_agg(jsonb_build_object(
+  'order_id',x.order_id,'state',x.state,'provider_order_status',x.provider_order_status,
+  'provider_delivery_status',x.provider_delivery_status,'observed_at',x.observed_at)
+  order by x.order_id)
+ from pitacco_private.food99_production_partner_status x
+ join pitacco_private.food99_production_admissions a on a.order_id=x.order_id
+ join public.orders o on o.id=a.order_id and o.store_id=a.store_id and o.request_id=a.request_id
+ join pitacco_private.food99_production_pilot p on p.store_id=a.store_id and p.enabled and p.partner_status_enabled
+ where a.store_id=p_store and a.order_id=any(p_orders) and o.source='99food'
+ and o.created_at>=p.cutover_at and o.receipt->>'external_order_id'=a.provider_order_id
+ and o.receipt->>'environment'='production' and o.receipt->>'logistics'='marketplace'
+ and o.receipt->'provider_sandbox'='false'::jsonb and o.receipt->'is_test'='false'::jsonb
+ and o.receipt->'test'='false'::jsonb),'[]'::jsonb);
+end $read$;
+revoke all on function public.pitacco_99food_partner_statuses(uuid,uuid[]) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_99food_partner_statuses(uuid,uuid[]) to authenticated;
+
 commit;
