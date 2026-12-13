@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {native99FoodLogistics,native99FoodBadge,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots,native99FoodBoardStage} from '../native99FoodLogistics.mjs';
+import {native99FoodLogistics,native99FoodBadge,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots,native99FoodBoardStage,native99FoodRider} from '../native99FoodLogistics.mjs';
 const order=logistics=>({source:'99food',receipt:{environment:'production',provider_sandbox:false,is_test:false,test:false,logistics}});
 test('native partner stays partner even with conflicting own delivery row',()=>{
  const o=order('marketplace');
@@ -57,4 +57,16 @@ test('native delivery advances only on confirmed physical pickup and preserves t
  assert.equal(native99FoodBoardStage({...o,source:'ifood'},'ready',snap('in_delivery',140)),'ready');
  assert.equal(native99FoodBoardStage({...o,status:'pending'},'analysis',snap('in_delivery',140)),'analysis');
  assert.equal(native99FoodBoardStage(o,'ready',null),'ready');
+});
+
+test('active 99Food rider is visible only for the same native active order',()=>{
+ const o={...order('marketplace'),id:'one',status:'accepted'};
+ const s={order_id:'one',state:'in_delivery',provider_order_status:400,rider_name:'Test Rider',rider_phone:'+5511999999999'};
+ assert.deepEqual(native99FoodRider(o,s),{name:'Test Rider',phone:'+5511999999999'});
+ assert.equal(native99FoodRider(o,{...s,order_id:'other'}),null);
+ assert.equal(native99FoodRider(o,{...s,state:'reassigning'}),null);
+ assert.equal(native99FoodRider(o,{...s,state:'delivered',provider_order_status:600}),null);
+ assert.equal(native99FoodRider({...o,preparation_status:'completed'},s),null);
+ assert.equal(native99FoodRider({...o,receipt:{...o.receipt,logistics:'loja'}},s),null);
+ assert.deepEqual(native99FoodRider(o,{...s,rider_phone:'javascript:bad'}),{name:'Test Rider',phone:''});
 });
