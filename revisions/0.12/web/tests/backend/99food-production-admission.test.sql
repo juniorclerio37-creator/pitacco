@@ -191,5 +191,17 @@ begin
  assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts+2,160,600,ts)='duplicate';
  assert (select status='pending' and gross=34.5 from public.orders where id=partner);
  assert (select status='pendente' and courier_id is null from public.deliveries where order_id=partner);
+ -- Read-only manager access: only this tenant and explicitly requested orders.
+ assert not has_function_privilege('anon','public.pitacco_99food_partner_statuses(uuid,uuid[])','EXECUTE');
+ assert has_function_privilege('authenticated','public.pitacco_99food_partner_statuses(uuid,uuid[])','EXECUTE');
+ assert public.pitacco_99food_partner_statuses(s,array[o])='[]'::jsonb;
+ assert jsonb_array_length(public.pitacco_99food_partner_statuses(s,array[partner]))=1;
+ assert public.pitacco_99food_partner_statuses(s,array[partner])->0->>'state'='delivered';
+ begin
+  perform public.pitacco_99food_partner_statuses(other,array[partner]);
+  raise exception 'TEST cross tenant partner snapshot';
+ exception when insufficient_privilege then null;end;
+ update pitacco_private.food99_production_pilot set partner_status_enabled=false where store_id=s;
+ assert public.pitacco_99food_partner_statuses(s,array[partner])='[]'::jsonb;
 end $test$;
 rollback;
