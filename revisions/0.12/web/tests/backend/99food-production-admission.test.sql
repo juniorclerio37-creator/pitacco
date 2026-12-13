@@ -61,6 +61,9 @@ begin
  assert not has_function_privilege('authenticated','pitacco_private.food99_production_reserve(uuid)','EXECUTE');
  assert not has_table_privilege('authenticated','pitacco_private.food99_production_actions','INSERT');
  perform set_config('request.jwt.claim.sub',u::text,true);
+ assert public.pitacco_99food_production_capabilities(s,array[o])='[]'::jsonb;
+ update pitacco_private.food99_production_pilot set actions_enabled=true where store_id=s;
+ assert public.pitacco_99food_production_capabilities(s,array[o])=jsonb_build_array(o);
  assert public.pitacco_99food_production_request(o,'confirm')->>'status'='queued';
  assert public.pitacco_99food_production_request(o,'confirm')->>'status'='queued';
  select id into action_id from pitacco_private.food99_production_actions where order_id=o and action='confirm';
