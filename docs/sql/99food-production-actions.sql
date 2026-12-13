@@ -141,4 +141,43 @@ begin
  return found;
 end $record$;
 revoke all on function pitacco_private.food99_production_reserve(uuid),pitacco_private.food99_production_record(uuid,text,integer) from public,anon,authenticated,service_role;
+-- Commit only after an acknowledged action AND a fresh scoped provider read.
+-- Cancellation and delivery effects are kept for a dedicated custody/refund
+-- reconciliation path; never close a courier route or issue a refund here.
+create or replace function pitacco_private.food99_production_commit_preparation(p_id uuid,p_status integer)
+returns boolean language plpgsql security invoker set search_path='' as $commit$
+declare q pitacco_private.food99_production_actions%rowtype; o public.orders%rowtype;
+begin
+ select * into q from pitacco_private.food99_production_actions where id=p_id;
+ if not found then return false;end if;
+ select * into o from public.orders where id=q.order_id and store_id=q.store_id for update;
+ if not found then return false;end if;
+ select * into q from pitacco_private.food99_production_actions where id=p_id for update;
+ if q.state='committed' then return q.provider_status is not distinct from p_status;end if;
+ if q.state<>'acknowledged' or q.provider_errno is distinct from 0 or q.acknowledged_at is null
+ or o.source is distinct from '99food' or o.receipt->>'environment' is distinct from 'production'
+ or o.receipt->'provider_sandbox' is distinct from 'false'::jsonb
+ or o.receipt->'is_test' is distinct from 'false'::jsonb or o.receipt->'test' is distinct from 'false'::jsonb
+ or not exists(select 1 from pitacco_private.food99_production_admissions a
+ where a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id and a.provider_order_id=o.receipt->>'external_order_id')
+ then return false;end if;
+ if q.action='confirm' and p_status=200 and o.status='pending' and o.preparation_status='preparing'
+ and o.receipt->'provider_status'='100'::jsonb then
+  update public.orders set status='accepted',accepted_at=clock_timestamp(),
+   receipt=receipt||jsonb_build_object('provider_status',200,'provider_accept_confirmed_at',clock_timestamp())
+  where id=o.id;
+ elsif q.action='ready' and p_status in (200,400,500) and o.status='accepted'
+ and o.preparation_status='preparing' and o.receipt->'provider_status'='200'::jsonb then
+  update public.orders set preparation_status='ready',
+   receipt=receipt||jsonb_build_object('provider_status',p_status,'provider_ready_confirmed_at',clock_timestamp())
+  where id=o.id;
+ else return false;end if;
+ insert into public.operation_audit(store_id,order_id,actor,action,details)
+ values(o.store_id,o.id,q.actor_id,'99food_production_'||q.action,
+ jsonb_build_object('journal_id',q.id,'provider_status',p_status,'request_origin',case when q.actor_id is null then 'automatic' else 'manual' end));
+ update pitacco_private.food99_production_actions set state='committed',provider_status=p_status,committed_at=clock_timestamp() where id=q.id;
+ return true;
+end $commit$;
+revoke all on function pitacco_private.food99_production_commit_preparation(uuid,integer) from public,anon,authenticated,service_role;
+
 commit;
