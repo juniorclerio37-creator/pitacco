@@ -62,6 +62,23 @@ class AdmissionWorkerTest(unittest.TestCase):
         self.assertEqual(self.calls[-1][4]["provider_status"],200)
         self.assertEqual(self.calls[-1][4]["provider_recovery_observed_epoch"],1797158691)
 
+    def test_offline_promotion_cash_and_card(self):
+        for channel in (153,154,262,263,264):
+            for free in (False,True):
+                r=self.paid_promoted(free)
+                o=r["data"]["order_info"]
+                o.update(pay_method=2,pay_channel=channel,pay_time=0,change_for=5000 if channel==153 else 0)
+                e=fixture(type="orderNew",data=r["data"],timestamp=self.row["provider_timestamp"])
+                raw=encoded(e)
+                self.row.update(payload=raw,body_sha256=hashlib.sha256(raw).hexdigest())
+                self.assertEqual(self.run_worker(Reader([r,r]))["status"],"admitted")
+                receipt=self.calls[-1][4]
+                self.assertEqual(receipt["amount_to_collect"],22.5 if free else 25.5)
+                self.assertEqual(receipt["payment_status"],"pending")
+                self.assertEqual(receipt["payment"],"CASH" if channel==153 else "card_on_delivery")
+                self.assertTrue(receipt["collect_on_delivery"])
+                self.assertEqual(receipt["change_for"] if channel==153 else receipt.get("change_for"),50 if channel==153 else None)
+
     def test_paid_conflicting_evidence_not_admitted(self):
         r=self.paid_promoted()
         r["data"]["order_info"]["price"]["customer_need_paying_money"]=1
