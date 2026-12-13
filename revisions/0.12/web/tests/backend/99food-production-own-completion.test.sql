@@ -21,8 +21,19 @@ begin
  values(o,s,'99Food','99food','accepted','ready',25,q,r);
  insert into pitacco_private.food99_production_admissions(store_id,provider_order_id,request_id,order_id,event_digest)
  values(s,r->>'external_order_id',q,o,repeat('e',64));
- insert into public.deliveries(id,store_id,order_id,courier_id,customer_name,address,status,source,logistics_provider,collected_at,arrived_at,requires_delivery_code,latitude,longitude)
- values(d,s,o,c,'Fixture','Fixture','retirada','99food','loja',now()-interval '5 minutes',now()-interval '1 minute',true,-22.74,-43.42);
+ insert into pitacco_private.food99_production_pilot(store_id,enabled,cutover_at,actions_enabled,delivery_enabled)
+ values(s,true,now()-interval '1 minute',true,true);
+ insert into public.deliveries(id,store_id,order_id,customer_name,address,status,source,logistics_provider,requires_delivery_code,latitude,longitude,deliver_by)
+ values(d,s,o,'Fixture','Fixture','pendente','99food','loja',true,-22.74,-43.42,now()+interval '1 hour');
+ begin
+  update public.deliveries set courier_id=c,status='atribuida' where id=d;
+  raise exception 'TEST dispatch without production ready journal';
+ exception when check_violation then null;end;
+ insert into pitacco_private.food99_production_actions(store_id,order_id,action,actor_id,state,provider_errno,provider_status,acknowledged_at,committed_at)
+ values(s,o,'ready',manager,'committed',0,400,now(),now());
+ update public.deliveries set courier_id=c,status='atribuida' where id=d;
+ update public.deliveries set status='aceita' where id=d;
+ update public.deliveries set status='retirada',collected_at=now()-interval '5 minutes',arrived_at=now()-interval '1 minute' where id=d;
  assert not has_function_privilege('authenticated','pitacco_private.food99_prod_own_commit_code(uuid,uuid,uuid,integer,bigint)','EXECUTE');
  begin
   update public.deliveries set status='entregue',delivery_code_verified_at=clock_timestamp() where id=d;
