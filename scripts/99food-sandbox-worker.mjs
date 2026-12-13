@@ -5,6 +5,7 @@
 import {execFileSync} from 'node:child_process';
 import {existsSync,lstatSync} from 'node:fs';
 import {processPreparationRequest} from '../supabase/functions/_shared/99food-sandbox-preparation-worker.mjs';
+import {processArrivalProbe} from '../supabase/functions/_shared/99food-sandbox-arrival-probe.mjs';
 import {processTrackingSample} from '../supabase/functions/_shared/99food-sandbox-tracking-worker.mjs';
 import {processDepartureIntent} from '../supabase/functions/_shared/99food-sandbox-departure-worker.mjs';
 import {createSandboxDepartureAdapter} from '../supabase/functions/_shared/99food-sandbox-departure-adapter.mjs';
@@ -86,6 +87,14 @@ try{
    if(!rows[0]?.id&&Number(p.queued)===0){
     const departure=await consumeDeparture();
     if(departure.status==='idle'){
+     if(logisticsEnabled&&process.env.PITACCO_99FOOD_ARRIVAL_PROBE==='true'){
+      for(const method of ['info','pretrack']){
+       const probe=await processArrivalProbe({enabled:true,pilotScope,query,getMasterKey,method});
+       if(probe.status!=='idle'&&probe.status!=='probe_deferred'){
+        console.log('99FOOD_ARRIVAL_PROBE',JSON.stringify(probe));process.exit(0);
+       }
+      }
+     }
      const tracking=logisticsEnabled?await processTrackingSample({enabled:true,pilotScope,query,getMasterKey}):{status:'idle'};
      if(tracking.status==='idle')console.log('FILA_VAZIA');
      else console.log('99FOOD_TRACKING_RESULT',tracking.status);
