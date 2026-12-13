@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 from database_adapter import Database
 from inbox import Inbox
+from event_codec import host_codec
 from admission_worker import process_new_order
 from project_order import request_id
 from provider_reader import ProductionReader
@@ -60,7 +61,7 @@ def main():
         if db.admission_enabled() is not True:
             print("99FOOD_PRODUCTION_INTAKE_DISABLED")
             return
-        inbox=Inbox(Path("/var/lib/pitacco-99food-production/inbox"))
+        inbox=Inbox(Path("/var/lib/pitacco-99food-production/inbox"),codec=host_codec())
         result=cycle(inbox,db,ProductionReader(lambda:token),enabled=True)
         print("99FOOD_PRODUCTION_INTAKE_"+result["status"].upper())
 
