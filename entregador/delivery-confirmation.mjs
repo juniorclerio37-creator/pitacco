@@ -264,34 +264,20 @@ function watchOfficialIfoodCompletion(ctx,delivery,onCheckCompletion,onMarketpla
  ctx.dlg.addEventListener("close",()=>clearTimeout(timer),{once:true});
 }
 function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteWithoutCode,onCheckCompletion,onMarketplaceConfirmed}){
- // Only the authenticated endpoint may authorize the 99Food PIN form.
- if(delivery.source==="99food"&&delivery.provider_code_enabled!==true&&typeof onCheckCompletion==="function"){
-  header(ctx,{kind:"code",title:"Consultando a 99Food",text:"Verificando se a confirmação oficial está disponível para esta entrega.",delivery});
-  ctx.setBusy(true);
-  void (async()=>{
-   let status;try{status=await onCheckCompletion();}catch{}
-   if(ctx.isClosed())return;
-   ctx.setBusy(false);
-   if(status==="confirmed"){
-    try{await onMarketplaceConfirmed?.();}catch{}
-    successStep(ctx,delivery);return;
-   }
-   if(status==="ready"){
-    codeStep(ctx,{...delivery,provider_code_enabled:true},payment,{onVerifyCode,onProviderRetry,onCompleteWithoutCode,onCheckCompletion,onMarketplaceConfirmed});
-    return;
-   }
-   header(ctx,{kind:"warning",title:"Confirmação indisponível",text:"Não foi possível autorizar a confirmação oficial desta entrega. Confira a conexão ou solicite ajuda à loja.",delivery});
-   buttons(ctx,[{label:"Voltar",main:true,onClick:()=>ctx.close()}]);
-  })();
-  return;
- }
- if(!["proprio","ifood"].includes(delivery.source)&&!(delivery.source==="99food"&&delivery.provider_code_enabled===true)){
+ // Display the official four-digit PIN form immediately, but never POST
+ // until the authenticated exact-delivery endpoint confirms readiness.
+ // A failed status query must not hide the input or authorize a bypass.
+ const is99=delivery.source==="99food";
+ const canCheck99=is99&&typeof onCheckCompletion==="function";
+ let status99;
+ const read99=async()=>{try{return await onCheckCompletion();}catch{return "unavailable";}};
+ if(!["proprio","ifood"].includes(delivery.source)&&!canCheck99){
   header(ctx,{kind:"warning",title:"Confirmação indisponível",
-   text:"A verificação oficial do código desta plataforma ainda está em homologação. A entrega não será concluída manualmente.",
-   delivery});
+   text:"A verificação oficial do código desta plataforma ainda está em homologação. A entrega não será concluída manualmente.",delivery});
   buttons(ctx,[{label:"Voltar",main:true,onClick:()=>ctx.close()}]);
   return;
  }
+ if(canCheck99)status99=read99();
  if(delivery.source==="proprio"&&delivery.confirmation_mode==="manual"){
   header(ctx,{kind:"arrive",title:"Confirmar entrega",text:"Pedido lançado pela loja. Confirme somente após entregar ao cliente. Não é necessário código.",delivery});
   if(payment?.state==="unknown")ctx.content.append(
@@ -365,6 +351,24 @@ function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteW
   }
   ctx.setBusy(true);ctx.clear();
   try{
+   if(canCheck99){
+    let status=await status99;
+    if(status!=="ready"&&status!=="confirmed")status=await read99();
+    status99=Promise.resolve(status);
+    if(status==="confirmed"){
+     input.value="";ctx.setBusy(false);
+     try{await onMarketplaceConfirmed?.();}catch{}
+     successStep(ctx,delivery);return;
+    }
+    if(status!=="ready"){
+     ctx.setBusy(false);
+     ctx.fail("A 99Food ainda não liberou a confirmação. O código não foi enviado. Tente finalizar novamente.");
+     return;
+    }
+    // Revalidate at the server before every actual POST. Only a definitive
+    // invalid-code response or never-sent result allows another submission.
+    status99=undefined;
+   }
    const confirmation=await onVerifyCode(digits);
    if(confirmation==="invalid_code"&&["ifood","99food"].includes(delivery.source)){
     const error=ctx.content.querySelector(".verify-error");
@@ -425,6 +429,14 @@ function codeStep(ctx,delivery,payment,{onVerifyCode,onProviderRetry,onCompleteW
   }
  });
  ctx.content.append(form);
+ if(canCheck99){
+  void status99.then(async status=>{
+   if(status!=="confirmed"||ctx.isClosed()||ctx.isRunning())return;
+   input.value="";
+   try{await onMarketplaceConfirmed?.();}catch{}
+   if(!ctx.isClosed())successStep(ctx,delivery);
+  });
+ }
  if(delivery.source==="ifood"){
   addIfoodFallback(ctx,onProviderRetry);
   watchOfficialIfoodCompletion(ctx,delivery,onCheckCompletion,onMarketplaceConfirmed);
