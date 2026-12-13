@@ -65,6 +65,17 @@ class OwnDeliveryPlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan_own_delivery(s,detail(500),"verify_code",now=NOW,code="1234")
 
+    def test_ready_400_compatibility_requires_departure(self):
+        s=state(400)
+        s["dispatch_confirmed"]=False
+        with self.assertRaises(ValueError):
+            plan_own_delivery(s,detail(500),"verify_code",now=NOW,code="0123")
+        s["ready_after_departure"]=True
+        self.assertEqual(plan_own_delivery(s,detail(500),"verify_code",now=NOW,code="0123")["path"],VERIFY)
+        self.assertEqual(plan_own_delivery(s,detail(500),"track",now=NOW)["path"],TRACK)
+        with self.assertRaises(ValueError):
+            plan_own_delivery(s,detail(500),"dispatch",now=NOW)
+
     def test_scope_and_return_rejected(self):
         for key,value in (("authorized",False),("admitted",False),("return_active",True)):
             s=state();s[key]=value
