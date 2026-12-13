@@ -1,0 +1,76 @@
+"""Staged own-fleet executor. Requires a trusted durable adapter; no scheduler.
+
+The adapter must atomically bind actor, order, delivery, courier, action and
+current commercial/production gates. Never persist a PIN or the request body.
+A failed or ambiguous POST must remain reserved for GET-only reconciliation.
+"""
+import time
+from own_delivery_plan import plan_own_delivery, valid_uuid, confirmation
+from project_order import project
+from verify_event import exact_id
+
+
+def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
+                         enabled=False, code=None, clock=time.time):
+    if enabled is not True:
+        return {"status":"disabled"}
+    if not valid_uuid(delivery_id) or not valid_uuid(actor_id):
+        raise ValueError("invalid_scope")
+    if action not in ("dispatch","track","verify_code"):
+        raise ValueError("unknown_action")
+    state=adapter.load(delivery_id,actor_id,action)
+    if not isinstance(state,dict) or state.get("delivery",{}).get("id")!=delivery_id:
+        return {"status":"blocked"}
+    oid=exact_id(state["order"]["receipt"]["external_order_id"])
+    start=clock()
+    response=adapter.detail(oid)
+    now=clock()
+    if not 0<=now-start<=25:
+        return {"status":"deferred"}
+    plan=plan_own_delivery(state,response,action,now=int(now),code=code)
+    # No request parameters (especially the PIN) are passed to journal methods.
+    expected=state["order"]["receipt"]["provider_status"]
+    reservation=adapter.reserve(delivery_id,actor_id,action,expected)
+    if not valid_uuid(reservation):
+        return {"status":"review"}
+    try:
+        if adapter.can_send(reservation,delivery_id,actor_id,action,expected) is not True or not 0<=clock()-now<=25:
+            adapter.record(reservation,"review",None)
+            return {"status":"review"}
+        ack=adapter.send(reservation,plan["path"],plan["params"])
+    except Exception:
+        adapter.record(reservation,"uncertain",None)
+        return {"status":"review"}
+    # Only the specific negative PIN response observed in sandbox, with
+    # independent unchanged official state, permits a new user attempt.
+    if action=="verify_code" and isinstance(ack,dict) and type(ack.get("errno")) is int and ack["errno"]==12040:
+        try:
+            start=clock()
+            current=project(adapter.detail(oid),oid)
+            if 0<=clock()-start<=25 and current["mode"]=="own" and current["provider_status"]==expected and expected in (400,500):
+                if adapter.reject_invalid_code(reservation,expected,12040) is True:
+                    return {"status":"invalid_code"}
+        except Exception:
+            pass
+        adapter.record(reservation,"uncertain",None)
+        return {"status":"review"}
+    if not isinstance(ack,dict) or type(ack.get("errno")) is not int or ack["errno"]!=0:
+        adapter.record(reservation,"uncertain",None)
+        return {"status":"review"}
+    if adapter.record(reservation,"acknowledged",0) is not True:
+        return {"status":"review"}
+    if action=="track":
+        # A GPS acknowledgement is not evidence of arrival.
+        return {"status":"acknowledged"} if adapter.commit_track(reservation) is True else {"status":"review"}
+    try:
+        start=clock()
+        after=adapter.detail(oid)
+        if not 0<=clock()-start<=25 or confirmation(action,ack,after,oid)!="confirmed":
+            return {"status":"review"}
+        status=project(after,oid)["provider_status"]
+    except Exception:
+        # Preserve positive acknowledgement for a later GET-only recovery.
+        return {"status":"review"}
+    if adapter.commit(reservation,delivery_id,actor_id,action,status) is not True:
+        return {"status":"review"}
+    return {"status":"confirmed","provider_status":status}
