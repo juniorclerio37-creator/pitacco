@@ -17,6 +17,11 @@ class ApiTests(unittest.TestCase):
         d=DB();d.local=None;w=Writer()
         self.assertEqual(self.run_api({"delivery_id":DID,"code":"0123"},db=d,w=w),(403,{"status":"denied"}))
         self.assertEqual(w.calls,0)
+    def test_pin_busy_reports_not_sent(self):
+        d=DB();d.reserve_own=lambda *args:None
+        w=Writer()
+        self.assertEqual(self.run_api({"delivery_id":DID,"code":"0123"},db=d,r=Reader(500),w=w),(200,{"status":"not_sent"}))
+        self.assertEqual(w.calls,0)
     def test_malformed_inputs(self):
         for body in [{"delivery_id":DID,"code":123},{"delivery_id":DID,"code":"12345"},{"delivery_id":"invalid","operation":"status"}]:
             self.assertEqual(self.run_api(body)[0],400)

@@ -423,7 +423,7 @@ test("iFood invalid official code without terminal proof is never pending/succes
  assert.equal(statusReads,1);
 });
 
-test("99Food opens four-digit input only after official endpoint authorizes the exact delivery",async()=>{
+test("99Food shows four-digit input immediately and sends only after exact-delivery authorization",async()=>{
  const body=setup();let posts=0,checks=0;
  showDeliveryFinish({delivery:{...order,source:"99food"},payment:{state:"paid"},
   onCheckCompletion:async()=>{checks++;return "ready";},
@@ -457,4 +457,21 @@ test("99Food uncertain code is never posted again; read-only proof can finish",a
  assert.equal(posts,1);assert.equal(checks,2);assert.equal(confirmed,1);
  assert.match(textOf(dlg),/Entrega concluída!/);
  await find(dlg,".delivery-sheet-x").emit("click");
+});
+
+test("99Food unavailable preflight preserves PIN and permits a later authorized submission",async()=>{
+ const body=setup();let checks=0,posts=0;
+ showDeliveryFinish({delivery:{...order,source:"99food"},payment:{state:"paid"},
+  onCheckCompletion:async()=>++checks<=2?"unavailable":"ready",
+  onVerifyCode:async code=>{posts++;assert.equal(code,"0123");return true;}
+ });
+ const dlg=find(body,"#deliveryFinishDialog"),pin=find(dlg,".verify-input");
+ assert.ok(pin);assert.equal(pin.maxLength,4);
+ pin.value="0123";await pin.emit("input");
+ await find(dlg,".delivery-sheet-code-form").emit("submit");
+ assert.equal(posts,0);assert.match(textOf(dlg),/código não foi enviado/);
+ assert.equal(pin.value,"0123");
+ await find(dlg,".delivery-sheet-code-form").emit("submit");
+ assert.equal(posts,1);assert.match(textOf(dlg),/Entrega concluída!/);
+ await buttonWith(dlg,"Fechar").emit("click");
 });
