@@ -102,7 +102,12 @@ begin
  if p_expected not in (400,500) or not exists(select 1 from pitacco_private.food99_production_own_journal j
  where j.order_id=o.id and j.delivery_id=d.id and j.courier_id=d.courier_id and j.action='dispatch' and j.state='committed')
  then return false;end if;
- return p_action='track' or (p_action='verify_code' and d.arrived_at is not null);
+ if p_action='track' then return true;end if;
+ -- The same canonical collection check used by the sandbox courier flow.
+ return p_action='verify_code' and d.arrived_at is not null
+ and pitacco_private.courier_payment_details(o.receipt,o.gross)->>'state'='paid'
+ and pitacco_private.courier_payment_details(o.receipt,o.gross)->>'received_by_courier'='true'
+ and o.receipt->'courier_collection'->>'courier_id'=d.courier_id::text;
 end $eligible$;
 
 create or replace function pitacco_private.food99_prod_own_reserve(
