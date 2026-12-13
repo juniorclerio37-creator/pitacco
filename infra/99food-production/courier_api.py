@@ -7,6 +7,9 @@ import re
 import ssl
 import urllib.request
 import urllib.error
+
+def diagnostic(stage):
+    print('99FOOD_COURIER_AUTH '+stage,flush=True)
 from own_delivery_plan import valid_uuid
 from provider_reader import NoRedirect
 from courier_code_adapter import courier_code
@@ -18,16 +21,17 @@ AUTH_URL="https://api.pitacco.com.br/auth/v1/user"
 
 def verify_actor(authorization,apikey,opener=None):
     if not isinstance(authorization,str) or not re.fullmatch(r"Bearer [A-Za-z0-9_.-]{20,8192}",authorization):
-        return None
+        diagnostic("BEARER_FORMAT");return None
     if not isinstance(apikey,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{20,4096}",apikey):
-        return None
+        diagnostic("APIKEY_FORMAT");return None
     opener=opener or urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),
         urllib.request.HTTPSHandler(context=ssl.create_default_context()))
     request=urllib.request.Request(AUTH_URL,headers={"Authorization":authorization,"apikey":apikey,
         "Accept":"application/json","Cache-Control":"no-store"},method="GET")
+    stage='USER'
     try:
         with opener.open(request,timeout=6) as r:
-            if r.status!=200:return None
+            if r.status!=200:diagnostic("USER_HTTP_"+str(r.status));return None
             raw=r.read(65537)
         if len(raw)>65536:return None
         user=json.loads(raw,object_pairs_hook=unique_object,parse_constant=invalid_constant)
@@ -38,11 +42,14 @@ def verify_actor(authorization,apikey,opener=None):
         check=urllib.request.Request("https://api.pitacco.com.br/rest/v1/rpc/pitacco_courier_session_ready",
             data=b"{}",headers={"Authorization":authorization,"apikey":apikey,
             "Accept":"application/json","Content-Type":"application/json","Cache-Control":"no-store"},method="POST")
+        stage="SESSION"
         with opener.open(check,timeout=6) as r:
-            if r.status!=200 or r.read(32).strip()!=b"true":return None
-        return actor
+            if r.status!=200 or r.read(32).strip()!=b"true":diagnostic("SESSION_NOT_READY");return None
+        diagnostic("OK");return actor
+    except urllib.error.HTTPError as exc:
+        diagnostic(stage+"_HTTP_"+str(exc.code));return None
     except Exception:
-        return None
+        diagnostic(stage+"_UNAVAILABLE");return None
 
 def handle(raw,authorization,apikey,db,reader,writer,*,enabled=False,auth=verify_actor):
     if enabled is not True:return 503,{"status":"disabled"}
