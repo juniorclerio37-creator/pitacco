@@ -39,6 +39,15 @@ class ReceiverTests(unittest.TestCase):
         self.assertEqual(self.post(signature="0"*32)[0],403)
         self.assertEqual(self.post(raw=encoded(fixture(app_shop_id="10001")))[0],403)
         self.assertEqual(self.inbox.counts()["pending"],0)
+    def test_cutover_rejects_old_events_and_allows_multiple_new(self):
+        self.server.cutover=1797160000
+        old=encoded(fixture(timestamp=1797159999))
+        self.assertEqual(self.post(raw=old)[0],409)
+        self.assertEqual(self.inbox.counts()["pending"],0)
+        for ts in (1797160000,1797160001,1797160002):
+            self.assertEqual(self.post(raw=encoded(fixture(timestamp=ts)))[0],200)
+        self.assertEqual(self.inbox.counts()["pending"],3)
+
     def test_disabled(self):
         self.server.enabled=False
         self.assertEqual(self.post()[0],503)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Systemd entry point. This version runs only the disabled local receiver."""
+"""Systemd entry point; explicit production cutover required for ACK."""
 import os
 from pathlib import Path
 from event_codec import EventCodec
@@ -13,8 +13,11 @@ def main():
     relay=(credentials/"pitacco-99food-production-relay-key").read_text(encoding="ascii")
     codec=EventCodec((credentials/"pitacco-99food-production-inbox-key").read_bytes())
     inbox=Inbox(Path("/var/lib/pitacco-99food-production/inbox"),codec=codec)
-    with Receiver(("127.0.0.1",18796),inbox,secret,relay,enabled=False,signed_public=True) as service:
-        print("99FOOD_LOCAL_RECEIVER_DISABLED",flush=True)
+    enabled=os.environ.get("PITACCO_99FOOD_PRODUCTION_RECEIVER_ENABLED")=="true"
+    cutover=int(os.environ["PITACCO_99FOOD_PRODUCTION_CUTOVER"]) if enabled else None
+    if enabled and cutover<=0:raise ValueError("cutover_required")
+    with Receiver(("127.0.0.1",18796),inbox,secret,relay,enabled=enabled,signed_public=True,cutover=cutover) as service:
+        print("99FOOD_LOCAL_RECEIVER_ENABLED" if enabled else "99FOOD_LOCAL_RECEIVER_DISABLED",flush=True)
         service.serve_forever(poll_interval=0.25)
 
 if __name__=="__main__":

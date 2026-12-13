@@ -44,6 +44,26 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(cycle(self.inbox,db,reader,enabled=True)["status"],"duplicate")
         self.assertEqual((db.calls,reader.calls),(0,0))
         self.assertEqual(self.inbox.counts()["done"],1)
+    def test_unsupported_order_does_not_block_later_order(self):
+        reader=Reader(); db=DB()
+        other=encoded(fixture(timestamp=int(time.time())+1))
+        self.inbox.record(other,sign(other),SECRET)
+        class Bad:
+            def detail(self,oid):raise ValueError("unsupported_fixture")
+        self.assertEqual(cycle(self.inbox,db,Bad(),enabled=True)["status"],"review")
+        self.assertEqual(self.inbox.counts()["review"],1)
+        self.assertEqual(cycle(self.inbox,db,reader,enabled=True)["status"],"admitted")
+
+    def test_temporary_failure_defers_instead_of_blocking(self):
+        db=DB()
+        other=encoded(fixture(timestamp=int(time.time())+1))
+        self.inbox.record(other,sign(other),SECRET)
+        class Bad:
+            def detail(self,oid):raise RuntimeError("temporary_fixture")
+        self.assertEqual(cycle(self.inbox,db,Bad(),enabled=True)["status"],"deferred")
+        self.assertEqual(self.inbox.counts()["pending"],2)
+        self.assertEqual(cycle(self.inbox,db,Reader(),enabled=True)["status"],"admitted")
+
     def test_other_events_are_not_discarded(self):
         raw=encoded(fixture(type="orderReady",timestamp=int(time.time())))
         self.inbox.record(raw,sign(raw),SECRET)

@@ -18,6 +18,7 @@ from partner_reconciliation import reconcile_queue
 from project_order import request_id
 from provider_reader import ProductionReader
 from token_reader import read_token
+from token_renewal_host import mutation_token
 from verify_event import APP_ID,APP_SHOP_ID,SHOP_ID,decode_event,exact_id
 
 def cycle(inbox,db,reader,*,enabled=False):
@@ -41,7 +42,17 @@ def cycle(inbox,db,reader,*,enabled=False):
     if db.admitted(oid,request_id(oid)) is True:
         result={"status":"duplicate"}
     else:
-        result=process_new_order(row,reader,db.admit,enabled=True)
+        try:
+            result=process_new_order(row,reader,db.admit,enabled=True)
+        except ValueError:
+            # Unsupported/malformed provider detail requires review; a single
+            # incompatible order must not block all later new orders.
+            result={"status":"review"}
+        except RuntimeError:
+            # The transaction may have committed; next attempt checks durable
+            # admission first. Never replay a merchant/provider mutation here.
+            inbox.defer_order(digest)
+            return {"status":"deferred"}
     status=result["status"]
     if status in ("admitted","duplicate","review","expired"):
         if inbox.finish_order(digest,"done" if status in ("admitted","duplicate") else "review") is not True:
@@ -67,7 +78,8 @@ def main():
             print("99FOOD_PRODUCTION_INTAKE_DISABLED")
             return
         inbox=Inbox(Path("/var/lib/pitacco-99food-production/inbox"),codec=host_codec())
-        result=cycle(inbox,db,ProductionReader(lambda:token),enabled=True)
+        with mutation_token() as token:
+            result=cycle(inbox,db,ProductionReader(lambda:token),enabled=True)
         print("99FOOD_PRODUCTION_INTAKE_"+result["status"].upper())
 
 if __name__=="__main__":
