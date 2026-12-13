@@ -57,8 +57,15 @@ def cycle(db,reader,writer,*,enabled=False):
         if job.get("action") not in ("confirm","ready","cancel"):
             return {"status":"review"}
         adapter=Adapter(db,reader,writer,job)
-        result=execute(job["local"],job["action"],adapter,
-                       enabled=True,automatic=job["automatic"],reason_id=job.get("reason_id"),reason=job.get("reason"))
+        try:
+            result=execute(job["local"],job["action"],adapter,
+                           enabled=True,automatic=job["automatic"],reason_id=job.get("reason_id"),reason=job.get("reason"))
+        except Exception:
+            if adapter.reserved:
+                raise
+            result={"status":"review"}
+        if not adapter.reserved and result["status"] in ("review","blocked"):
+            db.defer_preflight(job["id"])
         # Once a provider write is reserved, never retry or bypass the journal.
         if adapter.reserved or result["status"] not in ("review","blocked"):
             return result
