@@ -21,7 +21,7 @@ class Database:
             raise ValueError("invalid_statement")
         try:
             p=self.run(["docker","exec","-i","-e",
-                "PGOPTIONS=-c statement_timeout=8000 -c lock_timeout=2000 -c log_statement=none -c log_min_error_statement=panic",
+                "PGOPTIONS=-c statement_timeout=8000 -c lock_timeout=2000",
                 "supabase-db","psql","-X","-w","-qAt","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1"],
                 input=sql+"\n",text=True,capture_output=True,timeout=12,check=True)
             return json.loads(p.stdout)
@@ -59,6 +59,11 @@ class Database:
             raise ValueError("invalid_scope")
         if type(timestamp) is not int or not 0<timestamp<=253402300799:
             raise ValueError("invalid_timestamp")
+        # Do not submit customer payloads if server SQL logging is enabled.
+        # Checking these settings does not require changing privileged GUCs.
+        policy=self.query("SELECT jsonb_build_object('statement',current_setting('log_statement'),'duration',current_setting('log_min_duration_statement'),'sample',current_setting('log_min_duration_sample',true),'error',current_setting('log_min_error_statement'))")
+        if policy.get("statement")!="none" or policy.get("duration")!="-1" or policy.get("sample") not in (None,"-1") or policy.get("error")!="panic":
+            raise RuntimeError("database_payload_logging_not_safe")
         raw=json.dumps(receipt,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
         if not 0<len(raw)<=1048576:raise ValueError("invalid_receipt")
         payload=base64.b64encode(raw).decode("ascii")
