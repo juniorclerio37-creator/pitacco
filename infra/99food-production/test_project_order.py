@@ -48,6 +48,10 @@ class ProjectionTest(unittest.TestCase):
         p=project(fixture("platform"),ORDER)
         self.assertEqual(p["collection_cents"],2000)
         self.assertEqual(p["collection_from"],"platform_courier")
+        self.assertEqual(p["logistics"],"marketplace")
+        self.assertEqual(p["logistics_provider"],"99food")
+        self.assertFalse(p["own_courier_eligible"])
+        self.assertFalse(p["partner_dispatch_allowed"])
 
     def test_missing_collection_remains_unknown(self):
         f=fixture("platform")
@@ -66,6 +70,8 @@ class ProjectionTest(unittest.TestCase):
     def test_pickup_not_treated_as_delivery(self):
         p=project(fixture("pickup",1,150),ORDER)
         self.assertEqual(p["mode"],"pickup")
+        self.assertEqual(p["logistics"],"retirada")
+        self.assertFalse(p["own_courier_eligible"])
         self.assertIn("pickup_payment_contract_review",p["review"])
 
     def test_scope_and_test_marker_rejected(self):
