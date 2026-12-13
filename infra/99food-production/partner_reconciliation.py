@@ -1,0 +1,35 @@
+"""Staged host-only native logistics event reconciler; no scheduler or POST."""
+import time
+from plan_event import plan_event
+from project_order import request_id
+from verify_event import decode_event, exact_id, reject_test_marker
+
+
+def reconcile_partner(row, db, reader, *, enabled=False, clock=time.time):
+    if enabled is not True or db.partner_enabled() is not True:
+        return {"status": "disabled"}
+    if row.get("event_type") != "deliveryStatus":
+        return {"status": "unsupported"}
+    event = decode_event(row["payload"])
+    reject_test_marker(event)
+    reject_test_marker(event["data"])
+    ts = row.get("provider_timestamp")
+    if type(ts) is not int or not 0 < ts <= 253402300799 or event.get("timestamp") != ts:
+        raise ValueError("event_timestamp")
+    oid = exact_id(row["order_id"])
+    rid = request_id(oid)
+    started = clock()
+    plan = plan_event(row, reader)
+    observed = clock()
+    if not 0 <= observed - started <= 25:
+        return {"status": "deferred"}
+    partner = plan["partner_logistics"]
+    if partner is None:
+        return {"status": "not_partner"}
+    if db.admitted(oid, rid) is not True:
+        return {"status": "not_admitted"}
+    result = db.record_partner(oid, rid, ts, partner["provider_delivery_status"],
+                               partner["provider_order_status"], int(observed))
+    if result not in ("advance", "duplicate", "stale", "review", "disabled", "not_admitted"):
+        raise ValueError("partner_commit_unconfirmed")
+    return {"status": result}
