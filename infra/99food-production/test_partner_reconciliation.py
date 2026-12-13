@@ -17,12 +17,15 @@ def row():
 
 
 class Reader:
-    def __init__(self, mode="platform"):
+    def __init__(self, mode="platform", status=200):
         self.calls = []
         self.mode = mode
+        self.status=status
     def detail(self, oid):
         self.calls.append(oid)
-        return detail_fixture(self.mode)
+        f=detail_fixture(self.mode)
+        f["data"]["order_info"]["status"]=self.status
+        return f
 
 
 class DB:
@@ -33,6 +36,9 @@ class DB:
         return self.enabled
     def admitted(self, oid, rid):
         return self.present
+    def complete_native(self,*args):
+        self.calls.append(args)
+        return self.outcome
     def record_partner(self, *args):
         self.calls.append(args)
         return self.outcome
@@ -62,6 +68,19 @@ class PartnerReconciliationTests(unittest.TestCase):
         db = DB()
         self.assertEqual(reconcile_partner(row(), db, Reader("own"), enabled=True), {"status":"not_partner"})
         self.assertEqual(db.calls, [])
+
+    def test_finish_requires_fresh_terminal_and_admission(self):
+        e=fixture(type="orderFinish",data={"order_id":ORDER})
+        raw=encoded(e)
+        r=row()
+        r.update(event_type="orderFinish",payload=raw,body_sha256=hashlib.sha256(raw).hexdigest())
+        db=DB()
+        self.assertEqual(reconcile_partner(r,db,Reader(status=400),enabled=True),{"status":"deferred"})
+        self.assertEqual(db.calls,[])
+        self.assertEqual(reconcile_partner(r,db,Reader(status=600),enabled=True,clock=lambda:1797160000),{"status":"advance"})
+        self.assertEqual(db.calls,[(str(ORDER),request_id(ORDER),e["timestamp"],1797160000)])
+        self.assertEqual(reconcile_partner(r,DB(admitted=False),Reader(status=600),enabled=True),{"status":"not_admitted"})
+        self.assertEqual(reconcile_partner(r,DB(),Reader("own",600),enabled=True),{"status":"not_partner"})
 
     def test_integrity_and_freshness(self):
         db, reader, r = DB(), Reader(), row()
