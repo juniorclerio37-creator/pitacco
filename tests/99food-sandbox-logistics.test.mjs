@@ -63,3 +63,28 @@ test('dispatch requires durable reservation, acknowledged response and fresh off
 test('ambiguous POST never repeats and no local commit',async()=>{
  const a=adapter({sendError:true});assert.equal((await run(a)).status,'reconciliation_required');assert.deepEqual(a.calls,['reserve','send','unconfirmed']);
 });
+
+test('isolated predeparture info uses documented fields only and never dispatches',async()=>{
+ const s=state();s.probeAuthorized=true;s.probePhase='allocation';s.delivery.status='atribuida';s.delivery.collected_at=null;s.departureAuthorized=false;
+ const p=make(s,provider(200),'info');
+ assert.match(p.path,/updateCourierInfo$/);
+ assert.deepEqual(Object.keys(p.parameters).sort(),['courier_info','limit_time']);
+ assert.throws(()=>make(s,provider(200),'dispatch'),/local_departure_not_authorized/);
+ const t=transport({enabled:true,getToken:async()=>token,fetchImpl:async(u,o)=>{
+  assert.match(u.pathname,/updateCourierInfo$/);assert.equal(JSON.parse(o.body).coordinate,undefined);assert.equal(JSON.parse(o.body).delivery_status,undefined);return new Response('{"errno":0}');
+ }});
+ await t.send(scope,p);
+ s.probeAuthorized=false;assert.throws(()=>make(s,provider(200),'info'),/probe_not_authorized/);
+});
+test('arrival probes require actual button stage; GPS is separate and only after info ACK',()=>{
+ const s=state();s.probeAuthorized=true;s.probePhase='store_arrival';s.delivery.status='aceita';
+ assert.match(make(s,provider(200),'info').path,/updateCourierInfo$/);
+ assert.throws(()=>make(s,provider(200),'pretrack'),/probe_tracking_not_authorized/);
+ s.infoConfirmed=true;assert.match(make(s,provider(200),'pretrack').path,/updateCourierTrack$/);
+ assert.throws(()=>make(s,provider(400),'info'),/probe_provider_state_blocked/);
+ const c=state(400);c.probeAuthorized=true;c.probePhase='customer_arrival';
+ assert.throws(()=>make(c,provider(400),'info'),/probe_phase_blocked/);
+ c.delivery.arrived_at=new Date(now*1000).toISOString();
+ assert.match(make(c,provider(400),'info').path,/updateCourierInfo$/);
+ assert.throws(()=>make(c,provider(400),'pretrack'),/probe_phase_blocked/);
+});
