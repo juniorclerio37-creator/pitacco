@@ -242,15 +242,19 @@ class Inbox:
             last=db.execute("SELECT retry_at FROM production_native_recovery WHERE order_id='global'").fetchone()
             if last is not None and last[0]>now:
                 db.commit();return None
+            eligible=[]
             for row in rows:
                 oid=exact_native_id(row["oid"])
                 due=db.execute("SELECT retry_at FROM production_native_recovery WHERE order_id=?",(oid,)).fetchone()
-                if due is not None and due[0]>now:continue
-                for key,when in ((oid,now+interval),("global",now+5)):
-                    db.execute("INSERT INTO production_native_recovery(order_id,retry_at) VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET retry_at=excluded.retry_at",(key,when))
-                db.execute("DELETE FROM production_native_recovery WHERE retry_at<?",(now-86400,))
-                db.commit();return row
-            db.commit();return None
+                if due is None or due[0]<=now:
+                    eligible.append((due[0] if due else 0,oid,row))
+            if not eligible:
+                db.commit();return None
+            _,oid,row=min(eligible,key=lambda v:(v[0],v[1]))
+            for key,when in ((oid,now+interval),("global",now+5)):
+                db.execute("INSERT INTO production_native_recovery(order_id,retry_at) VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET retry_at=excluded.retry_at",(key,when))
+            db.execute("DELETE FROM production_native_recovery WHERE retry_at<?",(now-86400,))
+            db.commit();return row
         finally:db.close()
 
     def original_native_event(self,oid,kind):
