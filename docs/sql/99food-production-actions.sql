@@ -348,12 +348,15 @@ begin
  and o.receipt ? 'provider_cancel_confirmed_at' then return jsonb_build_object('status','duplicate');end if;
  if o.status not in ('pending','accepted') or o.preparation_status='completed'
  or o.receipt->'provider_status' not in ('100'::jsonb,'200'::jsonb,'400'::jsonb,'500'::jsonb)
- or o.receipt->>'logistics' is distinct from 'loja'
+ or not (o.receipt->>'logistics'='loja' or (o.receipt->>'logistics'='marketplace' and pitacco_private.food99_native_financial_basis(o.receipt) is not null))
  or exists(select 1 from pitacco_private.food99_production_actions j where j.order_id=o.id
  and j.state in ('reserved','acknowledged') and j.action<>'cancel'
  and greatest(j.created_at,coalesce(j.acknowledged_at,j.created_at))>clock_timestamp()-interval '2 minutes')
  then return jsonb_build_object('status','review');end if;
  perform 1 from public.deliveries d where d.order_id=o.id order by d.id for update;
+ -- Native marketplace cancellation never changes a Pitacco courier's custody.
+ if o.receipt->>'logistics'='marketplace' and exists(select 1 from public.deliveries d where d.order_id=o.id) then
+  return jsonb_build_object('status','review');end if;
  if exists(select 1 from public.deliveries d where d.order_id=o.id and
  (d.store_id is distinct from o.store_id or d.source is distinct from '99food' or d.logistics_provider is distinct from 'loja'
  or d.status='entregue' or d.delivery_code_verified_at is not null
