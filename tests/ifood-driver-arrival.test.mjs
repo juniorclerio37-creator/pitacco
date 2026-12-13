@@ -141,7 +141,7 @@ test('coleta não envia DISPATCHED; sair para entrega dispara o envio próprio',
   page.indexOf('async function sendIfoodDispatch(d){'));
  assert.match(collect,/sb\.rpc\("pitacco_driver_collect"/);
  assert.doesNotMatch(collect,/ifoodDriverAction\(d\.id,"dispatch"\)/);
- assert.match(page,/createAction\("Sair para entrega","primary",\(\)=>departCourierRoute\(d\)\)/);
+ assert.match(page,/createAction\("Coletar e sair para entrega","primary",\(\)=>departCourierRoute\(d\)\)/);
  assert.match(page,/sendIfoodDispatch\(stop\)/);
  assert.match(page,/recordDepartureAndDispatch\(/);
  assert.match(page,/Sincronizar despacho com iFood/);
