@@ -74,6 +74,36 @@ class Database:
             raise ValueError("invalid_partner_status")
         return self.query("SELECT to_jsonb(pitacco_private.food99_production_record_partner('"+oid+"',"+uid(request)+","+str(event)+","+str(delivery)+","+str(status)+","+str(observed)+"))")
 
+    @staticmethod
+    def _own_args(delivery,actor,action,expected):
+        if action not in ("dispatch","track","verify_code") or type(expected) is not int or expected not in (200,400,500):
+            raise ValueError("invalid_own_action")
+        return uid(delivery)+","+uid(actor)+",'"+action+"',"+str(expected)
+
+    def reserve_own(self,delivery,actor,action,expected):
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_reserve("+self._own_args(delivery,actor,action,expected)+"))")
+
+    def can_send_own(self,reservation,delivery,actor,action,expected):
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_can_send("+uid(reservation)+","+self._own_args(delivery,actor,action,expected)+"))")
+
+    def record_own(self,reservation,state,errno):
+        if state not in ("acknowledged","uncertain","review") or (state=="acknowledged" and (type(errno) is not int or errno!=0)) or (state!="acknowledged" and errno is not None):
+            raise ValueError("invalid_own_record")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_record("+uid(reservation)+",'"+state+"',"+("NULL" if errno is None else "0")+"))")
+
+    def reject_own_code(self,reservation,status,errno):
+        if type(status) is not int or status not in (400,500) or type(errno) is not int or errno!=12040:
+            raise ValueError("invalid_own_rejection")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_reject_code("+uid(reservation)+","+str(status)+",12040))")
+
+    def commit_own_track(self,reservation):
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_commit_track("+uid(reservation)+"))")
+
+    def commit_own_dispatch(self,reservation,delivery,actor,status,observed):
+        if type(status) is not int or status not in (400,500) or type(observed) is not int or not 0<observed<=253402300799:
+            raise ValueError("invalid_dispatch_evidence")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_commit_dispatch("+uid(reservation)+","+uid(delivery)+","+uid(actor)+","+str(status)+","+str(observed)+"))")
+
     def admission_enabled(self):
         return self.query("SELECT to_jsonb(coalesce((SELECT enabled FROM pitacco_private.food99_production_pilot WHERE store_id="+uid(APP_SHOP_ID)+"),false))")
     def admit(self,store,request,digest,timestamp,receipt):
