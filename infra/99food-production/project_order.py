@@ -41,7 +41,10 @@ def request_id(order_id):
     payload=json.dumps(["pitacco","99food","production",APP_SHOP_ID,
                         APP_ID,SHOP_ID,APP_SHOP_ID,exact_id(order_id)],
                        separators=(",",":")).encode()
-    return str(uuid.UUID(bytes=hashlib.sha256(payload).digest()[:16],version=8))
+    bits=bytearray(hashlib.sha256(payload).digest()[:16])
+    bits[6]=(bits[6]&15)|128
+    bits[8]=(bits[8]&63)|128
+    return str(uuid.UUID(bytes=bytes(bits)))
 
 
 def item(value, depth=0):
