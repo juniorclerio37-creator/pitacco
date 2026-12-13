@@ -4,7 +4,10 @@
 export function courierActionStage(delivery) {
  const d=delivery||{};
  if(d.status==="entregue"||d.status==="cancelada")return "terminal";
- if(d.status==="atribuida"||(d.status==="aceita"&&!d.collected_at))return "collect";
+ if(d.status==="atribuida"||(d.status==="aceita"&&!d.collected_at)){
+  if(d.source==="99food"&&d.logistics_provider==="loja"&&!d.collected_at&&!d.store_arrived_at)return "store_arrive";
+  return "collect";
+ }
  if(d.status==="aceita"&&d.collected_at)return "depart";
  if(d.status==="retirada"&&!d.arrived_at)return "arrive";
  if(d.status==="retirada"&&d.arrived_at)return "code";
