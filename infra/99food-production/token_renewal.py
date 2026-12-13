@@ -49,7 +49,7 @@ def renew(adapter,*,enabled=False,clock=time.time):
             else:
                 candidate=validated(response,now)
             floor=max(expiry,intent["expiry"] if intent is not None else 0)
-            if candidate is not None and candidate[1]>floor:
+            if candidate is not None and (candidate[1]>floor or (intent is not None and expiry>intent['expiry'] and candidate[1]==expiry)):
                 token,exp=candidate
                 if adapter.verify_shop(token)!=SHOP_ID or adapter.commit(token,exp,intent) is not True:
                     return {"status":"review"}
