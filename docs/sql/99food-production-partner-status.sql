@@ -15,6 +15,47 @@ create table if not exists pitacco_private.food99_production_partner_status(
 alter table pitacco_private.food99_production_partner_status enable row level security;
 revoke all on pitacco_private.food99_production_partner_status from public,anon,authenticated,service_role;
 
+-- Only a fresh official terminal read for a newly admitted native order
+-- may complete the kitchen order. No local delivery or courier is fabricated.
+create or replace function pitacco_private.food99_production_complete_native(
+ p_external text,p_request uuid,p_event bigint,p_observed bigint
+) returns text language plpgsql security invoker set search_path='' as $complete$
+declare s constant uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9';
+ o public.orders%rowtype; cutoff timestamptz;
+begin
+ if p_external is null or p_external!~'^[1-9][0-9]{0,18}$' or p_request is null
+ or p_event is null or p_event<=0 or p_event>extract(epoch from clock_timestamp())+30
+ or p_observed is null or p_observed not between extract(epoch from clock_timestamp())-30 and extract(epoch from clock_timestamp())+5
+ then return 'review';end if;
+ select cutover_at into cutoff from pitacco_private.food99_production_pilot
+ where store_id=s and enabled and partner_status_enabled for share;
+ if not found then return 'disabled';end if;
+ if p_event<extract(epoch from cutoff) then return 'review';end if;
+ select p.* into o from public.orders p join pitacco_private.food99_production_admissions a
+ on a.order_id=p.id and a.store_id=p.store_id and a.request_id=p.request_id
+ where a.store_id=s and a.provider_order_id=p_external and a.request_id=p_request
+ and p.source='99food' and p.created_at>=cutoff and p.receipt->>'external_order_id'=p_external
+ and pitacco_private.food99_native_financial_basis(p.receipt) is not null for update of p;
+ if not found then return 'not_admitted';end if;
+ if o.status='accepted' and o.preparation_status='completed' and o.receipt->'provider_status'='600'::jsonb
+ then return 'duplicate';end if;
+ if o.status not in ('pending','accepted') or o.preparation_status='completed'
+ or o.receipt->'provider_status' not in ('100'::jsonb,'200'::jsonb,'400'::jsonb,'500'::jsonb)
+ or exists(select 1 from public.deliveries d where d.order_id=o.id)
+ or exists(select 1 from pitacco_private.food99_production_actions j where j.order_id=o.id and j.action='cancel' and j.state in ('reserved','acknowledged'))
+ then return 'review';end if;
+ update public.orders set status='accepted',preparation_status='completed',
+ accepted_at=coalesce(accepted_at,clock_timestamp()),
+ receipt=receipt||jsonb_build_object('provider_status',600,'provider_native_completion_confirmed_at',clock_timestamp())
+ where id=o.id;
+ update pitacco_private.food99_production_actions set state='review',provider_status=600
+ where order_id=o.id and state='queued';
+ insert into public.operation_audit(store_id,order_id,action,details)
+ values(s,o.id,'99food_production_native_completed',jsonb_build_object('provider_status',600,'official_observed_epoch',p_observed));
+ return 'advance';
+end $complete$;
+revoke all on function pitacco_private.food99_production_complete_native(text,uuid,bigint,bigint) from public,anon,authenticated,service_role;
+
 -- Trusted host only: caller verifies event integrity and reads official detail.
 -- Order lock serializes snapshots; no orders, deliveries, payments or routes
 -- are modified. The order must already have a reviewed production admission.
@@ -46,6 +87,10 @@ begin
  and o.receipt->>'provider_shop_id'='5764608224175853542'
  and o.receipt->>'provider_app_shop_id'=s::text for update of o;
  if not found then return 'not_admitted';end if;
+ if p_status=600 and exists(select 1 from public.orders where id=oid and pitacco_private.food99_native_financial_basis(receipt) is not null) then
+  if pitacco_private.food99_production_complete_native(p_external,p_request,p_event,p_observed) not in ('advance','duplicate') then
+   return 'review';end if;
+ end if;
  terminal:=p_status not in (100,200,400,500);
  next_state:=case when p_status=600 then 'delivered' when terminal then 'attention'
  else case p_delivery when 120 then 'courier_on_way' when 130 then 'courier_arrived'
