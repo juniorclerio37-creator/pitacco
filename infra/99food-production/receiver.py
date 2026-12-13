@@ -16,12 +16,13 @@ PATH="/99food/production"
 class Receiver(ThreadingMixIn,HTTPServer):
     daemon_threads=True
     request_queue_size=16
-    def __init__(self,addr,inbox,secret,relay_key,*,enabled=False):
+    def __init__(self,addr,inbox,secret,relay_key,*,enabled=False,signed_public=False):
         if addr[0]!="127.0.0.1":raise ValueError("loopback_required")
         if not isinstance(relay_key,str) or not re.fullmatch("[a-f0-9]{64}",relay_key):raise ValueError("relay_key_required")
         self.inbox=inbox;self.secret=secret;self.relay_key=relay_key
         if enabled is True and getattr(inbox,'codec',None) is None:raise ValueError('encrypted_inbox_required')
         self.enabled=enabled is True
+        self.signed_public=signed_public is True
         self.slots=threading.BoundedSemaphore(8)
         super().__init__(addr,Handler)
     def process_request(self,request,address):
@@ -63,7 +64,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path!=PATH:
             return self.reply(404,1,"not found")
         key=self.single("X-Pitacco-Production-Relay")
-        if not isinstance(key,str) or not hmac.compare_digest(key,self.server.relay_key):
+        local_relay=isinstance(key,str) and hmac.compare_digest(key,self.server.relay_key)
+        # The dedicated HTTPS tunnel route may carry native provider callbacks
+        # without an extra shared relay secret. Their original signature is
+        # mandatory and checked over the exact bytes before any persistence.
+        if not local_relay and not self.server.signed_public:
             return self.reply(403,1,"forbidden")
         if not self.server.enabled or getattr(self.server.inbox,'codec',None) is None:
             return self.reply(503,1,"disabled")
