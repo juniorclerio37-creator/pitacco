@@ -10,6 +10,8 @@ import time
 
 from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, decode_event
 from pitacco_receipt import prepare_receipt
+from platform_receipt import prepare_platform_receipt
+from project_order import project
 
 
 def process_new_order(row, reader, admit, *, enabled=False, now=time.time):
@@ -34,12 +36,16 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time):
         or e.get("type")!="orderNew" or exact_id(e["data"]["order_id"])!=oid):
         raise ValueError("event_scope")
     # A signed event is only a trigger. Fresh detail is authoritative.
-    candidate=prepare_receipt(reader.detail(oid),oid)
+    def prepare(detail):
+        if project(detail,oid)["mode"]=="platform":
+            return prepare_platform_receipt(detail,oid,raw)
+        return prepare_receipt(detail,oid)
+    candidate=prepare(reader.detail(oid))
     if candidate["review"] or candidate["receipt"] is None:
         return {"status":"review","reason":"receipt_not_verified"}
     if candidate["receipt"]["provider_status"]!=100:
         return {"status":"review","reason":"not_new"}
-    fresh=prepare_receipt(reader.detail(oid),oid)
+    fresh=prepare(reader.detail(oid))
     if fresh!=candidate:
         return {"status":"review","reason":"provider_detail_changed"}
     if now()-ts>250:

@@ -8,7 +8,7 @@ from verify_event import decode_event, exact_id, reject_test_marker
 def reconcile_partner(row, db, reader, *, enabled=False, clock=time.time):
     if enabled is not True or db.partner_enabled() is not True:
         return {"status": "disabled"}
-    if row.get("event_type") != "deliveryStatus":
+    if row.get("event_type") not in ("deliveryStatus","orderFinish"):
         return {"status": "unsupported"}
     event = decode_event(row["payload"])
     reject_test_marker(event)
@@ -23,6 +23,18 @@ def reconcile_partner(row, db, reader, *, enabled=False, clock=time.time):
     observed = clock()
     if not 0 <= observed - started <= 25:
         return {"status": "deferred"}
+    if row["event_type"]=="orderFinish":
+        p=plan["projection"]
+        if p["mode"]!="platform":
+            return {"status":"not_partner"}
+        if p["provider_status"]!=600:
+            return {"status":"deferred"}
+        if db.admitted(oid,rid) is not True:
+            return {"status":"not_admitted"}
+        result=db.complete_native(oid,rid,ts,int(observed))
+        if result not in ("advance","duplicate","review","disabled","not_admitted"):
+            raise ValueError("partner_completion_unconfirmed")
+        return {"status":result}
     partner = plan["partner_logistics"]
     if partner is None:
         return {"status": "not_partner"}

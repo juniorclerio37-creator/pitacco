@@ -334,7 +334,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
       <span className="pedidos-compact-heading">
        <PlatformIcon source={o.source}/><b className="pedidos-compact-number" title={source+' · Pedido #'+number(o)}>#{number(o)}</b>
        <small>{o.created_at?(businessDay(o.created_at)!==day?scheduledTime.format(new Date(o.created_at)):new Date(o.created_at).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'})):''}</small>
-       <b className="pedidos-compact-total">{brl(o.gross)}</b>
+       <b className="pedidos-compact-total" title={o.receipt?.provider_merchant_rule_basis_kind?'Base financeira calculada, não é o total pago pelo cliente':undefined}>{brl(o.gross)}</b>
       </span>
       <span className="pedidos-compact-customer" title={o.receipt?.customer||'Cliente'}>{popupLayout&&<UserRound size={16} aria-hidden="true"/>}<span>{o.receipt?.customer||'Cliente'}</span></span>
       {firstItem&&<span className="pedidos-compact-item" title={items.map(i=>(i.quantity||1)+' × '+i.name).join(' · ')}>{popupLayout&&<UtensilsCrossed size={15} aria-hidden="true"/>}<span>{firstItem.quantity||1} × {firstItem.name}{items.length>1&&<small> +{items.length-1}</small>}</span></span>}

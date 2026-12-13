@@ -21,6 +21,48 @@ alter table pitacco_private.food99_production_pilot enable row level security;
 alter table pitacco_private.food99_production_admissions enable row level security;
 revoke all on pitacco_private.food99_production_pilot,pitacco_private.food99_production_admissions from public,anon,authenticated,service_role;
 
+-- Recompute the agreed basis; never trust a supplied gross.
+create or replace function pitacco_private.food99_native_financial_basis(p_receipt jsonb)
+returns bigint language plpgsql immutable set search_path='' as $native$
+declare subtotal numeric; discounts numeric; freight_discount numeric; freight numeric; basis numeric;
+begin
+ if p_receipt->>'source' is distinct from '99food'
+ or p_receipt->>'environment' is distinct from 'production'
+ or p_receipt->>'logistics' is distinct from 'marketplace'
+ or p_receipt->>'provider_app_id' is distinct from '5764607618813790295'
+ or p_receipt->>'provider_shop_id' is distinct from '5764608224175853542'
+ or p_receipt->>'provider_app_shop_id' is distinct from '8732707e-e0e4-47af-b930-3e7d2d9042b9'
+ or p_receipt->'is_test' is distinct from 'false'::jsonb
+ or p_receipt->'test' is distinct from 'false'::jsonb
+ or p_receipt->'provider_sandbox' is distinct from 'false'::jsonb
+ or p_receipt->>'provider_merchant_rule_basis_kind' is distinct from 'products_minus_item_and_delivery_discounts_minus_store_freight'
+ or pitacco_private.commission_product_base(p_receipt) is null
+ or coalesce(p_receipt->>'delivery_fee_discount','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ or coalesce(p_receipt->>'provider_store_charged_delivery','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ or coalesce(p_receipt->>'provider_merchant_rule_basis','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ then return null;end if;
+ subtotal:=(p_receipt->>'subtotal')::numeric;
+ discounts:=(p_receipt->>'discount')::numeric;
+ freight_discount:=(p_receipt->>'delivery_fee_discount')::numeric;
+ freight:=(p_receipt->>'provider_store_charged_delivery')::numeric;
+ basis:=greatest(0,subtotal-discounts-freight_discount-freight);
+ if (p_receipt->>'provider_merchant_rule_basis')::numeric<>basis then return null;end if;
+ return round(basis*100)::bigint;
+end $native$;
+revoke all on function pitacco_private.food99_native_financial_basis(jsonb) from public,anon,authenticated,service_role;
+
+-- Preserve existing source logic; only new native 99Food receipts use this basis.
+do $source_patch$
+declare d text; anchor constant text:=' if p_source is distinct from ''ifood'' then return pitacco_private.commission_product_base(p_receipt);end if;';
+begin
+ select pg_get_functiondef('pitacco_private.commission_product_base_by_source(text,jsonb)'::regprocedure) into d;
+ if strpos(d,'pitacco_private.food99_native_financial_basis(p_receipt)')=0 then
+  if strpos(d,anchor)=0 then raise exception '99FOOD_COMMISSION_SOURCE_CHANGED';end if;
+  execute replace(d,anchor,
+   ' if p_source=''99food'' and p_receipt->>''environment''=''production'' and p_receipt->>''logistics''=''marketplace'' and p_receipt?''provider_merchant_rule_basis_kind'' then return pitacco_private.food99_native_financial_basis(p_receipt);end if;'||E'\n'||anchor);
+ end if;
+end $source_patch$;
+
 -- Private, trusted-worker-only function. Caller must authenticate the durable
 -- inbox and re-read official order detail immediately before this transaction.
 -- New orders only; accepted/external/cancelled orders require reconciliation.
@@ -30,7 +72,7 @@ create or replace function pitacco_private.food99_production_admit(
 declare
  oid text; existing public.orders%rowtype; prev pitacco_private.food99_production_admissions%rowtype;
  total numeric; subtotal numeric; freight numeric; service numeric; collect numeric;
- pay jsonb; new_order uuid; cutoff timestamptz;
+ pay jsonb; new_order uuid; cutoff timestamptz; native boolean; basis bigint;
 begin
  if p_store is distinct from '8732707e-e0e4-47af-b930-3e7d2d9042b9'::uuid then
   raise exception '99FOOD_PRODUCTION_SCOPE';
@@ -53,20 +95,37 @@ begin
  or p_receipt->>'provider_app_id' is distinct from '5764607618813790295'
  or p_receipt->>'provider_shop_id' is distinct from '5764608224175853542'
  or p_receipt->>'provider_app_shop_id' is distinct from p_store::text
- or p_receipt->>'logistics' is distinct from 'loja'
+ or coalesce(p_receipt->>'logistics','') not in ('loja','marketplace')
  or p_receipt->'provider_status' is distinct from '100'::jsonb
  or p_receipt->'provider_payment_review' is distinct from 'false'::jsonb
  or p_receipt->'provider_settlement_unverified' is distinct from 'true'::jsonb
- or p_receipt->'discount' is distinct from '0'::jsonb
  or coalesce(p_receipt->>'external_order_id','') !~ '^[1-9][0-9]{0,18}$'
  or coalesce(p_receipt->>'display_number','') !~ '^[1-9][0-9]{0,11}$'
  or p_receipt->>'external_order_number' is distinct from p_receipt->>'display_number'
  or jsonb_typeof(p_receipt->'items') is distinct from 'array'
- or nullif(btrim(p_receipt->>'address'),'') is null
  then raise exception '99FOOD_PRODUCTION_RECEIPT';end if;
  if jsonb_array_length(p_receipt->'items')<1 then raise exception '99FOOD_PRODUCTION_ITEMS';end if;
  oid:=p_receipt->>'external_order_id';
  if oid::numeric>9223372036854775807 then raise exception '99FOOD_PRODUCTION_ID';end if;
+ native:=p_receipt->>'logistics'='marketplace';
+ if native then
+  if not exists(select 1 from pitacco_private.food99_production_pilot where store_id=p_store and partner_status_enabled) then
+   raise exception '99FOOD_NATIVE_ADMISSION_DISABLED';end if;
+  basis:=pitacco_private.food99_native_financial_basis(p_receipt);
+  if basis is null or pitacco_private.commission_product_base_by_source('99food',p_receipt) is distinct from basis then
+   raise exception '99FOOD_PRODUCTION_FINANCIAL';end if;
+  total:=basis::numeric/100;
+  if not coalesce((p_receipt->>'payment' in ('PIX','ONLINE')
+   and p_receipt->>'payment_status'='paid' and p_receipt->'payment_online'='true'::jsonb
+   and p_receipt->'collect_on_delivery'='false'::jsonb and p_receipt->'payment_on_delivery'='false'::jsonb
+   and p_receipt->'amount_to_collect'='0'::jsonb
+   and p_receipt->'provider_customer_total_unknown'=to_jsonb(p_receipt->>'provider_customer_total' is null)
+   and p_receipt->'total' is not distinct from p_receipt->'provider_customer_total'
+   and (p_receipt->>'provider_customer_total' is null or p_receipt->>'provider_customer_total' ~ '^[0-9]{1,10}([.][0-9]{1,2})?$')
+   and not (p_receipt?'provider_dispatch')),false) then raise exception '99FOOD_PRODUCTION_PAYMENT';end if;
+ else
+ if p_receipt->'discount' is distinct from '0'::jsonb or nullif(btrim(p_receipt->>'address'),'') is null then
+  raise exception '99FOOD_PRODUCTION_RECEIPT';end if;
  if coalesce(p_receipt->>'total','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
  or coalesce(p_receipt->>'subtotal','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
  or coalesce(p_receipt->>'delivery_fee_customer','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
@@ -90,6 +149,7 @@ begin
    and p_receipt->'collect_on_delivery'='false'::jsonb and p_receipt->'payment_on_delivery'='false'::jsonb
    and collect=0 and pay->>'state'='paid')
  ),false) then raise exception '99FOOD_PRODUCTION_PAYMENT';end if;
+ end if;
  if pitacco_private.control_store_order_gate(p_store)->>'orders_blocked' is distinct from 'false'
  or pitacco_private.control_store_order_gate(p_store)->>'plan_access' is distinct from 'ready'
  then raise exception '99FOOD_PRODUCTION_COMMERCIAL_GATE';end if;

@@ -186,6 +186,53 @@ begin
  assert (select state='committed' from pitacco_private.food99_production_actions where id=action_id);
  assert pitacco_private.food99_production_reconcile_cancel('9000000000000000001',q,921,floor(extract(epoch from clock_timestamp()))::bigint)->>'status'='duplicate';
 
+ -- Exercise the new real-shape native admission, with unknown customer total.
+ declare nr jsonb; native_id uuid; nq uuid:=gen_random_uuid(); nt bigint;
+ begin
+  nt:=floor(extract(epoch from clock_timestamp()))::bigint;
+  nr:=(r-'provider_dispatch'-'change_for')||'{"logistics":"marketplace","external_order_id":"9000000000000000022","display_number":"22","external_order_number":"22","address":"","items":[{"name":"Produto","quantity":1,"unit_price":39.90,"total":39.90,"modifiers":[]}],"subtotal":39.90,"discount":19.95,"delivery_fee_discount":4.99,"provider_store_charged_delivery":4.99,"provider_merchant_rule_basis":9.97,"provider_merchant_rule_basis_kind":"products_minus_item_and_delivery_discounts_minus_store_freight","provider_customer_total_unknown":true,"provider_customer_total":null,"total":null,"payment":"PIX","payment_status":"paid","payment_online":true,"amount_to_collect":0,"collect_on_delivery":false,"payment_on_delivery":false}'::jsonb;
+  assert pitacco_private.food99_native_financial_basis(nr)=997;
+  assert pitacco_private.commission_product_base_by_source('99food',nr)=997;
+  assert pitacco_private.commission_product_base_by_source('proprio',nr)=1995;
+  assert pitacco_private.food99_native_financial_basis(nr||'{"provider_merchant_rule_basis":99}'::jsonb) is null;
+  begin
+   perform pitacco_private.food99_production_admit(s,nq,repeat('e',64),nt,nr);
+   raise exception 'TEST native disabled bypass';
+  exception when raise_exception then if sqlerrm<>'99FOOD_NATIVE_ADMISSION_DISABLED' then raise;end if;end;
+  update pitacco_private.food99_production_pilot set partner_status_enabled=true where store_id=s;
+  begin
+   perform pitacco_private.food99_production_admit(s,nq,repeat('e',64),nt,nr||'{"provider_merchant_rule_basis":0}'::jsonb);
+   raise exception 'TEST native financial bypass';
+  exception when raise_exception then if sqlerrm<>'99FOOD_PRODUCTION_FINANCIAL' then raise;end if;end;
+  begin
+   perform pitacco_private.food99_production_admit(s,nq,repeat('e',64),nt,nr||'{"amount_to_collect":9.97}'::jsonb);
+   raise exception 'TEST native collection bypass';
+  exception when raise_exception then if sqlerrm<>'99FOOD_PRODUCTION_PAYMENT' then raise;end if;end;
+  v:=pitacco_private.food99_production_admit(s,nq,repeat('e',64),nt,nr);
+  assert v->>'status'='admitted';
+  native_id:=(v->>'order_id')::uuid;
+  assert pitacco_private.food99_production_admit(s,nq,repeat('f',64),nt,nr)->>'status'='duplicate';
+  assert (select gross=9.97 and receipt->'total'='null'::jsonb and status='pending' from public.orders where id=native_id);
+  assert public.pitacco_99food_production_request(native_id,'confirm')->>'status'='queued';
+  select id into action_id from pitacco_private.food99_production_actions where order_id=native_id and action='confirm';
+  assert pitacco_private.food99_production_reserve(action_id);
+  assert pitacco_private.food99_production_record(action_id,'acknowledged',0);
+  assert pitacco_private.food99_production_commit_preparation(action_id,200);
+  assert public.pitacco_99food_production_request(native_id,'ready')->>'status'='queued';
+  select id into action_id from pitacco_private.food99_production_actions where order_id=native_id and action='ready';
+  assert pitacco_private.food99_production_reserve(action_id);
+  assert pitacco_private.food99_production_record(action_id,'acknowledged',0);
+  assert pitacco_private.food99_production_commit_preparation(action_id,400);
+  assert (select status='accepted' and preparation_status='ready' from public.orders where id=native_id);
+  assert not exists(select 1 from public.deliveries where order_id=native_id);
+  assert (select count(*)=1 from public.print_jobs where order_id=native_id);
+  assert pitacco_private.food99_production_complete_native('9000000000000000022',nq,nt,nt)='advance';
+  assert (select status='accepted' and preparation_status='completed' and receipt->'provider_status'='600'::jsonb and gross=9.97 from public.orders where id=native_id);
+  assert pitacco_private.food99_production_complete_native('9000000000000000022',nq,nt,nt)='duplicate';
+  assert not exists(select 1 from public.deliveries where order_id=native_id);
+  update pitacco_private.food99_production_pilot set partner_status_enabled=false where store_id=s;
+ end;
+
  -- Synthetic rows test only the logistics guard, not production admission.
  insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
  values(s,'99Food','99food','pending','preparing',34.5,gen_random_uuid(),r||'{"logistics":"marketplace","external_order_id":"9000000000000000002"}'::jsonb) returning id into partner;

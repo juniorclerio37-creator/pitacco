@@ -14,7 +14,7 @@ export function browserReceiptText(order,displayNumber,storeName='',options={}){
   store_name:storeName||order.receipt.store_name||'',
   source:order.source||order.receipt.source,
   created_at:order.created_at||order.receipt.created_at,
-  total:order.receipt.total??order.gross,
+  total:order.receipt.provider_customer_total_unknown===true?null:(order.receipt.total??order.gross),
   customer_name:order.receipt.customer_name||order.receipt.customer
  };
  const text=approvedReceipt({order_id:order.id,receipt},80,options);
