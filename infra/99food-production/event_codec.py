@@ -38,3 +38,8 @@ class EventCodec:
         if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(),digest):
             raise ValueError("invalid_payload_digest")
         return raw
+
+def host_codec():
+    from cache_current_token import ROOT,check_private,decrypt
+    check_private(ROOT,0o700,True)
+    return EventCodec(decrypt(ROOT/"inbox-key.cred","pitacco-99food-production-inbox-key"))
