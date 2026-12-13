@@ -1,0 +1,23 @@
+name: 99Food production verification
+on:
+  push:
+    branches: ['feat/99food-production-362']
+    paths:
+      - 'infra/99food-production/**'
+      - '.github/workflows/99food-production-verification.yml'
+  pull_request:
+    paths:
+      - 'infra/99food-production/**'
+      - '.github/workflows/99food-production-verification.yml'
+permissions:
+  contents: read
+jobs:
+  production-verification:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check credential scripts and event verifier
+        run: |
+          bash -n infra/99food-production/enroll-credential.sh
+          bash -n infra/99food-production/verify-authorization.sh
+          python3 -m unittest discover -s infra/99food-production -p 'test_*.py' -v
