@@ -28,6 +28,7 @@ def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
     if not 0<=now-start<=25:
         return {"status":"deferred"}
     plan=plan_own_delivery(state,response,action,now=int(now),code=code)
+    before_status=project(response,oid)["provider_status"]
     # No request parameters (especially the PIN) are passed to journal methods.
     expected=state["order"]["receipt"]["provider_status"]
     reservation=adapter.reserve(delivery_id,actor_id,action,expected)
@@ -47,8 +48,8 @@ def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
         try:
             start=clock()
             current=project(adapter.detail(oid),oid)
-            if 0<=clock()-start<=25 and current["mode"]=="own" and current["provider_status"]==expected and expected in (400,500):
-                if adapter.reject_invalid_code(reservation,expected,12040) is True:
+            if 0<=clock()-start<=25 and current["mode"]=="own" and current["provider_status"]==before_status and before_status in (400,500) and expected in (400,500):
+                if adapter.reject_invalid_code(reservation,before_status,12040) is True:
                     return {"status":"invalid_code"}
         except Exception:
             pass
