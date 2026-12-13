@@ -4,7 +4,7 @@
 set +x
 set -euo pipefail
 umask 077
-REF=520184ac05d2611df2c1d8fc6a740860beadca14
+REF=f818e41f251a7fc8bc451fdc1652baaec23b772a
 REPO=juniorclerio37-creator/pitacco
 BASE=/opt/pitacco-99food-production/v2
 ROOT=/root/pitacco-migration
@@ -72,7 +72,7 @@ c7ca7954b00fa69157da0ee74fda252605f94080 infra/99food-production/test_partner_sn
 991ceaa256c920ad90e51c19711f92f004423f2d infra/99food-production/verify_event.py
 4df682f5ea95392df01cbddc8e16b15e2cb961c0 docs/sql/99food-production-actions.sql
 6f15ab222ef8edf83787383008d80cf85adce2d9 docs/sql/99food-production-admission.sql
-4e19bb0bd5e8f8687f4b9c1b26e5120f04c683ee docs/sql/99food-production-own-completion.sql
+19ee69ea0fe9f061c7c113c0fdda186950831f4d docs/sql/99food-production-own-completion.sql
 933727477fdf92d4b82eef5115d516d2b6034644 docs/sql/99food-production-own-journal.sql
 a4a36c2508cc2f24c5ef6d75ad0fdce87e400914 docs/sql/99food-production-partner-status.sql
 MANIFEST
