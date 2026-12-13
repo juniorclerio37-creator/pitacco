@@ -32,6 +32,45 @@ begin
  end if;
 end $patch$;
 
+-- Production orders have a different ready journal. Keep the existing
+-- sandbox guard intact for all other orders, including authorized test fleets.
+create or replace function pitacco_private.food99_prod_guard_assignment(
+ p_delivery uuid,p_order uuid,p_store uuid,p_courier uuid,p_lat numeric,p_lng numeric,p_due timestamptz
+) returns boolean language sql security invoker set search_path='' as $assignment$
+ select exists(select 1 from public.orders o
+ join pitacco_private.food99_production_admissions a on a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id
+ join pitacco_private.food99_production_pilot p on p.store_id=o.store_id and p.enabled and p.actions_enabled and p.delivery_enabled
+ join pitacco_private.food99_production_actions j on j.order_id=o.id and j.store_id=o.store_id and j.action='ready' and j.state='committed' and j.provider_errno=0 and j.provider_status in (200,400,500)
+ join public.couriers c on c.id=p_courier and c.store_id=o.store_id and c.active and c.fleet_type='propria'
+ where o.id=p_order and o.store_id=p_store and o.created_at>=p.cutover_at and o.source='99food'
+ and o.status='accepted' and o.preparation_status='ready' and o.receipt->>'logistics'='loja'
+ and o.receipt->>'environment'='production' and o.receipt->'is_test'='false'::jsonb
+ and o.receipt->'test'='false'::jsonb and o.receipt->'provider_sandbox'='false'::jsonb
+ and o.receipt->>'provider_app_id'='5764607618813790295'
+ and o.receipt->>'provider_shop_id'='5764608224175853542'
+ and o.receipt->>'provider_app_shop_id'=o.store_id::text
+ and a.provider_order_id=o.receipt->>'external_order_id'
+ and o.receipt->'provider_status'=to_jsonb(j.provider_status)
+ and pitacco_private.control_store_order_gate(o.store_id)->>'orders_blocked'='false'
+ and pitacco_private.control_store_order_gate(o.store_id)->>'plan_access'='ready'
+ and not exists(select 1 from pitacco_private.food99_production_actions x where x.order_id=o.id and x.state<>'committed')
+ and ((coalesce(pitacco_private.group_geo_valid(p_lat,p_lng),false) and p_due>now())
+ or exists(select 1 from pitacco_private.food99_manual_dispatch_permits m
+ where m.delivery_id=p_delivery and m.courier_id=p_courier and m.store_id=p_store and m.transaction_id=pg_catalog.txid_current())))
+$assignment$;
+revoke all on function pitacco_private.food99_prod_guard_assignment(uuid,uuid,uuid,uuid,numeric,numeric,timestamptz) from public,anon,authenticated,service_role;
+do $patch$
+declare f text; updated text; needle text:='\n[[:blank:]]*begin[[:blank:]\r]*\n';
+begin
+ f:=pg_get_functiondef('pitacco_private.food99_guard_dispatch()'::regprocedure);
+ if strpos(f,'food99_prod_guard_assignment')=0 then
+  if f !~* needle then raise exception '99FOOD_DISPATCH_GUARD_UNEXPECTED';end if;
+  updated:=regexp_replace(f,needle,E'\nbegin\n if new.source=''99food'' and new.logistics_provider=''loja'' and exists(select 1 from public.orders o where o.id=new.order_id and o.store_id=new.store_id and o.source=''99food'' and o.receipt->>''environment''=''production'') then\n  if new.courier_id is null or new.status in (''entregue'',''cancelada'') then return new;end if;\n  if tg_op=''UPDATE'' then\n   if old.courier_id is not distinct from new.courier_id and old.status is distinct from ''pendente'' then return new;end if;\n  end if;\n  if pitacco_private.food99_prod_guard_assignment(new.id,new.order_id,new.store_id,new.courier_id,new.latitude,new.longitude,new.deliver_by) is distinct from true then raise exception ''99FOOD_PRODUCTION_ASSIGNMENT_BLOCKED'' using errcode=''23514'';end if;\n  return new;\n end if;\n','i');
+  if updated=f then raise exception '99FOOD_DISPATCH_GUARD_UNEXPECTED';end if;
+  execute updated;
+ end if;
+end $patch$;
+
 create or replace function pitacco_private.food99_prod_own_commit_code(
  p_id uuid,p_delivery uuid,p_actor uuid,p_status integer,p_observed bigint
 ) returns boolean language plpgsql security invoker set search_path='' as $code$
