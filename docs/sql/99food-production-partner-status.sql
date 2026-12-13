@@ -1,0 +1,76 @@
+-- Staged display-only persistence for native 99Food logistics.
+-- Install after production admission/actions. No enabled pilot or API grants.
+begin;
+alter table pitacco_private.food99_production_pilot
+ add column if not exists partner_status_enabled boolean not null default false;
+
+create table if not exists pitacco_private.food99_production_partner_status(
+ order_id uuid primary key references pitacco_private.food99_production_admissions(order_id),
+ provider_timestamp bigint not null check(provider_timestamp>0),
+ provider_delivery_status integer not null check(provider_delivery_status in (120,130,140,150,160,170,180,190)),
+ provider_order_status integer not null check(provider_order_status in (100,200,400,500,600,901,902,903,921,922,923,941,942,943,944,945,946,961,971,981)),
+ state text not null check(state in ('courier_on_way','courier_arrived','in_delivery','customer_arrived','checking','attention','reassigning','delivered')),
+ observed_at timestamptz not null default clock_timestamp()
+);
+alter table pitacco_private.food99_production_partner_status enable row level security;
+revoke all on pitacco_private.food99_production_partner_status from public,anon,authenticated,service_role;
+
+-- Trusted host only: caller verifies event integrity and reads official detail.
+-- Order lock serializes snapshots; no orders, deliveries, payments or routes
+-- are modified. The order must already have a reviewed production admission.
+create or replace function pitacco_private.food99_production_record_partner(
+ p_external text,p_request uuid,p_event bigint,p_delivery integer,p_status integer,p_observed bigint
+) returns text language plpgsql security invoker set search_path='' as $partner$
+declare s constant uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9';
+ oid uuid; previous pitacco_private.food99_production_partner_status%rowtype;
+ next_state text; terminal boolean; was_terminal boolean; cutoff timestamptz;
+begin
+ if p_external is null or p_external!~'^[1-9][0-9]{0,18}$' or p_request is null
+ or p_event is null or p_event<=0 or p_event>extract(epoch from clock_timestamp())+30
+ or p_observed is null or p_observed not between extract(epoch from clock_timestamp())-30 and extract(epoch from clock_timestamp())+5
+ or p_delivery is null or p_delivery not in (120,130,140,150,160,170,180,190)
+ or p_status is null or p_status not in (100,200,400,500,600,901,902,903,921,922,923,941,942,943,944,945,946,961,971,981)
+ then return 'review';end if;
+ select cutover_at into cutoff from pitacco_private.food99_production_pilot
+ where store_id=s and enabled and partner_status_enabled for share;
+ if not found then return 'disabled';end if;
+ if p_event<extract(epoch from cutoff) then return 'review';end if;
+ select o.id into oid from public.orders o join pitacco_private.food99_production_admissions a
+ on a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id
+ where a.store_id=s and a.provider_order_id=p_external and a.request_id=p_request
+ and o.source='99food' and o.created_at>=cutoff
+ and o.receipt->>'external_order_id'=p_external and o.receipt->>'environment'='production'
+ and o.receipt->>'logistics'='marketplace' and o.receipt->'is_test'='false'::jsonb
+ and o.receipt->'test'='false'::jsonb and o.receipt->'provider_sandbox'='false'::jsonb
+ and o.receipt->>'provider_app_id'='5764607618813790295'
+ and o.receipt->>'provider_shop_id'='5764608224175853542'
+ and o.receipt->>'provider_app_shop_id'=s::text for update of o;
+ if not found then return 'not_admitted';end if;
+ terminal:=p_status not in (100,200,400,500);
+ next_state:=case when p_status=600 then 'delivered' when terminal then 'attention'
+ else case p_delivery when 120 then 'courier_on_way' when 130 then 'courier_arrived'
+ when 140 then 'in_delivery' when 150 then 'customer_arrived' when 160 then 'checking'
+ when 180 then 'reassigning' else 'attention' end end;
+ select * into previous from pitacco_private.food99_production_partner_status where order_id=oid;
+ if found then
+  was_terminal:=previous.provider_order_status not in (100,200,400,500);
+  if was_terminal then
+   if previous.provider_order_status=p_status then return 'duplicate';end if;
+   return 'review';
+  end if;
+  if terminal then p_event:=greatest(p_event,previous.provider_timestamp);
+  elsif p_event<previous.provider_timestamp then return 'stale';
+  elsif p_event=previous.provider_timestamp then
+   if previous.provider_order_status=p_status and previous.provider_delivery_status=p_delivery then return 'duplicate';end if;
+   return 'review';
+  end if;
+ end if;
+ insert into pitacco_private.food99_production_partner_status(order_id,provider_timestamp,provider_delivery_status,provider_order_status,state)
+ values(oid,p_event,p_delivery,p_status,next_state)
+ on conflict(order_id) do update set provider_timestamp=excluded.provider_timestamp,
+ provider_delivery_status=excluded.provider_delivery_status,provider_order_status=excluded.provider_order_status,
+ state=excluded.state,observed_at=clock_timestamp();
+ return 'advance';
+end $partner$;
+revoke all on function pitacco_private.food99_production_record_partner(text,uuid,bigint,integer,integer,bigint) from public,anon,authenticated,service_role;
+commit;
