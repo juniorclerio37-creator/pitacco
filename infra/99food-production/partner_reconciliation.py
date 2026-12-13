@@ -93,6 +93,12 @@ def reconcile_queue(inbox, db, reader, *, clock=time.time):
     if status in ("advance", "duplicate", "stale", "not_partner", "review"):
         if not inbox.finish_partner(digest, "review" if status == "review" else "done"):
             raise RuntimeError("partner_disposition_unconfirmed")
+    elif status=="not_admitted" and type(row.get("received_at")) is int and clock()-row["received_at"]>=900:
+        # Quarantine old unmatched events, never delete them. If admission is
+        # recovered later, the periodic native recovery still reads originals.
+        if not inbox.finish_partner(digest,"review"):
+            raise RuntimeError("unmatched_review_unconfirmed")
+        return {"status":"review"}
     elif status in ("deferred", "not_admitted", "disabled"):
         if not inbox.defer_partner(digest):
             raise RuntimeError("partner_retry_unconfirmed")
