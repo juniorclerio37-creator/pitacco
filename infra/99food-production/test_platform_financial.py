@@ -24,6 +24,7 @@ class NativeFinancialTests(unittest.TestCase):
         p=native_financial_preview(platform_live_shape(),ORDER)
         self.assertEqual(p["product_subtotal_cents"],3990)
         self.assertEqual(p["product_net_cents"],1995)
+        self.assertEqual(p["merchant_rule_basis_cents"],997)
         self.assertEqual(p["item_shop_subsidy_cents"],1596)
         self.assertEqual(p["freight_shop_subsidy_cents"],199)
         self.assertEqual(p["store_charged_freight_cents"],499)
@@ -35,6 +36,16 @@ class NativeFinancialTests(unittest.TestCase):
         self.assertFalse(p["own_assignment_allowed"])
         self.assertFalse(p["operational_write_allowed"])
         self.assertIn("customer_total_not_provided",p["review"])
+    def test_missing_store_freight_does_not_fabricate_basis(self):
+        f=platform_live_shape()
+        del f["data"]["order_info"]["price"]["store_charged_delivery_price"]
+        p=native_financial_preview(f,ORDER)
+        self.assertIsNone(p["merchant_rule_basis_cents"])
+        self.assertIn("financial_basis_incomplete",p["review"])
+    def test_basis_is_not_negative(self):
+        f=platform_live_shape()
+        f["data"]["order_info"]["price"]["store_charged_delivery_price"]=5000
+        self.assertEqual(native_financial_preview(f,ORDER)["merchant_rule_basis_cents"],0)
     def test_rejects_wrong_scope(self):
         with self.assertRaises(ValueError):
             native_financial_preview(fixture(),ORDER)
