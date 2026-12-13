@@ -368,7 +368,7 @@ function handleAndroidGpsReply(status){
    if(!nativeGpsFallback)stopGpsSharing();
    gpsStatus("Serviço Android ativo. Aguardando confirmação do primeiro envio de GPS ao servidor.");
   }else if(state==="stale"){
-   gpsStatus("GPS nativo sem envio recente. Tentando localização em primeiro plano.");
+   gpsStatus("O servidor não confirma localização recente. Tentando GPS em primeiro plano.");
    syncGpsSharing();
   }else if(state==="starting"){
    if(!nativeGpsFallback)stopGpsSharing();
