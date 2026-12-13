@@ -48,3 +48,22 @@ class Database:
         if type(status) is not int or status not in (200,400,500):
             raise ValueError("invalid_status")
         return self.query("SELECT to_jsonb(pitacco_private.food99_production_commit_preparation("+uid(id)+","+str(status)+"))")
+
+    def admission_enabled(self):
+        return self.query("SELECT to_jsonb(coalesce((SELECT enabled FROM pitacco_private.food99_production_pilot WHERE store_id="+uid(APP_SHOP_ID)+"),false))")
+    def admit(self,store,request,digest,timestamp,receipt):
+        # Use only a base64 alphabet for the JSON transport to SQL. No PII
+        # in arguments or stdout. SQL remains private to the host worker.
+        import base64
+        if store!=APP_SHOP_ID or not isinstance(digest,str) or not re.fullmatch("[a-f0-9]{64}",digest):
+            raise ValueError("invalid_scope")
+        if type(timestamp) is not int or not 0<timestamp<=253402300799:
+            raise ValueError("invalid_timestamp")
+        raw=json.dumps(receipt,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+        if not 0<len(raw)<=1048576:raise ValueError("invalid_receipt")
+        payload=base64.b64encode(raw).decode("ascii")
+        return self.query("SELECT pitacco_private.food99_production_admit("+uid(store)+","+uid(request)+",'"+digest+"',"+str(timestamp)+",convert_from(decode('"+payload+"','base64'),'UTF8')::jsonb)")
+    def admitted(self,order_id,request_id):
+        from verify_event import exact_id
+        oid=exact_id(order_id)
+        return self.query("SELECT to_jsonb(exists(select 1 from pitacco_private.food99_production_admissions where store_id="+uid(APP_SHOP_ID)+" and provider_order_id='"+oid+"' and request_id="+uid(request_id)+"))")
