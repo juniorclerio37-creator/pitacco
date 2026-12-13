@@ -42,3 +42,16 @@ test('switching tenant or cancellation stops watch; pending never becomes succes
  assert.equal(await watchConfirmedStep({scope,action:'ready',read:async()=>({...accepted,status:'cancelled'})}),null);
  assert.equal(await watchConfirmedStep({scope,action:'confirm',attempts:2,read:async()=>pending,wait:async()=>{}}),null);
 });
+
+test('production needs explicit confirmation evidence and never merges sandbox',()=>{
+ const p=(o,extra={})=>({...o,receipt:{...o.receipt,environment:'production',provider_sandbox:false,is_test:false,test:false,external_order_id:'9000000000000000001',...extra}});
+ const start=p(pending),a=p(accepted,{provider_accept_confirmed_at:'2026-12-13T12:00:00Z'});
+ const done=p({...ready,receipt:{...ready.receipt,provider_status:200}},{provider_ready_confirmed_at:'2026-12-13T12:01:00Z'});
+ assert.equal(confirmedStep(p(accepted),scope,'confirm'),false);
+ assert.equal(confirmedStep(a,scope,'confirm'),true);
+ assert.equal(confirmedStep(done,scope,'ready'),true);
+ assert.deepEqual(mergeConfirmedStep([start],a,scope,'confirm'),[a]);
+ assert.deepEqual(mergeConfirmedStep([a],done,scope,'ready'),[done]);
+ assert.deepEqual(mergeConfirmedStep([pending],a,scope,'confirm'),[pending]);
+ assert.deepEqual(mergeConfirmedStep([p(pending,{external_order_id:'9000000000000000002'})],a,scope,'confirm'),[p(pending,{external_order_id:'9000000000000000002'})]);
+});

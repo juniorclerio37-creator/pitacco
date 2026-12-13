@@ -290,6 +290,7 @@ a.btn{text-decoration:none}
 <script type="module">
 import {createClient} from "https://esm.sh/@supabase/supabase-js@2.57.0";
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from "./config.mjs";
+import {invoke99FoodCourier} from "./99food-courier-routing.mjs";
 import {createDriverAuth} from "./supabase-client.mjs";
 import {mountCourierUpdateUI} from "./app-update-ui.mjs";
 import {createOrderDetailsController} from "./order-details.mjs";
@@ -1166,7 +1167,7 @@ async function verifyCode(d,code,manual=false){
    }
   }else if(d.source==="99food"){
    if(!/^[0-9]{4}$/.test(digits)){inlineCodeError(d.id,"Código incorreto");return false;}
-   const {data,error}=await sb.functions.invoke("pitacco-99food-courier-code",{body:{delivery_id:d.id,code:digits}});
+   const {data,error}=await invoke99FoodCourier(sb,d,{delivery_id:d.id,code:digits},SUPABASE_PUBLISHABLE_KEY);
    if(error)return "pending";
    if(data?.status==="not_sent")return "not_sent";
    if(data?.status==="invalid_code"){inlineCodeError(d.id,"Código incorreto");return "invalid_code";}
@@ -1275,7 +1276,7 @@ async function openDeliveryFinish(d){
   onConfirmPayment:()=>confirmCourierCollection(d),
   onVerifyCode:digits=>verifyCode(d,digits,manual),
   onCheckCompletion:d.source==="ifood"?()=>readIfoodOfficialCompletion(d):d.source==="99food"?async()=>{
-   const {data,error}=await sb.functions.invoke("pitacco-99food-courier-code",{body:{delivery_id:d.id,operation:"status"}});
+   const {data,error}=await invoke99FoodCourier(sb,d,{delivery_id:d.id,operation:"status"},SUPABASE_PUBLISHABLE_KEY);
    return !error&&["ready","confirmed"].includes(data?.status)?data.status:"unavailable";
   }:undefined,
   onMarketplaceConfirmed:d.source==="ifood"?()=>reflectIfoodOfficialCompletion(d):d.source==="99food"?async()=>{

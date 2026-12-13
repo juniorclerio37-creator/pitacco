@@ -1,0 +1,47 @@
+// The native marketplace delivery is not a new Delivery Hub request.
+// Fail closed for conflicting or missing production 99Food logistics.
+export function native99FoodLogistics(order){
+ const r=order?.receipt;
+ if(order?.source!=='99food'||r?.environment!=='production'||r?.provider_sandbox!==false||r?.is_test!==false||r?.test!==false)return null;
+ return ['loja','marketplace','retirada'].includes(r.logistics)?r.logistics:'unknown';
+}
+export function allowOwnAssignment(order,delivery){
+ const mode=native99FoodLogistics(order);
+ return (mode===null||mode==='loja')&&delivery?.logistics_provider==='loja';
+}
+export function native99FoodBadge(order){
+ const mode=native99FoodLogistics(order);
+ if(mode==='marketplace')return {type:'partner',label:'Entrega via 99Food'};
+ if(mode==='retirada')return {type:'pickup',label:'Retirada na loja'};
+ if(mode==='unknown')return {type:'unknown',label:'Logística a confirmar'};
+ return null;
+}
+
+const partnerLabels=Object.freeze({
+ courier_on_way:'Entregador 99Food a caminho',
+ courier_arrived:'Entregador 99Food na loja',
+ in_delivery:'Em entrega pela 99Food',
+ customer_arrived:'Entregador chegou ao cliente',
+ checking:'99Food verificando a entrega',
+ attention:'Entrega 99Food a conferir',
+ reassigning:'99Food buscando outro entregador',
+ delivered:'Entrega confirmada pela 99Food'
+});
+export function partnerStatusLabel(order,snapshot){
+ if(native99FoodLogistics(order)!=='marketplace'||!snapshot||snapshot.order_id!==order.id)return null;
+ const status=snapshot.provider_order_status;
+ if(snapshot.state==='delivered'&&status!==600)return null;
+ if(status===600&&snapshot.state!=='delivered')return null;
+ if(![100,200,400,500,600,901,902,903,921,922,923,941,942,943,944,945,946,961,971,981].includes(status))return null;
+ if(![100,200,400,500,600].includes(status)&&snapshot.state!=='attention')return null;
+ return Object.hasOwn(partnerLabels,snapshot.state)?partnerLabels[snapshot.state]:null;
+}
+export function scopedPartnerSnapshots(rows,ids){
+ const allowed=new Set(ids),out=Object.create(null),conflicts=new Set();
+ for(const row of Array.isArray(rows)?rows:[]){
+  if(!row||!allowed.has(row.order_id)||conflicts.has(row.order_id))continue;
+  if(Object.hasOwn(out,row.order_id)){delete out[row.order_id];conflicts.add(row.order_id);continue;}
+  out[row.order_id]=row;
+ }
+ return out;
+}

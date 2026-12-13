@@ -1,0 +1,50 @@
+"""Production admission coordinator for the disabled first pilot.
+
+The only mutation dependency is the private transactional admission function.
+The caller owns authentication, encrypted storage, durable retry handling and
+the operator-controlled enablement flag. No provider POST or ACK occurs here.
+"""
+import hashlib
+import json
+import time
+
+from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, decode_event
+from pitacco_receipt import prepare_receipt
+
+
+def process_new_order(row, reader, admit, *, enabled=False, now=time.time):
+    if enabled is not True:
+        return {"status":"disabled"}
+    if row.get("app_id")!=APP_ID or row.get("app_shop_id")!=APP_SHOP_ID or row.get("shop_id")!=SHOP_ID:
+        raise ValueError("event_scope")
+    if row.get("event_type")!="orderNew":
+        return {"status":"not_new"}
+    raw=row.get("payload")
+    digest=row.get("body_sha256")
+    if not isinstance(raw,bytes) or hashlib.sha256(raw).hexdigest()!=digest:
+        raise ValueError("event_integrity")
+    e=decode_event(raw)
+    ts=e.get("timestamp")
+    if type(ts) is not int or ts!=row.get("provider_timestamp"):
+        raise ValueError("event_timestamp")
+    if ts>now()+30 or now()-ts>250:
+        return {"status":"expired"}
+    oid=exact_id(row.get("order_id"))
+    if (exact_id(e.get("app_id"))!=APP_ID or e.get("app_shop_id")!=APP_SHOP_ID
+        or e.get("type")!="orderNew" or exact_id(e["data"]["order_id"])!=oid):
+        raise ValueError("event_scope")
+    # A signed event is only a trigger. Fresh detail is authoritative.
+    candidate=prepare_receipt(reader.detail(oid),oid)
+    if candidate["review"] or candidate["receipt"] is None:
+        return {"status":"review","reason":"receipt_not_verified"}
+    if candidate["receipt"]["provider_status"]!=100:
+        return {"status":"review","reason":"not_new"}
+    fresh=prepare_receipt(reader.detail(oid),oid)
+    if fresh!=candidate:
+        return {"status":"review","reason":"provider_detail_changed"}
+    if now()-ts>250:
+        return {"status":"expired"}
+    result=admit(APP_SHOP_ID,candidate["request_id"],digest,ts,candidate["receipt"])
+    if not isinstance(result,dict) or result.get("status") not in ("admitted","duplicate"):
+        raise ValueError("admission_unconfirmed")
+    return {"status":result["status"]}

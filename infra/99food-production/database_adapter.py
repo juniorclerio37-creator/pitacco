@@ -1,0 +1,166 @@
+"""Host-only adapter for the installed self-hosted PostgreSQL.
+No SQL or credentials are accepted from the network. The root operator uses
+the existing Docker database access; never run this in the public receiver.
+"""
+import json
+import re
+import subprocess
+import uuid
+from verify_event import APP_SHOP_ID
+
+def uid(value):
+    if not isinstance(value,str) or str(uuid.UUID(value))!=value:
+        raise ValueError("invalid_uuid")
+    return "'"+value+"'::uuid"
+
+class Database:
+    def __init__(self,run=subprocess.run):
+        self.run=run
+    def query(self,sql):
+        if not sql.startswith("SELECT ") or ";" in sql:
+            raise ValueError("invalid_statement")
+        return self._execute(sql+"\n")
+
+    def _execute(self,script):
+        try:
+            p=self.run(["docker","exec","-i","-e",
+                "PGOPTIONS=-c statement_timeout=8000 -c lock_timeout=2000",
+                "supabase-db","psql","-X","-w","-qAt","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1"],
+                input=script,text=True,capture_output=True,timeout=12,check=True)
+            return json.loads(p.stdout)
+        except Exception:
+            raise RuntimeError("database_unavailable") from None
+
+    def preflight(self):
+        return self.query("SELECT jsonb_build_object('enabled',coalesce((SELECT enabled AND actions_enabled FROM pitacco_private.food99_production_pilot WHERE store_id="+uid(APP_SHOP_ID)+"),false),'orders_blocked',pitacco_private.control_store_order_gate("+uid(APP_SHOP_ID)+")->>'orders_blocked','plan_access',pitacco_private.control_store_order_gate("+uid(APP_SHOP_ID)+")->>'plan_access')")
+
+    def next_action(self):
+        return self.query("SELECT coalesce((SELECT jsonb_build_object('id',q.id,'action',q.action,'automatic',q.actor_id IS NULL,'reason_id',q.reason_id,'reason',q.reason,'local',jsonb_build_object('id',o.id,'store_id',o.store_id,'source',o.source,'request_id',o.request_id,'status',o.status,'preparation_status',o.preparation_status,'receipt',jsonb_build_object('external_order_id',o.receipt->'external_order_id','environment',o.receipt->'environment','provider_app_id',o.receipt->'provider_app_id','provider_shop_id',o.receipt->'provider_shop_id','provider_app_shop_id',o.receipt->'provider_app_shop_id','is_test',o.receipt->'is_test','test',o.receipt->'test','provider_sandbox',o.receipt->'provider_sandbox','logistics',o.receipt->'logistics','provider_status',o.receipt->'provider_status'))) FROM pitacco_private.food99_production_actions q JOIN public.orders o ON o.id=q.order_id AND o.store_id=q.store_id WHERE q.store_id="+uid(APP_SHOP_ID)+" AND q.state='queued' AND q.action IN ('confirm','ready','cancel') AND pitacco_private.food99_production_can_send(q.id,false) ORDER BY CASE WHEN q.action='confirm' THEN 0 ELSE 1 END,q.created_at,q.id LIMIT 1),'null'::jsonb)")
+    def enqueue_auto(self):
+        return self.query("SELECT coalesce(pitacco_private.food99_production_enqueue_auto(),'null'::jsonb)")
+    def can_send(self,id,reserved):
+        if type(reserved) is not bool:raise ValueError("invalid_phase")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_production_can_send("+uid(id)+","+str(reserved).lower()+"))")
+    def reserve(self,id):
+        return self.query("SELECT to_jsonb(pitacco_private.food99_production_reserve("+uid(id)+"))")
+    def record(self,id,state,errno):
+        if state not in ("acknowledged","uncertain","review") or errno not in (None,0):
+            raise ValueError("invalid_record")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_production_record("+uid(id)+",'"+state+"',"+("NULL" if errno is None else "0")+"))")
+    def commit(self,id,status):
+        if type(status) is not int or status not in (200,400,500):
+            raise ValueError("invalid_status")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_production_commit_preparation("+uid(id)+","+str(status)+"))")
+
+    def reconcile_cancel(self,oid,request,status,observed):
+        from verify_event import exact_id
+        oid=exact_id(oid)
+        from project_order import CANCELLED
+        if type(status) is not int or status not in CANCELLED or type(observed) is not int or not 0<observed<=253402300799:
+            raise ValueError("invalid_cancel_evidence")
+        return self.query("SELECT pitacco_private.food99_production_reconcile_cancel('"+oid+"',"+uid(request)+","+str(status)+","+str(observed)+")")
+
+    def partner_enabled(self):
+        return self.query("SELECT to_jsonb(coalesce((SELECT enabled AND partner_status_enabled FROM pitacco_private.food99_production_pilot WHERE store_id="+uid(APP_SHOP_ID)+"),false))")
+
+    def record_partner(self,oid,request,event,delivery,status,observed):
+        from verify_event import exact_id
+        from project_order import CANCELLED
+        from partner_logistics import STATES
+        oid=exact_id(oid)
+        if any(type(x) is not int or not 0<x<=253402300799 for x in (event,observed)):
+            raise ValueError("invalid_partner_timestamp")
+        if type(delivery) is not int or delivery not in STATES or type(status) is not int or status not in CANCELLED | {100,200,400,500,600}:
+            raise ValueError("invalid_partner_status")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_production_record_partner('"+oid+"',"+uid(request)+","+str(event)+","+str(delivery)+","+str(status)+","+str(observed)+"))")
+
+    @staticmethod
+    def _own_args(delivery,actor,action,expected):
+        if action not in ("dispatch","track","verify_code") or type(expected) is not int or expected not in (200,400,500):
+            raise ValueError("invalid_own_action")
+        return uid(delivery)+","+uid(actor)+",'"+action+"',"+str(expected)
+
+    def reserve_own(self,delivery,actor,action,expected):
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_reserve("+self._own_args(delivery,actor,action,expected)+"))")
+
+    def can_send_own(self,reservation,delivery,actor,action,expected):
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_can_send("+uid(reservation)+","+self._own_args(delivery,actor,action,expected)+"))")
+
+    def record_own(self,reservation,state,errno):
+        if state not in ("acknowledged","uncertain","review") or (state=="acknowledged" and (type(errno) is not int or errno!=0)) or (state!="acknowledged" and errno is not None):
+            raise ValueError("invalid_own_record")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_record("+uid(reservation)+",'"+state+"',"+("NULL" if errno is None else "0")+"))")
+
+    def reject_own_code(self,reservation,status,errno):
+        if type(status) is not int or status not in (400,500) or type(errno) is not int or errno!=12040:
+            raise ValueError("invalid_own_rejection")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_reject_code("+uid(reservation)+","+str(status)+",12040))")
+
+    def commit_own_track(self,reservation):
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_commit_track("+uid(reservation)+"))")
+
+    def commit_own_dispatch(self,reservation,delivery,actor,status,observed):
+        if type(status) is not int or status not in (400,500) or type(observed) is not int or not 0<observed<=253402300799:
+            raise ValueError("invalid_dispatch_evidence")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_commit_dispatch("+uid(reservation)+","+uid(delivery)+","+uid(actor)+","+str(status)+","+str(observed)+"))")
+
+    def commit_own_code(self,reservation,delivery,actor,status,observed):
+        if type(status) is not int or status!=600 or type(observed) is not int or not 0<observed<=253402300799:
+            raise ValueError("invalid_code_evidence")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_prod_own_commit_code("+uid(reservation)+","+uid(delivery)+","+uid(actor)+",600,"+str(observed)+"))")
+
+    def load_own_code(self,delivery,actor):
+        # Host only. No customer address, PIN, courier phone or raw payload.
+        return self.query("SELECT coalesce((SELECT jsonb_build_object('authorized',true,'admitted',true,'custody_confirmed',true,'return_active',false,'dispatch_confirmed',EXISTS(SELECT 1 FROM pitacco_private.food99_production_own_journal j WHERE j.order_id=o.id AND j.delivery_id=d.id AND j.courier_id=d.courier_id AND j.action='dispatch' AND j.state='committed'), 'ready_after_departure',pitacco_private.food99_prod_ready_departed(d.id,c.user_id),'arrival_confirmed',true,'order',jsonb_build_object('id',o.id,'store_id',o.store_id,'source',o.source,'status',o.status,'preparation_status',o.preparation_status,'request_id',o.request_id,'receipt',jsonb_build_object('external_order_id',o.receipt->'external_order_id','provider_status',o.receipt->'provider_status','environment',o.receipt->'environment','provider_app_id',o.receipt->'provider_app_id','provider_shop_id',o.receipt->'provider_shop_id','provider_app_shop_id',o.receipt->'provider_app_shop_id','is_test',o.receipt->'is_test','test',o.receipt->'test','provider_sandbox',o.receipt->'provider_sandbox','logistics',o.receipt->'logistics')),'delivery',jsonb_build_object('id',d.id,'store_id',d.store_id,'order_id',d.order_id,'courier_id',d.courier_id,'source',d.source,'logistics_provider',d.logistics_provider,'status',d.status,'collected_at',d.collected_at,'arrived_at',d.arrived_at,'requires_delivery_code',d.requires_delivery_code,'delivery_code_verified_at',d.delivery_code_verified_at),'courier',jsonb_build_object('id',c.id,'store_id',c.store_id,'active',c.active,'fleet_type',c.fleet_type)) FROM public.deliveries d JOIN public.orders o ON o.id=d.order_id AND o.store_id=d.store_id JOIN public.couriers c ON c.id=d.courier_id WHERE d.id="+uid(delivery)+" AND c.user_id="+uid(actor)+" AND pitacco_private.food99_prod_own_eligible(d.id,c.user_id,'verify_code',CASE WHEN o.receipt->'provider_status'='400'::jsonb THEN 400 WHEN o.receipt->'provider_status'='500'::jsonb THEN 500 ELSE NULL END) IS TRUE),'null'::jsonb)")
+
+    def next_own_logistics(self):
+        # Same persisted departure, ETA and GPS sources as the installed sandbox.
+        # Never synthesize an ETA or dispatch on ready/400 alone.
+        return self.query("SELECT coalesce((SELECT jsonb_build_object('delivery_id',d.id,'actor_id',c.user_id,'action',CASE WHEN o.receipt->'provider_status'='200'::jsonb THEN 'dispatch' ELSE 'track' END) FROM public.deliveries d JOIN public.orders o ON o.id=d.order_id AND o.store_id=d.store_id JOIN public.couriers c ON c.id=d.courier_id AND c.store_id=d.store_id LEFT JOIN public.courier_positions pos ON pos.courier_id=c.id WHERE d.store_id="+uid(APP_SHOP_ID)+" AND d.deliver_by IS NOT NULL AND d.deliver_by>=d.collected_at AND d.deliver_by<=now()+interval '24 hours' AND NOT EXISTS(SELECT 1 FROM pitacco_private.food99_production_own_journal j WHERE j.order_id=o.id AND j.state IN ('reserved','acknowledged','uncertain','review')) AND ((pitacco_private.food99_prod_own_eligible(d.id,c.user_id,'dispatch',200) AND NOT EXISTS(SELECT 1 FROM pitacco_private.food99_production_own_journal j WHERE j.order_id=o.id AND j.action='dispatch')) OR (pitacco_private.food99_prod_own_eligible(d.id,c.user_id,'track',CASE WHEN o.receipt->'provider_status'='400'::jsonb THEN 400 WHEN o.receipt->'provider_status'='500'::jsonb THEN 500 ELSE NULL END) AND pos.observed_at BETWEEN now()-interval '60 seconds' AND now()+interval '5 seconds' AND NOT EXISTS(SELECT 1 FROM pitacco_private.food99_production_own_journal j WHERE j.order_id=o.id AND j.action='track' AND (j.reserved_at>=pos.observed_at OR j.reserved_at>now()-interval '15 seconds')))) ORDER BY CASE WHEN o.receipt->'provider_status'='200'::jsonb THEN 0 ELSE 1 END,d.updated_at,d.id LIMIT 1),'null'::jsonb)")
+
+    def load_own_logistics(self,delivery,actor,action):
+        if action not in ("dispatch","track"):raise ValueError("invalid_logistics_action")
+        return self.query("SELECT coalesce((SELECT jsonb_build_object('authorized',true,'admitted',true,'custody_confirmed',true,'return_active',false,'departure_confirmed',true,'dispatch_confirmed',EXISTS(SELECT 1 FROM pitacco_private.food99_production_own_journal j WHERE j.order_id=o.id AND j.delivery_id=d.id AND j.courier_id=d.courier_id AND j.action='dispatch' AND j.state='committed'), 'ready_after_departure',pitacco_private.food99_prod_ready_departed(d.id,c.user_id),'gps_courier_id',c.id,'limit_time',jsonb_build_object('pickup_time',floor(extract(epoch from d.collected_at))::bigint,'delivery_time',floor(extract(epoch from d.deliver_by))::bigint),'coordinate',jsonb_build_object('latitude',pos.latitude,'longitude',pos.longitude,'timestamp',floor(extract(epoch from pos.observed_at))::bigint),'order',jsonb_build_object('id',o.id,'store_id',o.store_id,'source',o.source,'status',o.status,'preparation_status',o.preparation_status,'request_id',o.request_id,'receipt',jsonb_build_object('external_order_id',o.receipt->'external_order_id','provider_status',o.receipt->'provider_status','environment',o.receipt->'environment','provider_app_id',o.receipt->'provider_app_id','provider_shop_id',o.receipt->'provider_shop_id','provider_app_shop_id',o.receipt->'provider_app_shop_id','is_test',o.receipt->'is_test','test',o.receipt->'test','provider_sandbox',o.receipt->'provider_sandbox','logistics',o.receipt->'logistics')),'delivery',jsonb_build_object('id',d.id,'store_id',d.store_id,'order_id',d.order_id,'courier_id',d.courier_id,'source',d.source,'logistics_provider',d.logistics_provider,'status',d.status,'collected_at',d.collected_at,'delivery_code_verified_at',d.delivery_code_verified_at),'courier',jsonb_build_object('id',c.id,'store_id',c.store_id,'active',c.active,'fleet_type',c.fleet_type,'name',c.name,'phone',c.phone)) FROM public.deliveries d JOIN public.orders o ON o.id=d.order_id AND o.store_id=d.store_id JOIN public.couriers c ON c.id=d.courier_id AND c.store_id=d.store_id LEFT JOIN public.courier_positions pos ON pos.courier_id=c.id WHERE d.id="+uid(delivery)+" AND c.user_id="+uid(actor)+" AND d.deliver_by IS NOT NULL AND pitacco_private.food99_prod_own_eligible(d.id,c.user_id,'"+action+"',CASE WHEN o.receipt->'provider_status'='200'::jsonb THEN 200 WHEN o.receipt->'provider_status'='400'::jsonb THEN 400 WHEN o.receipt->'provider_status'='500'::jsonb THEN 500 ELSE NULL END) IS TRUE),'null'::jsonb)")
+
+    def recover_own_code(self,delivery,actor):
+        return self.query("SELECT coalesce((SELECT jsonb_build_object('id',j.id,'delivery_id',j.delivery_id,'actor_id',j.actor_id,'action',j.action,'state',j.state,'provider_errno',j.provider_errno,'external_order_id',a.provider_order_id,'proof_confirmed',d.status='entregue' AND pitacco_private.food99_prod_has_delivery_proof(d.id,d.store_id,o.id,d.courier_id,d.delivery_code_verified_at)) FROM pitacco_private.food99_production_own_journal j JOIN public.deliveries d ON d.id=j.delivery_id AND d.order_id=j.order_id AND d.store_id=j.store_id AND d.courier_id=j.courier_id JOIN public.orders o ON o.id=j.order_id AND o.store_id=j.store_id JOIN pitacco_private.food99_production_admissions a ON a.order_id=o.id AND a.store_id=o.store_id AND a.request_id=o.request_id AND a.provider_order_id=o.receipt->>'external_order_id' JOIN public.couriers c ON c.id=d.courier_id AND c.store_id=d.store_id JOIN auth.users u ON u.id=c.user_id WHERE j.delivery_id="+uid(delivery)+" AND j.actor_id="+uid(actor)+" AND c.user_id=j.actor_id AND c.active AND c.fleet_type='propria' AND (u.banned_until IS NULL OR u.banned_until<=now()) AND j.action='verify_code' AND j.state<>'invalid_code' AND o.source='99food' AND o.receipt->>'environment'='production' AND o.receipt->'is_test'='false'::jsonb AND o.receipt->'test'='false'::jsonb AND o.receipt->'provider_sandbox'='false'::jsonb AND o.receipt->>'logistics'='loja' ORDER BY j.reserved_at DESC LIMIT 1),'null'::jsonb)")
+
+    def admission_enabled(self):
+        return self.query("SELECT to_jsonb(coalesce((SELECT enabled FROM pitacco_private.food99_production_pilot WHERE store_id="+uid(APP_SHOP_ID)+"),false))")
+    def admit(self,store,request,digest,timestamp,receipt):
+        # Use only a base64 alphabet for the JSON transport to SQL. No PII
+        # in arguments or stdout. SQL remains private to the host worker.
+        import base64
+        if store!=APP_SHOP_ID or not isinstance(digest,str) or not re.fullmatch("[a-f0-9]{64}",digest):
+            raise ValueError("invalid_scope")
+        if type(timestamp) is not int or not 0<timestamp<=253402300799:
+            raise ValueError("invalid_timestamp")
+        raw=json.dumps(receipt,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+        if not 0<len(raw)<=1048576:raise ValueError("invalid_receipt")
+        payload=base64.b64encode(raw).decode("ascii")
+        # psql >=16 \bind sends values in the extended protocol, not SQL text.
+        # All values have an independently validated safe alphabet; no shell
+        # interpolation, no client-side literal substitution, no fallback.
+        uid(store);uid(request)
+        if not re.fullmatch("[A-Za-z0-9+/=]+",payload):raise ValueError("invalid_payload")
+        # Check the policy in the SAME connection that submits the bound values.
+        # Keep DDL logging and ordinary error reporting enabled.
+        script=(
+            "SELECT (current_setting('log_statement') IN ('none','ddl') "
+            "AND current_setting('log_min_duration_statement')='-1' "
+            "AND coalesce(current_setting('log_min_duration_sample',true),'-1')='-1' "
+            "AND current_setting('log_parameter_max_length_on_error')='0' "
+            "AND coalesce(current_setting('pgaudit.log',true),'none') IN ('','none') "
+            "AND coalesce(current_setting('auto_explain.log_min_duration',true),'-1')='-1') AS safe\n"
+            "\\gset\n\\if :safe\n"
+            "SELECT pitacco_private.food99_production_admit($1::uuid,$2::uuid,$3::text,$4::bigint,convert_from(decode($5::text,'base64'),'UTF8')::jsonb)\n"
+            "\\bind '"+store+"' '"+request+"' '"+digest+"' '"+str(timestamp)+"' '"+payload+"'\n"
+            "\\g\n\\else\nSELECT jsonb_build_object('status','logging_blocked');\n\\endif\n"
+        )
+        result=self._execute(script)
+        if result=={"status":"logging_blocked"}:raise RuntimeError("database_payload_logging_not_safe")
+        return result
+    def admitted(self,order_id,request_id):
+        from verify_event import exact_id
+        oid=exact_id(order_id)
+        return self.query("SELECT to_jsonb(exists(select 1 from pitacco_private.food99_production_admissions where store_id="+uid(APP_SHOP_ID)+" and provider_order_id='"+oid+"' and request_id="+uid(request_id)+"))")
