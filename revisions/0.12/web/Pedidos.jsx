@@ -7,7 +7,6 @@ import {partitionOwnReturns} from './ownReturnBoard.mjs';
 import {mobileStageGroups,mobileSectionExpanded,mobileAttentionSnapshot,mobileNewAttentionStages,reopenMobileStages,tabletAcceptanceMode,tabletMainStageIds} from './mobileStageBoard.mjs';
 import {nativeIfoodCancelCandidate} from './partner-delivery-card.mjs';
 import {usePartnerDeliveryCards} from './usePartnerDeliveryCards.mjs';
-import {native99FoodLogistics,native99FoodBoardStage,partnerStatusLabel,scopedPartnerSnapshots} from './native99FoodLogistics.mjs';
 import {observeWindowsBoardHeight} from './windowsBoardHeight.mjs';
 import {scheduleInfo} from './scheduleInfo.mjs';
 import {orderDeadline} from './orderDeadline.mjs';
@@ -56,7 +55,7 @@ const deliveryType=(order,delivery)=>{
  if(mode==='loja')return {type:'own',label:delivery?.status==='retirada'&&delivery.arrived_at?deliveryLabel(delivery):'Entrega própria'};
  return {type:'unknown',label:'Logística a confirmar'};
 };
-const canAssign=(order,delivery)=>native99FoodLogistics(order)!=='marketplace'&&order.receipt?.logistics!=='retirada'&&order.status==='accepted'&&order.preparation_status==='ready'&&delivery?.logistics_provider==='loja'&&delivery.status==='pendente'&&!delivery.courier_id&&!shippingReserved(delivery);
+const canAssign=(order,delivery)=>order.receipt?.logistics!=='retirada'&&order.status==='accepted'&&order.preparation_status==='ready'&&delivery?.logistics_provider==='loja'&&delivery.status==='pendente'&&!delivery.courier_id&&!shippingReserved(delivery);
 const isAutomaticDispatch=mode=>mode==='automatico';
 const canDispatch=(order,delivery)=>canAssign(order,delivery);
 const canConcludeOnWindows=(order,delivery,step)=>(
@@ -93,7 +92,7 @@ function DeliveryBadge({order,delivery}){
  const {type,label}=deliveryType(order,delivery);
  return <span className="pedidos-delivery-badge" data-delivery={type}>{type==='pickup'?<ShoppingBag size={15} aria-hidden="true"/>:<Bike size={15} aria-hidden="true"/>}{label}</span>;
 }
-export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers=[],badges=[],stage:baseStage,onAccept,onAccept99Food,onAcceptIfood,onGetIfoodReasons,onRejectIfood,onDecision,onReady,onPickup,onConclude,onDetail,onAssign,onReprint,busy=false,actionError,merchantLayout=false,popupLayout=false,mobileLayout=false,manualPrint=false,onNewOrder,acceptMode='manual',acceptMode99Food='manual',dispatchMode='manual'}){
+export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers=[],badges=[],stage,onAccept,onAccept99Food,onAcceptIfood,onGetIfoodReasons,onRejectIfood,onDecision,onReady,onPickup,onConclude,onDetail,onAssign,onReprint,busy=false,actionError,merchantLayout=false,popupLayout=false,mobileLayout=false,manualPrint=false,onNewOrder,acceptMode='manual',acceptMode99Food='manual',dispatchMode='manual'}){
  const [filter,setFilter]=useState('all'),[search,setSearch]=useState(''),[selected,setSelected]=useState(null),[decision,setDecision]=useState(null);
  const [actingOrder,setActingOrder]=useState(null);
  const actionLock=useRef(null);
@@ -138,36 +137,6 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   mobileSections.current.get(id)?.scrollIntoView({block:'start',inline:'nearest',behavior:'auto'});
  };
  const partnerCards=usePartnerDeliveryCards(client,storeId,orders);
- // Read authenticated production logistics independently of the local courier row.
- const nativePartnerIds=useMemo(()=>[...new Set(orders.filter(o=>o.status==='accepted'&&o.preparation_status!=='completed'&&native99FoodLogistics(o)==='marketplace').map(o=>o.id))].sort().join(','),[orders]);
- const nativePartnerScope=storeId+':'+nativePartnerIds;
- const [nativePartnerResult,setNativePartnerResult]=useState(null);
- useEffect(()=>{
-  if(!client||!storeId||!nativePartnerIds)return;
-  let live=true,running=false;
-  const ids=nativePartnerIds.split(',');
-  async function refresh(){
-   if(!live||running)return;
-   running=true;
-   try{
-    const rows=[];
-    for(let i=0;i<ids.length;i+=100){
-     const {data,error}=await client.rpc('pitacco_99food_partner_statuses',{p_store:storeId,p_orders:ids.slice(i,i+100)});
-     if(!live||error||!Array.isArray(data))return;
-     rows.push(...data);
-    }
-    if(live)setNativePartnerResult({scope:nativePartnerScope,rows:scopedPartnerSnapshots(rows,ids)});
-   }catch{}finally{running=false}
-  }
-  const visible=()=>{if(document.visibilityState==='visible')void refresh()};
-  void refresh();
-  const timer=setInterval(visible,3000);
-  document.addEventListener('visibilitychange',visible);
-  window.addEventListener('focus',visible);
-  return()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',visible);window.removeEventListener('focus',visible)};
- },[client,storeId,nativePartnerIds,nativePartnerScope]);
- const nativeSnapshots=nativePartnerResult?.scope===nativePartnerScope?nativePartnerResult.rows:null;
- const stage=useMemo(()=>o=>native99FoodBoardStage(o,baseStage(o),nativeSnapshots?.[o?.id]),[baseStage,nativeSnapshots]);
  const {rows:returnRows,refresh:refreshReturns}=useOwnReturns(client,storeId);
  const [returnSelected,setReturnSelected]=useState(null);
  useEffect(()=>{setReturnSelected(null)},[storeId]);
@@ -413,7 +382,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
      {stage(o)==='ready'&&delivery&&(delivery.courier_id||shippingReserved(delivery)||(o.source==='ifood'&&o.receipt?.ifood_test===true&&o.receipt?.ifood_shipping_state==='allocated'))&&<button type="button" className="secondary pedidos-step-button" disabled={busy} onClick={()=>onDetail(o)}>Gerenciar entrega</button>}
      {stage(o)==='ready'&&canAssign(o,delivery)&&isAutomaticDispatch(dispatchMode)&&!delivery.manual_dispatch_hold&&<span role="status">Atribuição automática ativa · seleção manual também disponível</span>}
      {stage(o)==='ready'&&delivery?.courier_id&&<span role="status">Entregador selecionado · aguardando saída</span>}
-     {native99FoodLogistics(o)==='marketplace'&&partnerStatusLabel(o,nativeSnapshots?.[o.id])?<span className="pedidos-partner-wait" role="status">{popupLayout&&<Truck size={17} aria-hidden="true"/>}{partnerStatusLabel(o,nativeSnapshots?.[o.id])}</span>:stage(o)==='ready'&&(delivery?.logistics_provider==='marketplace'||native99FoodLogistics(o)==='marketplace')&&<span className="pedidos-partner-wait" role="status">{popupLayout&&<Truck size={17} aria-hidden="true"/>}Aguardando coleta pelo parceiro</span>}
+     {stage(o)==='ready'&&delivery?.logistics_provider==='marketplace'&&<span className="pedidos-partner-wait" role="status">{popupLayout&&<Truck size={17} aria-hidden="true"/>}Aguardando coleta pelo parceiro</span>}
      
      {stage(o)==='delivery'&&<button type="button" className="secondary pedidos-step-button pedidos-track-button" disabled={busy} onClick={()=>onDetail(o)}>Acompanhar entrega</button>}
      {o.source==='ifood'&&delivery?.logistics_provider==='loja'&&
@@ -462,7 +431,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   </>}>
 {stage(current)==='ready'&&current.source==='proprio'&&current.receipt?.logistics==='retirada'&&<p role="status" className="order-detail-note">Disponível para retirada. Clique em Finalizar somente após entregar o pedido ao cliente.</p>}
 {stage(current)==='ready'&&currentDelivery?.courier_id&&<p role="status" className="order-detail-note">Entregador atribuído · aguardando saída</p>}
-{native99FoodLogistics(current)==='marketplace'&&partnerStatusLabel(current,nativeSnapshots?.[current.id])?<p role="status" className="order-detail-note">{partnerStatusLabel(current,nativeSnapshots?.[current.id])}</p>:stage(current)==='ready'&&(currentDelivery?.logistics_provider==='marketplace'||native99FoodLogistics(current)==='marketplace')&&<p role="status" className="order-detail-note">Aguardando retirada pelo parceiro</p>}
+{stage(current)==='ready'&&currentDelivery?.logistics_provider==='marketplace'&&<p role="status" className="order-detail-note">Aguardando retirada pelo parceiro</p>}
 {current.source==='ifood'&&currentDelivery?.logistics_provider==='loja'&&current.status==='accepted'&&current.receipt?.ifood_status!=='DISPATCHED'&&['ready','delivery'].includes(stage(current))&&<p role="status" className="order-detail-note">O despacho só é confirmado quando o iFood enviar DISPATCHED. No aplicativo do entregador, registre a coleta e toque em Sair para entrega. Se a saída já foi registrada, confira Sincronizar despacho com iFood.</p>}
 {stage(current)==='delivery'&&<p role="status" className="order-detail-note">A conclusão exige chegada e comprovação registradas pelo entregador; pedidos de marketplaces aguardam a confirmação oficial.</p>}
 {canAssign(current,currentDelivery)&&isAutomaticDispatch(dispatchMode)&&!currentDelivery.manual_dispatch_hold&&<p role="status" className="order-detail-note">Atribuição automática ativa · você pode selecionar manualmente</p>}
