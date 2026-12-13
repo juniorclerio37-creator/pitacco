@@ -233,7 +233,7 @@ class Inbox:
         db=self._connect()
         try:
             db.row_factory=sqlite3.Row
-            row=db.execute("SELECT i.* FROM production_inbox i LEFT JOIN production_partner_retry r ON r.body_sha256=i.body_sha256 WHERE i.state='pending' AND i.event_type='deliveryStatus' AND coalesce(r.retry_at,0)<=? ORDER BY i.received_at,i.body_sha256 LIMIT 1",(int(time.time()),)).fetchone()
+            row=db.execute("SELECT i.* FROM production_inbox i LEFT JOIN production_partner_retry r ON r.body_sha256=i.body_sha256 WHERE i.state='pending' AND i.event_type IN ('deliveryStatus','orderFinish') AND coalesce(r.retry_at,0)<=? ORDER BY i.received_at,i.body_sha256 LIMIT 1",(int(time.time()),)).fetchone()
             if row is None:return None
             result=dict(row)
             if self.codec is not None:
@@ -249,7 +249,7 @@ class Inbox:
         db=self._connect()
         try:
             db.execute("BEGIN IMMEDIATE")
-            count=db.execute("UPDATE production_inbox SET state=? WHERE body_sha256=? AND event_type='deliveryStatus' AND state='pending'",(state,digest)).rowcount
+            count=db.execute("UPDATE production_inbox SET state=? WHERE body_sha256=? AND event_type IN ('deliveryStatus','orderFinish') AND state='pending'",(state,digest)).rowcount
             if count==1:
                 db.execute("DELETE FROM production_partner_retry WHERE body_sha256=?",(digest,))
             db.commit()
@@ -267,7 +267,7 @@ class Inbox:
         db=self._connect()
         try:
             db.execute("BEGIN IMMEDIATE")
-            count=db.execute("INSERT INTO production_partner_retry(body_sha256,retry_at) SELECT body_sha256,? FROM production_inbox WHERE body_sha256=? AND state='pending' AND event_type='deliveryStatus' ON CONFLICT(body_sha256) DO UPDATE SET retry_at=excluded.retry_at",(int(time.time())+30,digest)).rowcount
+            count=db.execute("INSERT INTO production_partner_retry(body_sha256,retry_at) SELECT body_sha256,? FROM production_inbox WHERE body_sha256=? AND state='pending' AND event_type IN ('deliveryStatus','orderFinish') ON CONFLICT(body_sha256) DO UPDATE SET retry_at=excluded.retry_at",(int(time.time())+30,digest)).rowcount
             db.commit()
             return count==1
         except BaseException:
