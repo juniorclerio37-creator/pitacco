@@ -39,5 +39,34 @@ class DatabaseTests(unittest.TestCase):
             return SimpleNamespace(stdout='{"status":"admitted"}')
         self.assertEqual(Database(run=run).admit("8732707e-e0e4-47af-b930-3e7d2d9042b9","00000000-0000-0000-0000-000000000001","a"*64,1797157691,{"customer":"synthetic"}),{"status":"admitted"})
 
+    def test_own_journal_bound_arguments(self):
+        calls=[]
+        def run(args,**kwargs):
+            calls.append(kwargs["input"])
+            return SimpleNamespace(stdout="true")
+        db=Database(run=run)
+        d="10000000-0000-4000-8000-000000000001"
+        a="10000000-0000-4000-8000-000000000002"
+        j="10000000-0000-4000-8000-000000000003"
+        self.assertTrue(db.reserve_own(d,a,"dispatch",200))
+        self.assertTrue(db.can_send_own(j,d,a,"dispatch",200))
+        self.assertTrue(db.record_own(j,"acknowledged",0))
+        self.assertTrue(db.reject_own_code(j,400,12040))
+        self.assertTrue(db.commit_own_track(j))
+        self.assertTrue(db.commit_own_dispatch(j,d,a,400,1797160000))
+        self.assertEqual(len(calls),6)
+        self.assertIn("food99_prod_own_reserve",calls[0])
+        self.assertIn("'dispatch',200",calls[0])
+        for call in calls:
+            self.assertNotIn("delivery_code",call)
+            self.assertNotIn("auth_token",call)
+        with self.assertRaises(ValueError):
+            db.reserve_own(d,a,"dispatch');--",200)
+        with self.assertRaises(ValueError):
+            db.record_own(j,"acknowledged",True)
+        with self.assertRaises(ValueError):
+            db.commit_own_dispatch(j,d,a,600,1797160000)
+        self.assertEqual(len(calls),6)
+
 if __name__=="__main__":
     unittest.main()
