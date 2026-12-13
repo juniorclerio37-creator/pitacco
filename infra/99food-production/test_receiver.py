@@ -51,5 +51,18 @@ class ReceiverTests(unittest.TestCase):
         self.assertEqual(self.post(path="/99food/sandbox")[0],404)
         self.assertEqual(self.inbox.counts()["pending"],0)
 
+    def test_public_path_still_requires_native_signature_and_scope(self):
+        self.server.signed_public=True
+        self.assertEqual(self.post(key="",signature="0"*32)[0],403)
+        self.assertEqual(self.post(key="",raw=encoded(fixture(app_shop_id="10001")))[0],403)
+        self.assertEqual(self.inbox.counts()["pending"],0)
+        self.assertEqual(self.post(key="")[0],200)
+        self.assertEqual(self.inbox.counts()["pending"],1)
+    def test_public_path_disabled_never_persists(self):
+        self.server.signed_public=True
+        self.server.enabled=False
+        self.assertEqual(self.post(key="")[0],503)
+        self.assertEqual(self.inbox.counts()["pending"],0)
+
 if __name__=="__main__":
     unittest.main()
