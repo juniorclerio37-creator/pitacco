@@ -9,7 +9,7 @@ import json
 import time
 
 from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, decode_event
-from pitacco_receipt import prepare_receipt, prepare_paid_own
+from pitacco_receipt import prepare_receipt, prepare_verified_own
 from platform_receipt import prepare_platform_receipt
 from project_order import project
 
@@ -40,14 +40,14 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time, recov
         p=project(detail,oid)
         if p["mode"]=="platform":
             return prepare_platform_receipt(detail,oid,raw)
-        if p["mode"]=="own" and p["payment_method"]==1 and (p["provider_status"]==200 or p["collection_cents"] not in (None,0) or p["price_cents"]["items_discount"]!=0 or p["price_cents"]["delivery_discount"]!=0):
-            return prepare_paid_own(detail,oid,raw)
+        if p["mode"]=="own" and (p["price_cents"]["items_discount"]!=0 or p["price_cents"]["delivery_discount"]!=0 or (p["payment_method"]==1 and (p["provider_status"]==200 or p["collection_cents"] not in (None,0)))):
+            return prepare_verified_own(detail,oid,raw)
         return prepare_receipt(detail,oid)
     candidate=prepare(reader.detail(oid))
     if candidate["review"] or candidate["receipt"] is None:
         return {"status":"review","reason":"receipt_not_verified"}
     status=candidate["receipt"]["provider_status"]
-    recovered=status==200 and candidate["receipt"].get("provider_paid_own_verified") is True
+    recovered=status==200 and candidate["receipt"].get("provider_verified_own") is True
     if status!=100 and not recovered:
         return {"status":"review","reason":"not_new"}
     fresh=prepare(reader.detail(oid))
