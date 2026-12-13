@@ -5,7 +5,7 @@ set +x
 set -euo pipefail
 umask 077
 REPO=juniorclerio37-creator/pitacco
-REF=26b1807211c182954d7c43adab54d6a2ce6e98a2
+REF=aaaf9ac0c25418540c3d7e93b8111655e2d8ce36
 BASE=/opt/pitacco-99food-production/v4
 ROOT=/root/pitacco-migration
 S=8732707e-e0e4-47af-b930-3e7d2d9042b9
@@ -73,13 +73,6 @@ BEGIN
  IF pitacco_private.control_store_order_gate('8732707e-e0e4-47af-b930-3e7d2d9042b9'::uuid)->>'orders_blocked' IS DISTINCT FROM 'false'
  OR pitacco_private.control_store_order_gate('8732707e-e0e4-47af-b930-3e7d2d9042b9'::uuid)->>'plan_access' IS DISTINCT FROM 'ready'
  THEN RAISE EXCEPTION 'LOJA_NAO_LIBERADA_SEM_ALTERAR_PLANO'; END IF;
- IF current_setting('log_statement') NOT IN ('none','ddl')
- OR current_setting('log_min_duration_statement')<>'-1'
- OR coalesce(current_setting('log_min_duration_sample',true),'-1')<>'-1'
- OR current_setting('log_parameter_max_length_on_error')<>'0'
- OR coalesce(current_setting('pgaudit.log',true),'none') NOT IN ('','none')
- OR coalesce(current_setting('auto_explain.log_min_duration',true),'-1')<>'-1'
- THEN RAISE EXCEPTION 'POLITICA_DE_LOG_REQUER_REVISAO'; END IF;
 END $check$;
 ROLLBACK;
 SQL
@@ -101,6 +94,8 @@ aa35b26cc8eacd08cd15de9d087718ae7139c6ac receiver_service.py
 8d217ef86234aaa1b550bcc0a51f345a92377210 intake_worker.py
 bd296ab666b7d7261620381380ec33d6d5c1c6c6 test_receiver.py
 d481943a16a6fbd96790bec32b1d2af36502e7ff test_intake_worker.py
+761cfdd098caa7380cabe8c95ddde290ad28b893 database_adapter.py
+3799d541c80cf9cfb974a3a5882b57db0e16696f test_database_adapter.py
 MANIFEST
 (cd "$WORK/new"; PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s . -p 'test_*.py' -q)
 # Exact read-only production shop check and query compatibility on real schema.
@@ -114,6 +109,8 @@ from inbox import Inbox
 from pathlib import Path
 import time
 db=Database()
+assert db.admission_privacy_ready(), 'POLITICA_DE_LOG_DA_CONEXAO_PRIVADA_NAO_CONFIRMADA'
+print('PRIVACIDADE_SESSAO_99FOOD_OK_SEM_ALTERAR_LOG_GLOBAL')
 assert db.preflight()=={"enabled":False,"orders_blocked":"false","plan_access":"ready"}
 assert db.admission_enabled() is False
 assert db.next_action() is None
@@ -148,7 +145,7 @@ probe https://api.pitacco.com.br/99food/production/courier 503 '{}'
 curl -fsS --max-time 10 https://entregador.pitacco.com.br/99food-courier-routing.mjs > "$WORK/courier.mjs"
 grep -qF 'https://api.pitacco.com.br/99food/production/courier' "$WORK/courier.mjs"
 BACKUP=$(mktemp -d "$ROOT/99food-activation-backup-XXXXXX")
-for f in receiver.py receiver_service.py inbox.py intake_worker.py test_receiver.py test_intake_worker.py; do
+for f in receiver.py receiver_service.py inbox.py intake_worker.py test_receiver.py test_intake_worker.py database_adapter.py test_database_adapter.py; do
  cp -a "$BASE/$f" "$BACKUP/$f"
  install -o root -g root -m 0600 "$WORK/new/$f" "$BASE/.$f.next"
  mv "$BASE/.$f.next" "$BASE/$f"
