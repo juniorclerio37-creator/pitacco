@@ -92,6 +92,13 @@ class Database:
     def partner_enabled(self):
         return self.query("SELECT to_jsonb(coalesce((SELECT enabled AND partner_status_enabled FROM pitacco_private.food99_production_pilot WHERE store_id="+uid(APP_SHOP_ID)+"),false))")
 
+    def complete_native(self,oid,request,event,observed):
+        from verify_event import exact_id
+        oid=exact_id(oid)
+        if any(type(x) is not int or not 0<x<=253402300799 for x in (event,observed)):
+            raise ValueError("invalid_native_completion_timestamp")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_production_complete_native('"+oid+"',"+uid(request)+","+str(event)+","+str(observed)+"))")
+
     def record_partner(self,oid,request,event,delivery,status,observed):
         from verify_event import exact_id
         from project_order import CANCELLED
