@@ -10,6 +10,12 @@ begin
  insert into auth.users(id,email) values(actor,actor::text||'@example.invalid'),(manager,manager::text||'@example.invalid');
  insert into public.stores(id,name,delivery_mode,dispatch_mode,latitude,longitude) values(s,'Synthetic production PIN','propria','manual',-22.75,-43.43);
  insert into public.store_members(store_id,user_id,role) values(s,manager,'gestor');
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by)
+ select s,v.revision,'free',(now() at time zone 'America/Sao_Paulo')::date-7,x,manager
+ from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x
+ where v.revision=(select revision from public.pitacco_plan_catalog_signal where singleton) and x->>'code'='free';
+ assert pitacco_private.control_store_order_gate(s)->>'orders_blocked'='false';
+
  insert into public.couriers(id,user_id,name,fleet_type,store_id,active,available) values(c,actor,'Fixture courier','propria',s,true,true);
  insert into public.orders(id,store_id,channel,source,status,preparation_status,gross,request_id,receipt)
  values(o,s,'99Food','99food','accepted','ready',25,q,r);
