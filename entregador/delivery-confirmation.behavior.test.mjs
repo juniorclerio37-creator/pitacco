@@ -475,3 +475,33 @@ test("99Food unavailable preflight preserves PIN and permits a later authorized 
  assert.equal(posts,1);assert.match(textOf(dlg),/Entrega concluída!/);
  await buttonWith(dlg,"Fechar").emit("click");
 });
+
+
+test("99Food cash collection displays exact amount before provider PIN",async()=>{
+ const body=setup();let payments=0,checks=0;
+ showDeliveryFinish({delivery:{...order,source:"99food"},
+  payment:{state:"collect",method:"Dinheiro",amount:30.04,change_for:50,change_due:19.96},
+  onConfirmPayment:async()=>{payments++;return {state:"paid",received_by_courier:true,method:"Dinheiro",amount:30.04};},
+  onCheckCompletion:async()=>{checks++;return "ready";},onVerifyCode:async()=>true});
+ const dlg=find(body,"#deliveryFinishDialog");
+ assert.match(textOf(dlg),/R\$[\s\u00a0]*30,04/);
+ assert.match(textOf(dlg),/Confirmar recebimento/);
+ assert.equal(find(dlg,".verify-input"),null);
+ assert.equal(checks,0);
+ await buttonWith(dlg,"Sim, recebi").emit("click");
+ assert.equal(payments,1);
+ assert.equal(find(dlg,".verify-input").maxLength,4);
+ await buttonWith(dlg,"Cancelar").emit("click");
+});
+test("99Food unknown payment or invalid collection amount never opens PIN",async()=>{
+ for(const payment of [undefined,{state:"unknown",method:"Dinheiro"},{state:"collect",amount:null},{state:"collect",amount:0},{state:"collect",amount:"invalid"}]){
+  const body=setup();let checks=0;
+  showDeliveryFinish({delivery:{...order,source:"99food"},payment,
+   onCheckCompletion:async()=>{checks++;return "ready";},onVerifyCode:async()=>true});
+  const dlg=find(body,"#deliveryFinishDialog");
+  assert.match(textOf(dlg),/Pagamento a verificar/);
+  assert.equal(find(dlg,".verify-input"),null);
+  assert.equal(checks,0);
+  await buttonWith(dlg,"Voltar").emit("click");
+ }
+});
