@@ -70,9 +70,9 @@ def run_round(inbox,db,reader,*,enabled=False):
         return {"status":"disabled"}
     results={}
     for lane,work in (
-        ("partner",lambda:reconcile_queue(inbox,db,reader)),
-        ("cancel",lambda:reconcile(inbox,db,reader)),
         ("order",lambda:process_order(inbox.pending_order(),inbox,db,reader)),
+        ("cancel",lambda:reconcile(inbox,db,reader)),
+        ("partner",lambda:reconcile_queue(inbox,db,reader)),
         ("recovery",lambda:recover_native(inbox,db,reader))):
         try:results[lane]=work()["status"]
         except Exception:results[lane]="retry"

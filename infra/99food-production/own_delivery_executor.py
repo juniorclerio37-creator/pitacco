@@ -33,7 +33,9 @@ def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
     expected=state["order"]["receipt"]["provider_status"]
     reservation=adapter.reserve(delivery_id,actor_id,action,expected)
     if not valid_uuid(reservation):
-        return {"status":"review"}
+        # No reservation means no POST from this invocation. A transient GPS
+        # reservation must not turn a never-sent PIN into uncertain completion.
+        return {"status":"not_sent" if action=="verify_code" else "review"}
     try:
         if adapter.can_send(reservation,delivery_id,actor_id,action,expected) is not True or not 0<=clock()-now<=25:
             adapter.record(reservation,"review",None)

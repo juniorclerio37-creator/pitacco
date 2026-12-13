@@ -62,7 +62,7 @@ def handle(raw,authorization,apikey,db,reader,writer,*,enabled=False,auth=verify
         result=courier_code(data["delivery_id"],actor,db,reader,writer,enabled=True,code=code)
         status=result.get("status")
         if status=="blocked":return 403,{"status":"denied"}
-        if status in ("ready","confirmed","invalid_code","disabled"):
+        if status in ("ready","confirmed","invalid_code","disabled","not_sent"):
             return 200,{"status":status}
         return 200,{"status":"reconciliation_required"}
     except Exception:

@@ -56,6 +56,43 @@ begin
  assert not exists(select 1 from public.deliveries where order_id=o);
  assert not exists(select 1 from public.print_jobs where order_id=o);
 
+ -- Paid own delivery with item and freight promotions; already accepted on 99Food.
+ declare paid jsonb; recovered_order uuid; rq uuid:=gen_random_uuid();
+ begin
+  paid:=(r-'change_for')||jsonb_build_object('external_order_id','9000000000000000088','display_number','88','external_order_number','88',
+   'provider_status',200,'discount',9,'delivery_fee_customer',0,'delivery_fee_discount',3,'total',22.5,
+   'payment','ONLINE','payment_status','paid','payment_online',true,'payment_on_delivery',false,'collect_on_delivery',false,'amount_to_collect',0,
+   'provider_pay_channel',260,'provider_paid_own_verified',true,'provider_original_payment_time',ts-10,'provider_recovery_observed_epoch',ts);
+  v:=pitacco_private.food99_production_admit(s,rq,repeat('8',64),ts,paid);
+  assert v->>'status'='admitted';
+  recovered_order:=(v->>'order_id')::uuid;
+  assert (select status='accepted' and preparation_status='preparing' and gross=22.5 and receipt->'provider_status'='200'::jsonb from public.orders where id=recovered_order);
+  assert pitacco_private.commission_product_base_by_source('99food',paid)=2100;
+  assert pitacco_private.food99_production_admit(s,rq,repeat('8',64),ts,paid)->>'status'='duplicate';
+  assert not exists(select 1 from pitacco_private.food99_production_actions where order_id=recovered_order and action='confirm');
+  assert not exists(select 1 from public.deliveries where order_id=recovered_order);
+  begin
+   perform pitacco_private.food99_production_admit(s,gen_random_uuid(),repeat('9',64),ts,paid||'{"external_order_id":"9000000000000000089","amount_to_collect":22.5}'::jsonb);
+   raise exception 'TEST paid collection bypass';
+  exception when raise_exception then
+   if sqlerrm<>'99FOOD_PAID_OWN_REVIEW' then raise;end if;
+  end;
+ end;
+
+ -- Accepted own offline with promotions: exact customer collection.
+ declare offline jsonb; recovered_order uuid; rq uuid:=gen_random_uuid();
+ begin
+  offline:=r||jsonb_build_object('external_order_id','9000000000000000087','display_number','87','external_order_number','87',
+   'provider_status',200,'discount',9,'delivery_fee_customer',0,'delivery_fee_discount',3,'total',22.5,
+   'payment','CASH','payment_status','pending','payment_online',false,'payment_on_delivery',true,'collect_on_delivery',true,'amount_to_collect',22.5,
+   'provider_pay_channel',153,'provider_verified_own',true,'provider_original_payment_time',0,'provider_recovery_observed_epoch',ts);
+  v:=pitacco_private.food99_production_admit(s,rq,repeat('7',64),ts,offline);
+  assert v->>'status'='admitted';
+  recovered_order:=(v->>'order_id')::uuid;
+  assert (select status='accepted' and preparation_status='preparing' and gross=22.5 and receipt->'amount_to_collect'='22.5'::jsonb from public.orders where id=recovered_order);
+  assert not exists(select 1 from pitacco_private.food99_production_actions where order_id=recovered_order and action='confirm');
+ end;
+
  -- A merchant requests an action; only the private worker reserves and commits.
  assert not has_function_privilege('anon','public.pitacco_99food_production_request(uuid,text,integer,text)','EXECUTE');
  assert not has_function_privilege('authenticated','pitacco_private.food99_production_reserve(uuid)','EXECUTE');
@@ -230,6 +267,18 @@ begin
   assert (select status='accepted' and preparation_status='completed' and receipt->'provider_status'='600'::jsonb and gross=9.97 from public.orders where id=native_id);
   assert pitacco_private.food99_production_complete_native('9000000000000000022',nq,nt,nt)='duplicate';
   assert not exists(select 1 from public.deliveries where order_id=native_id);
+  declare offline_id uuid; offline_request uuid:=gen_random_uuid(); offline_receipt jsonb;
+  begin
+   offline_receipt:=nr||jsonb_build_object('external_order_id','9000000000000000086','display_number','86','external_order_number','86',
+    'provider_status',200,'payment','CASH','payment_status','pending','payment_online',false,'provider_pay_channel',153,
+    'provider_verified_platform',true,'provider_platform_payment_on_delivery',true,'provider_platform_store_collection',20,
+    'provider_recovery_observed_epoch',floor(extract(epoch from clock_timestamp()))::bigint);
+   v:=pitacco_private.food99_production_admit(s,offline_request,repeat('6',64),nt,offline_receipt);
+   assert v->>'status'='admitted';
+   offline_id:=(v->>'order_id')::uuid;
+   assert (select status='accepted' and receipt->'amount_to_collect'='0'::jsonb and receipt->'provider_platform_store_collection'='20'::jsonb from public.orders where id=offline_id);
+   assert not exists(select 1 from public.deliveries where order_id=offline_id);
+  end;
   update pitacco_private.food99_production_pilot set partner_status_enabled=false where store_id=s;
  end;
 

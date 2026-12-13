@@ -5,6 +5,28 @@ from types import SimpleNamespace
 from database_adapter import Database,BASE_PGOPTIONS,ADMISSION_PGOPTIONS
 
 class DatabaseTests(unittest.TestCase):
+    def test_next_action_excludes_only_validated_uuids(self):
+        calls=[]
+        def run(args,**kwargs):
+            calls.append(kwargs["input"])
+            return SimpleNamespace(stdout="null")
+        db=Database(run=run)
+        id="10000000-0000-4000-8000-000000000001"
+        self.assertIsNone(db.next_action(exclude=[id]))
+        self.assertIn("q.id NOT IN ('"+id+"'::uuid)",calls[0])
+        with self.assertRaises(ValueError):db.next_action(exclude=["unsafe"])
+        self.assertEqual(len(calls),1)
+    def test_tracking_queue_isolates_telemetry_and_rotates_orders(self):
+        calls=[]
+        def run(args,**kwargs):
+            calls.append(kwargs["input"])
+            return SimpleNamespace(stdout="null")
+        db=Database(run=run)
+        self.assertIsNone(db.next_own_logistics())
+        self.assertIn("j.action<>'track'",calls[0])
+        self.assertIn("max(j.reserved_at)",calls[0])
+        self.assertIn("j.reserved_at>=pos.observed_at",calls[0])
+        self.assertIn("interval '60 seconds'",calls[0])
     def test_preflight_does_not_request_privileged_settings(self):
         def run(args,**kwargs):
             self.assertIn("PGOPTIONS=-c statement_timeout=8000 -c lock_timeout=2000",args)
