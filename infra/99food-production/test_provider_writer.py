@@ -32,6 +32,16 @@ class TransportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ProductionWriter(lambda:"synthetic-token",op).send("/v1/order/order/cancel",{"order_id":ORDER})
         self.assertEqual(op.calls,[])
+    def test_cancel_reason_and_exact_integer(self):
+        op=Opener()
+        w=ProductionWriter(lambda:"synthetic-token",op)
+        for params in ({"order_id":ORDER,"reason_id":9999},{"order_id":ORDER,"reason_id":1080}):
+            with self.assertRaises(ValueError):w.send("/v1/order/order/cancel",params)
+        self.assertEqual(op.calls,[])
+        self.assertEqual(w.send("/v1/order/order/cancel",{"order_id":ORDER,"reason_id":1010})["data"],True)
+        self.assertEqual(json.loads(op.calls[0][0].data)["reason_id"],1010)
+        self.assertEqual(json.loads(op.calls[0][0].data)["order_id"],ORDER)
+        self.assertEqual(len(op.calls),1)
     def test_timeout_no_retry(self):
         op=Opener(True)
         with self.assertRaises(ProviderError):
