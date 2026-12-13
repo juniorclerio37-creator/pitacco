@@ -66,3 +66,24 @@ test('arrival GPS probe distinguishes observed 400, transition to 500 and alread
   assert.equal(posts.length,1);assert.match(posts[0].u.pathname,/updateCourierTrack$/);
  }
 });
+
+import {processArrivalProbe} from '../supabase/functions/_shared/99food-sandbox-arrival-probe.mjs';
+test('arrival info probe records provider observation without GPS or completing order',async()=>{
+ for(const after of [400,500]){
+ const x=fixture();x.state.order.receipt.provider_status=400;
+ x.state.delivery.arrived_at=new Date(now*1000).toISOString();x.state.dispatchConfirmed=true;x.state.probeAuthorized=true;x.state.probePhase='customer_arrival';
+ const calls=[],http=[];let sent=false;
+ const query=async(s,p)=>{calls.push({s,p});
+ if(s.includes('food99_arrival_probe_candidate'))return{rows:[{candidate:x.state}]};
+ if(s.includes('food99_claim_arrival_probe'))return{rows:[{id:id(7)}]};
+ if(s.includes('food99_record_arrival_probe'))return{rows:[{ok:true}]};
+ return x.query(s,p);};
+ const fetchImpl=async(u,o)=>{http.push({u,o});if(o.method==='POST'){sent=true;return new Response('{"errno":0}');}
+ return new Response(JSON.stringify({errno:0,data:{is_test:true,order_id:scope.orderId,shop:{shop_id:scope.shopId,app_shop_id:scope.appShopId},status:sent?after:400,delivery_type:2,fulfillment_mode:0,pay_method:2,pay_channel:153,order_items:[]}}));};
+ assert.deepEqual(await processArrivalProbe({enabled:true,pilotScope:scope,query,getMasterKey:async()=>master.toString('base64'),fetchImpl}),{status:'probe_observed',phase:'customer_arrival',method:'info',before:400,after});
+ const posts=http.filter(v=>v.o.method==='POST');assert.equal(posts.length,1);assert.match(posts[0].u.pathname,/updateCourierInfo$/);
+ assert.equal(JSON.parse(posts[0].o.body).coordinate,undefined);
+ assert.deepEqual(calls.find(v=>v.s.includes('food99_record_arrival_probe')).p,[id(7),'observed',0,after]);
+ assert.ok(!JSON.stringify(calls).includes('synthetic-token'));
+ }
+});
