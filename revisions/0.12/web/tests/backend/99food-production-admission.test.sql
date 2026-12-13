@@ -5,7 +5,7 @@ declare
  s uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9';
  u uuid:=gen_random_uuid(); q uuid:=gen_random_uuid(); other uuid:=gen_random_uuid();
  ts bigint:=floor(extract(epoch from clock_timestamp()))::bigint;
- rev text; terms jsonb; v jsonb; o uuid; partner uuid; pickup uuid; action_id uuid;
+ rev text; terms jsonb; v jsonb; o uuid; partner uuid; pickup uuid; action_id uuid; auto_order uuid;
  r jsonb:='{"source":"99food","environment":"production","is_test":false,"test":false,"provider_sandbox":false,"provider_app_id":"5764607618813790295","provider_shop_id":"5764608224175853542","provider_app_shop_id":"8732707e-e0e4-47af-b930-3e7d2d9042b9","external_order_id":"9000000000000000001","display_number":"12","external_order_number":"12","provider_status":100,"logistics":"loja","customer":"Cliente sintético","address":"Endereço sintético","provider_dispatch":{"latitude":-22.74,"longitude":-43.42},"items":[{"name":"Item","quantity":2,"unit_price":14,"total":30,"modifiers":[{"name":"Complemento","quantity":1,"unit_price":1,"total":2,"modifiers":[]}]}],"subtotal":30,"discount":0,"delivery_fee_customer":3,"provider_service_fee":1.5,"total":34.5,"payment":"CASH","payment_status":"pending","payment_on_delivery":true,"collect_on_delivery":true,"amount_to_collect":34.5,"change_for":50,"provider_payment_review":false,"provider_settlement_unverified":true}'::jsonb;
 begin
  assert not has_function_privilege('anon','pitacco_private.food99_production_admit(uuid,uuid,text,bigint,jsonb)','EXECUTE');
@@ -92,6 +92,47 @@ begin
  assert pitacco_private.food99_production_commit_preparation(action_id,200);
  assert (select count(*)=1 from public.deliveries where order_id=o);
  assert (select count(*)=1 from public.print_jobs where order_id=o);
+
+
+ -- Exercise the exact persisted setting consumed by the existing 99Food button.
+ -- No real provider requests: all data and acknowledgements here are synthetic.
+ insert into public.acceptance_settings(store_id,source,mode,enabled)
+ values(s,'99food','manual',true)
+ on conflict(store_id,source) do update set mode='manual',enabled=true;
+ v:=pitacco_private.food99_production_admit(s,gen_random_uuid(),repeat('c',64),ts,
+ r||'{"external_order_id":"9000000000000000004","display_number":"13","external_order_number":"13"}'::jsonb);
+ assert v->>'status'='admitted';
+ auto_order:=(v->>'order_id')::uuid;
+ assert not pitacco_private.food99_production_auto_policy(s);
+ assert pitacco_private.food99_production_enqueue_auto() is null;
+ assert (select status='pending' from public.orders where id=auto_order);
+ update public.acceptance_settings set mode='automatic',enabled=false where store_id=s and source='99food';
+ assert not pitacco_private.food99_production_auto_policy(s);
+ assert pitacco_private.food99_production_enqueue_auto() is null;
+ update public.acceptance_settings set enabled=true where store_id=s and source='99food';
+ assert pitacco_private.food99_production_auto_policy(s);
+ assert pitacco_private.food99_production_enqueue_auto()->>'status'='queued';
+ assert pitacco_private.food99_production_enqueue_auto() is null;
+ select id into action_id from pitacco_private.food99_production_actions where order_id=auto_order and action='confirm';
+ assert (select actor_id is null and state='queued' from pitacco_private.food99_production_actions where id=action_id);
+ assert pitacco_private.food99_production_can_send(action_id,false);
+ update public.acceptance_settings set mode='manual' where store_id=s and source='99food';
+ assert not pitacco_private.food99_production_can_send(action_id,false);
+ assert not pitacco_private.food99_production_reserve(action_id);
+ update public.acceptance_settings set mode='automatic' where store_id=s and source='99food';
+ assert pitacco_private.food99_production_reserve(action_id);
+ assert pitacco_private.food99_production_can_send(action_id,true);
+ update public.acceptance_settings set mode='manual' where store_id=s and source='99food';
+ assert not pitacco_private.food99_production_can_send(action_id,true);
+ update public.acceptance_settings set mode='automatic' where store_id=s and source='99food';
+ assert pitacco_private.food99_production_can_send(action_id,true);
+ assert pitacco_private.food99_production_record(action_id,'acknowledged',0);
+ -- After the remote acknowledgement, switching off must NOT lose the confirmed action.
+ update public.acceptance_settings set mode='manual' where store_id=s and source='99food';
+ assert pitacco_private.food99_production_commit_preparation(action_id,200);
+ assert (select status='accepted' and preparation_status='preparing' from public.orders where id=auto_order);
+ assert (select count(*)=1 from public.print_jobs where order_id=auto_order);
+ assert (select count(*)=1 from pitacco_private.food99_production_actions where order_id=auto_order and action='confirm');
 
  -- Synthetic rows test only the logistics guard, not production admission.
  insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
