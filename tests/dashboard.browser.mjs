@@ -1070,14 +1070,11 @@ try {
       await dispatch.getByText('Rua do Teste, 50',{exact:true}).waitFor();
       await dispatch.getByText('GPS desatualizado — alocação manual disponível',{exact:true}).waitFor();
       assert.equal(await dispatch.getByRole('radio',{name:/Motoboy de teste/}).isDisabled(),false);
-      // Keep stale GPS through the actual manual assignment, not only selection.
-      await dispatch.getByRole('radio',{name:/Motoboy de teste/}).check();
-      const confirmOwn=dispatch.getByRole('button',{name:'Confirmar entregador próprio',exact:true});
       await dispatch.getByRole('heading',{name:'Entregadores próprios',exact:true}).waitFor();
       await dispatch.getByText('Prioridade',{exact:true}).waitFor();
-      await confirmOwn.click();
-      await dispatch.getByText(/Despacho registrado/).waitFor();
-      await dispatch.getByRole('button',{name:'Fechar',exact:true}).click();
+      // One selection commits a free courier and closes without a second click.
+      await dispatch.getByRole('radio',{name:/Motoboy de teste/}).check();
+      await dispatch.waitFor({state:'hidden'});
       await card.getByText('Entregador selecionado · aguardando saída').waitFor();
       await expectStage('Pronto');
       flowDelivery.status='retirada';
