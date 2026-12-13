@@ -60,6 +60,17 @@ class Database:
             raise ValueError("invalid_cancel_evidence")
         return self.query("SELECT pitacco_private.food99_production_reconcile_cancel('"+oid+"',"+uid(request)+","+str(status)+","+str(observed)+")")
 
+    def record_partner(self,oid,request,event,delivery,status,observed):
+        from verify_event import exact_id
+        from project_order import CANCELLED
+        from partner_logistics import STATES
+        oid=exact_id(oid)
+        if any(type(x) is not int or not 0<x<=253402300799 for x in (event,observed)):
+            raise ValueError("invalid_partner_timestamp")
+        if type(delivery) is not int or delivery not in STATES or type(status) is not int or status not in CANCELLED | {100,200,400,500,600}:
+            raise ValueError("invalid_partner_status")
+        return self.query("SELECT to_jsonb(pitacco_private.food99_production_record_partner('"+oid+"',"+uid(request)+","+str(event)+","+str(delivery)+","+str(status)+","+str(observed)+"))")
+
     def admission_enabled(self):
         return self.query("SELECT to_jsonb(coalesce((SELECT enabled FROM pitacco_private.food99_production_pilot WHERE store_id="+uid(APP_SHOP_ID)+"),false))")
     def admit(self,store,request,digest,timestamp,receipt):
