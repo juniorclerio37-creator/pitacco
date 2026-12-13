@@ -251,7 +251,7 @@ returns boolean language sql stable security invoker set search_path='' as $send
  and o.receipt->'provider_status'='100'::jsonb and a.created_at>=clock_timestamp()-interval '250 seconds')
  or (q.action='ready' and o.status='accepted' and o.preparation_status='preparing' and o.receipt->'provider_status'='200'::jsonb)
  or (q.action='cancel' and q.actor_id is not null and o.status in ('pending','accepted')
- and o.preparation_status<>'completed' and o.receipt->>'logistics'='loja'
+ and o.preparation_status<>'completed' and (o.receipt->>'logistics'='loja' or (o.receipt->>'logistics'='marketplace' and pitacco_private.food99_native_financial_basis(o.receipt) is not null))
  and o.receipt->'provider_status' in ('100'::jsonb,'200'::jsonb,'400'::jsonb,'500'::jsonb))))
 $send$;
 revoke all on function pitacco_private.food99_production_enqueue_auto(),pitacco_private.food99_production_can_send(uuid,boolean) from public,anon,authenticated,service_role;
