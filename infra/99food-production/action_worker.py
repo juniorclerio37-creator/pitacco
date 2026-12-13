@@ -12,6 +12,7 @@ from database_adapter import Database
 from provider_reader import ProductionReader
 from provider_writer import ProductionWriter
 from token_reader import read_token
+from token_renewal_host import mutation_token
 from order_actions import execute
 
 class Adapter:
@@ -66,9 +67,15 @@ def main():
     with os.fdopen(fd,"w") as f:
         fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
         # Validate the stored token before touching a queue. Never print it.
-        token=read_token()
-        result=cycle(Database(),ProductionReader(lambda:token),
-                     ProductionWriter(lambda:token),enabled=args.mode=="once")
+        if args.mode=="check":
+            token=read_token()
+            result=cycle(Database(),ProductionReader(lambda:token),
+                         ProductionWriter(lambda:token),enabled=False)
+        else:
+            # Keep the same token generation through detail, POST and evidence.
+            with mutation_token() as token:
+                result=cycle(Database(),ProductionReader(lambda:token),
+                             ProductionWriter(lambda:token),enabled=True)
         print("99FOOD_PRODUCTION_ACTIONS_"+result["status"].upper())
 
 if __name__=="__main__":
