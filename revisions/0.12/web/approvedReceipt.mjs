@@ -193,8 +193,15 @@ export function approvedReceipt(job,width=80,opts={}){
  const adjustment=Number(r.payment_price?.adjustment_cents);
  if(Number.isFinite(adjustment)&&adjustment!==0)pair(adjustment>0?'Acréscimo pagamento:':'Desconto pagamento:',(adjustment<0?'-':'+')+cash(Math.abs(adjustment)/100));
  const total=amount(r.total??r.total_amount);
+ const nativeBasis=r.source==='99food'&&r.environment==='production'&&r.logistics==='marketplace'&&r.provider_merchant_rule_basis_kind==='products_minus_item_and_delivery_discounts_minus_store_freight';
  lines.push(doubleRule);
- pair('TOTAL:',cash(total));
+ if(nativeBasis){
+  if(r.delivery_fee_discount!=null)pair('Desconto no frete:','-'+cash(amount(r.delivery_fee_discount)));
+  if(r.provider_store_charged_delivery!=null)pair('Frete da loja:','-'+cash(amount(r.provider_store_charged_delivery)));
+  pair('BASE CALCULADA:',cash(r.provider_merchant_rule_basis));
+  if(r.provider_customer_total_unknown===true)add('Total cliente: nao informado pela 99Food');
+  else if(r.provider_customer_total!=null)pair('TOTAL CLIENTE:',cash(r.provider_customer_total));
+ }else pair('TOTAL:',cash(total));
  lines.push(doubleRule);
  const rawMethod=r.payment_method??(typeof r.payment==='string'?r.payment:r.payment?.method)??r.payment_type;
  const method=local&&rawMethod==='a_definir'?'No caixa':voucherMethod(rawMethod)?voucherLabel(rawMethod):first(rawMethod,'Nao informado');
