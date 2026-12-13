@@ -168,5 +168,28 @@ begin
   values(s,pickup,'Fixture','Fixture','99food','loja','pendente');
   raise exception 'TEST pickup incorrectly dispatched';
  exception when check_violation then if sqlerrm<>'99FOOD_NO_DELIVERY_FOR_PICKUP_OR_UNKNOWN' then raise;end if;end;
+ -- Synthetic admission exclusively tests partner snapshot persistence,
+ -- not permission to admit marketplace orders in production.
+ assert not has_table_privilege('authenticated','pitacco_private.food99_production_partner_status','SELECT');
+ assert not has_function_privilege('service_role','pitacco_private.food99_production_record_partner(text,uuid,bigint,integer,integer,bigint)','EXECUTE');
+ assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts,140,200,ts)='disabled';
+ insert into pitacco_private.food99_production_admissions(store_id,provider_order_id,request_id,order_id,event_digest)
+ select s,'9000000000000000002',request_id,id,repeat('d',64) from public.orders where id=partner;
+ update pitacco_private.food99_production_pilot set partner_status_enabled=true where store_id=s;
+ ts:=floor(extract(epoch from clock_timestamp()))::bigint;
+ assert pitacco_private.food99_production_record_partner('9000000000000000002',q,ts,140,200,ts)='not_admitted';
+ assert pitacco_private.food99_production_record_partner('9000000000000000001',q,ts,140,200,ts)='not_admitted';
+ assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts,140,200,ts)='advance';
+ assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts-1,130,200,ts)='stale';
+ assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts,140,200,ts)='duplicate';
+ assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts,150,200,ts)='review';
+ assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts+1,160,200,ts)='advance';
+ assert (select state='checking' from pitacco_private.food99_production_partner_status where order_id=partner);
+ assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts,120,600,ts)='advance';
+ assert (select state='delivered' and provider_timestamp=ts+1 from pitacco_private.food99_production_partner_status where order_id=partner);
+ assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts+2,140,200,ts)='review';
+ assert pitacco_private.food99_production_record_partner('9000000000000000002',(select request_id from public.orders where id=partner),ts+2,160,600,ts)='duplicate';
+ assert (select status='pending' and gross=34.5 from public.orders where id=partner);
+ assert (select status='pendente' and courier_id is null from public.deliveries where order_id=partner);
 end $test$;
 rollback;
