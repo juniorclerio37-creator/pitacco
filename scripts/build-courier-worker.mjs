@@ -2,7 +2,7 @@
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {productionKey,rewritePublicConfig} from './configure-vps-release.mjs';
 import {materializeCourierDownload} from '../entregador/app-update.mjs';
-const paths=["access-rules.mjs","acesso.html","app-update-ui.mjs","app-update.mjs","arrival-proximity.mjs","compact-dashboard.mjs","config.mjs","contact.mjs","delivery-confirmation.mjs","delivery-flow.mjs","dispatch-map.mjs","domain.mjs","gestao.html","identity.mjs","ifood-departure.mjs","index.html","logo-entregador.svg","navigation.mjs","order-details.mjs","painel.css","painel.html","payment-ui.mjs","pedido-detalhe.css","pickup-reminder.mjs","route-sequence.mjs","supabase-client.mjs","own-return-flow.mjs"];
+const paths=["99food-courier-routing.mjs","access-rules.mjs","acesso.html","app-update-ui.mjs","app-update.mjs","arrival-proximity.mjs","compact-dashboard.mjs","config.mjs","contact.mjs","delivery-confirmation.mjs","delivery-flow.mjs","dispatch-map.mjs","domain.mjs","gestao.html","identity.mjs","ifood-departure.mjs","index.html","logo-entregador.svg","navigation.mjs","order-details.mjs","painel.css","painel.html","payment-ui.mjs","pedido-detalhe.css","pickup-reminder.mjs","route-sequence.mjs","supabase-client.mjs","own-return-flow.mjs"];
 const assets={};
 const key=productionKey();
 for(const name of paths){
