@@ -82,7 +82,7 @@ begin
  where store_id=p_store and enabled for share;
  if not found then raise exception '99FOOD_PRODUCTION_DISABLED';end if;
  paid_own:=coalesce(p_receipt->'provider_paid_own_verified'='true'::jsonb and p_receipt->>'logistics'='loja',false);
- recovered:=paid_own and p_receipt->'provider_status'='200'::jsonb;
+ recovered:=paid_own and coalesce(p_receipt->'provider_status'='200'::jsonb,false);
  if p_request is null or coalesce(p_event_digest,'') !~ '^[a-f0-9]{64}$'
  or p_event_time is null or p_event_time<extract(epoch from cutoff)
  or p_event_time<extract(epoch from clock_timestamp())-(case when recovered then 86400 else 250 end)
