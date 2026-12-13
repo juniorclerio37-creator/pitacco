@@ -32,7 +32,15 @@ def verify_actor(authorization,apikey,opener=None):
         if len(raw)>65536:return None
         user=json.loads(raw,object_pairs_hook=unique_object,parse_constant=invalid_constant)
         actor=user.get("id")
-        return actor if valid_uuid(actor) and user.get("is_anonymous") is not True else None
+        if not valid_uuid(actor) or user.get("is_anonymous") is True:return None
+        # Use the same active, authorized courier-session gate as the existing
+        # sandbox endpoint. A valid generic account JWT alone is insufficient.
+        check=urllib.request.Request("https://api.pitacco.com.br/rest/v1/rpc/pitacco_courier_session_ready",
+            data=b"{}",headers={"Authorization":authorization,"apikey":apikey,
+            "Accept":"application/json","Content-Type":"application/json","Cache-Control":"no-store"},method="POST")
+        with opener.open(check,timeout=6) as r:
+            if r.status!=200 or r.read(32).strip()!=b"true":return None
+        return actor
     except Exception:
         return None
 
