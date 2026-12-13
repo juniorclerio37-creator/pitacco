@@ -113,4 +113,25 @@ begin
  return found;
 end $record$;
 revoke all on function pitacco_private.food99_arrival_probe_candidate(uuid,text,uuid),pitacco_private.food99_claim_arrival_probe(uuid,uuid,uuid,text,text,integer,text,bigint,bigint),pitacco_private.food99_record_arrival_probe(uuid,text,integer,integer) from public,anon,authenticated,service_role;
+
+-- During the explicit no-GPS arrival experiment, prioritize the actual
+-- button event before any new tracking sample is transmitted for this order.
+-- Once the observation is recorded, ordinary tracking can resume.
+do $tracking$
+declare f text; a text;
+begin
+ f:=pg_get_functiondef('pitacco_private.food99_tracking_candidate(uuid,uuid)'::regprocedure);
+ a:=$a$and not exists(select 1 from pitacco_private.food99_preparation_requests q$a$;
+ if length(f)-length(replace(f,a,''))<>length(a) then raise exception '99FOOD_TRACKING_REVISION_MISMATCH';end if;
+ execute replace(f,a,$p$and not exists(
+  select 1 from pitacco_private.food99_arrival_probe_enrollment e
+  where e.order_id=o.id and e.store_id=o.store_id and e.enabled and e.expires_at>clock_timestamp()
+  and d.arrived_at is not null and not exists(
+   select 1 from pitacco_private.food99_arrival_probe_attempts a
+   where a.order_id=o.id and a.delivery_id=d.id and a.courier_id=c.id
+   and a.phase='customer_arrival' and a.method='info' and a.state in ('observed','rejected','uncertain')
+  )
+ )
+ $p$||a);
+end $tracking$;
 commit;
