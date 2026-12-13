@@ -6,13 +6,14 @@ import unittest
 from pathlib import Path
 from receiver import Receiver,PATH
 from inbox import Inbox
+from event_codec import EventCodec
 from test_verify_event import fixture,encoded,sign,SECRET
 KEY="a"*64
 
 class ReceiverTests(unittest.TestCase):
     def setUp(self):
         t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup)
-        self.inbox=Inbox(Path(t.name))
+        self.inbox=Inbox(Path(t.name),codec=EventCodec(b'k'*32))
         self.raw=encoded(fixture())
         self.server=Receiver(("127.0.0.1",0),self.inbox,SECRET,KEY,enabled=True)
         self.thread=threading.Thread(target=self.server.serve_forever,kwargs={"poll_interval":0.01},daemon=True)
