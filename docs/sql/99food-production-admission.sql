@@ -116,4 +116,30 @@ begin
  return jsonb_build_object('status','admitted','order_id',new_order);
 end $admit$;
 revoke all on function pitacco_private.food99_production_admit(uuid,uuid,text,bigint,jsonb) from public,anon,authenticated,service_role;
+-- Native 99Food logistics must never enter the own-fleet or purchased-job flow.
+-- Only the exact production scope; existing sandbox and other channels unchanged.
+create or replace function pitacco_private.food99_production_logistics_guard()
+returns trigger language plpgsql security definer set search_path='' as $guard$
+declare r jsonb;
+begin
+ select o.receipt into r from public.orders o
+ where o.id=new.order_id and o.store_id=new.store_id and o.source='99food'
+ and o.receipt->>'environment'='production';
+ if not found then return new;end if;
+ if r->>'logistics'='marketplace' then
+  if new.source is distinct from '99food'
+   or new.logistics_provider is distinct from 'marketplace'
+   or new.courier_id is not null or new.batch_id is not null then
+   raise exception '99FOOD_NATIVE_PARTNER_NO_OWN_DISPATCH' using errcode='23514';
+  end if;
+ elsif r->>'logistics' is distinct from 'loja' then
+  raise exception '99FOOD_NO_DELIVERY_FOR_PICKUP_OR_UNKNOWN' using errcode='23514';
+ end if;
+ return new;
+end $guard$;
+revoke all on function pitacco_private.food99_production_logistics_guard() from public,anon,authenticated,service_role;
+drop trigger if exists food99_production_logistics_guard on public.deliveries;
+create trigger food99_production_logistics_guard before insert or update of order_id,store_id,source,logistics_provider,courier_id,batch_id on public.deliveries
+for each row execute function pitacco_private.food99_production_logistics_guard();
+
 commit;
