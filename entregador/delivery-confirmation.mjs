@@ -448,7 +448,10 @@ export function showDeliveryFinish({delivery,payment,onConfirmPayment,onVerifyCo
  const ctx=modalBase(delivery,"delivery-action-title");
  if(!ctx)return false;
  const args={onConfirmPayment,onVerifyCode,onProviderRetry,onCompleteWithoutCode,onCheckCompletion,onMarketplaceConfirmed};
- if(payment?.state==="collect")paymentStep(ctx,delivery,payment,args);
+ if(delivery.source==="99food" && (!["paid","collect"].includes(payment?.state) || (payment.state==="collect" && (payment.amount==null || !Number.isFinite(Number(payment.amount)) || Number(payment.amount)<=0)))){
+  header(ctx,{kind:"warning",title:"Pagamento a verificar",text:"Não foi possível confirmar o valor ou a situação do pagamento. Atualize a entrega e tente novamente antes de solicitar o código.",delivery});
+  buttons(ctx,[{label:"Voltar",main:true,onClick:()=>ctx.close()}]);
+ }else if(payment?.state==="collect")paymentStep(ctx,delivery,payment,args);
  else codeStep(ctx,delivery,payment,args);
  return true;
 }
