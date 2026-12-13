@@ -390,7 +390,7 @@ p.write_text(s,encoding='utf-8')
 # Read-only native partner status, scoped to the current merchant board.
 p=pathlib.Path('web/Pedidos.jsx')
 s=p.read_text(encoding='utf-8')
-replace_prod99("import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment}","import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots,native99FoodBoardStage}")
+replace_prod99("import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment}","import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots,native99FoodBoardStage,native99FoodRider}")
 replace_prod99("function DeliveryBadge({order,delivery}){","function DeliveryBadge({order,delivery,partnerSnapshot}){\n const partnerLabel=partnerStatusLabel(order,partnerSnapshot);\n if(partnerLabel)return <span className=\"pedidos-delivery-badge\" data-delivery=\"partner\"><Bike size={15} aria-hidden=\"true\"/>{partnerLabel}</span>;")
 replace_prod99(" const [actingOrder,setActingOrder]=useState(null);",""" const [partnerView,setPartnerView]=useState({store:null,key:'',rows:{}});
  const partnerKey=[...new Set(orders.filter(o=>o.store_id===storeId&&o.status==='accepted'&&o.preparation_status!=='completed'&&native99FoodLogistics(o)==='marketplace').map(o=>o.id))].sort().join(',');
@@ -421,6 +421,7 @@ replace_prod99(" const [actingOrder,setActingOrder]=useState(null);",""" const [
  const [actingOrder,setActingOrder]=useState(null);""")
 replace_prod99("<DeliveryBadge order={o} delivery={delivery}/>","<DeliveryBadge order={o} delivery={delivery} partnerSnapshot={partnerFor(o.id)}/>")
 replace_prod99("<DeliveryBadge order={current} delivery={currentDelivery}/>","<DeliveryBadge order={current} delivery={currentDelivery} partnerSnapshot={partnerFor(current.id)}/>")
+replace_prod99("courierName={couriers.find(courier=>courier.id===currentDelivery?.courier_id)?.name}","partnerRider={native99FoodRider(current,partnerFor(current.id))} courierName={native99FoodLogistics(current)==='marketplace'?undefined:couriers.find(courier=>courier.id===currentDelivery?.courier_id)?.name}")
 p.write_text(s,encoding='utf-8')
 
 # Native partner state must drive the board, not just its badge. Apply after
