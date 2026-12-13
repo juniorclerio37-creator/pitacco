@@ -9,12 +9,12 @@ import json
 import time
 
 from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, decode_event
-from pitacco_receipt import prepare_receipt
+from pitacco_receipt import prepare_receipt, prepare_paid_own
 from platform_receipt import prepare_platform_receipt
 from project_order import project
 
 
-def process_new_order(row, reader, admit, *, enabled=False, now=time.time):
+def process_new_order(row, reader, admit, *, enabled=False, now=time.time, recover_accepted=False):
     if enabled is not True:
         return {"status":"disabled"}
     if row.get("app_id")!=APP_ID or row.get("app_shop_id")!=APP_SHOP_ID or row.get("shop_id")!=SHOP_ID:
@@ -29,7 +29,7 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time):
     ts=e.get("timestamp")
     if type(ts) is not int or ts!=row.get("provider_timestamp"):
         raise ValueError("event_timestamp")
-    if ts>now()+30 or now()-ts>250:
+    if ts>now()+30 or now()-ts>(86400 if recover_accepted else 250):
         return {"status":"expired"}
     oid=exact_id(row.get("order_id"))
     if (exact_id(e.get("app_id"))!=APP_ID or e.get("app_shop_id")!=APP_SHOP_ID
@@ -37,19 +37,27 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time):
         raise ValueError("event_scope")
     # A signed event is only a trigger. Fresh detail is authoritative.
     def prepare(detail):
-        if project(detail,oid)["mode"]=="platform":
+        p=project(detail,oid)
+        if p["mode"]=="platform":
             return prepare_platform_receipt(detail,oid,raw)
+        if p["mode"]=="own" and p["payment_method"]==1 and (p["provider_status"]==200 or p["collection_cents"] not in (None,0) or p["price_cents"]["items_discount"]!=0 or p["price_cents"]["delivery_discount"]!=0):
+            return prepare_paid_own(detail,oid,raw)
         return prepare_receipt(detail,oid)
     candidate=prepare(reader.detail(oid))
     if candidate["review"] or candidate["receipt"] is None:
         return {"status":"review","reason":"receipt_not_verified"}
-    if candidate["receipt"]["provider_status"]!=100:
+    status=candidate["receipt"]["provider_status"]
+    recovered=status==200 and candidate["receipt"].get("provider_paid_own_verified") is True
+    if status!=100 and not recovered:
         return {"status":"review","reason":"not_new"}
     fresh=prepare(reader.detail(oid))
     if fresh!=candidate:
         return {"status":"review","reason":"provider_detail_changed"}
-    if now()-ts>250:
+    observed=int(now())
+    if observed-ts>(86400 if recovered and recover_accepted else 250):
         return {"status":"expired"}
+    if recovered:
+        candidate["receipt"]["provider_recovery_observed_epoch"]=observed
     result=admit(APP_SHOP_ID,candidate["request_id"],digest,ts,candidate["receipt"])
     if not isinstance(result,dict) or result.get("status") not in ("admitted","duplicate"):
         raise ValueError("admission_unconfirmed")
