@@ -17,7 +17,11 @@ from verify_event import unique_object,invalid_constant
 
 PATH="/99food/production/courier"
 ORIGINS=frozenset(("https://entregador.pitacco.com.br","https://app.pitacco.com.br"))
-AUTH_URL="https://api.pitacco.com.br/auth/v1/user"
+# Host-local Supabase Envoy gateway. Keep JWT validation and session RPC,
+# but avoid the public Cloudflare round-trip for host-to-host authentication.
+AUTH_URL="http://127.0.0.1:8000/auth/v1/user"
+SESSION_URL="http://127.0.0.1:8000/rest/v1/rpc/pitacco_courier_session_ready"
+AUTH_HOST="api.pitacco.com.br"
 
 def verify_actor(authorization,apikey,opener=None):
     if not isinstance(authorization,str) or not re.fullmatch(r"Bearer [A-Za-z0-9_.-]{20,8192}",authorization):
@@ -26,7 +30,7 @@ def verify_actor(authorization,apikey,opener=None):
         diagnostic("APIKEY_FORMAT");return None
     opener=opener or urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),
         urllib.request.HTTPSHandler(context=ssl.create_default_context()))
-    request=urllib.request.Request(AUTH_URL,headers={"Authorization":authorization,"apikey":apikey,
+    request=urllib.request.Request(AUTH_URL,headers={"Authorization":authorization,"apikey":apikey,"Host":AUTH_HOST,
         "Accept":"application/json","Cache-Control":"no-store"},method="GET")
     stage='USER'
     try:
@@ -39,8 +43,8 @@ def verify_actor(authorization,apikey,opener=None):
         if not valid_uuid(actor) or user.get("is_anonymous") is True:return None
         # Use the same active, authorized courier-session gate as the existing
         # sandbox endpoint. A valid generic account JWT alone is insufficient.
-        check=urllib.request.Request("https://api.pitacco.com.br/rest/v1/rpc/pitacco_courier_session_ready",
-            data=b"{}",headers={"Authorization":authorization,"apikey":apikey,
+        check=urllib.request.Request(SESSION_URL,
+            data=b"{}",headers={"Authorization":authorization,"apikey":apikey,"Host":AUTH_HOST,
             "Accept":"application/json","Content-Type":"application/json","Cache-Control":"no-store"},method="POST")
         stage="SESSION"
         with opener.open(check,timeout=6) as r:
