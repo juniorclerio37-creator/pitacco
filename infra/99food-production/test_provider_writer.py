@@ -47,6 +47,25 @@ class TransportTests(unittest.TestCase):
         with self.assertRaises(ProviderError):
             ProductionWriter(lambda:"synthetic-token",op).send("/v1/order/order/ready",{"order_id":ORDER})
         self.assertEqual(len(op.calls),1)
+    def test_own_delivery_transport_opt_in(self):
+        from own_delivery_plan import VERIFY, TRACK, DISPATCH, plan_own_delivery
+        from test_own_delivery_plan import state, NOW
+        from test_order_actions import detail
+        op=Opener()
+        disabled=ProductionWriter(lambda:"synthetic-token",op)
+        with self.assertRaises(ValueError):
+            disabled.send(VERIFY,{"order_id":ORDER,"delivery_code":123})
+        w=ProductionWriter(lambda:"synthetic-token",op,own_delivery_enabled=True,clock=lambda:NOW)
+        for action,status,path in (("dispatch",200,DISPATCH),("track",400,TRACK),("verify_code",500,VERIFY)):
+            plan=plan_own_delivery(state(status),detail(status),action,now=NOW,code="0123")
+            self.assertEqual(w.send(path,plan["params"])["errno"],0)
+            self.assertEqual(json.loads(op.calls[-1][0].data)["order_id"],ORDER)
+        self.assertEqual(json.loads(op.calls[-1][0].data)["delivery_code"],123)
+        self.assertEqual(len(op.calls),3)
+        for code in (True,-1,10000,"1234"):
+            with self.assertRaises(ValueError):
+                w.send(VERIFY,{"order_id":ORDER,"delivery_code":code})
+        self.assertEqual(len(op.calls),3)
     def test_token_scope_and_expiration(self):
         d={"app_id":APP_ID,"app_shop_id":APP_SHOP_ID,"shop_id":SHOP_ID,"expiry":1000,"token":"synthetic-token"}
         load=lambda:json.dumps(d).encode()
