@@ -10,7 +10,7 @@ from courier_api import PATH,ORIGINS,handle
 from database_adapter import Database
 from provider_reader import ProductionReader
 from provider_writer import ProductionWriter
-from token_reader import read_token
+from token_renewal_host import mutation_token
 
 class Handler(BaseHTTPRequestHandler):
     server_version="Pitacco"
@@ -57,9 +57,13 @@ class Handler(BaseHTTPRequestHandler):
             if len(raw)!=n:raise ValueError()
         except (ValueError,OSError):
             self.reply(400,{"status":"invalid_request"});return
-        status,result=handle(raw,self.headers.get("Authorization"),self.headers.get("apikey"),
-            Database(),ProductionReader(read_token),
-            ProductionWriter(read_token,own_delivery_enabled=True),enabled=True)
+        try:
+            with mutation_token() as token:
+                status,result=handle(raw,self.headers.get("Authorization"),self.headers.get("apikey"),
+                    Database(),ProductionReader(lambda:token),
+                    ProductionWriter(lambda:token,own_delivery_enabled=True),enabled=True)
+        except Exception:
+            status,result=503,{"status":"unavailable"}
         self.reply(status,result)
 
 class CourierServer(HTTPServer):
