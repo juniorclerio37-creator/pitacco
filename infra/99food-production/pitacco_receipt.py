@@ -114,16 +114,17 @@ def prepare_receipt(response,order_id):
     return result
 
 
-def prepare_paid_own(response,order_id,raw):
-    """Verified paid own-fleet order with item/freight promotions.
-    Require identical original financial evidence; no collection from customer.
+def prepare_verified_own(response,order_id,raw):
+    """Verified own-fleet order with item/freight promotions.
+    Require matching original financial evidence and exact customer collection.
     """
     p=project(response,order_id)
     e=decode_event(raw)
     if e.get("type")!="orderNew" or exact_id(e.get("app_id"))!=APP_ID or e.get("app_shop_id")!=APP_SHOP_ID or exact_id(e["data"]["order_id"])!=p["order_id"]:
         raise ValueError("event_scope")
     ep=project({"errno":0,"data":e["data"]},order_id)
-    blockers=[x for x in p["review"]+ep["review"] if x!="online_with_collection_review"]
+    paid=p["payment_method"]==1
+    blockers=[x for x in p["review"]+ep["review"] if not (paid and x=="online_with_collection_review")]
     a,ea=p["price_cents"],ep["price_cents"]
     f,ef=p["other_fees_cents"],ep["other_fees_cents"]
     d=response["data"];info=d.get("order_info",{})
@@ -132,18 +133,26 @@ def prepare_paid_own(response,order_id,raw):
     event_pay=field(original,oi,"pay_time",False)
     if p["mode"]!=ep["mode"] or p["mode"]!="own" or p["provider_status"] not in (100,200) or ep["provider_status"]!=100 or p["order_index"]!=ep["order_index"]:
         blockers.append("paid_own_state_review")
-    if p["payment_method"]!=1 or ep["payment_method"]!=1 or p["payment_channel"]!=ep["payment_channel"] or p["payment_channel"] not in (212,260,280) or type(pay) is not int or pay<=0 or pay!=event_pay:
-        blockers.append("online_payment_evidence_missing")
+    channel=p["payment_channel"]
+    if p["payment_method"]!=ep["payment_method"] or channel!=ep["payment_channel"]:
+        blockers.append("payment_changed")
+    if paid:
+        if type(pay) is not int or pay<=0 or pay!=event_pay:
+            blockers.append("online_payment_evidence_missing")
+    elif channel not in (153,154,262,263,264):
+        blockers.append("offline_channel_review")
+    elif pay not in (None,0) or event_pay not in (None,0):
+        blockers.append("offline_payment_evidence_conflict")
     keys=("order_price","items_discount","delivery_discount","delivery_price","store_charged_delivery_price","real_price","real_pay_price","refund_price","customer_need_paying_money")
     if any(a[k]!=ea[k] for k in keys) or any(f[k]!=ef[k] for k in ("service_price","coupon_discount","small_order_price","total_tip_money")) or p["items"]!=ep["items"] or p["promotions"]!=ep["promotions"]:
         blockers.append("original_financial_conflict")
     subtotal,discount,freight_discount,freight,service,total=(a["order_price"],a["items_discount"],a["delivery_discount"],a["delivery_price"],f["service_price"],a["real_pay_price"])
-    if None in (subtotal,discount,freight_discount,freight,service,total) or not 0<=discount<subtotal or total<=0 or subtotal-discount+freight+service!=total or a["real_price"]!=total or p["collection_cents"] not in (0,total):
+    if None in (subtotal,discount,freight_discount,freight,service,total) or not 0<=discount<subtotal or total<=0 or subtotal-discount+freight+service!=total or a["real_price"] not in (total,subtotal-discount+freight) or (paid and p["collection_cents"] not in (0,total)) or (not paid and p["collection_cents"]!=total):
         blockers.append("paid_total_reconciliation")
     promos=p["promotions"] or []
     if any(x["promo_type"] not in (2,3) or x["shop_subside_price"]>x["promo_discount"] for x in promos) or sum(x["promo_discount"] for x in promos if x["promo_type"]==2)!=discount or sum(x["promo_discount"] for x in promos if x["promo_type"]==3)!=freight_discount or f["coupon_discount"]!=discount+freight_discount:
         blockers.append("promotion_reconciliation")
-    if any(x["refunded_quantity"] for x in p["items"]) or a["refund_price"]!=0 or a["in_sale_refund_to_c_fee"] not in (0,None) or any(f[k] not in (0,None) for k in ("small_order_price","meal_top_up_price","total_tip_money")) or a["meal_top_up_price"] not in (0,None) or p["change_for_cents"] not in (None,0):
+    if any(x["refunded_quantity"] for x in p["items"]) or a["refund_price"]!=0 or a["in_sale_refund_to_c_fee"] not in (0,None) or any(f[k] not in (0,None) for k in ("small_order_price","meal_top_up_price","total_tip_money")) or a["meal_top_up_price"] not in (0,None) or (paid and p["change_for_cents"] not in (None,0)) or p["change_for_cents"]!=ep["change_for_cents"]:
         blockers.append("additional_fee_or_refund_review")
     address=field(d,info,"receive_address",False) or {}
     if not isinstance(address,dict):raise ValueError("invalid_address")
@@ -163,8 +172,17 @@ def prepare_paid_own(response,order_id,raw):
         "provider_service_fee":brl(service),"provider_store_charged_delivery":None if a["store_charged_delivery_price"] is None else brl(a["store_charged_delivery_price"]),
         "provider_item_shop_subsidy":brl(sum(x["shop_subside_price"] for x in promos if x["promo_type"]==2)),
         "provider_freight_shop_subsidy":brl(sum(x["shop_subside_price"] for x in promos if x["promo_type"]==3)),
-        "total":brl(total),"payment":"PIX" if p["payment_channel"] in (212,280) else "ONLINE","payment_status":"paid",
-        "payment_online":True,"payment_on_delivery":False,"collect_on_delivery":False,"amount_to_collect":0,
+        "total":brl(total),"payment":("PIX" if channel in (212,280) else "ONLINE") if paid else ("CASH" if channel==153 else "card_on_delivery"),"payment_status":"paid" if paid else "pending",
+        "payment_online":paid,"payment_on_delivery":not paid,"collect_on_delivery":not paid,"amount_to_collect":0 if paid else brl(total),
         "provider_pay_channel":p["payment_channel"],"provider_payment_review":False,"provider_settlement_unverified":True,
-        "provider_paid_own_verified":True,"provider_original_payment_time":pay}
+        "provider_verified_own":True,"provider_paid_own_verified":paid,"provider_original_payment_time":pay}
+    if not paid and channel==153 and p["change_for_cents"]:
+        result["receipt"]["change_for"]=brl(p["change_for_cents"])
     return result
+
+
+def prepare_paid_own(response,order_id,raw):
+    """Compatibility for the previously deployed paid-only recovery tool."""
+    if project(response,order_id)["payment_method"]!=1:
+        raise ValueError("paid_own_required")
+    return prepare_verified_own(response,order_id,raw)
