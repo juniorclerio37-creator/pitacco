@@ -9,9 +9,9 @@ from receiver import Receiver
 def main():
     os.umask(0o077)
     credentials=Path(os.environ["CREDENTIALS_DIRECTORY"])
-    secret=(credentials/"app-secret").read_bytes()
-    relay=(credentials/"relay-key").read_text(encoding="ascii")
-    codec=EventCodec((credentials/"inbox-key").read_bytes())
+    secret=(credentials/"pitacco-99food-production-app-secret").read_bytes()
+    relay=(credentials/"pitacco-99food-production-relay-key").read_text(encoding="ascii")
+    codec=EventCodec((credentials/"pitacco-99food-production-inbox-key").read_bytes())
     inbox=Inbox(Path("/var/lib/pitacco-99food-production/inbox"),codec=codec)
     with Receiver(("127.0.0.1",18796),inbox,secret,relay,enabled=False) as service:
         print("99FOOD_LOCAL_RECEIVER_DISABLED",flush=True)
