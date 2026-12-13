@@ -5,7 +5,7 @@ set +x
 set -euo pipefail
 umask 077
 REPO=juniorclerio37-creator/pitacco
-REF=aaaf9ac0c25418540c3d7e93b8111655e2d8ce36
+REF=e811abb2b62b8812508214e1b60459d841e6e2c9
 BASE=/opt/pitacco-99food-production/v4
 ROOT=/root/pitacco-migration
 S=8732707e-e0e4-47af-b930-3e7d2d9042b9
@@ -82,6 +82,12 @@ SELECT $1::text
 \g
 SQL
 ) == safe_probe ]]
+# Check administrator session bootstrap on the real socket without PII.
+# Expose only this synthetic diagnostic; real receipt errors stay private.
+docker exec -i -e 'PGOPTIONS=-c statement_timeout=8000 -c lock_timeout=2000 -c log_statement=ddl -c log_min_duration_statement=-1 -c log_min_duration_sample=-1 -c log_parameter_max_length=0 -c log_parameter_max_length_on_error=0 -c log_error_verbosity=terse -c pgaudit.log=none -c auto_explain.log_min_duration=-1' supabase-db psql -X -w -qAt -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION postgres;
+SELECT session_user,current_user,current_setting('log_parameter_max_length'),current_setting('log_parameter_max_length_on_error');
+SQL
 mkdir "$WORK/new"
 cp "$BASE"/*.py "$WORK/new/"
 while read -r hash file; do
@@ -94,8 +100,8 @@ aa35b26cc8eacd08cd15de9d087718ae7139c6ac receiver_service.py
 8d217ef86234aaa1b550bcc0a51f345a92377210 intake_worker.py
 bd296ab666b7d7261620381380ec33d6d5c1c6c6 test_receiver.py
 d481943a16a6fbd96790bec32b1d2af36502e7ff test_intake_worker.py
-761cfdd098caa7380cabe8c95ddde290ad28b893 database_adapter.py
-3799d541c80cf9cfb974a3a5882b57db0e16696f test_database_adapter.py
+d67491274292195006b7d7d6c74bea19d0836596 database_adapter.py
+4636eca1dd085b49238ce231d57a1ceb900b9c74 test_database_adapter.py
 MANIFEST
 (cd "$WORK/new"; PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s . -p 'test_*.py' -q)
 # Exact read-only production shop check and query compatibility on real schema.
