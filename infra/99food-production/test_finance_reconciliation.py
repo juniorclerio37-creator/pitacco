@@ -60,4 +60,9 @@ class ReconciliationTests(unittest.TestCase):
     def test_unknown_channel_stays_unknown(self):
         f=fixture(channel=888)
         self.assertEqual(reconcile(f)["payment_evidence"]["state"],"unknown")
+    def test_conflicting_change_never_disappears(self):
+        f=fixture();f["data"]["order_info"]["change_for"]=5000
+        g=copy.deepcopy(f);g["data"]["order_info"]["change_for"]=6000
+        self.assertEqual(reconcile(f,g)["payment_evidence"]["state"],"unknown")
+        self.assertEqual(reconcile(f)["payment_evidence"]["change_for_cents"],5000)
 if __name__=="__main__":unittest.main()
