@@ -40,3 +40,22 @@ def attach_real_contact(receipt,address):
     if number is not None:
         receipt["customer_phone"]=number
     return receipt
+
+def contact_from_detail(response):
+    """Optional contact must never cause an otherwise valid order to fail."""
+    if not isinstance(response,dict) or response.get("errno")!=0:
+        return None
+    d=response.get("data")
+    if not isinstance(d,dict):return None
+    i=d.get("order_info")
+    i=i if isinstance(i,dict) else {}
+    a,b=d.get("receive_address"),i.get("receive_address")
+    if a is not None and b is not None and a!=b:return None
+    return real_customer_phone(a if a is not None else b)
+
+def attach_agreed_contact(receipt,first_phone,second_detail):
+    if (isinstance(receipt,dict) and receipt.get("source")=="99food"
+        and receipt.get("environment")=="production" and receipt.get("logistics")=="loja"
+        and first_phone is not None and first_phone==contact_from_detail(second_detail)):
+        receipt["customer_phone"]=first_phone
+    return receipt
