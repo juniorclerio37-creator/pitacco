@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 BASE=Path("/var/lib/pitacco-99food-production")
-LOCK="/run/lock/pitacco-99food-production-intake.lock"
+LOCK="/run/lock/pitacco-99food-production-review-recovery.lock"
 MAX_AGE=86400
 COOLDOWN=120
 
@@ -21,7 +21,7 @@ def eligible_ids(conn,state,now):
     rows=conn.execute("""SELECT order_id,max(received_at) FROM production_inbox
       WHERE event_type='orderNew' AND state='review' AND order_id IS NOT NULL
       AND provider_timestamp BETWEEN ? AND ? GROUP BY order_id
-      ORDER BY max(received_at) DESC LIMIT 1000""",(now-MAX_AGE,now+30)).fetchall()
+      ORDER BY min(received_at) ASC LIMIT 1000""",(now-MAX_AGE,now+30)).fetchall()
     retry=dict(state.execute("SELECT oid,retry_at FROM retry"))
     return [oid for oid,_ in rows if retry.get(oid,0)<=now]
 
@@ -74,7 +74,10 @@ def main():
     os.umask(0o077)
     if "recover_accepted" not in inspect.signature(process_new_order).parameters:
         raise RuntimeError("verified_admission_required")
-    with open(LOCK,"a") as lock:
+    # Recovery must never hold the live intake lock while doing provider GETs.
+    # Admission is deduplicated transactionally by the database, not this lock.
+    fd=os.open(LOCK,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,"w") as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
             print("REVIEW_RECOVERY_BUSY");return
@@ -87,6 +90,10 @@ def main():
             if args.mode=="check":
                 count=source.execute("SELECT count(*) FROM production_inbox WHERE event_type='orderNew' AND state='review' AND provider_timestamp BETWEEN ? AND ?",(now-MAX_AGE,now+30)).fetchone()[0]
                 print("REVIEW_RECOVERY_CHECK_OK recent_review="+str(count));return
+            # Give fresh orders priority; skip this optional recovery cycle
+            # whenever a live order is pending. Never delay the intake worker.
+            if source.execute("SELECT 1 FROM production_inbox WHERE event_type='orderNew' AND state='pending' LIMIT 1").fetchone():
+                print("REVIEW_RECOVERY_LIVE_INTAKE_PRIORITY");return
             with sqlite3.connect(BASE/"review-recovery.sqlite3",timeout=2) as state:
                 state.execute("CREATE TABLE IF NOT EXISTS retry(oid TEXT PRIMARY KEY,retry_at INTEGER NOT NULL)")
                 state.execute("DELETE FROM retry WHERE retry_at<?",(now-MAX_AGE,))
@@ -99,7 +106,7 @@ def main():
                 defer(state,oid,now+COOLDOWN)
                 inbox=Inbox(path,codec=host_codec())
                 row=inbox.original_native_event(oid,"orderNew")
-                if row is None:
+                if row is None or row.get("state")!="review":
                     print("REVIEW_RECOVERY_NO_EVENT");return
                 try:
                     status,terminal=recover_one(row,db,ProductionReader(read_token),process_new_order,project,request_id,exact_id,now)
