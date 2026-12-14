@@ -19,13 +19,11 @@ from event_codec import host_codec
 from provider_reader import ProductionReader
 from token_reader import read_token
 from verify_event import APP_SHOP_ID,exact_id
-from finance_promotion import prepare_finance_promotion
-from pitacco_receipt import prepare_verified_own
-from platform_receipt import prepare_platform_receipt
+from completed_finance import prepare_completed_finance
 
 class ReconciliationDatabase(Database):
     def ready(self):
-        return self.query("SELECT to_jsonb(to_regprocedure('pitacco_private.food99_claim_finance_reconciliation()') IS NOT NULL AND to_regprocedure('pitacco_private.food99_promote_operational_finance(jsonb)') IS NOT NULL)") is True
+        return self.query("SELECT to_jsonb(to_regprocedure('pitacco_private.food99_claim_finance_reconciliation()') IS NOT NULL AND to_regprocedure('pitacco_private.food99_finalize_completed_finance(jsonb)') IS NOT NULL)") is True
     def claim(self):
         return self.query("SELECT pitacco_private.food99_claim_finance_reconciliation()")
     def promote(self,candidate):
@@ -34,7 +32,7 @@ class ReconciliationDatabase(Database):
         payload=base64.b64encode(raw).decode("ascii")
         script=("SELECT ("+ADMISSION_LOG_SAFE+") AS safe\n"
                 "\\gset\n\\if :safe\n"
-                "SELECT pitacco_private.food99_promote_operational_finance(convert_from(decode($1::text,'base64'),'UTF8')::jsonb)\n"
+                "SELECT pitacco_private.food99_finalize_completed_finance(convert_from(decode($1::text,'base64'),'UTF8')::jsonb)\n"
                 "\\bind '"+payload+"'\n\\g\n"
                 "\\else\nSELECT jsonb_build_object('status','logging_blocked');\n\\endif\n")
         result=self._execute(script,private_admission=True)
@@ -42,7 +40,7 @@ class ReconciliationDatabase(Database):
             raise RuntimeError("promotion_unconfirmed")
         return result["status"]
 
-def reconcile_round(db,reader,load_original,*,now=time.time,limit=3,project=prepare_finance_promotion):
+def reconcile_round(db,reader,load_original,*,now=time.time,limit=3,project=prepare_completed_finance):
     if type(limit) is not int or not 1<=limit<=5:raise ValueError("invalid_limit")
     if not db.ready():return {"disabled":1}
     counts=collections.Counter()
@@ -55,15 +53,14 @@ def reconcile_round(db,reader,load_original,*,now=time.time,limit=3,project=prep
         if status!="claimed":raise RuntimeError("claim_unconfirmed")
         try:
             a=claim["admission"]
-            if a.get("store_id")!=APP_SHOP_ID or a.get("state")!="unreconciled":
+            if a.get("store_id")!=APP_SHOP_ID or a.get("state")!="unreconciled" or a.get("status")!="accepted" or a.get("preparation_status")!="completed" or a.get("receipt",{}).get("provider_status")!=600:
                 raise ValueError("claim_scope")
             oid=exact_id(a["provider_order_id"])
             row=load_original(a)
             if row is None:
                 counts["original_unavailable"]+=1;continue
             first=reader.detail(oid);second=reader.detail(oid)
-            candidate=project(a,row,first,second,now=int(now()),
-                              prepare_own=prepare_verified_own,prepare_platform=prepare_platform_receipt)
+            candidate=project(a,row,first,second,now=int(now()))
             counts[db.promote(candidate)]+=1
         except (ValueError,KeyError,TypeError):
             counts["evidence_pending"]+=1
