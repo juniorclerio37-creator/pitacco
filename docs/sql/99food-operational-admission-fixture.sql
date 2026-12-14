@@ -131,7 +131,7 @@ select 'HISTORICAL_JOURNAL_FIXTURE_OK' as result;
 -- The disposable schema has no real finance functions. Use narrow fixture
 -- stubs to exercise atomic promotion and the authoritative journal guard.
 -- Model the deployed native basis format, including its two-decimal contract.
-create function pitacco_private.food99_native_financial_basis(r jsonb) returns bigint language sql as $
+create function pitacco_private.food99_native_financial_basis(r jsonb) returns bigint language sql as $fixture$
  select case when r->>'source'='99food' and r->>'environment'='production'
  and r->>'logistics'='marketplace'
  and r->>'provider_merchant_rule_basis_kind'='products_minus_item_and_delivery_discounts_minus_store_freight'
