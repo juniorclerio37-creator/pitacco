@@ -100,7 +100,7 @@ if(document.documentElement.classList.contains('pitacco-native')){
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.mjs";
 import { createDriverAuth } from "./supabase-client.mjs";
-import {sessionFailureKind,statusError} from "./session-recovery.mjs";
+import {sessionFailureKind,statusError,renewCourierSession} from "./session-recovery.mjs";
 import {discoverCourierReleaseWithFallback,compareCourierVersions,courierReleaseLabel} from "./app-update.mjs";
 const $ = id => document.getElementById(id);
 const sections = ["loading","login","change","setupError"];
@@ -144,7 +144,7 @@ async function call(action,payload={}){
  if(!response.ok)throw statusError(response.status,result);
  return result;
 }
-let sessionCheckRunning=false,sessionRetryTimer=null,sessionRetryCount=0;
+let sessionCheckRunning=false,sessionRetryTimer=null,sessionRetryCount=0,sessionRenewAttempted=false;
 async function routeSession(){
  if(sessionCheckRunning)return;
  clearTimeout(sessionRetryTimer);sessionCheckRunning=true;
@@ -161,9 +161,13 @@ async function routeSession(){
    if(status.mustChangePassword){show("change");return;}
    if(readyResult.error)throw readyResult.error;
    if(readyResult.data!==true)throw new Error("Não foi possível confirmar a autorização da sessão.");
-   sessionRetryCount=0;
+   sessionRetryCount=0;sessionRenewAttempted=false;
    window.location.assign("./painel.html");
  } catch(err) {
+   if(sessionFailureKind(err)==="renew"&&!sessionRenewAttempted){
+    sessionRenewAttempted=true;
+    try{await renewCourierSession(sb.auth,err,false);}catch(renewError){err=renewError;}
+   }
    const kind=sessionFailureKind(err);
    if(kind==="ended"||kind==="denied"){
     await auth.signOut().catch(()=>{});
@@ -207,7 +211,7 @@ $("changeForm").addEventListener("submit",async event=>{
  finally{$("changeButton").disabled=false;}
 });
 $("switchAccount").addEventListener("click",async()=>{await auth.signOut().catch(()=>{});show("login");});
-$("tryAgain").addEventListener("click",()=>{sessionRetryCount=0;void routeSession();});
+$("tryAgain").addEventListener("click",()=>{sessionRetryCount=0;sessionRenewAttempted=false;void routeSession();});
 window.addEventListener("online",()=>{if(!$("setupError").classList.contains("hidden")){sessionRetryCount=0;void routeSession();}});
 if(document.documentElement.classList.contains('pitacco-native'))routeSession();
 </script></body></html>
