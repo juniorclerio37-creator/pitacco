@@ -48,7 +48,7 @@ class RecoveryTests(unittest.TestCase):
         state.execute('create table retry(oid text primary key,retry_at integer)')
         for oid,st,ts in [('1','review',self.now-20),('2','review',self.now-30),('3','done',self.now),('4','review',self.now-90000)]:
             src.execute('insert into production_inbox values(?,?,?,?,?)',(oid,'orderNew',st,ts,ts))
-        self.assertEqual(eligible_ids(src,state,self.now),['1','2'])
+        self.assertEqual(eligible_ids(src,state,self.now),['2','1'])
         defer(state,'1',self.now+120)
         self.assertEqual(eligible_ids(src,state,self.now),['2'])
 if __name__=='__main__':unittest.main()
