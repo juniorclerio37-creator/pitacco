@@ -1,13 +1,13 @@
 -- Candidate for #384. Review against installed route definition and rehearse
--- on a rollback fixture before VPS installation. Never rewrite departed batches. Explicitly confirmed manual assignments may create a separate route while another route is underway; own-fleet manual and automatic allocations respect total simultaneous capacity.
+-- on a rollback fixture before VPS installation. Never rewrite departed batches. Automatic allocation fills only a not-yet-departed batch; wait until all stops in the departed batch are terminal. Explicit manual assignment can prepare a separate pending pickup without modifying the departed batch; both count toward the configured capacity.
 begin;
 do $patch$
 declare f text;
  gps_old text:=$old$if automatic and (not cr.available or not exists(select 1 from public.courier_positions where courier_id=c and observed_at>now()-interval '90 seconds')) then raise exception 'Entregador offline ou GPS desatualizado';end if;$old$;
  gps_idle text:=$old$if automatic and (not cr.available or (exists(select 1 from public.deliveries x where x.courier_id=c and x.id<>d and x.status not in ('entregue','cancelada') and x.capacity_released_at is null) and not exists(select 1 from public.courier_positions where courier_id=c and observed_at between now()-interval '90 seconds' and now()+interval '5 seconds'))) then raise exception 'Entregador offline ou GPS desatualizado para agrupamento';end if;$old$;
- cap_guard text:=$new$if (automatic and not cr.available) or (cr.fleet_type='propria' and (cap is null or cap<1 or (select count(*) from public.deliveries x where x.courier_id=c and x.id<>d and x.status not in ('entregue','cancelada') and x.capacity_released_at is null)>=cap)) then raise exception 'Entregador indisponível ou limite simultâneo atingido';end if;$new$;
+ cap_guard text:=$new$if (automatic and (not cr.available or exists(select 1 from public.deliveries x join public.delivery_batches rb on rb.id=x.batch_id where x.courier_id=c and x.status not in ('entregue','cancelada') and rb.departed_at is not null))) or (cr.fleet_type='propria' and (cap is null or cap<1 or (select count(*) from public.deliveries x where x.courier_id=c and x.id<>d and x.status not in ('entregue','cancelada') and x.capacity_released_at is null)>=cap)) then raise exception 'Entregador indisponível ou limite simultâneo atingido';end if;$new$;
  route_guard text:=$old$and (x.batch_id is null or r.departed_at is not null or r.store_id<>s)) then raise exception 'Entregador ocupado: rota já saiu ou viagem anterior aberta';end if;$old$;
- route_new text:=$new$and (x.store_id<>s or x.batch_id is null or r.id is null or r.store_id<>s or (r.departed_at is not null and (cr.fleet_type<>'propria' or not confirmed)))) then raise exception 'Entregador ocupado: rota já saiu ou viagem anterior aberta';end if;$new$;
+ route_new text:=$new$and (x.store_id<>s or x.batch_id is null or r.id is null or r.store_id<>s or (r.departed_at is not null and (automatic or cr.fleet_type<>'propria' or not confirmed)))) then raise exception 'Entregador ocupado: rota já saiu ou viagem anterior aberta';end if;$new$;
  urgency text:=$old$  if automatic and (pitacco_private.delivery_urgency(rec.delivery_service,rec.deliver_by,now())<=2 or exists(select 1 from public.deliveries x where x.batch_id=b and x.status not in ('entregue','cancelada') and x.capacity_released_at is null and pitacco_private.delivery_urgency(x.delivery_service,x.deliver_by,now())<=2)) then raise exception 'Pedido prioritário ou atrasado precisa de viagem exclusiva';end if;$old$;
 begin
  select pg_get_functiondef('public.dg_assign_route(uuid,uuid,boolean,boolean)'::regprocedure) into f;
@@ -47,9 +47,10 @@ begin
     and d.logistics_provider='loja' and d.capacity_released_at is null and not d.manual_dispatch_hold
     and coalesce(d.external_delivery_status,'') not in ('SHIPPING_REQUESTING','SHIPPING_SUBMITTED','SHIPPING_UNCERTAIN')
     and o.status='accepted' and o.preparation_status='ready'
+    and not exists(select 1 from public.deliveries x join public.delivery_batches rb on rb.id=x.batch_id where x.courier_id=c.id and x.status not in ('entregue','cancelada') and rb.departed_at is not null)
   group by d.id,c.id
   having count(a.id)<st.max_orders_per_trip
-  order by d.deliver_by asc nulls last,d.created_at,d.id,count(a.id),c.id
+  order by d.deliver_by asc nulls last,d.created_at,d.id,count(a.id) desc,c.id
   limit 100
  loop
   begin
