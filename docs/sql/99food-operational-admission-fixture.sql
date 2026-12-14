@@ -126,3 +126,60 @@ begin
 end $history$;
 rollback;
 select 'HISTORICAL_JOURNAL_FIXTURE_OK' as result;
+
+-- The disposable schema has no real finance functions. Use narrow fixture
+-- stubs to exercise atomic promotion and the authoritative journal guard.
+create function pitacco_private.commission_product_base_by_source(text,jsonb) returns bigint language sql as $$
+ select case when $2->>'provider_finance_state'='unreconciled' then null
+ else ((($2->>'subtotal')::numeric-($2->>'discount')::numeric)*100)::bigint end $$;
+create function pitacco_private.food99_native_financial_basis(jsonb) returns bigint language sql as $$
+ select null::bigint $$;
+create function pitacco_private.courier_payment_details(jsonb,numeric) returns jsonb language sql as $$
+ select jsonb_build_object('state',case when $1->>'payment_status'='paid' then 'paid' when $1->>'collect_on_delivery'='true' then 'collect' else 'unknown' end,'amount',$1->'amount_to_collect') $$;
+\ir 99food-finance-promotion-candidate.sql
+begin;
+do $promotion$
+declare s constant uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9';
+ req uuid:=gen_random_uuid(); ep bigint:=extract(epoch from clock_timestamp())::bigint;
+ oid constant text:='991234567890009'; id1 uuid; r jsonb; p jsonb; v jsonb;
+begin
+ update pitacco_private.food99_production_pilot set operational_admission_enabled=true where store_id=s;
+ r:=jsonb_build_object(
+ 'source','99food','environment','production','is_test',false,'test',false,'provider_sandbox',false,
+ 'provider_app_id','5764607618813790295','provider_shop_id','5764608224175853542',
+ 'provider_app_shop_id',s::text,'external_order_id',oid,'display_number','9009','external_order_number','9009',
+ 'provider_status',100,'logistics','loja','provider_operational_verified',true,'provider_finance_state','unreconciled',
+ 'provider_payment_review',true,'provider_settlement_unverified',true,'payment_status','unknown',
+ 'payment',null,'payment_online',null,'payment_on_delivery',null,'collect_on_delivery',null,'amount_to_collect',null,
+ 'address','Synthetic destination','items',jsonb_build_array(jsonb_build_object('name','Synthetic item','quantity',1)));
+ v:=pitacco_private.food99_production_admit_operational(s,req,repeat('e',64),ep,r);
+ id1:=(v->>'order_id')::uuid;
+ p:=jsonb_build_object('store_id',s,'provider_order_id',oid,'request_id',req,'event_digest',repeat('e',64),
+ 'observed_epoch',ep,'provider_status',100,'merchant_settlement_verified',false,'database_write_allowed',false,
+ 'financial_patch',jsonb_build_object('subtotal',30,'discount',0,'delivery_fee_customer',3,'provider_service_fee',1,
+ 'total',34,'payment','PIX','payment_status','paid','payment_online',true,'payment_on_delivery',false,
+ 'collect_on_delivery',false,'amount_to_collect',0,'provider_payment_review',false,'provider_settlement_unverified',true,
+ 'provider_verified_own',true,'provider_paid_own_verified',true));
+ begin
+  perform pitacco_private.food99_promote_operational_finance(jsonb_set(p,'{financial_patch,address}','"tampered"'::jsonb));
+  raise exception 'EXPECTED_PATCH_REJECTED';
+ exception when raise_exception then
+  if sqlerrm<>'FINANCE_PROMOTION_PATCH' then raise;end if;
+ end;
+ if not exists(select 1 from public.orders where id=id1 and gross is null) then raise exception 'PROMOTION_ROLLBACK_FAILED';end if;
+ v:=pitacco_private.food99_promote_operational_finance(p);
+ if v->>'status' is distinct from 'verified' then raise exception 'PROMOTION_EXPECTED_VERIFIED';end if;
+ if not exists(select 1 from public.orders where id=id1 and gross=34 and fees=0 and status='pending'
+ and preparation_status='preparing' and receipt->>'address'='Synthetic destination' and receipt->>'provider_finance_state'='verified')
+ then raise exception 'PROMOTION_ORDER_CHANGED';end if;
+ if not exists(select 1 from pitacco_private.food99_operational_finance where order_id=id1 and state='verified' and reconciled_at is not null)
+ then raise exception 'PROMOTION_JOURNAL_MISSING';end if;
+ v:=pitacco_private.food99_promote_operational_finance(p);
+ if v->>'status' is distinct from 'duplicate' then raise exception 'PROMOTION_DEDUP_FAILED';end if;
+ if exists(select 1 from public.deliveries) or exists(select 1 from public.print_jobs) then raise exception 'PROMOTION_SIDE_EFFECT';end if;
+ if has_function_privilege('authenticated','pitacco_private.food99_promote_operational_finance(jsonb)','EXECUTE')
+ then raise exception 'PROMOTION_RPC_EXPOSED';end if;
+end $promotion$;
+set constraints all immediate;
+rollback;
+select 'FINANCE_PROMOTION_FIXTURE_OK';
