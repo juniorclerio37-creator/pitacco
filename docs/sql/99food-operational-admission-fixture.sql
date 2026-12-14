@@ -263,3 +263,47 @@ rollback;
 select 'COMPLETED_FINANCE_PIPELINE_FIXTURE_OK';
 
 \ir 99food-native-terminal-independence-fixture.sql
+
+\ir 99food-operational-one-order-trial.sql
+begin;
+do $trial_test$
+declare s constant uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9';
+ req uuid:=gen_random_uuid(); ep bigint:=extract(epoch from clock_timestamp())::bigint;
+ oid constant text:='991234567890013'; r jsonb; p jsonb; v jsonb;
+begin
+ update pitacco_private.food99_production_pilot set operational_admission_enabled=true,
+ operational_trial_until=clock_timestamp()+interval '2 hours' where store_id=s;
+ r:=jsonb_build_object('source','99food','environment','production','is_test',false,'test',false,'provider_sandbox',false,
+ 'provider_app_id','5764607618813790295','provider_shop_id','5764608224175853542','provider_app_shop_id',s::text,
+ 'external_order_id',oid,'display_number','9013','external_order_number','9013','provider_status',100,'logistics','marketplace',
+ 'provider_operational_verified',true,'provider_finance_state','unreconciled','provider_payment_review',true,
+ 'provider_settlement_unverified',true,'payment_status','unknown','payment',null,'payment_online',null,
+ 'payment_on_delivery',null,'collect_on_delivery',null,'amount_to_collect',null,
+ 'items',jsonb_build_array(jsonb_build_object('name','Synthetic item','quantity',1)));
+ p:=jsonb_build_object('store_id',s,'provider_order_id',oid,'request_id',req,'event_digest',repeat('3',64),
+ 'observed_epoch',ep,'provider_status',100,'accounting_authorized',false,'database_write_allowed',false,
+ 'payment_patch',jsonb_build_object('payment','PIX','payment_status','paid','payment_online',true,
+ 'payment_on_delivery',false,'collect_on_delivery',false,'amount_to_collect',0,'provider_platform_payment_on_delivery',false,
+ 'provider_pay_channel',212,'provider_payment_review',false,'provider_operational_payment_verified',true));
+ begin
+  perform pitacco_private.food99_admit_operational_trial(s,req,repeat('3',64),ep,r,p||'{"payment_patch":{}}'::jsonb);
+  raise exception 'EXPECTED_TRIAL_PAYMENT_REJECTION';
+ exception when raise_exception then
+  if sqlerrm='EXPECTED_TRIAL_PAYMENT_REJECTION' then raise;end if;
+ end;
+ if exists(select 1 from pitacco_private.food99_operational_finance where store_id=s) then raise exception 'TRIAL_PARTIAL_INSERT';end if;
+ v:=pitacco_private.food99_admit_operational_trial(s,req,repeat('3',64),ep,r,p);
+ if v->>'status' is distinct from 'admitted' then raise exception 'TRIAL_ADMISSION_FAILED';end if;
+ if exists(select 1 from pitacco_private.food99_production_pilot where store_id=s and operational_admission_enabled)
+ or not exists(select 1 from public.orders o join pitacco_private.food99_operational_finance f on f.order_id=o.id
+ where f.request_id=req and f.state='unreconciled' and o.gross is null and o.fees is null
+ and o.receipt->>'payment_status'='paid' and o.receipt->'provider_operational_payment_verified'='true'::jsonb)
+ then raise exception 'TRIAL_ATOMIC_POSTCONDITION';end if;
+ if pitacco_private.food99_admit_operational_trial(s,req,repeat('3',64),ep,r,p)->>'status' is distinct from 'closed'
+ then raise exception 'TRIAL_NOT_CLOSED';end if;
+ if has_function_privilege('authenticated','pitacco_private.food99_admit_operational_trial(uuid,uuid,text,bigint,jsonb,jsonb)','EXECUTE')
+ then raise exception 'TRIAL_RPC_PUBLIC';end if;
+end $trial_test$;
+set constraints all immediate;
+rollback;
+select 'ONE_ORDER_TRIAL_FIXTURE_OK';
