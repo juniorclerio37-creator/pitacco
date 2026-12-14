@@ -31,13 +31,18 @@ def admission_with_verified_retry(legacy,row,reader,admit,*,enabled=False,now=ti
         if int(now())-row["provider_timestamp"]>(86400 if recover_accepted and op["status"]==200 else 250):
             return result
         # Validate original envelope before any extra API reads.
-        complete_missing_finance(row,last_detail,now=int(now()))
+        cached=complete_missing_finance(row,last_detail,now=int(now()))
     except ValueError:
         return result
     class RetryReader:
+        # Reuse the last official observation and fetch at most one more
+        # detail. A review must not delay every later order by two extra GETs.
+        used=False
         def detail(self,oid):
-            detail=reader.detail(oid)
-            return complete_missing_finance(row,detail,now=int(now()))
+            if not self.used:
+                self.used=True
+                return cached
+            return complete_missing_finance(row,reader.detail(oid),now=int(now()))
     # No catch around the database operation: uncertain writes must be
     # handled by the existing durable deduplication/retry path.
     return legacy(row,RetryReader(),tracked_admit,enabled=True,now=now,recover_accepted=recover_accepted)
