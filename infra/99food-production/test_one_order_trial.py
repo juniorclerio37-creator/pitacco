@@ -34,6 +34,7 @@ class OneOrderTrialTests(unittest.TestCase):
         self.assertEqual(r,{"status":"admitted"});self.assertEqual(len(calls),1);self.assertEqual(reader.reads,2)
     def test_missing_payment_uses_existing_path(self):
         f,row=sample();f["data"]["order_info"]["price"]["shop_paid_money"]=None
+        row=make_row(f)
         calls=[]
         r=process_trial(row,Reader(f),DB(),lambda *a,**k:{"status":"admitted"},enabled=True,now=lambda:NOW,
           write=lambda *a:calls.append(a),window=lambda db:True)
