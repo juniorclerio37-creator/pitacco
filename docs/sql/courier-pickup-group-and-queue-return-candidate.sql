@@ -1,0 +1,148 @@
+-- #399 candidate: install only in a rollback/isolated test DB until provider
+-- and live allocator contracts are verified. No scheduled job or provider POST.
+begin;
+
+create table if not exists pitacco_private.courier_queue_returns (
+ request_id uuid primary key,
+ delivery_id uuid not null references public.deliveries(id) on delete cascade,
+ store_id uuid not null references public.stores(id),
+ courier_id uuid not null references public.couriers(id),
+ actor_id uuid not null,
+ retained_ids uuid[] not null,
+ returned_at timestamptz not null default clock_timestamp()
+);
+create index if not exists courier_queue_returns_delivery_courier
+ on pitacco_private.courier_queue_returns(delivery_id,courier_id,returned_at desc);
+alter table pitacco_private.courier_queue_returns enable row level security;
+revoke all on pitacco_private.courier_queue_returns from public,anon,authenticated,service_role;
+
+-- Exclude the original courier while any retained delivery remains theirs.
+-- If there are no other deliveries, allow a later retry after a short window
+-- for another courier rather than reassigning synchronously.
+create or replace function pitacco_private.courier_queue_return_blocked(p_delivery uuid,p_courier uuid)
+returns boolean language sql security invoker set search_path='' as $f$
+ select exists(
+  select 1 from pitacco_private.courier_queue_returns r
+  where r.delivery_id=p_delivery and r.courier_id=p_courier
+  and (
+   (cardinality(r.retained_ids)=0 and r.returned_at>clock_timestamp()-interval '60 seconds')
+   or exists(select 1 from public.deliveries x
+    where x.id=any(r.retained_ids) and x.courier_id=r.courier_id
+    and x.status not in ('entregue','cancelada'))
+  )
+ );
+$f$;
+revoke all on function pitacco_private.courier_queue_return_blocked(uuid,uuid) from public,anon,authenticated,service_role;
+
+-- Final guard covers manual and automatic paths, not just one scheduler.
+-- The allocator should also exclude blocked candidates BEFORE sorting/limit.
+create or replace function pitacco_private.courier_queue_return_assignment_guard()
+returns trigger language plpgsql security definer set search_path='' as $f$
+begin
+ if new.courier_id is not null and new.courier_id is distinct from old.courier_id
+ and pitacco_private.courier_queue_return_blocked(new.id,new.courier_id) then
+  raise exception 'Entregador ainda finaliza as entregas anteriores' using errcode='22023';
+ end if;
+ return new;
+end $f$;
+revoke all on function pitacco_private.courier_queue_return_assignment_guard() from public,anon,authenticated,service_role;
+drop trigger if exists courier_queue_return_assignment_guard on public.deliveries;
+create trigger courier_queue_return_assignment_guard before update of courier_id
+ on public.deliveries for each row execute function pitacco_private.courier_queue_return_assignment_guard();
+
+-- Initial guarded implementation: only direct orders, never provider-bound
+-- until the iFood/99Food reassignment contract is confirmed against live state.
+create or replace function public.pitacco_driver_return_to_queue(p_delivery uuid,p_expected_courier uuid,p_request_id uuid)
+returns boolean language plpgsql security definer set search_path='' as $f$
+declare d public.deliveries%rowtype; o public.orders%rowtype; s uuid; r pitacco_private.courier_queue_returns%rowtype; retained uuid[]; t timestamptz;
+begin
+ if (select auth.uid()) is null or public.pitacco_courier_session_ready() is not true or p_request_id is null or p_expected_courier is null then
+  raise exception 'Sessão do entregador não autorizada' using errcode='42501';
+ end if;
+ select store_id into s from public.deliveries where id=p_delivery;
+ if s is null then raise exception 'Entrega indisponível';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(s::text,13));
+ if not exists(select 1 from public.couriers c where c.id=p_expected_courier and c.user_id=(select auth.uid()) and c.active and c.fleet_type='propria'
+ and (c.store_id=s or public.pitacco_courier_test_access(c.id,s))) then raise exception 'Entrega não autorizada' using errcode='42501';end if;
+ select * into r from pitacco_private.courier_queue_returns where request_id=p_request_id;
+ if found then
+  if r.actor_id is distinct from (select auth.uid()) or r.delivery_id is distinct from p_delivery
+  or r.courier_id is distinct from p_expected_courier or r.store_id is distinct from s then
+   raise exception 'Solicitação inválida' using errcode='42501';
+  end if;
+  return true;
+ end if;
+ select * into d from public.deliveries where id=p_delivery and store_id=s for update;
+ if not found or d.courier_id is distinct from p_expected_courier
+ or d.logistics_provider is distinct from 'loja' or d.source is distinct from 'proprio'
+ or d.status not in ('atribuida','aceita') or d.collected_at is not null or d.arrived_at is not null
+ or d.capacity_released_at is not null or d.delivery_code_verified_at is not null
+ or coalesce(d.external_delivery_status,'')<>'' then
+  raise exception 'Pedido não pode voltar à fila nesta etapa' using errcode='22023';
+ end if;
+ select * into o from public.orders where id=d.order_id and store_id=s for update;
+ if not found or o.status is distinct from 'accepted' or o.preparation_status is distinct from 'ready'
+ or o.source is distinct from 'proprio' or coalesce(o.receipt->>'logistics','')='retirada' then raise exception 'Pedido não está pronto para entrega própria';end if;
+ if d.batch_id is not null and not exists(select 1 from public.delivery_batches b
+ where b.id=d.batch_id and b.store_id=s and b.courier_id=d.courier_id and b.departed_at is null and b.completed_at is null) then
+  raise exception 'Rota já saiu da loja';
+ end if;
+ if exists(select 1 from pitacco_private.courier_store_arrivals a join public.deliveries x on x.id=a.delivery_id and x.courier_id=a.courier_id
+ where x.store_id=s and x.courier_id=d.courier_id and (x.id=d.id or (d.batch_id is not null and x.batch_id=d.batch_id))
+ and x.status in ('atribuida','aceita')) or exists(select 1 from public.deliveries x where d.batch_id is not null
+ and x.batch_id=d.batch_id and x.store_id=s and x.courier_id=d.courier_id and x.status in ('atribuida','aceita') and x.collected_at is not null) then
+  raise exception 'Chegada à loja já registrada' using errcode='22023';
+ end if;
+ select coalesce(array_agg(x.id order by x.id),'{}'::uuid[]) into retained
+ from public.deliveries x where x.courier_id=d.courier_id and x.id<>d.id and x.status not in ('entregue','cancelada');
+ t:=clock_timestamp();
+ insert into pitacco_private.courier_queue_returns(request_id,delivery_id,store_id,courier_id,actor_id,retained_ids,returned_at)
+ values(p_request_id,d.id,s,d.courier_id,(select auth.uid()),retained,t);
+ update public.deliveries set courier_id=null,batch_id=null,status='pendente',manual_dispatch_hold=false,updated_at=t where id=d.id;
+ if d.batch_id is not null then
+  update public.delivery_batches b set completed_at=t where b.id=d.batch_id and b.completed_at is null
+  and not exists(select 1 from public.deliveries x where x.batch_id=b.id and x.status not in ('entregue','cancelada') and x.capacity_released_at is null);
+ end if;
+ insert into public.operation_audit(store_id,order_id,actor,action,details)
+ values(s,d.order_id,(select auth.uid()),'courier_returned_to_queue',jsonb_build_object('delivery',d.id,'previous_courier',d.courier_id,'previous_route',d.batch_id,'request_id',p_request_id));
+ return true;
+end $f$;
+revoke all on function public.pitacco_driver_return_to_queue(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_driver_return_to_queue(uuid,uuid,uuid) to authenticated;
+
+-- Atomic arrival across an explicit same-store list, not implicit batch expansion.
+-- No custody, departure or marketplace acknowledgement is manufactured.
+create or replace function public.pitacco_driver_store_arrive_group(p_store uuid,p_courier uuid,p_deliveries uuid[])
+returns timestamptz language plpgsql security definer set search_path='' as $f$
+declare x public.deliveries%rowtype; t timestamptz; n integer:=0;
+begin
+ if (select auth.uid()) is null or public.pitacco_courier_session_ready() is not true
+ or not exists(select 1 from public.couriers c where c.id=p_courier and c.user_id=(select auth.uid())
+ and c.active and c.fleet_type='propria' and (c.store_id=p_store or public.pitacco_courier_test_access(c.id,p_store))) then
+  raise exception 'Sessão do entregador não autorizada' using errcode='42501';
+ end if;
+ if p_deliveries is null or cardinality(p_deliveries) not between 1 and 100
+ or cardinality(p_deliveries)<>(select count(distinct id) from unnest(p_deliveries) as u(id)) then raise exception 'Grupo inválido';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_store::text,13));
+ t:=clock_timestamp();
+ for x in select d.* from public.deliveries d
+ where d.id=any(p_deliveries) and d.store_id=p_store and d.courier_id=p_courier and d.logistics_provider='loja'
+ order by d.id for update
+ loop
+  if x.status not in ('atribuida','aceita') or x.collected_at is not null or x.capacity_released_at is not null
+  or coalesce(x.external_delivery_status,'') in ('SHIPPING_REQUESTING','SHIPPING_SUBMITTED','SHIPPING_UNCERTAIN')
+  or (x.batch_id is not null and not exists(select 1 from public.delivery_batches b where b.id=x.batch_id and b.store_id=p_store
+  and b.courier_id=p_courier and b.departed_at is null and b.completed_at is null)) then raise exception 'Um pedido mudou de etapa';end if;
+  n:=n+1;
+  insert into pitacco_private.courier_store_arrivals(delivery_id,courier_id,arrived_at) values(x.id,p_courier,t) on conflict(delivery_id) do nothing;
+  if found then
+   insert into public.operation_audit(store_id,order_id,actor,action,details)
+   values(p_store,x.order_id,(select auth.uid()),'courier_store_arrived',jsonb_build_object('delivery',x.id,'courier',p_courier,'arrived_at',t,'scope','explicit_group','batch',x.batch_id));
+  end if;
+ end loop;
+ if n<>cardinality(p_deliveries) then raise exception 'Grupo mudou. Atualize a lista antes de confirmar';end if;
+ return t;
+end $f$;
+revoke all on function public.pitacco_driver_store_arrive_group(uuid,uuid,uuid[]) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_driver_store_arrive_group(uuid,uuid,uuid[]) to authenticated;
+commit;
