@@ -2,6 +2,15 @@
 -- and live allocator contracts are verified. No scheduled job or provider POST.
 begin;
 
+create table if not exists pitacco_private.courier_queue_marketplace_gates(
+ store_id uuid not null references public.stores(id),
+ source text not null check(source='99food'),
+ enabled boolean not null default false,
+ primary key(store_id,source)
+);
+alter table pitacco_private.courier_queue_marketplace_gates enable row level security;
+revoke all on pitacco_private.courier_queue_marketplace_gates from public,anon,authenticated,service_role;
+
 create table if not exists pitacco_private.courier_queue_returns (
  request_id uuid primary key,
  delivery_id uuid not null references public.deliveries(id) on delete cascade,
@@ -56,8 +65,62 @@ drop trigger if exists courier_queue_return_assignment_guard on public.deliverie
 create trigger courier_queue_return_assignment_guard before update of courier_id
  on public.deliveries for each row execute function pitacco_private.courier_queue_return_assignment_guard();
 
--- Initial guarded implementation: only direct orders, never provider-bound
--- until the iFood/99Food reassignment contract is confirmed against live state.
+-- Marketplace eligibility must be confirmed from server-owned order metadata
+-- and the integration's durable journal. No provider operation is performed.
+-- 99Food remains disabled by default until the production contract is confirmed.
+create or replace function pitacco_private.courier_queue_channel_eligible(p_delivery uuid)
+returns boolean language plpgsql stable security invoker set search_path='' as $f$
+declare d public.deliveries%rowtype; o public.orders%rowtype; allowed boolean;
+begin
+ select * into d from public.deliveries where id=p_delivery;
+ if not found or d.logistics_provider is distinct from 'loja' or coalesce(d.external_delivery_status,'')<>'' then return false;end if;
+ select * into o from public.orders where id=d.order_id and store_id=d.store_id;
+ if not found or o.source is distinct from d.source or o.status is distinct from 'accepted'
+ or o.preparation_status is distinct from 'ready' then return false;end if;
+ if o.source='proprio' then return coalesce(o.receipt->>'logistics','')<>'retirada';end if;
+ if o.receipt->>'logistics' is distinct from 'loja' then return false;end if;
+ if o.source='ifood' then
+  if o.receipt->>'ifood_status' is distinct from 'READY_TO_PICKUP'
+  or coalesce(o.receipt->>'ifood_manual_cancel','') in ('requested','pending')
+  or coalesce(o.receipt->>'ifood_shipping_state','') not in ('','cancelled','canceled')
+  or to_regclass('pitacco_private.ifood_courier_dispatch') is null
+  or to_regclass('pitacco_private.ifood_order_links') is null
+  or to_regclass('pitacco_private.ifood_merchants') is null then return false;end if;
+  select exists(select 1 from pitacco_private.ifood_order_links l join pitacco_private.ifood_merchants m
+   on m.merchant_id=l.merchant_id and m.store_id=d.store_id and m.enabled where l.order_id=o.id)
+   and not exists(select 1 from pitacco_private.ifood_courier_dispatch j where j.delivery_id=d.id)
+   into allowed;
+  return allowed is true;
+ end if;
+ -- 99Food provider status 400 can be returned by Ready itself. Do not infer
+ -- physical departure or assume a provider-side courier can be changed.
+ -- Production enablement is a separate reviewed, per-store operation.
+ if o.source='99food' then
+  if not exists(select 1 from pitacco_private.courier_queue_marketplace_gates g
+   where g.store_id=d.store_id and g.source='99food' and g.enabled) then return false;end if;
+  if o.receipt->>'environment' is distinct from 'production' or o.receipt->'is_test' is distinct from 'false'::jsonb
+  or o.receipt->'test' is distinct from 'false'::jsonb or o.receipt->'provider_sandbox' is distinct from 'false'::jsonb
+  or o.receipt->'provider_status' not in ('200'::jsonb,'400'::jsonb)
+  or o.receipt->'provider_status' is null
+  or o.receipt ? 'provider_dispatch_confirmed_at'
+  or to_regclass('pitacco_private.food99_production_admissions') is null
+  or to_regclass('pitacco_private.food99_production_actions') is null
+  or to_regclass('pitacco_private.food99_production_own_journal') is null then return false;end if;
+  select exists(select 1 from pitacco_private.food99_production_admissions a where a.order_id=o.id
+   and a.store_id=d.store_id and a.provider_order_id=o.receipt->>'external_order_id')
+   and exists(select 1 from pitacco_private.food99_production_actions j where j.order_id=o.id and j.store_id=d.store_id
+    and j.action='ready' and j.state='committed' and j.provider_errno=0
+    and to_jsonb(j.provider_status)=o.receipt->'provider_status')
+   and not exists(select 1 from pitacco_private.food99_production_actions j where j.order_id=o.id
+    and (j.state<>'committed' or j.action='cancel'))
+   and not exists(select 1 from pitacco_private.food99_production_own_journal j where j.order_id=o.id)
+   into allowed;
+  return allowed is true;
+ end if;
+ return false;
+end $f$;
+revoke all on function pitacco_private.courier_queue_channel_eligible(uuid) from public,anon,authenticated,service_role;
+
 create or replace function public.pitacco_driver_return_to_queue(p_delivery uuid,p_expected_courier uuid,p_request_id uuid)
 returns boolean language plpgsql security definer set search_path='' as $f$
 declare d public.deliveries%rowtype; o public.orders%rowtype; s uuid; r pitacco_private.courier_queue_returns%rowtype; retained uuid[]; t timestamptz;
@@ -80,7 +143,7 @@ begin
  end if;
  select * into d from public.deliveries where id=p_delivery and store_id=s for update;
  if not found or d.courier_id is distinct from p_expected_courier
- or d.logistics_provider is distinct from 'loja' or d.source is distinct from 'proprio'
+ or d.logistics_provider is distinct from 'loja' or d.source not in ('proprio','ifood','99food')
  or d.status not in ('atribuida','aceita') or d.collected_at is not null or d.arrived_at is not null
  or d.capacity_released_at is not null or d.delivery_code_verified_at is not null
  or coalesce(d.external_delivery_status,'')<>'' then
@@ -88,7 +151,7 @@ begin
  end if;
  select * into o from public.orders where id=d.order_id and store_id=s for update;
  if not found or o.status is distinct from 'accepted' or o.preparation_status is distinct from 'ready'
- or o.source is distinct from 'proprio' or coalesce(o.receipt->>'logistics','')='retirada' then raise exception 'Pedido não está pronto para entrega própria';end if;
+ or o.source is distinct from d.source or not pitacco_private.courier_queue_channel_eligible(d.id) then raise exception 'Pedido não está elegível para devolução à fila';end if;
  if d.batch_id is not null and not exists(select 1 from public.delivery_batches b
  where b.id=d.batch_id and b.store_id=s and b.courier_id=d.courier_id and b.departed_at is null and b.completed_at is null) then
   raise exception 'Rota já saiu da loja';
@@ -280,5 +343,31 @@ begin
 end $f$;
 revoke all on function public.pitacco_merchant_courier_store_arrivals(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_merchant_courier_store_arrivals(uuid) to authenticated;
+
+
+-- The browser only receives IDs eligible to return; it never sees journals or
+-- decides eligibility from provider status. The mutation checks again under lock.
+create or replace function public.pitacco_driver_queue_return_eligible()
+returns table(delivery_id uuid) language plpgsql stable security definer set search_path='' as $f$
+begin
+ if (select auth.uid()) is null or public.pitacco_courier_session_ready() is not true then
+  raise exception 'Sessão do entregador não autorizada' using errcode='42501';
+ end if;
+ return query select d.id from public.deliveries d
+ join public.couriers c on c.id=d.courier_id and c.user_id=(select auth.uid()) and c.active and c.fleet_type='propria'
+ and (c.store_id=d.store_id or public.pitacco_courier_test_access(c.id,d.store_id))
+ where d.status in ('atribuida','aceita') and d.logistics_provider='loja' and d.collected_at is null
+ and d.arrived_at is null and d.capacity_released_at is null and d.delivery_code_verified_at is null
+ and (d.batch_id is null or exists(select 1 from public.delivery_batches b where b.id=d.batch_id and b.store_id=d.store_id
+  and b.courier_id=d.courier_id and b.departed_at is null and b.completed_at is null))
+ and not exists(select 1 from pitacco_private.courier_store_arrivals a join public.deliveries x on x.id=a.delivery_id and x.courier_id=a.courier_id
+  where x.store_id=d.store_id and x.courier_id=d.courier_id and (x.id=d.id or (d.batch_id is not null and x.batch_id=d.batch_id))
+  and x.status in ('atribuida','aceita'))
+ and not exists(select 1 from public.deliveries x where d.batch_id is not null and x.batch_id=d.batch_id and x.store_id=d.store_id
+  and x.courier_id=d.courier_id and x.status in ('atribuida','aceita') and x.collected_at is not null)
+ and pitacco_private.courier_queue_channel_eligible(d.id);
+end $f$;
+revoke all on function public.pitacco_driver_queue_return_eligible() from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_driver_queue_return_eligible() to authenticated;
 
 commit;
