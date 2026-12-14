@@ -143,6 +143,34 @@ begin
  if pitacco_private.food99_production_complete_native(oid,req,ep,ep) is distinct from 'duplicate' then raise exception 'NATIVE_TERMINAL_DEDUP';end if;
  if exists(select 1 from public.deliveries) or exists(select 1 from public.print_jobs) then raise exception 'NATIVE_TERMINAL_SIDE_EFFECT';end if;
  if has_function_privilege('authenticated','pitacco_private.food99_native_completion_eligible(uuid,uuid,uuid,jsonb)','EXECUTE') then raise exception 'NATIVE_HELPER_EXPOSED';end if;
+
+ -- A second native order validates payment before completion, then posts
+ -- the final native base without treating it as merchant settlement.
+ req:=gen_random_uuid();
+ r:=r||'{"external_order_id":"991234567890012","external_order_number":"9012","display_number":"9012"}'::jsonb;
+ v:=pitacco_private.food99_production_admit_operational(s,req,repeat('2',64),ep,r);
+ id1:=(v->>'order_id')::uuid;
+ v:=pitacco_private.food99_verify_operational_payment(jsonb_build_object(
+ 'store_id',s,'provider_order_id','991234567890012','request_id',req,'event_digest',repeat('2',64),
+ 'observed_epoch',ep,'provider_status',100,'accounting_authorized',false,'database_write_allowed',false,
+ 'payment_patch',jsonb_build_object('payment','PIX','payment_status','paid','payment_online',true,
+ 'payment_on_delivery',false,'collect_on_delivery',false,'amount_to_collect',0,'provider_platform_payment_on_delivery',false,
+ 'provider_pay_channel',212,'provider_payment_review',false,'provider_operational_payment_verified',true)));
+ if v->>'status' is distinct from 'verified' then raise exception 'NATIVE_OPERATIONAL_PAYMENT';end if;
+ if pitacco_private.food99_production_complete_native('991234567890012',req,ep,ep) is distinct from 'advance'
+ then raise exception 'NATIVE_FINISH_WITH_VERIFIED_PAYMENT';end if;
+ v:=pitacco_private.food99_claim_finance_reconciliation();
+ if v#>>'{admission,request_id}' is distinct from req::text then raise exception 'NATIVE_FINAL_QUEUE';end if;
+ v:=pitacco_private.food99_finalize_completed_finance(jsonb_build_object('store_id',s,'provider_order_id','991234567890012',
+ 'request_id',req,'event_digest',repeat('2',64),'observed_epoch',ep,'provider_status',600,'database_write_allowed',false,
+ 'merchant_settlement_cents',null,'mode','marketplace','subtotal_cents',3000,'discount_cents',500,'delivery_discount_cents',200,
+ 'freight_cents',null,'service_cents',null,'store_freight_cents',400,'customer_total_cents',null,'base_cents',1900,'gross_cents',1900));
+ if v->>'status' is distinct from 'verified' then raise exception 'NATIVE_FINAL_RECONCILIATION';end if;
+ if not exists(select 1 from public.orders where id=id1 and gross=19 and fees=0
+ and status='accepted' and preparation_status='completed' and receipt->>'provider_finance_state'='verified'
+ and receipt->'total'='null'::jsonb and receipt->'provider_settlement_unverified'='true'::jsonb
+ and pitacco_private.food99_native_financial_basis(receipt)=1900)
+ then raise exception 'NATIVE_FINAL_BASIS_OR_SETTLEMENT';end if;
 end $native$;
 set constraints all immediate;
 rollback;
