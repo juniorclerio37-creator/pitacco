@@ -13,7 +13,8 @@ create table public.stores(id uuid primary key);
 create table public.orders(
  id uuid primary key default gen_random_uuid(),store_id uuid not null references public.stores,
  channel text not null,source text not null,status text not null,preparation_status text not null,
- gross numeric not null,fees numeric not null default 0,request_id uuid unique,receipt jsonb,accepted_at timestamptz
+ gross numeric not null,fees numeric not null default 0,request_id uuid unique,receipt jsonb,accepted_at timestamptz,
+ created_at timestamptz not null default now()
 );
 create table public.deliveries(order_id uuid);
 create table public.print_jobs(order_id uuid);
