@@ -65,4 +65,21 @@ class ReconciliationTests(unittest.TestCase):
         g=copy.deepcopy(f);g["data"]["order_info"]["change_for"]=6000
         self.assertEqual(reconcile(f,g)["payment_evidence"]["state"],"unknown")
         self.assertEqual(reconcile(f)["payment_evidence"]["change_for_cents"],5000)
+    def test_malformed_original_is_not_treated_as_absent(self):
+        fresh=fixture()
+        for value in ("unknown",-1,True):
+            original=copy.deepcopy(fresh)
+            original["data"]["order_info"]["price"]["customer_need_paying_money"]=value
+            with self.assertRaises(ValueError):reconcile(original,fresh)
+    def test_conflicting_original_envelope_is_not_treated_as_absent(self):
+        f=fixture()
+        original=copy.deepcopy(f)
+        original["data"]["price"]=dict(original["data"]["order_info"]["price"],customer_need_paying_money=1)
+        with self.assertRaises(ValueError):reconcile(original,f)
+    def test_unknown_online_channel_cannot_authorize_paid_evidence(self):
+        f=fixture(method=1,channel=212)
+        f["data"]["order_info"]["pay_time"]=NOW-10
+        f["data"]["order_info"]["pay_channel"]=None
+        self.assertEqual(reconcile(f)["payment_evidence"]["state"],"unknown")
 if __name__=="__main__":unittest.main()
+
