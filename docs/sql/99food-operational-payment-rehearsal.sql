@@ -65,7 +65,9 @@ DECLARE
      end if;
      already:=coalesce(r#>'{courier_collection,received}'='true'::jsonb,false)
       and coalesce(r#>>'{courier_collection,courier_id}','') ~ '^[a-f0-9-]{36}$'
-      and nullif(r#>>'{courier_collection,received_at}','') is not null;
+      and nullif(r#>>'{courier_collection,received_at}','') is not null
+      and r#>'{courier_collection,amount}'=to_jsonb(amount)
+      and r#>>'{courier_collection,confirmation}'='declared_by_courier';
      return pg_catalog.jsonb_build_object('state',case when already then 'paid' else 'collect' end,'method',m,
       'amount',amount,'change_for',changeto,'change_due',case when changeto is not null then changeto-amount end,
       'received_by_courier',already,'received_at',case when already then r#>>'{courier_collection,received_at}' end);
@@ -92,7 +94,7 @@ BEGIN
  cash:=r||'{"provider_operational_payment_verified":true,"provider_payment_review":false,"payment":"CASH","payment_online":false,"payment_status":"pending","payment_on_delivery":true,"collect_on_delivery":true,"provider_platform_payment_on_delivery":false,"provider_pay_channel":153,"amount_to_collect":30.04,"change_for":50}'::jsonb;
  online:=r||'{"provider_operational_payment_verified":true,"provider_payment_review":false,"payment":"PIX","payment_online":true,"payment_status":"paid","payment_on_delivery":false,"collect_on_delivery":false,"provider_platform_payment_on_delivery":false,"provider_pay_channel":212,"amount_to_collect":0}'::jsonb;
  native:=(cash-'change_for')||'{"logistics":"marketplace","amount_to_collect":0,"payment_on_delivery":false,"collect_on_delivery":false,"provider_platform_payment_on_delivery":true,"provider_platform_store_collection":30.04}'::jsonb;
- received:=cash||jsonb_build_object('courier_collection',jsonb_build_object('received',true,'courier_id',courier,'received_at',clock_timestamp()));
+ received:=cash||jsonb_build_object('courier_collection',jsonb_build_object('received',true,'courier_id',courier,'received_at',clock_timestamp(),'amount',30.04,'confirmation','declared_by_courier'));
  v:=pitacco_private.courier_payment_details(cash,NULL);
  IF v->>'state' IS DISTINCT FROM 'collect' OR (v->>'amount')::numeric IS DISTINCT FROM 30.04 OR (v->>'change_due')::numeric IS DISTINCT FROM 19.96
  OR pitacco_private.food99_prod_payment_ready(cash,NULL,courier) THEN RAISE EXCEPTION 'OP_PAYMENT_CASH';END IF;
