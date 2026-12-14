@@ -7,7 +7,8 @@ create or replace function pitacco_private.food99_native_completion_eligible(
  p_order uuid,p_store uuid,p_request uuid,p_receipt jsonb
 ) returns boolean language sql stable security invoker set search_path='' as $eligible$
  select coalesce(
- pitacco_private.food99_native_financial_basis(p_receipt) is not null
+ (p_receipt->>'provider_finance_state' is distinct from 'unreconciled'
+ and pitacco_private.food99_native_financial_basis(p_receipt) is not null)
  or (
  p_store='8732707e-e0e4-47af-b930-3e7d2d9042b9'::uuid
  and p_receipt->>'source'='99food' and p_receipt->>'environment'='production'
