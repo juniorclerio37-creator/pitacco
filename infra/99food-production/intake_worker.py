@@ -10,6 +10,8 @@ import hashlib
 import os
 from pathlib import Path
 from database_adapter import Database
+from operational_database import OperationalDatabase
+from direct_intake import process_direct_order
 from inbox import Inbox
 from event_codec import host_codec
 from admission_worker import process_new_order
@@ -48,7 +50,10 @@ def process_order(row,inbox,db,reader):
         result={"status":"duplicate"}
     else:
         try:
-            result=process_new_order(row,reader,db.admit,enabled=True)
+            if getattr(db,"operational_admission_enabled",lambda:False)() is True:
+                result=process_direct_order(row,reader,db,process_new_order,enabled=True)
+            else:
+                result=process_new_order(row,reader,db.admit,enabled=True)
         except ValueError:
             # Unsupported/malformed provider detail requires review; a single
             # incompatible order must not block all later new orders.
@@ -59,6 +64,9 @@ def process_order(row,inbox,db,reader):
             inbox.defer_order(digest)
             return {"status":"deferred"}
     status=result["status"]
+    if status=="retry":
+        if not inbox.defer_order(digest):raise RuntimeError("retry_unconfirmed")
+        return {"status":"deferred"}
     if status in ("admitted","duplicate","review","expired"):
         if inbox.finish_order(digest,"done" if status in ("admitted","duplicate") else "review") is not True:
             raise RuntimeError("inbox_disposition_unconfirmed")
@@ -88,7 +96,7 @@ def main():
     with os.fdopen(fd,"w") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         token=read_token()
-        db=Database()
+        db=OperationalDatabase()
         if args.mode=="check":
             db.admission_enabled()
             print("99FOOD_PRODUCTION_INTAKE_CHECKED")
