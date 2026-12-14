@@ -17,20 +17,37 @@ def process_direct_order(row,reader,db,legacy,*,enabled=False,now=time.time):
     # Independently authenticate the scope and immutable original, even if
     # the legacy projection rejects a new financial format.
     # A database error is an uncertain write: check deduplication next tick.
+    attempted=False
+    last_detail=None
+    def tracked_admit(*args):
+        nonlocal attempted
+        attempted=True
+        return db.admit(*args)
+    class ObservedReader:
+        def detail(self,oid):
+            nonlocal last_detail
+            last_detail=reader.detail(oid)
+            return last_detail
     try:
-        result=legacy(row,reader,db.admit,enabled=True,now=now,recover_accepted=True)
+        result=legacy(row,ObservedReader(),tracked_admit,enabled=True,now=now,recover_accepted=True)
     except RuntimeError:
         return {"status":"retry","reason":"legacy_write_unconfirmed"}
     except ValueError:
+        if attempted:
+            return {"status":"retry","reason":"legacy_write_unconfirmed"}
         result={"status":"review"}
     if result.get("status") in ("admitted","duplicate","disabled","not_new"):
         return {"status":result["status"]}
+    if attempted:
+        return {"status":"retry","reason":"legacy_write_unconfirmed"}
     if result.get("status") not in ("review","expired"):
         return {"status":"retry","reason":"legacy_result_unconfirmed"}
     if db.admitted(oid,request_id(oid)) is True:
         return {"status":"duplicate"}
+    if db.operational_admission_enabled() is not True:
+        return {"status":"retry","reason":"operational_rpc_unavailable"}
     try:
-        first=reader.detail(oid)
+        first=last_detail if last_detail is not None else reader.detail(oid)
         second=reader.detail(oid)
         observed=int(now())
         staged=prepare_operational_receipt(row,first,second,now=observed)
@@ -40,8 +57,6 @@ def process_direct_order(row,reader,db,legacy,*,enabled=False,now=time.time):
         return {"status":"retry","reason":"operational_evidence_unconfirmed"}
     except RuntimeError:
         return {"status":"retry","reason":"official_read_unconfirmed"}
-    if db.operational_admission_enabled() is not True:
-        return {"status":"retry","reason":"operational_rpc_unavailable"}
     receipt=staged["receipt"]
     if receipt["provider_status"]==200:
         receipt["provider_recovery_observed_epoch"]=observed
