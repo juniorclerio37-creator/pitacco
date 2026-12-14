@@ -196,4 +196,62 @@ end $f$;
 revoke all on function public.pitacco_driver_depart_group(uuid,uuid,uuid[]) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_driver_depart_group(uuid,uuid,uuid[]) to authenticated;
 
+
+-- Keep the existing automatic dispatch criteria and ordering. Filter only
+-- the returned order/courier pair before the existing candidate limit.
+-- Fail the transaction on an unfamiliar production allocator definition.
+do $patch$
+declare f text; anchor text:='where d.store_id=s'; guard text:='where d.store_id=s and not pitacco_private.courier_queue_return_blocked(d.id,c.id)';
+begin
+ select pg_get_functiondef('pitacco_private.group_auto_one(uuid)'::regprocedure) into f;
+ if strpos(f,guard)>0 then return;end if;
+ if (length(f)-length(replace(f,anchor,'')))/length(anchor)<>1
+ or strpos(f,'public.dg_assign_route(q.did,q.cid,true,true)')=0 then
+  raise exception 'Unexpected auto allocator definition; verify actual deployed version';
+ end if;
+ execute replace(f,anchor,guard);
+end $patch$;
+
+-- Only actual recorded arrivals; a new assignment to an existing batch
+-- does not inherit arrival/custody from earlier stops.
+create or replace function public.pitacco_driver_store_arrival_snapshot()
+returns table(delivery_id uuid, arrived_at timestamptz)
+language plpgsql stable security definer set search_path='' as $f$
+begin
+ if (select auth.uid()) is null or public.pitacco_courier_session_ready() is not true then
+  raise exception 'Sessão do entregador não autorizada' using errcode='42501';
+ end if;
+ return query select a.delivery_id,a.arrived_at
+ from pitacco_private.courier_store_arrivals a
+ join public.deliveries d on d.id=a.delivery_id and d.courier_id=a.courier_id
+ join public.couriers c on c.id=d.courier_id and c.user_id=(select auth.uid()) and c.active
+ and (c.store_id=d.store_id or public.pitacco_courier_test_access(c.id,d.store_id))
+ where d.logistics_provider='loja' and d.status in ('atribuida','aceita','retirada');
+end $f$;
+revoke all on function public.pitacco_driver_store_arrival_snapshot() from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_driver_store_arrival_snapshot() to authenticated;
+
+create or replace function public.pitacco_merchant_queue_returns(p_store uuid)
+returns table(order_id uuid,delivery_id uuid,request_id uuid,returned_at timestamptz)
+language plpgsql stable security definer set search_path='' as $f$
+begin
+ if (select auth.uid()) is null or public.is_store_manager(p_store) is not true then
+  raise exception 'Sem acesso a esta loja' using errcode='42501';
+ end if;
+ return query
+ select d.order_id,d.id,r.request_id,r.returned_at
+ from public.deliveries d
+ join public.orders o on o.id=d.order_id and o.store_id=d.store_id
+ join lateral (select q.request_id,q.returned_at from pitacco_private.courier_queue_returns q
+  where q.delivery_id=d.id and q.store_id=p_store
+  order by q.returned_at desc,q.request_id limit 1) r on true
+ where d.store_id=p_store and d.logistics_provider='loja' and d.status='pendente'
+ and d.courier_id is null and d.batch_id is null and o.status='accepted' and o.preparation_status='ready'
+ -- Do not display an old queue-return event after a later manual removal.
+ and d.updated_at=r.returned_at
+ order by r.returned_at desc limit 250;
+end $f$;
+revoke all on function public.pitacco_merchant_queue_returns(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_merchant_queue_returns(uuid) to authenticated;
+
 commit;
