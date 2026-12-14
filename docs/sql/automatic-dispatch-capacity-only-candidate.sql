@@ -1,5 +1,5 @@
 -- Candidate for #384. Review against installed route definition and rehearse
--- on a rollback fixture before VPS installation. Never rewrite departed batches.
+-- on a rollback fixture before VPS installation. Never rewrite departed batches. Explicitly confirmed manual assignments may create a separate route while another route is underway; automatic allocations respect total simultaneous capacity.
 begin;
 do $patch$
 declare f text;
@@ -7,7 +7,7 @@ declare f text;
  gps_idle text:=$old$if automatic and (not cr.available or (exists(select 1 from public.deliveries x where x.courier_id=c and x.id<>d and x.status not in ('entregue','cancelada') and x.capacity_released_at is null) and not exists(select 1 from public.courier_positions where courier_id=c and observed_at between now()-interval '90 seconds' and now()+interval '5 seconds'))) then raise exception 'Entregador offline ou GPS desatualizado para agrupamento';end if;$old$;
  cap_guard text:=$new$if automatic and (not cr.available or cap is null or cap<1 or (select count(*) from public.deliveries x where x.courier_id=c and x.id<>d and x.status not in ('entregue','cancelada') and x.capacity_released_at is null)>=cap) then raise exception 'Entregador indisponível ou limite simultâneo atingido';end if;$new$;
  route_guard text:=$old$and (x.batch_id is null or r.departed_at is not null or r.store_id<>s)) then raise exception 'Entregador ocupado: rota já saiu ou viagem anterior aberta';end if;$old$;
- route_new text:=$new$and (x.store_id<>s or x.batch_id is null or r.store_id<>s or (not automatic and r.departed_at is not null))) then raise exception 'Entregador ocupado: rota já saiu ou viagem anterior aberta';end if;$new$;
+ route_new text:=$new$and (x.store_id<>s or x.batch_id is null or r.id is null or r.store_id<>s or (r.departed_at is not null and (cr.fleet_type<>'propria' or not confirmed)))) then raise exception 'Entregador ocupado: rota já saiu ou viagem anterior aberta';end if;$new$;
  urgency text:=$old$  if automatic and (pitacco_private.delivery_urgency(rec.delivery_service,rec.deliver_by,now())<=2 or exists(select 1 from public.deliveries x where x.batch_id=b and x.status not in ('entregue','cancelada') and x.capacity_released_at is null and pitacco_private.delivery_urgency(x.delivery_service,x.deliver_by,now())<=2)) then raise exception 'Pedido prioritário ou atrasado precisa de viagem exclusiva';end if;$old$;
 begin
  select pg_get_functiondef('public.dg_assign_route(uuid,uuid,boolean,boolean)'::regprocedure) into f;
