@@ -1,6 +1,7 @@
 // Pitacco Entregador: aplicativo continua usando celular e senha.
 // O Supabase Auth usa um identificador interno por e-mail para evitar SMS/Twilio.
 import { normalizeBrazilPhone, courierEmailAlias } from './identity.mjs';
+import {signInFailureMessage} from './session-recovery.mjs';
 export { normalizeBrazilPhone } from './identity.mjs';
 export function isMissingSessionError(error) {
   const code = String(error?.code ?? '').toLowerCase();
@@ -20,7 +21,7 @@ export function createDriverAuth(supabase) {
     async signIn(phone, password) {
       const email = await courierEmailAlias(phone);
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) throw new Error('Celular ou senha inválidos. Solicite uma nova senha à loja se o cadastro for anterior à atualização.');
+      if (error) throw new Error(signInFailureMessage(error));
       if (!data?.user) throw new Error('Sessão não disponível');
       return data;
     },
@@ -56,7 +57,8 @@ export function createDriverAuth(supabase) {
     },
     async myCourierRecords() {
       const { data: userData, error: userError } = await supabase.auth.getUser();
-      if (userError || !userData?.user) throw new Error('Acesso não autenticado');
+      if (userError) throw userError;
+      if (!userData?.user) throw new Error('Não foi possível confirmar a sessão');
       const { data, error } = await supabase.from('couriers')
         .select('id,store_id,name,phone,active,available,fleet_type')
         .eq('user_id', userData.user.id).eq('active', true);

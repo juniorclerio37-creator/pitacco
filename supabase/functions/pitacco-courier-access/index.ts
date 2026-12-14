@@ -208,10 +208,11 @@ async function disableDriver(body, actor) {
 }
 async function driverStatus(actor) {
   const courier=await myCourier(actor);
-  if (!courier || !courier.active) return [403,{error:"Entregador não cadastrado ou desativado"}];
+  if (!courier || !courier.active) return [403,{code:"courier_access_denied",error:"Entregador não cadastrado ou desativado"}];
   const {data:state,error} = await admin.from("pitacco_courier_auth_state")
     .select("must_change_password").eq("user_id",actor).maybeSingle();
-  if (error || !state) return [403,{error:"Acesso ainda não configurado"}];
+  if (error) return [503,{error:"Não foi possível consultar o estado do acesso"}];
+  if (!state) return [403,{code:"courier_access_denied",error:"Acesso ainda não configurado"}];
   // Apenas loja vinculada ao entregador autenticado, sem expor o cadastro de outras lojas.
   const {data:store, error:storeError}=await admin.from("stores")
     .select("name").eq("id",courier.store_id).maybeSingle();
@@ -261,7 +262,17 @@ Deno.serve(async(req)=>{
   if (!jwt) return json(req,401,{error:"Autenticação necessária"});
   try {
     const {data:session,error:sessionError}=await admin.auth.getUser(jwt);
-    if (sessionError || !session?.user) return json(req,401,{error:"Sessão inválida"});
+    if (sessionError) {
+      const code=String(sessionError.code??"");
+      const status=Number(sessionError.status??0);
+      if(status===429||status>=500||sessionError.name==="AuthRetryableFetchError"||["unexpected_failure","database_error","request_timeout"].includes(code))
+        return json(req,503,{error:"Autenticação temporariamente indisponível"});
+      if(["session_not_found","user_not_found","user_banned"].includes(code))
+        return json(req,401,{code,error:"Sessão encerrada"});
+      if(status===401||["bad_jwt","jwt_expired"].includes(code))return json(req,401,{error:"Não foi possível validar a sessão"});
+      return json(req,503,{error:"Não foi possível consultar a autenticação"});
+    }
+    if (!session?.user) return json(req,503,{error:"Não foi possível confirmar a sessão"});
     const body=await req.json();
     const action=String(body?.action??"");
     let result;
