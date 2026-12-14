@@ -57,9 +57,14 @@ function buildContactBlock(details) {
       actions.append(linkButton('Ligar', resolved.callHref || 'tel:+' + normalized, 'call'));
       wrap.append(node('p', 'order-contact-explain', 'Use este contato somente para assuntos relacionados à entrega.'));
     } else {
+      if(resolved.type==='virtual'){
+        wrap.append(node('p','order-contact-explain','Número virtual fornecido pela plataforma. A disponibilidade no WhatsApp não foi confirmada.'));
+        actions.append(linkButton('Ligar',resolved.href,'call'));
+      }else{
       wrap.append(node('p', 'order-contact-explain',
         'Número intermediário: o discador receberá o 0800 e, quando houver localizador, o código após uma vírgula (pausa em discadores compatíveis). Não funciona pelo WhatsApp.'));
       actions.append(linkButton('Ligar para o 0800', resolved.href, 'call'));
+      }
       if (resolved.localizer) {
         const box = node('div', 'order-localizer');
         box.append(node('span', '', 'LOCALIZADOR DO CONTATO'), node('strong', '', resolved.localizer));
