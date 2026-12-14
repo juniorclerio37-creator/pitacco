@@ -51,4 +51,11 @@ class OperationalPaymentTests(unittest.TestCase):
         self.assertEqual(operational_payment(a,r,f,f,now=NOW)["payment_patch"]["change_for"],50)
         g=copy.deepcopy(f);g["data"]["order_info"].pop("change_for")
         with self.assertRaises(ValueError):operational_payment(a,r,g,g,now=NOW)
+    def test_native_completed_can_verify_payment_without_own_collection(self):
+        f,r,a=sample("platform")
+        f["data"]["order_info"]["status"]=600
+        p=operational_payment(a,r,f,f,now=NOW)["payment_patch"]
+        self.assertEqual(p["amount_to_collect"],0)
+        self.assertEqual(p["provider_platform_store_collection"],20)
+        self.assertFalse(p["collect_on_delivery"])
 if __name__=="__main__":unittest.main()
