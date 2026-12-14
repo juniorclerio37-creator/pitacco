@@ -25,10 +25,10 @@ class VerifiedRetryTests(unittest.TestCase):
         return result,reader.reads,calls
     def test_transition_100_to_200_retries_once(self):
         f=fixture();g=copy.deepcopy(f);g["data"]["order_info"]["status"]=100
-        self.assertEqual(self.run_case([g,f,f,f]),({"status":"admitted"},4,[(200,)]))
+        self.assertEqual(self.run_case([g,f,f]),({"status":"admitted"},3,[(200,)]))
     def test_missing_freight_preserved_under_legacy_validator(self):
         f=fixture();g=copy.deepcopy(f);g["data"]["order_info"]["price"]["delivery_price"]=None
-        self.assertEqual(self.run_case([g,g,g,g],f),({"status":"admitted"},4,[(200,)]))
+        self.assertEqual(self.run_case([g,g,g],f),({"status":"admitted"},3,[(200,)]))
     def test_normal_admission_unchanged(self):
         f=fixture()
         self.assertEqual(self.run_case([f,f]),({"status":"admitted"},2,[(200,)]))
