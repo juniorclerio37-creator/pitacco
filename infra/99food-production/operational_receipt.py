@@ -4,7 +4,8 @@ Staging only: the caller must not insert this through the legacy admission RPC.
 Operational and accounting contracts remain separately guarded.
 """
 import math
-from direct_financial_evidence import direct_financial_evidence
+from direct_financial_evidence import direct_financial_evidence, cents, stable_value
+from verify_event import decode_event
 from verify_event import APP_ID,APP_SHOP_ID,SHOP_ID
 from project_order import field
 from customer_contact import real_customer_phone
@@ -34,13 +35,26 @@ def address_info(response):
         out["provider_dispatch"]={"latitude":lat,"longitude":lng}
     return out
 
-def receipt_item(item):
+def receipt_item(item,original,first,second):
+    # Operational identity and nesting have already been compared by the
+    # independent projection. Preserve explicit, stable item-level amounts
+    # without letting unavailable prices block preparation or inventing zero.
+    def price(key):
+        return money(stable_value(*(cents(x.get(key)) for x in (original,first,second))))
     return {"name":item["name"],"quantity":item["quantity"],"refunded_quantity":item["refunded_quantity"],
-            "unit_price":None,"total":None,"modifiers":[receipt_item(i) for i in item["modifiers"]]}
+            "unit_price":price("sku_price"),"total":price("total_price"),
+            "provider_customer_paid":price("real_price"),
+            "modifiers":[receipt_item(*nodes) for nodes in zip(item["modifiers"],
+                original.get("sub_item_list",[]),first.get("sub_item_list",[]),second.get("sub_item_list",[]))]}
+
+def raw_items(data):
+    return field(data,data.get("order_info",{}),"order_items")
 
 def prepare_operational_receipt(row,first,second,*,now):
     evidence=direct_financial_evidence(row,first,second,now=now)
     candidate=evidence["operational_candidate"]; op=candidate["operational"]; amounts=evidence["amounts_cents"]
+    items=[receipt_item(*nodes) for nodes in zip(op["items"],
+        raw_items(decode_event(row["payload"])["data"]),raw_items(first["data"]),raw_items(second["data"]))]
     a,b=address_info(first),address_info(second)
     contact={k:v for k,v in b.items() if a.get(k)==v}
     if op["mode"]!="own":
@@ -51,7 +65,7 @@ def prepare_operational_receipt(row,first,second,*,now):
        "external_order_id":op["order_id"],"external_order_number":str(op["order_index"]),
        "display_number":str(op["order_index"]),"provider_status":op["status"],
        "logistics":{"own":"loja","platform":"marketplace","pickup":"retirada"}[op["mode"]],
-       "items":[receipt_item(x) for x in op["items"]],
+       "items":items,
        "subtotal":money(amounts["order_price"]),"discount":money(amounts["items_discount"]),
        "delivery_fee_customer":money(amounts["delivery_price"]),
        "delivery_fee_discount":money(amounts["delivery_discount"]),
