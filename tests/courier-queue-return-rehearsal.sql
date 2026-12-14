@@ -17,6 +17,12 @@ create table public.delivery_batches(id uuid primary key,store_id uuid,courier_i
 create table public.deliveries(id uuid primary key,store_id uuid,order_id uuid,courier_id uuid,batch_id uuid,status text,source text,logistics_provider text,collected_at timestamptz,arrived_at timestamptz,capacity_released_at timestamptz,delivery_code_verified_at timestamptz,external_delivery_status text,manual_dispatch_hold boolean default false,updated_at timestamptz default now());
 create table public.operation_audit(store_id uuid,order_id uuid,actor uuid,action text,details jsonb);
 create table pitacco_private.courier_store_arrivals(delivery_id uuid primary key,courier_id uuid,arrived_at timestamptz);
+create table pitacco_private.ifood_courier_dispatch(delivery_id uuid primary key,state text);
+create table pitacco_private.ifood_order_links(order_id uuid,merchant_id uuid);
+create table pitacco_private.ifood_merchants(merchant_id uuid,store_id uuid,enabled boolean);
+create table pitacco_private.food99_production_admissions(order_id uuid,store_id uuid,provider_order_id text);
+create table pitacco_private.food99_production_actions(order_id uuid,store_id uuid,action text,state text,provider_errno integer,provider_status integer);
+create table pitacco_private.food99_production_own_journal(order_id uuid,action text,state text);
 create function public.is_store_manager(s uuid) returns boolean language sql stable as $$select s='00000000-0000-4000-8000-000000000001'::uuid and auth.uid()='00000000-0000-4000-8000-000000000009'::uuid$$;
 -- Existing RPC contracts are stubs in this isolated candidate-only test.
 create function public.pitacco_driver_depart(b uuid) returns void language sql as $$update public.deliveries set status='retirada' where batch_id=b and status='aceita'$$;
@@ -83,5 +89,43 @@ begin
  if pitacco_private.courier_queue_return_blocked(a,c) then raise exception 'Block not lifted';end if;
  if (select count(*) from orders where status='accepted' and preparation_status='ready')<>3 then raise exception 'Order status mutated';end if;
 end $t$;
+do $provider$
+declare s uuid:='00000000-0000-4000-8000-000000000001'; c uuid:='00000000-0000-4000-8000-000000000002';
+ a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); m uuid:=gen_random_uuid(); oi uuid:=gen_random_uuid(); onine uuid:=gen_random_uuid();
+ req uuid:=gen_random_uuid(); actor uuid;
+begin
+ select user_id into actor from couriers where id=c;
+ perform set_config('request.jwt.claim.sub',actor::text,true);
+ insert into orders values
+ (oi,s,'accepted','ready','ifood','{"logistics":"loja","ifood_status":"READY_TO_PICKUP"}'),
+ (onine,s,'accepted','ready','99food','{"logistics":"loja","environment":"production","is_test":false,"test":false,"provider_sandbox":false,"provider_status":400,"external_order_id":"1000001"}');
+ insert into deliveries(id,store_id,order_id,courier_id,status,source,logistics_provider)
+ values(a,s,oi,c,'atribuida','ifood','loja'),(b,s,onine,c,'atribuida','99food','loja');
+ insert into pitacco_private.ifood_order_links values(oi,m);
+ insert into pitacco_private.ifood_merchants values(m,s,true);
+ if not pitacco_private.courier_queue_channel_eligible(a) then raise exception 'iFood own ready not eligible';end if;
+ if not exists(select 1 from pitacco_driver_queue_return_eligible() where delivery_id=a) then raise exception 'iFood eligible snapshot absent';end if;
+ insert into pitacco_private.ifood_courier_dispatch values(a,'uncertain');
+ if pitacco_private.courier_queue_channel_eligible(a) then raise exception 'iFood dispatch uncertainty ignored';end if;
+ delete from pitacco_private.ifood_courier_dispatch where delivery_id=a;
+ update orders set receipt=receipt||'{"ifood_status":"DISPATCHED"}'::jsonb where id=oi;
+ if pitacco_private.courier_queue_channel_eligible(a) then raise exception 'Dispatched iFood eligible';end if;
+ update orders set receipt=receipt||'{"ifood_status":"READY_TO_PICKUP"}'::jsonb where id=oi;
+ insert into pitacco_private.food99_production_admissions values(onine,s,'1000001');
+ insert into pitacco_private.food99_production_actions values(onine,s,'ready','committed',0,400);
+ if pitacco_private.courier_queue_channel_eligible(b) then raise exception '99Food enabled by default';end if;
+ -- Isolated test flag only; no production enablement.
+ insert into pitacco_private.courier_queue_marketplace_gates values(s,'99food',true);
+ if not pitacco_private.courier_queue_channel_eligible(b) then raise exception '99Food ready-only evidence rejected';end if;
+ insert into pitacco_private.food99_production_own_journal values(onine,'dispatch','reserved');
+ if pitacco_private.courier_queue_channel_eligible(b) then raise exception '99Food pending external dispatch ignored';end if;
+ delete from pitacco_private.food99_production_own_journal where order_id=onine;
+ update deliveries set logistics_provider='marketplace' where id=b;
+ if pitacco_private.courier_queue_channel_eligible(b) then raise exception '99Food native logistics eligible';end if;
+ update deliveries set logistics_provider='loja' where id=b;
+ if not pitacco_driver_return_to_queue(a,c,req) then raise exception 'iFood local return failed';end if;
+ if not exists(select 1 from deliveries where id=a and status='pendente' and courier_id is null) then raise exception 'iFood not queued';end if;
+ if (select receipt->>'ifood_status' from orders where id=oi)<>'READY_TO_PICKUP' then raise exception 'iFood status mutated';end if;
+end $provider$;
 rollback;
 select 'PASS: isolated queue return, exclusion, merchant notice, arrival and departure';
