@@ -72,4 +72,27 @@ class DirectIntakeTests(unittest.TestCase):
         out,_=self.run_order(f,db,row=row)
         self.assertEqual(out["status"],"retry")
         self.assertEqual(db.calls,[])
+    def test_value_error_after_legacy_write_never_falls_back(self):
+        db=DB()
+        db.admit=lambda *args: (_ for _ in ()).throw(ValueError("write_unconfirmed"))
+        def attempted(row,reader,admit,**kwargs):
+            admit()
+        out,reader=self.run_order(fixture(),db,attempted)
+        self.assertEqual(out["reason"],"legacy_write_unconfirmed")
+        self.assertEqual(reader.reads,0)
+        self.assertEqual(db.calls,[])
+    def test_legacy_observation_reused(self):
+        def reviewed(row,reader,admit,**kwargs):
+            reader.detail(row["order_id"])
+            return {"status":"review"}
+        db=DB()
+        out,reader=self.run_order(fixture(),db,reviewed)
+        self.assertEqual(out["status"],"admitted")
+        self.assertEqual(reader.reads,2)
+        self.assertEqual(len(db.calls),1)
+    def test_disabled_fallback_does_not_call_provider(self):
+        out,reader=self.run_order(fixture(),DB(enabled=False))
+        self.assertEqual(out["reason"],"operational_rpc_unavailable")
+        self.assertEqual(reader.reads,0)
 if __name__=="__main__":unittest.main()
+
