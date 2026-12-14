@@ -197,6 +197,7 @@ rollback;
 select 'FINANCE_PROMOTION_FIXTURE_OK';
 
 \ir 99food-operational-payment-candidate.sql
+\ir 99food-operational-payment-queue-candidate.sql
 \ir 99food-completed-finance-candidate.sql
 \ir 99food-finance-reconciliation-queue-candidate.sql
 begin;
