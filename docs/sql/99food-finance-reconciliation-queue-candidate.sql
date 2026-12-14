@@ -1,4 +1,4 @@
--- Candidate: bounded host-only queue for independently admitted orders.
+-- Candidate: bounded host-only queue for completed independent admissions.
 -- Admission remains disabled. A lease survives a worker crash and prevents
 -- a persistent financial format error from starving newer orders.
 begin;
@@ -28,8 +28,9 @@ begin
  and p.receipt->>'provider_finance_state'='unreconciled'
  and p.receipt->>'external_order_id'=q.provider_order_id
  and p.receipt->>'environment'='production'
- and p.status in ('pending','accepted') and p.preparation_status<>'completed'
- and p.receipt->'provider_status' in ('100'::jsonb,'200'::jsonb)
+ and p.status='accepted' and p.preparation_status='completed'
+ and p.receipt->'provider_status'='600'::jsonb
+ and p.receipt->'provider_operational_payment_verified'='true'::jsonb
  order by q.next_reconcile_at,q.created_at,q.order_id limit 1 for update of q skip locked;
  if not found then return jsonb_build_object('status','empty');end if;
  select * into strict o from public.orders where id=f.order_id;
@@ -40,10 +41,14 @@ begin
  where order_id=f.order_id;
  return jsonb_build_object('status','claimed','admission',jsonb_build_object(
  'store_id',f.store_id,'provider_order_id',f.provider_order_id,'request_id',f.request_id,
- 'event_digest',f.event_digest,'state',f.state,'receipt',jsonb_build_object(
+ 'event_digest',f.event_digest,'state',f.state,'status',o.status,'preparation_status',o.preparation_status,'receipt',jsonb_build_object(
  'source',o.source,'environment',o.receipt->'environment',
  'external_order_id',o.receipt->'external_order_id','provider_finance_state',o.receipt->'provider_finance_state',
- 'logistics',o.receipt->'logistics','provider_status',o.receipt->'provider_status')));
+ 'logistics',o.receipt->'logistics','provider_status',o.receipt->'provider_status',
+ 'provider_operational_payment_verified',o.receipt->'provider_operational_payment_verified',
+ 'provider_pay_channel',o.receipt->'provider_pay_channel','payment_online',o.receipt->'payment_online',
+ 'payment_status',o.receipt->'payment_status','amount_to_collect',o.receipt->'amount_to_collect',
+ 'courier_collection',jsonb_build_object('received',o.receipt#>'{courier_collection,received}'))));
 end $claim$;
 revoke all on function pitacco_private.food99_claim_finance_reconciliation() from public,anon,authenticated,service_role;
 commit;
