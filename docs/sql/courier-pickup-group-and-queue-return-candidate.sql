@@ -145,4 +145,55 @@ begin
 end $f$;
 revoke all on function public.pitacco_driver_store_arrive_group(uuid,uuid,uuid[]) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_driver_store_arrive_group(uuid,uuid,uuid[]) to authenticated;
+
+-- Departure must cover exactly the collected open route members. All local
+-- departures are atomic; marketplace notifications happen only after commit.
+create or replace function public.pitacco_driver_depart_group(p_store uuid,p_courier uuid,p_deliveries uuid[])
+returns void language plpgsql security definer set search_path='' as $f$
+declare x public.deliveries%rowtype; b uuid; n integer:=0;
+begin
+ if (select auth.uid()) is null or public.pitacco_courier_session_ready() is not true
+ or not exists(select 1 from public.couriers c where c.id=p_courier and c.user_id=(select auth.uid())
+ and c.active and c.fleet_type='propria' and (c.store_id=p_store or public.pitacco_courier_test_access(c.id,p_store))) then
+  raise exception 'Sessão do entregador não autorizada' using errcode='42501';
+ end if;
+ if p_deliveries is null or cardinality(p_deliveries) not between 1 and 100
+ or cardinality(p_deliveries)<>(select count(distinct id) from unnest(p_deliveries) as u(id)) then raise exception 'Grupo inválido';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_store::text,13));
+ for x in select d.* from public.deliveries d where d.id=any(p_deliveries) and d.store_id=p_store
+ and d.courier_id=p_courier and d.logistics_provider='loja' order by d.id for update
+ loop
+  if x.status not in ('aceita','retirada') or x.collected_at is null or x.capacity_released_at is not null
+  or coalesce(x.external_delivery_status,'') in ('SHIPPING_REQUESTING','SHIPPING_SUBMITTED','SHIPPING_UNCERTAIN')
+  then raise exception 'Confirme a coleta de todos os pedidos antes de sair';end if;
+  if x.status='aceita' and x.batch_id is not null and not exists(select 1 from public.delivery_batches a
+   where a.id=x.batch_id and a.store_id=p_store and a.courier_id=p_courier and a.departed_at is null and a.completed_at is null) then
+   raise exception 'Remessa mudou de situação';end if;
+  n:=n+1;
+ end loop;
+ if n<>cardinality(p_deliveries) then raise exception 'Grupo mudou. Atualize a lista';end if;
+ if exists(select 1 from public.deliveries d where d.store_id=p_store and d.courier_id=p_courier
+  and d.logistics_provider='loja' and d.status in ('atribuida','aceita') and not(d.id=any(p_deliveries))) then
+  raise exception 'Há novos pedidos ou pedidos sem coleta confirmada. Atualize a lista';
+ end if;
+ for b in select distinct d.batch_id from public.deliveries d where d.id=any(p_deliveries)
+  and d.status='aceita' and d.batch_id is not null order by d.batch_id
+ loop
+  if exists(select 1 from public.deliveries z where z.batch_id=b and z.status not in ('entregue','cancelada')
+   and (not(z.id=any(p_deliveries)) or z.store_id is distinct from p_store or z.courier_id is distinct from p_courier
+   or z.logistics_provider is distinct from 'loja' or z.collected_at is null)) then raise exception 'Remessa mudou de composição';end if;
+  perform public.pitacco_driver_depart(b);
+ end loop;
+ for x in select d.* from public.deliveries d where d.id=any(p_deliveries)
+  and d.status='aceita' and d.batch_id is null order by d.id
+ loop
+  perform public.pitacco_driver_depart_single(x.id);
+ end loop;
+ if exists(select 1 from public.deliveries d where d.id=any(p_deliveries) and d.status is distinct from 'retirada') then
+  raise exception 'Saída não confirmada para todos os pedidos';
+ end if;
+end $f$;
+revoke all on function public.pitacco_driver_depart_group(uuid,uuid,uuid[]) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_driver_depart_group(uuid,uuid,uuid[]) to authenticated;
+
 commit;
