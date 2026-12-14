@@ -6,7 +6,8 @@ Collection evidence is independent of promotions and merchant settlement.
 No database write or provider action is authorized by this module.
 """
 import hashlib
-from direct_financial_evidence import PRICE_FIELDS,FEE_FIELDS,finance_snapshot
+from direct_financial_evidence import PRICE_FIELDS,FEE_FIELDS,finance_snapshot,cents
+from project_order import field
 from operational_admission import operational_detail
 from project_order import request_id, OFFLINE_CHANNELS
 from verify_event import APP_ID,APP_SHOP_ID,SHOP_ID,decode_event,exact_id,reject_test_marker
@@ -15,6 +16,29 @@ def agreed(original,a,b):
     if a is None or a!=b:return None
     if original is not None and original!=a:return None
     return a
+
+def checked_snapshot(data):
+    # Missing is not the same as malformed or contradictory. Do not allow
+    # the tolerant operational projection to erase a financial conflict.
+    info=data.get("order_info",{})
+    price=field(data,info,"price",False)
+    if price is not None and not isinstance(price,dict):
+        raise ValueError("financial_price_invalid")
+    price=price or {}
+    fees=price.get("others_fees")
+    if fees is not None and not isinstance(fees,dict):
+        raise ValueError("financial_fees_invalid")
+    fees=fees or {}
+    for group,keys in ((price,PRICE_FIELDS),(fees,FEE_FIELDS)):
+        for key in keys:
+            value=group.get(key)
+            if value is not None and cents(value) is None:
+                raise ValueError("financial_amount_invalid")
+    for key in ("pay_method","pay_channel","pay_time","change_for"):
+        value=field(data,info,key,False)
+        if value is not None and cents(value) is None:
+            raise ValueError("financial_payment_invalid")
+    return finance_snapshot(data)
 
 def reconciliation_evidence(admission,row,first,second,*,now):
     if (row.get("app_id"),row.get("app_shop_id"),row.get("shop_id"),row.get("event_type"))!=(APP_ID,APP_SHOP_ID,SHOP_ID,"orderNew"):
@@ -40,7 +64,7 @@ def reconciliation_evidence(admission,row,first,second,*,now):
     def no_refunds(items):
         return all(x["refunded_quantity"]==0 and no_refunds(x["modifiers"]) for x in items)
     if not no_refunds(a["items"]):raise ValueError("refund_requires_reconciliation")
-    x,y,z=[finance_snapshot(d) for d in (event["data"],first["data"],second["data"])]
+    x,y,z=[checked_snapshot(d) for d in (event["data"],first["data"],second["data"])]
     def group(key,fields):
         return {k:agreed(x[key][k],y[key][k],z[key][k]) for k in fields}
     amounts=group("amounts",PRICE_FIELDS);fees=group("fees",FEE_FIELDS)
@@ -51,7 +75,7 @@ def reconciliation_evidence(admission,row,first,second,*,now):
     # An actual zero must be explicit; no paid inference from a zero total.
     # No customer collection is inferred from real_pay_price or store proceeds.
     if amounts["refund_price"]==0 and mode in ("own","platform"):
-        if method==1 and collection==0 and type(pay_time) is int and 1000000000<=pay_time<=now+30:
+        if method==1 and type(channel) is int and channel>0 and collection==0 and type(pay_time) is int and 1000000000<=pay_time<=now+30:
             payment.update(state="paid",method="PIX" if channel in (212,280) else "ONLINE",collection_cents=0)
         elif method==2 and channel in OFFLINE_CHANNELS and collection is not None and collection>0:
             # Offline payment timestamp can be absent, zero, or a matching
