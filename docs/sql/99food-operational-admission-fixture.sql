@@ -79,3 +79,50 @@ end $test$;
 set constraints all immediate;
 rollback;
 select 'OPERATIONAL_FIXTURE_OK' as result;
+
+\ir 99food-historical-recovery-journal.sql
+begin;
+do $history$
+declare s constant uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9';
+ req uuid:=gen_random_uuid(); ep bigint:=extract(epoch from clock_timestamp())::bigint;
+ h jsonb; answer jsonb;
+begin
+ h:=jsonb_build_object('store_id',s,'provider_order_id','991234567890003','request_id',req,'event_digest',repeat('c',64),
+  'event_timestamp',ep-300,'observed_epoch',ep,'provider_status',600,'mode','platform','display_number','9003',
+  'original_items',jsonb_build_array(jsonb_build_object('name','synthetic','quantity',1)),
+  'final_items',jsonb_build_array(jsonb_build_object('name','synthetic','quantity',1)),
+  'original_finance_cents',jsonb_build_object('order_price',3990),
+  'final_finance_cents',jsonb_build_object('order_price',3990),'merchant_settlement_cents',null,
+  'historical_only',true,'reopen_allowed',false,'print_allowed',false,'courier_assignment_allowed',false,
+  'collection_authorized',false,'accounting_authorized',false,'database_write_allowed',false);
+ answer:=pitacco_private.food99_capture_historical(h);
+ if answer->>'status' is distinct from 'captured' then raise exception 'HISTORY_CAPTURE_FAILED';end if;
+ answer:=pitacco_private.food99_capture_historical(h);
+ if answer->>'status' is distinct from 'already_captured' then raise exception 'HISTORY_DEDUP_FAILED';end if;
+ begin
+  perform pitacco_private.food99_capture_historical(h||jsonb_build_object('provider_status',200));
+  raise exception 'EXPECTED_NONTERMINAL_REJECTED';
+ exception when raise_exception then
+  if sqlerrm<>'99FOOD_HISTORY_INVALID' then raise;end if;
+ end;
+ begin
+  perform pitacco_private.food99_capture_historical(h||jsonb_build_object('collection_authorized',true));
+  raise exception 'EXPECTED_COLLECTION_REJECTED';
+ exception when raise_exception then
+  if sqlerrm<>'99FOOD_HISTORY_INVALID' then raise;end if;
+ end;
+ insert into public.orders(store_id,channel,source,status,preparation_status,gross,fees,request_id,receipt)
+ values(s,'99Food','99food','accepted','ready',10,0,gen_random_uuid(),jsonb_build_object('external_order_id','991234567890004'));
+ answer:=pitacco_private.food99_capture_historical(h||jsonb_build_object('provider_order_id','991234567890004',
+  'request_id',gen_random_uuid(),'event_digest',repeat('d',64)));
+ if answer->>'status' is distinct from 'already_order' then raise exception 'HISTORY_ORDER_DEDUP_FAILED';end if;
+ if (select count(*) from pitacco_private.food99_historical_recovery)<>1
+ or (select count(*) from public.orders)<>1
+ or exists(select 1 from public.deliveries) or exists(select 1 from public.print_jobs) or exists(select 1 from public.operation_audit)
+ then raise exception 'HISTORY_UNEXPECTED_OPERATIONAL_EFFECT';end if;
+ if has_function_privilege('authenticated','pitacco_private.food99_capture_historical(jsonb)','EXECUTE')
+ or has_table_privilege('authenticated','pitacco_private.food99_historical_recovery','SELECT')
+ then raise exception 'HISTORY_PUBLIC_ACCESS';end if;
+end $history$;
+rollback;
+select 'HISTORICAL_JOURNAL_FIXTURE_OK' as result;
