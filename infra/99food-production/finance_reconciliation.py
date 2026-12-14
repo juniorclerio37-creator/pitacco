@@ -59,7 +59,11 @@ def reconciliation_evidence(admission,row,first,second,*,now):
             times=[v["payment_time"] for v in (x,y,z)]
             positive=[v for v in times if v not in (None,0)]
             valid_time=not positive or (pay_time is not None and 1000000000<=pay_time<=now+30)
-            change_ok=change in (None,0) or (channel==153 and change>=collection)
+            change_values=[v["change_for"] for v in (x,y,z)]
+            has_change=any(v not in (None,0) for v in change_values)
+            # Conflicting explicit change amounts must not disappear into None.
+            change_ok=(not has_change and change in (None,0)) or (
+                change is not None and channel==153 and change>=collection)
             if valid_time and change_ok:
                 payment.update(state="collect",method="CASH" if channel==153 else "card_on_delivery",
                                collection_cents=collection,collection_from="customer" if mode=="own" else "platform_courier",
