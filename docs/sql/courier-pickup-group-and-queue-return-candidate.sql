@@ -259,4 +259,26 @@ end $f$;
 revoke all on function public.pitacco_merchant_queue_returns(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_merchant_queue_returns(uuid) to authenticated;
 
+
+-- Merchant arrival banner uses the same explicit evidence as the courier app.
+create or replace function public.pitacco_merchant_courier_store_arrivals(p_store uuid)
+returns table(order_id uuid,delivery_id uuid,courier_id uuid,arrived_at timestamptz)
+language plpgsql stable security definer set search_path='' as $f$
+begin
+ if (select auth.uid()) is null or public.is_store_manager(p_store) is not true then
+  raise exception 'Sem acesso a esta loja' using errcode='42501';
+ end if;
+ return query select o.id,d.id,d.courier_id,a.arrived_at
+ from public.orders o join public.deliveries d on d.order_id=o.id and d.store_id=o.store_id
+ join public.couriers c on c.id=d.courier_id and c.active
+ join pitacco_private.courier_store_arrivals a on a.delivery_id=d.id and a.courier_id=d.courier_id
+ where o.store_id=p_store and o.status='accepted' and o.preparation_status in ('preparing','ready')
+ and d.logistics_provider='loja' and d.status in ('atribuida','aceita')
+ and (d.batch_id is null or exists(select 1 from public.delivery_batches b where b.id=d.batch_id
+  and b.store_id=d.store_id and b.courier_id=d.courier_id and b.departed_at is null and b.completed_at is null))
+ order by a.arrived_at,d.id limit 250;
+end $f$;
+revoke all on function public.pitacco_merchant_courier_store_arrivals(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_merchant_courier_store_arrivals(uuid) to authenticated;
+
 commit;
