@@ -123,7 +123,7 @@ begin
    and patch->'payment_on_delivery'='false'::jsonb and patch->'provider_platform_payment_on_delivery'='false'::jsonb
    and not (patch ? 'change_for') and not (patch ? 'provider_platform_store_collection'),false)
   then raise exception 'OP_PAYMENT_ONLINE';end if;
- elsif channel not in (153,154,262,263,264) or method is distinct from case when channel=153 then 'CASH' else 'card_on_delivery' end
+ elsif channel not in (153,154,262,263,264) or method is distinct from (case when channel=153 then 'CASH' else 'card_on_delivery' end)
  or patch->>'payment_status' is distinct from 'pending'
  then raise exception 'OP_PAYMENT_OFFLINE';
  elsif o.receipt->>'logistics'='loja' then
