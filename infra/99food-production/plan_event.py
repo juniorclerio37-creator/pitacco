@@ -7,7 +7,7 @@ The result is a preview; not a write to public.orders or an ACK to 99Food.
 import hashlib
 import json
 from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, decode_event
-from project_order import project
+from lifecycle_projection import project_admitted_lifecycle as project
 from partner_logistics import partner_status
 
 
