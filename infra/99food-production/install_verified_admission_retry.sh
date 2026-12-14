@@ -20,9 +20,14 @@ fetch test_verified_admission_retry.py ae885b6ed0ec21e6082415b8d02f2f5be2ad8846
 fetch test_financial_omission.py 5bc4c798be2488ec78d6604fd5c1caaff34300fd
 fetch test_project_order.py 4ff50801c770b15f9c6d81747e3de7dec5d70093
 fetch test_operational_admission.py 15c76e00dc76f7826069472c89a9a271b3f6880d
+# Run from staging, not from the active worker directory. Python's default
+# current-directory import otherwise shadows the staged test modules.
+(
+  cd "$T"
+  PYTHONPATH="$T:$APP" python3 -P -B -m unittest discover -s "$T" -t "$T" -p 'test_*.py' -q
+)
 cd "$APP"
-PYTHONPATH="$T:$APP" python3 -B -m unittest discover -s "$T" -p 'test_*.py' -q
-PYTHONPATH="$T:$APP" python3 -B - "$APP" "$T" <<'PY'
+PYTHONPATH="$T:$APP" python3 -P -B - "$APP" "$T" <<'PY'
 import ast,hashlib,inspect,os,shutil,stat,sys,tempfile
 from pathlib import Path
 app,stage=map(Path,sys.argv[1:])
