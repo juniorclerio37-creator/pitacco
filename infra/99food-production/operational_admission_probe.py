@@ -14,7 +14,6 @@ from pathlib import Path
 from operational_admission import verified_operational_candidate
 from verify_event import exact_id
 from project_order import request_id
-from inbox import Inbox
 from event_codec import host_codec
 from database_adapter import Database
 from provider_reader import ProductionReader
@@ -39,7 +38,7 @@ def main():
     print("REVIEW_SAMPLE",len(ids))
     if not ids:return
     # Access original only via installed encrypted codec; no original content printed.
-    inbox=Inbox(path,codec=host_codec())
+    codec=host_codec()
     db=Database()
     reader=ProductionReader(read_token)
     counts=collections.Counter()
@@ -49,10 +48,14 @@ def main():
             if db.admitted(oid,request_id(oid)) is True:
                 counts["already_admitted"]+=1
                 continue
-            row=inbox.original_native_event(oid,"orderNew")
+            with sqlite3.connect(source.as_uri()+"?mode=ro",uri=True,timeout=2) as conn:
+                conn.row_factory=sqlite3.Row
+                latest=conn.execute("SELECT * FROM production_inbox WHERE order_id=? AND event_type='orderNew' ORDER BY provider_timestamp DESC,received_at DESC,body_sha256 DESC LIMIT 1",(oid,)).fetchone()
+            row=dict(latest) if latest is not None else None
             if not row or row.get("state")!="review":
                 counts["not_review"]+=1
                 continue
+            row["payload"]=codec.open(row["payload"],row["body_sha256"])
             first=reader.detail(oid)
             second=reader.detail(oid)
             candidate=verified_operational_candidate(row,first,second,now=int(time.time()))
