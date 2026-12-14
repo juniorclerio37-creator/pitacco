@@ -43,12 +43,6 @@ begin
  end loop;
  select arrived_at into t from pitacco_private.courier_store_arrivals
  where delivery_id=d.id and courier_id=d.courier_id;
- return t;end if;
- insert into pitacco_private.courier_store_arrivals(delivery_id,courier_id)
- values(d.id,d.courier_id) returning arrived_at into t;
- insert into public.operation_audit(store_id,order_id,actor,action,details)
- values(d.store_id,d.order_id,(select auth.uid()),'courier_store_arrived',
- pg_catalog.jsonb_build_object('delivery',d.id,'courier',d.courier_id,'arrived_at',t,'scope','local'));
  return t;
 end $f$;
 revoke all on function public.pitacco_driver_store_arrive(uuid) from public,anon,authenticated,service_role;
