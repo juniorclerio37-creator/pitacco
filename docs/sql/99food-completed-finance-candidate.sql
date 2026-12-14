@@ -50,10 +50,10 @@ begin
  or o.receipt->>'logistics' is distinct from p->>'mode'
  or not exists(select 1 from pitacco_private.food99_production_admissions a where a.order_id=o.id and a.store_id=s and a.request_id=req and a.event_digest=dg and a.provider_order_id=oid)
  then raise exception 'FINAL_FINANCE_COMPLETION';end if;
- patch:=jsonb_build_object('subtotal',sub::numeric/100,'discount',disc::numeric/100,
- 'delivery_fee_discount',dd::numeric/100,'delivery_fee_customer',freight::numeric/100,
- 'provider_service_fee',service::numeric/100,'provider_store_charged_delivery',sf::numeric/100,
- 'total',total::numeric/100,'provider_settlement_unverified',true);
+ patch:=jsonb_build_object('subtotal',round(sub::numeric/100,2),'discount',round(disc::numeric/100,2),
+ 'delivery_fee_discount',round(dd::numeric/100,2),'delivery_fee_customer',round(freight::numeric/100,2),
+ 'provider_service_fee',round(service::numeric/100,2),'provider_store_charged_delivery',round(sf::numeric/100,2),
+ 'total',round(total::numeric/100,2),'provider_settlement_unverified',true);
  if p->>'mode'='loja' then
   if total is null or freight is null or service is null or total<>sub-disc+freight+service
   then raise exception 'FINAL_FINANCE_OWN_TOTAL';end if;
@@ -69,10 +69,10 @@ begin
  elsif p->>'mode'='marketplace' then
   if sf is null then raise exception 'FINAL_FINANCE_NATIVE_FREIGHT';end if;
   base:=greatest(0,sub-disc-dd-sf);g:=base;
-  patch:=patch||jsonb_build_object('provider_product_net',(sub-disc)::numeric/100,
-   'provider_gross_basis','product_net_after_customer_discount','provider_merchant_rule_basis',base::numeric/100,
+  patch:=patch||jsonb_build_object('provider_product_net',round((sub-disc)::numeric/100,2),
+   'provider_gross_basis','product_net_after_customer_discount','provider_merchant_rule_basis',round(base::numeric/100,2),
    'provider_merchant_rule_basis_kind','products_minus_item_and_delivery_discounts_minus_store_freight',
-   'provider_customer_total',total::numeric/100,'provider_customer_total_unknown',total is null);
+   'provider_customer_total',round(total::numeric/100,2),'provider_customer_total_unknown',total is null);
  else raise exception 'FINAL_FINANCE_MODE';end if;
  if base is distinct from (p->>'base_cents')::bigint or g is distinct from (p->>'gross_cents')::bigint
  then raise exception 'FINAL_FINANCE_BASE_CONFLICT';end if;
@@ -87,10 +87,10 @@ begin
  or (p->>'mode'='marketplace' and pitacco_private.food99_native_financial_basis(r) is distinct from base)
  then raise exception 'FINAL_FINANCE_LEGACY_BASIS';end if;
  update pitacco_private.food99_operational_finance set state='verified',reconciled_at=clock_timestamp(),reconciliation_patch=patch where order_id=o.id;
- update public.orders set gross=g::numeric/100,fees=0,receipt=r where id=o.id returning * into saved;
+ update public.orders set gross=round(g::numeric/100,2),fees=0,receipt=r where id=o.id returning * into saved;
  if saved.status is distinct from o.status or saved.preparation_status is distinct from o.preparation_status
  or saved.created_at is distinct from o.created_at or saved.accepted_at is distinct from o.accepted_at
- or saved.receipt is distinct from r or saved.gross is distinct from g::numeric/100 or saved.fees is distinct from 0::numeric
+ or saved.receipt is distinct from r or saved.gross is distinct from round(g::numeric/100,2) or saved.fees is distinct from 0::numeric
  then raise exception 'FINAL_FINANCE_OPERATION_CHANGED';end if;
  insert into public.operation_audit(store_id,order_id,action,details)
  values(s,o.id,'99food_completed_financial_reconciled',jsonb_build_object('base_cents',base,'settlement_verified',false));
