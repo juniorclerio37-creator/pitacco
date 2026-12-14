@@ -8,7 +8,8 @@ revalidate immediately before any send. Do not deploy this as an active worker.
 import math
 import re
 import uuid
-from project_order import project, request_id
+from project_order import request_id
+from lifecycle_projection import project_admitted_lifecycle as project
 from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id
 
 DISPATCH = "/v1/order/selfdelivery/dispatch"
