@@ -7,6 +7,7 @@ import {partitionOwnReturns} from './ownReturnBoard.mjs';
 import {mobileStageGroups,mobileSectionExpanded,mobileAttentionSnapshot,mobileNewAttentionStages,reopenMobileStages,tabletAcceptanceMode,tabletMainStageIds} from './mobileStageBoard.mjs';
 import {nativeIfoodCancelCandidate} from './partner-delivery-card.mjs';
 import {usePartnerDeliveryCards} from './usePartnerDeliveryCards.mjs';
+import {useCourierStoreArrivals,ownCourierArrival} from './useCourierStoreArrivals.mjs';
 import {observeWindowsBoardHeight} from './windowsBoardHeight.mjs';
 import {scheduleInfo} from './scheduleInfo.mjs';
 import {orderDeadline} from './orderDeadline.mjs';
@@ -137,6 +138,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   mobileSections.current.get(id)?.scrollIntoView({block:'start',inline:'nearest',behavior:'auto'});
  };
  const partnerCards=usePartnerDeliveryCards(client,storeId,orders);
+ const courierArrivals=useCourierStoreArrivals(client,storeId);
  const {rows:returnRows,refresh:refreshReturns}=useOwnReturns(client,storeId);
  const [returnSelected,setReturnSelected]=useState(null);
  useEffect(()=>{setReturnSelected(null)},[storeId]);
@@ -324,9 +326,15 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
    const items=receiptItems(o.receipt);
    const firstItem=items[0];
    const deadline=orderDeadline(o,delivery,stage(o),clock);
+   const storeArrival=ownCourierArrival(o,delivery,courierArrivals.get(o.id),clock);
+   const arrivedCourier=couriers.find(c=>c.id===delivery?.courier_id)?.name;
    
    return <article key={o.id} aria-label={'Card do pedido '+number(o)} data-source={o.source} data-mobile-stage={mobileLayout?stage(o):undefined}
     data-order-action={actingOrder===o.id?'pending':undefined} aria-busy={actingOrder===o.id} className={'pedidos-card order-card '+(scheduleInfo(o)?'scheduled-order ':'')+(current?.id===o.id?'selected':'')}>
+    {storeArrival&&<div className="pedidos-courier-at-store" role="status">
+     <span className="pedidos-courier-at-store-title"><Bike size={18} aria-hidden="true"/> ENTREGADOR NA LOJA <i aria-hidden="true"/></span>
+     <span className="pedidos-courier-at-store-info"><span>{arrivedCourier||'Entregador'} · Aguardando retirada</span><b aria-label="Tempo de espera">{storeArrival.elapsed}</b></span>
+    </div>}
     {groupMode&&stage(o)==='ready'&&canAssign(o,delivery)&&<label className="group-order-checkbox"><input type="checkbox" checked={groupIds.includes(o.id)} onChange={()=>toggleGroup(o.id)}/> Incluir no agrupamento</label>}
     <button type="button" className="pedidos-card-select" aria-haspopup="dialog" aria-expanded={current?.id===o.id} onClick={()=>setSelected(o.id)}>
      <div className="pedidos-compact-content">
@@ -381,7 +389,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
      {stage(o)==='ready'&&canDispatch(o,delivery,dispatchMode)&&<button type="button" className="primary pedidos-step-button" title="Despachar entrega: selecionar entregador ou consultar parceiros" disabled={busy} onClick={()=>onAssign(o)}><Bike size={16} aria-hidden="true"/> Selecionar entregador</button>}
      {stage(o)==='ready'&&delivery&&(delivery.courier_id||shippingReserved(delivery)||(o.source==='ifood'&&o.receipt?.ifood_test===true&&o.receipt?.ifood_shipping_state==='allocated'))&&<button type="button" className="secondary pedidos-step-button" disabled={busy} onClick={()=>onDetail(o)}>Gerenciar entrega</button>}
      {stage(o)==='ready'&&canAssign(o,delivery)&&isAutomaticDispatch(dispatchMode)&&!delivery.manual_dispatch_hold&&<span role="status">Atribuição automática ativa · seleção manual também disponível</span>}
-     {stage(o)==='ready'&&delivery?.courier_id&&<span role="status">Entregador selecionado · aguardando saída</span>}
+     {stage(o)==='ready'&&delivery?.courier_id&&!storeArrival&&<span role="status">Entregador selecionado · aguardando saída</span>}
      {stage(o)==='ready'&&delivery?.logistics_provider==='marketplace'&&<span className="pedidos-partner-wait" role="status">{popupLayout&&<Truck size={17} aria-hidden="true"/>}Aguardando coleta pelo parceiro</span>}
      
      {stage(o)==='delivery'&&<button type="button" className="secondary pedidos-step-button pedidos-track-button" disabled={busy} onClick={()=>onDetail(o)}>Acompanhar entrega</button>}
