@@ -78,6 +78,9 @@ test("candidate SQL explicitly scopes arrival, departure and return, no order fi
  assert.match(s,/n<>cardinality\(p_deliveries\)/);
  assert.match(s,/not\(d.id=any\(p_deliveries\)\)/);
  assert.match(s,/courier_queue_return_assignment_guard before update of courier_id/);
- assert.match(s,/d.source is distinct from 'proprio'/);
+ assert.match(s,/d.source not in \('proprio','ifood','99food'\)/);
+ assert.match(s,/courier_queue_channel_eligible\(d.id\)/);
+ assert.match(s,/courier_queue_marketplace_gates/);
+ assert.match(panel(),/queueReturnEligible\.has\(d.id\)/);
  assert.doesNotMatch(s,/update public.orders|update public.payments/i);
 });
