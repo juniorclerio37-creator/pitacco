@@ -298,6 +298,7 @@ import {buildNavigationUrl,buildBatchNavigationUrl} from "./navigation.mjs";
 import {suggestedBatchRoutes,compareDeliveryPriority,deliveryPriorityLabel} from "./route-sequence.mjs";
 import {mountCourierSharedMap,freshGps} from "./dispatch-map.mjs";
 import {courierActionStage} from "./delivery-flow.mjs";
+import {sessionFailureKind,statusError} from "./session-recovery.mjs";
 import {ownReturnReasons,returnNavigation,splitCourierReturns,returnRouteReady,outstandingCollectedStops} from "./own-return-flow.mjs";
 import {arrivalProximity} from "./arrival-proximity.mjs";
 import {paymentSummaryPanel,courierCollectStep} from "./payment-ui.mjs";
@@ -898,15 +899,16 @@ async function confirmCourierCollection(d){
  }finally{busy=false;}
 }
 async function api(action,payload={}){
- const {data:{session}}=await sb.auth.getSession();
- if(!session?.access_token)throw new Error("Sessão expirada");
+ const {data:{session},error}=await sb.auth.getSession();
+ if(error)throw error;
+ if(!session?.access_token)throw Object.assign(new Error("Sessão encerrada"),{code:"session_not_found"});
  const response=await fetch(SUPABASE_URL+"/functions/v1/pitacco-courier-access",{
    method:"POST",headers:{"Content-Type":"application/json","apikey":SUPABASE_PUBLISHABLE_KEY,
    "Authorization":"Bearer "+session.access_token},
    body:JSON.stringify({action,...payload}),cache:"no-store"
  });
  const out=await response.json().catch(()=>({}));
- if(!response.ok)throw new Error(out.error||"Acesso indisponível");
+ if(!response.ok)throw statusError(response.status,out);
  return out;
 }
 function element(tag,cls,txt){
@@ -1714,7 +1716,12 @@ async function refreshControlNotices(){
 }
 async function refreshSnapshot(){
  const records=await driver.myCourierRecords();
- if(records.length!==1){await driver.signOut().catch(()=>{});location.replace("./acesso.html");return;}
+ if(records.length!==1){
+  // A missing or ambiguous read is not proof that Auth has revoked the session.
+  const status=await api("status");
+  if(status.mustChangePassword){location.replace("./acesso.html");return;}
+  throw new Error("Não foi possível confirmar o vínculo do entregador. Tentando sincronizar novamente.");
+ }
  courier=records[0];
  if(ownReturnCourierId!==courier.id){ownReturnRows=[];ownReturnsReady=false;cancelledReturnSeen.clear();ownReturnCourierId=courier.id;if(returnWatch)void sb.removeChannel(returnWatch);try{returnWatch=sb.channel('courier-return:'+courier.id).on('postgres_changes',{event:'UPDATE',schema:'public',table:'deliveries',filter:'courier_id=eq.'+courier.id},()=>{void refresh(true).catch(()=>{})}).subscribe()}catch{}}
  void refreshControlNotices();
@@ -2055,10 +2062,14 @@ function initializeNativePush(){
   if(!document.hidden)requestRegistration();
  });
 }
+let bootRunning=false,bootInitialized=false,bootRetryTimer=null,bootRetryCount=0;
 async function boot(){
+ if(bootRunning||bootInitialized)return;
+ clearTimeout(bootRetryTimer);bootRunning=true;
  try{
   const {data:local,error:sessionError}=await sb.auth.getSession();
-  if(sessionError||!local?.session?.access_token){
+  if(sessionError)throw sessionError;
+  if(!local?.session?.access_token){
    location.replace("./acesso.html");return;
   }
   // Both services validate the authenticated courier independently.
@@ -2066,9 +2077,10 @@ async function boot(){
   const [status,readyResult]=await Promise.all([
    api("status"),sb.rpc("pitacco_courier_session_ready")
   ]);
-  if(status.mustChangePassword||readyResult.error||readyResult.data!==true){
-   location.replace("./acesso.html");return;
-  }
+  if(status.mustChangePassword){location.replace("./acesso.html");return;}
+  if(readyResult.error)throw readyResult.error;
+  if(readyResult.data!==true)throw new Error("Não foi possível confirmar a autorização da sessão.");
+  bootRetryCount=0;
   storeName=status?.courier?.storeName||"Minha loja";
   loadNavPreferences();
   // Native Firebase must never block orders, maps or courier state on failure.
@@ -2090,18 +2102,30 @@ async function boot(){
   // Network diagnostics must never delay the dispatch / delivery screen.
   void checkNativePushStatus();
   switchView(location.hash.slice(1));
-  await refresh();
-  setInterval(()=>{if(!document.hidden&&!busy)refresh().catch(e=>message(String(e.message)))},15000);
+  bootInitialized=true;
+  setInterval(()=>{if(!document.hidden&&!busy)refresh().catch(handleSessionRefreshError)},15000);
   setInterval(()=>{if(!document.hidden&&courier?.available)
    window.PitaccoGps?.postMessage?.("motion_status")},15000);
   document.addEventListener("visibilitychange",()=>{
-   if(!document.hidden&&!busy)refresh().catch(e=>message(String(e.message)));
+   if(!document.hidden&&!busy)refresh().catch(handleSessionRefreshError);
   });
+  await refresh().catch(handleSessionRefreshError);
  }catch(err){
-  message("Acesso não autorizado ou falha de conexão: "+String(err?.message??"Tente novamente"));
-  $("cards").replaceChildren(element("div","empty","Não foi possível carregar as entregas."));
- }
+  const kind=sessionFailureKind(err);
+  if(kind==="ended"||kind==="denied"){await driver.signOut().catch(()=>{});location.replace("./acesso.html");return;}
+  message("Não foi possível confirmar sua sessão. O acesso foi preservado; reconectando…","warning");
+  if(bootRetryCount<5)bootRetryTimer=setTimeout(()=>void boot(),[1500,3000,6000,12000,30000][bootRetryCount++]);
+ }finally{bootRunning=false;}
 }
+function handleSessionRefreshError(err){
+ const kind=sessionFailureKind(err);
+ if(kind==="ended"||kind==="denied"){
+  void driver.signOut().catch(()=>{}).finally(()=>location.replace("./acesso.html"));return;
+ }
+ message("Não foi possível sincronizar agora. Sua sessão foi preservada; tente novamente.","warning");
+}
+window.addEventListener("online",()=>{if(!bootInitialized){bootRetryCount=0;void boot();}});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!bootInitialized){bootRetryCount=0;void boot();}});
 $("courierMapAll").addEventListener("click",()=>{
  if(!sharedCourierMap?.fitAll())
   $('courierMapStatus').textContent='Ainda não há coordenadas confirmadas para centralizar o mapa.';
