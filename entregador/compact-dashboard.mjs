@@ -14,7 +14,7 @@ export function isNotificationDiagnostic(delivery){
 
 export function deliveryBucket(delivery){
  if(!delivery || ["entregue","cancelada"].includes(delivery.status))return "terminal";
- return courierActionStage(delivery)==="collect"?"coleta":"andamento";
+ return ["collect","store_arrive"].includes(courierActionStage(delivery))||(courierActionStage(delivery)==="depart"&&!delivery.collected_at)?"coleta":"andamento";
 }
 export function paymentChipInfo(payment){
  const p=payment||{state:"unknown",method:"Não informada",amount:null};

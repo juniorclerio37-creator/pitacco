@@ -1002,9 +1002,9 @@ async function markStoreArrival(d){
   if(error)throw Error(error.message||"Chegada à loja não registrada");
   // This is local evidence only; do not claim an external arrival ACK.
   try{await refresh(true);}catch{
-   message("Chegada à loja registrada no Pitacco. Atualize a lista para coletar.","warning");return true;
+   message("Chegada à loja registrada no Pitacco. Atualize a lista antes de sair.","warning");return true;
   }
-  message("Chegada à loja registrada no Pitacco.","success");
+  message(d.source==="99food"?"Chegada à loja registrada no Pitacco. Confirmação pela 99Food ainda indisponível.":"Chegada à loja registrada no Pitacco.",d.source==="99food"?"warning":"success");
   return true;
  }catch(e){message(String(e?.message||"Não foi possível registrar a chegada à loja"));return false;}
  finally{busy=false;}
@@ -1054,6 +1054,36 @@ async function sendIfoodArrival(d){
   dispatch:()=>sendIfoodDispatch(d),
   arrival:()=>ifoodDriverAction(d.id,"arrival")
  });
+}
+let preparingRouteDeparture=false;
+async function requestRouteDeparture(d){
+ if(busy||preparingRouteDeparture||checkingPickupPayment)return false;
+ preparingRouteDeparture=true;
+ try{
+  await refresh(true);
+  const current=assignedDeliveries.find(x=>x.id===d.id);
+  if(!current||!["atribuida","aceita"].includes(current.status))throw Error("Atualize a lista antes de sair para entrega.");
+  const route=()=>current.batch_id?assignedDeliveries.filter(x=>x.batch_id===current.batch_id&&x.store_id===current.store_id&&x.courier_id===current.courier_id&&["atribuida","aceita"].includes(x.status)):assignedDeliveries.filter(x=>x.id===current.id&&["atribuida","aceita"].includes(x.status));
+  const before=route(), pending=before.filter(x=>!x.collected_at);
+  if(pending.some(x=>x.logistics_provider!=="loja"||!x.store_arrived_at))throw Error("Confirme a chegada à loja nos pedidos da rota antes de sair.");
+  if(pending.length){
+   if(!window.confirm(pending.length===1?"Confirma que recebeu este pedido da loja e está pronto para sair para entrega?":"Confirma que recebeu fisicamente todos os "+pending.length+" pedidos restantes da rota e está pronto para sair?"))return false;
+   // Each collection is still an authenticated server write, with its own
+   // equipment reminder. A partial failure leaves custody recorded, never
+   // sends a premature departure, and retries only uncollected stops.
+   for(const stop of pending){
+    if(!(await requestCourierPickup(stop)))return false;
+   }
+   await refresh(true);
+   const after=route();
+   if(after.length!==before.length||before.some(x=>!after.some(y=>y.id===x.id&&y.collected_at))||after.some(x=>!x.collected_at))
+    throw Error("A rota mudou ou ainda tem pedidos sem coleta confirmada. Confira antes de sair.");
+  }
+  const ready=assignedDeliveries.find(x=>x.id===current.id);
+  if(!ready?.collected_at||ready.status!=="aceita")throw Error("A coleta ainda não foi confirmada no servidor.");
+  return await departCourierRoute(ready);
+ }catch(e){message(String(e?.message||"Não foi possível preparar a saída."));return false;}
+ finally{preparingRouteDeparture=false;}
 }
 async function departCourierRoute(d){
  if(busy)return false;busy=true;message("");
@@ -1502,13 +1532,13 @@ function card(d){
   stageExtras.append(syncTools);
  }
  if(stage==="depart")
-  actions.append(createAction("Sair para entrega","primary",()=>departCourierRoute(d)));
+  actions.append(createAction("Sair para entrega","primary",()=>requestRouteDeparture(d)));
  if(stage==="arrive"||stage==="code"){
   if(stage==="arrive"){
    const closeToCustomer=nearbyArrival?.deliveryId===d.id;
    if(closeToCustomer)stageExtras.append(element("p","compact-arrival-notice",
     "⌖ Você está próximo ao cliente ("+nearbyArrival.distanceMeters+" m)."));
-   actions.append(createAction(d.source==="99food"&&d.logistics_provider==="loja"?"Cheguei no cliente":(closeToCustomer?"Confirmar chegada":"Cheguei na entrega"),
+   actions.append(createAction(d.source==="99food"&&d.logistics_provider==="loja"?"Cheguei na entrega":(closeToCustomer?"Confirmar chegada":"Cheguei na entrega"),
      "primary",()=>requestArrivalConfirmation(d)));
   }else{
    const when=new Date(d.arrived_at);

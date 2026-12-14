@@ -1,0 +1,49 @@
+-- Extend local arrival evidence to every shop-owned courier delivery.
+-- Do not alter existing arrivals or treat arrival as custody.
+begin;
+create or replace function public.pitacco_driver_store_arrive(p_delivery uuid)
+returns timestamptz language plpgsql security definer set search_path='' as $f$
+declare d public.deliveries%rowtype; t timestamptz;
+begin
+ if (select auth.uid()) is null or public.pitacco_courier_session_ready() is not true then
+  raise exception 'Sessão do entregador não autorizada' using errcode='42501';
+ end if;
+ select src.* into d from public.deliveries src
+ join public.couriers c on c.id=src.courier_id and c.user_id=(select auth.uid()) and c.active
+ and (c.store_id=src.store_id or public.pitacco_courier_test_access(c.id,src.store_id))
+ where src.id=p_delivery and src.logistics_provider='loja'
+ for update of src;
+ if not found then raise exception 'Entrega não atribuída a este entregador' using errcode='42501';end if;
+ if d.status not in ('atribuida','aceita') or d.collected_at is not null then
+  raise exception 'Chegada à loja indisponível nesta etapa' using errcode='22023';
+ end if;
+ select arrived_at into t from pitacco_private.courier_store_arrivals
+ where delivery_id=d.id and courier_id=d.courier_id;
+ if found then return t;end if;
+ insert into pitacco_private.courier_store_arrivals(delivery_id,courier_id)
+ values(d.id,d.courier_id) returning arrived_at into t;
+ insert into public.operation_audit(store_id,order_id,actor,action,details)
+ values(d.store_id,d.order_id,(select auth.uid()),'courier_store_arrived',
+ pg_catalog.jsonb_build_object('delivery',d.id,'courier',d.courier_id,'arrived_at',t,'scope','local'));
+ return t;
+end $f$;
+revoke all on function public.pitacco_driver_store_arrive(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_driver_store_arrive(uuid) to authenticated;
+
+create or replace function public.pitacco_driver_store_arrival_snapshot()
+returns table(delivery_id uuid, arrived_at timestamptz)
+language plpgsql stable security definer set search_path='' as $f$
+begin
+ if (select auth.uid()) is null or public.pitacco_courier_session_ready() is not true then
+  raise exception 'Sessão do entregador não autorizada' using errcode='42501';
+ end if;
+ return query select a.delivery_id,a.arrived_at from pitacco_private.courier_store_arrivals a
+ join public.deliveries d on d.id=a.delivery_id and d.courier_id=a.courier_id
+ join public.couriers c on c.id=d.courier_id and c.user_id=(select auth.uid()) and c.active
+ and (c.store_id=d.store_id or public.pitacco_courier_test_access(c.id,d.store_id))
+ where d.logistics_provider='loja'
+ and d.status in ('atribuida','aceita','retirada');
+end $f$;
+revoke all on function public.pitacco_driver_store_arrival_snapshot() from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_driver_store_arrival_snapshot() to authenticated;
+commit;
