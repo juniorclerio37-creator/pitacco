@@ -79,7 +79,7 @@ begin
  or coalesce(p->>'provider_order_id','')!~'^[1-9][0-9]{0,18}$'
  or coalesce(p->>'event_digest','')!~'^[a-f0-9]{64}$'
  or coalesce(p->>'observed_epoch','')!~'^[0-9]{10}$'
- or coalesce(p->>'provider_status','') not in ('100','200','400','500')
+ or coalesce(p->>'provider_status','') not in ('100','200','400','500','600')
  or jsonb_typeof(p->'payment_patch') is distinct from 'object'
  then raise exception 'OP_PAYMENT_SCOPE';end if;
  oid:=p->>'provider_order_id';req:=(p->>'request_id')::uuid;dg:=p->>'event_digest';ep:=(p->>'observed_epoch')::bigint;
@@ -113,7 +113,9 @@ begin
   return jsonb_build_object('status','duplicate');
  end if;
  if f.state<>'unreconciled' or o.gross is not null or o.fees is not null
- or o.status not in ('pending','accepted') or o.preparation_status='completed'
+ or o.status not in ('pending','accepted')
+ or (o.preparation_status='completed' and not (o.status='accepted' and o.receipt->>'logistics'='marketplace' and ps=600))
+ or (ps=600 and not (o.status='accepted' and o.preparation_status='completed' and o.receipt->>'logistics'='marketplace'))
  or o.receipt->'provider_status' is distinct from to_jsonb(ps)
  or o.receipt->>'provider_finance_state' is distinct from 'unreconciled'
  then raise exception 'OP_PAYMENT_LOCAL_STATE';end if;
