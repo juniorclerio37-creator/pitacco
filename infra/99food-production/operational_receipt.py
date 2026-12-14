@@ -7,6 +7,7 @@ import math
 from direct_financial_evidence import direct_financial_evidence
 from verify_event import APP_ID,APP_SHOP_ID,SHOP_ID
 from project_order import field
+from customer_contact import real_customer_phone
 
 def money(cents):
     return None if cents is None else cents/100
@@ -24,6 +25,8 @@ def address_info(response):
     out={"customer":safe_text(a.get("first_name")) or safe_text(a.get("name")),
          "address":dest,"customer_virtual_phone":safe_text(a.get("virtual_phone_number"),80),
          "customer_locator":safe_text(a.get("locator"),80)}
+    phone=real_customer_phone(a)
+    if phone is not None:out["customer_phone"]=phone
     lat,lng=a.get("poi_lat"),a.get("poi_lng")
     if (a.get("coordinate_type")=="wgs84" and type(lat) in (int,float) and type(lng) in (int,float)
         and math.isfinite(lat) and math.isfinite(lng) and -34<=lat<=6 and -74<=lng<=-28
@@ -40,7 +43,9 @@ def prepare_operational_receipt(row,first,second,*,now):
     candidate=evidence["operational_candidate"]; op=candidate["operational"]; amounts=evidence["amounts_cents"]
     a,b=address_info(first),address_info(second)
     contact={k:v for k,v in b.items() if a.get(k)==v}
-    if op["mode"]!="own":contact.pop("provider_dispatch",None)
+    if op["mode"]!="own":
+        contact.pop("provider_dispatch",None)
+        contact.pop("customer_phone",None)
     r={"source":"99food","environment":"production","is_test":False,"test":False,"provider_sandbox":False,
        "provider_app_id":APP_ID,"provider_shop_id":SHOP_ID,"provider_app_shop_id":APP_SHOP_ID,
        "external_order_id":op["order_id"],"external_order_number":str(op["order_index"]),
