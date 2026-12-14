@@ -393,3 +393,15 @@
  animation:none;
  transition:none;
 }
+
+/* Verified courier arrival: compact high contrast, shared merchant board. */
+.pedidos-card .pedidos-courier-at-store{display:grid;gap:5px;background:#15803d;color:#fff;border-radius:9px;padding:9px 10px;margin:0 0 8px;min-width:0}
+.pedidos-card .pedidos-courier-at-store-title{display:flex;align-items:center;gap:7px;font-size:11px;font-weight:850;letter-spacing:.035em;line-height:1.3}
+.pedidos-courier-at-store-title svg{flex:none}
+.pedidos-courier-at-store-title i{margin-left:auto;width:8px;height:8px;border-radius:50%;background:#bbf7d0;flex:none;animation:pitacco-arrival-pulse 2s ease-in-out infinite}
+.pedidos-courier-at-store-info{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:11px;line-height:1.3;color:#fff}
+.pedidos-courier-at-store-info span{min-width:0;overflow-wrap:anywhere}
+.pedidos-courier-at-store-info b{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:12px}
+@keyframes pitacco-arrival-pulse{0%,100%{opacity:1;box-shadow:0 0 0 0 #bbf7d000}50%{opacity:.7;box-shadow:0 0 0 4px #bbf7d040}}
+@media(prefers-reduced-motion:reduce){.pedidos-courier-at-store-title i{animation:none}}
+.pitacco-theme-dark .pedidos-card .pedidos-courier-at-store{background:#166534;color:#fff}
