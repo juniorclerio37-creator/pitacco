@@ -249,3 +249,5 @@ end $terminal_test$;
 set constraints all immediate;
 rollback;
 select 'COMPLETED_FINANCE_PIPELINE_FIXTURE_OK';
+
+\ir 99food-native-terminal-independence-fixture.sql
