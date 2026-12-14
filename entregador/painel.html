@@ -298,6 +298,7 @@ import {buildNavigationUrl,buildBatchNavigationUrl} from "./navigation.mjs";
 import {suggestedBatchRoutes,compareDeliveryPriority,deliveryPriorityLabel} from "./route-sequence.mjs";
 import {mountCourierSharedMap,freshGps} from "./dispatch-map.mjs";
 import {courierActionStage} from "./delivery-flow.mjs";
+import {pickupStage,pickupGroups,canReturnToQueue,pickupPlanStillCurrent} from "./pickup-group-actions.mjs";
 import {ownReturnReasons,returnNavigation,splitCourierReturns,returnRouteReady,outstandingCollectedStops} from "./own-return-flow.mjs";
 import {arrivalProximity} from "./arrival-proximity.mjs";
 import {paymentSummaryPanel,courierCollectStep} from "./payment-ui.mjs";
@@ -993,6 +994,97 @@ async function ifoodDriverAction(delivery,action,code){
  return out;
 }
 let storeArrivalReady=false;
+let groupPickupBusy=false;
+const queueReturnRequests=new Map();
+const currentPickupRows=()=>splitCourierReturns(assignedDeliveries,ownReturnRows).ordinary;
+const pickupBucket=d=>pickupStage(d)?"coleta":deliveryBucket(d);
+function pickupNumber(d){
+ return String(orderCardBadges.get(d.id)?.public_number||"Pedido sem número");
+}
+async function returnIndividualToQueue(d){
+ if(busy||groupPickupBusy||checkingPickupPayment||preparingRouteDeparture||!storeArrivalReady||!ownReturnsReady)return;
+ // Marketplace reassignment is intentionally unavailable until the
+ // backend/provider guard is verified. The draft RPC accepts direct orders.
+ if(d.source!=="proprio")return;
+ if(!window.confirm("Devolver à fila? Pedido #"+pickupNumber(d)+". Este pedido ficará disponível para outro entregador. Caso não seja alocado, você poderá recebê-lo novamente após concluir suas entregas atuais."))return;
+ groupPickupBusy=true;renderOrderBucket();
+ try{
+  await refresh(true);
+  const current=currentPickupRows().find(x=>x.id===d.id);
+  if(!storeArrivalReady||!ownReturnsReady||!current||current.courier_id!==d.courier_id||!canReturnToQueue(current,currentPickupRows()))throw Error("O pedido mudou de etapa. Confira a lista.");
+  let id=queueReturnRequests.get(d.id);
+  if(!id){id=crypto.randomUUID();queueReturnRequests.set(d.id,id);}
+  const {data,error}=await sb.rpc("pitacco_driver_return_to_queue",{p_delivery:d.id,p_expected_courier:d.courier_id,p_request_id:id});
+  if(error||data!==true)throw Error(error?.message||"Não foi possível devolver o pedido à fila.");
+  queueReturnRequests.delete(d.id);
+  try{await refresh(true);}catch{message("Devolução à fila registrada. Atualize a lista antes de continuar.","warning");return;}
+  message("Pedido #"+pickupNumber(d)+" devolvido à fila.","success");
+ }catch(e){message(String(e?.message||"Não foi possível devolver o pedido à fila."));}
+ finally{groupPickupBusy=false;renderOrderBucket();}
+}
+async function runPickupGroup(plan){
+ if(busy||groupPickupBusy||checkingPickupPayment||preparingRouteDeparture||!storeArrivalReady||!ownReturnsReady)return;
+ const action={store_arrive:"Confirma que chegou à loja para",collect:"Confirma que recebeu fisicamente",depart:"Confirma a saída da loja com"}[plan.stage];
+ if(!action||!window.confirm(action+" "+plan.deliveryIds.length+" pedido(s)?"))return;
+ groupPickupBusy=true;renderOrderBucket();
+ try{
+  await refresh(true);
+  if(!storeArrivalReady||!ownReturnsReady||!pickupPlanStillCurrent(plan,currentPickupRows()))throw Error("O grupo mudou. Confira os pedidos e confirme novamente.");
+  const args={p_store:plan.storeId,p_courier:plan.courierId,p_deliveries:plan.deliveryIds};
+  if(plan.stage==="store_arrive"){
+   const {error}=await sb.rpc("pitacco_driver_store_arrive_group",args);
+   if(error)throw Error(error.message||"Chegada coletiva não registrada.");
+   await refresh(true);
+   const rows=currentPickupRows();
+   if(!storeArrivalReady||plan.deliveryIds.some(id=>!rows.find(x=>x.id===id)?.store_arrived_at))throw Error("Chegada registrada, mas a confirmação da lista está indisponível. Atualize.");
+   message("Chegada à loja registrada para "+plan.deliveryIds.length+" pedido(s) no Pitacco.",plan.deliveries.some(d=>d.source==="99food")?"warning":"success");
+  }else if(plan.stage==="collect"){
+   // Keep the existing per-order authenticated collection and equipment
+   // reminder. Do not collect newly assigned orders or retry confirmed ones.
+   for(const id of plan.deliveryIds){
+    await refresh(true);
+    const row=currentPickupRows().find(x=>x.id===id);
+    if(!storeArrivalReady||!ownReturnsReady||!row||row.store_id!==plan.storeId||row.courier_id!==plan.courierId)throw Error("O grupo mudou durante a coleta. Confira a lista.");
+    if(row.collected_at)continue;
+    if(pickupStage(row)!=="collect")throw Error("Confirme a chegada à loja antes de coletar.");
+    if(!(await requestCourierPickup(row))){
+     await refresh(true);
+     message("Coleta interrompida no pedido #"+pickupNumber(row)+". Os pedidos já confirmados permanecem coletados. Tente novamente apenas os pendentes.","warning");
+     return;
+    }
+   }
+   await refresh(true);
+   if(plan.deliveryIds.some(id=>!currentPickupRows().find(x=>x.id===id)?.collected_at))throw Error("Nem todas as coletas foram confirmadas. Atualize a lista.");
+   message("Coleta dos pedidos confirmada. Agora confirme a saída.","success");
+  }else{
+   const {error}=await sb.rpc("pitacco_driver_depart_group",args);
+   if(error)throw Error(error.message||"Saída coletiva não registrada.");
+   // Local departure is authoritative for custody. Provider sync is per stop,
+   // only after commit; the existing 99Food worker consumes local departure.
+   let pending=0;
+   for(const row of plan.deliveries.filter(isMerchantIfoodDelivery)){
+    try{if(ifoodDispatchOutcome(await sendIfoodDispatch(row))==="pending")pending++;}
+    catch{pending++;}
+   }
+   try{await refresh(true);}catch{message("Saída registrada. Atualize a lista quando houver conexão.","warning");return;}
+   message(pending?"Saída registrada. Sincronização iFood pendente em "+pending+" pedido(s).":"Saída para entrega registrada.",pending?"warning":"success");
+  }
+ }catch(e){message(String(e?.message||"Não foi possível confirmar esta etapa."));try{await refresh(true);}catch{}}
+ finally{groupPickupBusy=false;renderOrderBucket();}
+}
+function renderPickupGroup(plan){
+ const group=element("section","card pickup-group");
+ group.setAttribute("aria-label","Retirada por loja");
+ group.append(element("strong","",permittedStores.get(plan.storeId)||"Loja de origem"));
+ group.append(element("p","compact-arrival-notice",plan.deliveries.length+" pedido(s) na retirada"));
+ for(const d of plan.deliveries)group.append(card(d));
+ const label={store_arrive:"Cheguei à loja",collect:"Coletar pedidos",depart:"Sair para entrega"}[plan.stage];
+ const actions=element("div","actions");
+ actions.append(createAction(label,"primary",()=>runPickupGroup(plan),groupPickupBusy||busy||!storeArrivalReady||!ownReturnsReady));
+ group.append(actions);
+ if(!storeArrivalReady||!ownReturnsReady)group.append(element("p","compact-arrival-notice","Atualize a lista para confirmar esta etapa."));
+ return group;
+}
 async function markStoreArrival(d){
  if(busy||preparingRouteDeparture||!storeArrivalReady)return false;
  const current=assignedDeliveries.find(x=>x.id===d.id);
@@ -1517,11 +1609,18 @@ function card(d){
  // O cartão exibe somente a ação que corresponde à etapa atual.
  const stage=courierActionStage(d);
  const actions=element("div","actions");
- if(stage==="store_arrive"){
+ const grouped=Boolean(pickupStage(d));
+ if(grouped){
+  const stageLabel={store_arrive:"Aguardando chegada à loja",collect:"Chegada registrada",depart:"Coletado"}[pickupStage(d)];
+  stageExtras.append(element("p","compact-arrival-notice",stageLabel));
+  if(d.source==="proprio"&&storeArrivalReady&&ownReturnsReady&&canReturnToQueue(d,currentPickupRows()))
+   actions.append(createAction("Devolver à fila","secondary",()=>returnIndividualToQueue(d),groupPickupBusy||busy));
+ }
+ if(!grouped&&stage==="store_arrive"){
   if(storeArrivalReady)actions.append(createAction("Cheguei na loja","primary",()=>markStoreArrival(d),!storeArrivalReady));
   else stageExtras.append(element("p","compact-arrival-notice","Confirmação da chegada indisponível. Atualize a lista."));
  }
- const collecting=stage==="collect";
+ const collecting=!grouped&&stage==="collect";
  if(collecting){
   const collectButton=createAction("Coletar","primary",()=>requestCourierPickup(d));
   collectButton.setAttribute("aria-label","Coletar pedido");
@@ -1533,7 +1632,7 @@ function card(d){
   syncTools.append(createAction("Sincronizar despacho com iFood","secondary",()=>retryIfoodDispatch(d)));
   stageExtras.append(syncTools);
  }
- if(stage==="depart")
+ if(!grouped&&stage==="depart")
   actions.append(createAction("Sair para entrega","primary",()=>requestRouteDeparture(d)));
  if(stage==="arrive"||stage==="code"){
   if(stage==="arrive"){
@@ -1576,8 +1675,8 @@ function card(d){
 
 function renderOrderBucketCounts(){
  const returns=splitCourierReturns(assignedDeliveries,ownReturnRows);
- const pending=returns.ordinary.filter(d=>deliveryBucket(d)==="coleta").length;
- const progress=returns.ordinary.filter(d=>deliveryBucket(d)==="andamento").length+returns.active.length;
+ const pending=returns.ordinary.filter(d=>pickupBucket(d)==="coleta").length;
+ const progress=returns.ordinary.filter(d=>pickupBucket(d)==="andamento").length+returns.active.length;
  const complete=lastEarningsReport?Number(lastEarningsReport.today?.count||0):finishedToday.length;
  $("bucketCollectCount").textContent=String(pending);
  $("bucketProgressCount").textContent=String(progress);
@@ -1625,7 +1724,7 @@ function renderOrderBucket(){
  const returns=splitCourierReturns(assignedDeliveries,ownReturnRows);
  const visibleReturns=orderBucket==='andamento'?returns.active:[];
  if(!ownReturnsReady)target.append(element('p','notice','Não foi possível confirmar as devoluções. Os cartões já conhecidos permanecem nesta tela. Atualize para conferir.'));
- const selected=returns.ordinary.filter(d=>deliveryBucket(d)===orderBucket).sort((a,b)=>compareDeliveryPriority(a,b));
+ const selected=returns.ordinary.filter(d=>pickupBucket(d)===orderBucket).sort((a,b)=>compareDeliveryPriority(a,b));
  if(!selected.length){
   if(visibleReturns.length){for(const row of visibleReturns)target.append(ownReturnCard(row));return;}
   target.append(element("div","bucket-empty",orderBucket==="coleta"
@@ -1633,7 +1732,11 @@ function renderOrderBucket(){
   return;
  }
  for(const row of visibleReturns)target.append(ownReturnCard(row));
- for(const delivery of selected.slice(0,50))target.append(card(delivery));
+ if(orderBucket==="coleta"){
+  const groups=pickupGroups(selected);
+  for(const group of groups)target.append(renderPickupGroup(group));
+  for(const delivery of selected.filter(d=>!pickupStage(d)).slice(0,50))target.append(card(delivery));
+ }else for(const delivery of selected.slice(0,50))target.append(card(delivery));
 }
 document.querySelectorAll("[data-order-bucket]").forEach(button=>button.addEventListener("click",()=>{
  const next=button.dataset.orderBucket;
