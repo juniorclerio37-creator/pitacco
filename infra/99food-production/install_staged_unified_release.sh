@@ -103,11 +103,7 @@ Unit=$UNIT.service
 [Install]
 WantedBy=timers.target
 EOF
-systemd-analyze verify "$B/$UNIT.service" "$B/$UNIT.timer" 2>/dev/null || {
- # ExecStart is intentionally a path to a not-yet-installed Python module;
- # validate syntax/target with the installed interpreter, never run it here.
- test -x "$PY" || exit 1
-}
+systemd-analyze verify "$B/$UNIT.service" "$B/$UNIT.timer"
 schema_committed=0
 files_started=0
 units_started=0
@@ -172,13 +168,27 @@ done
 (
  cd "$APP"
  "$PY" -B unified_finance_host.py check
- "$PY" -B intake_worker.py check
+ "$PY" -B - <<'PY'
+from intake_worker import OperationalDatabase
+from token_reader import read_token
+from event_codec import host_codec
+db=OperationalDatabase()
+if db.admission_enabled() is not True:
+    raise SystemExit("UNIFIED_EXISTING_ADMISSION_NOT_READY")
+if db.operational_admission_enabled() is not False:
+    raise SystemExit("UNIFIED_ADMISSION_SWITCH_UNEXPECTED")
+read_token()
+host_codec()
+print("UNIFIED_INTAKE_IMPORTS_AND_TOKEN_OK")
+PY
 )
 units_started=1
 install -m 0644 "$B/$UNIT.service" "/etc/systemd/system/$UNIT.service"
 install -m 0644 "$B/$UNIT.timer" "/etc/systemd/system/$UNIT.timer"
 systemd-analyze verify "/etc/systemd/system/$UNIT.service" "/etc/systemd/system/$UNIT.timer"
 systemctl daemon-reload
+systemctl start "$UNIT.service"
+test "$(systemctl show -p Result --value "$UNIT.service")" = success
 systemctl enable --now "$UNIT.timer"
 systemctl is-active --quiet "$UNIT.timer"
 psql_local -c "SELECT 'UNIFIED_INSTALL_STATE '||jsonb_build_object('legacy_admission_enabled',(SELECT count(*) FROM pitacco_private.food99_production_pilot WHERE enabled),'independent_admission_enabled',(SELECT count(*) FROM pitacco_private.food99_production_pilot WHERE operational_admission_enabled),'operational_orders',(SELECT count(*) FROM pitacco_private.food99_operational_finance))::text"
