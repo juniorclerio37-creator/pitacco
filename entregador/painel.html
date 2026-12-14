@@ -958,7 +958,7 @@ function ownReturnCard(r){
   const url=returnNavigation(r,navProvider);
   if(url){const link=element('a','btn secondary','Rota de volta à loja');link.href=url;box.append(link)}
   else box.append(element('p','','Ponto da loja indisponível. Confirme o endereço com a loja.'));
-  box.append(createAction('Cheguei na loja','primary',()=>{if(window.confirm('Confirma que retornou fisicamente à loja com o pedido?'))void ownReturnAction(r.delivery_id,'arrive')},!ownReturnsReady));
+  box.append(createAction('Cheguei para devolver','primary',()=>{if(window.confirm('Confirma que retornou fisicamente à loja com o pedido?'))void ownReturnAction(r.delivery_id,'arrive')},!ownReturnsReady));
  }
  if(!ownReturnsReady)box.append(element('small','','Sincronização pendente. Atualize antes de alterar a devolução.'));
  return box;
@@ -994,8 +994,10 @@ async function ifoodDriverAction(delivery,action,code){
 }
 let storeArrivalReady=false;
 async function markStoreArrival(d){
- if(busy||!storeArrivalReady)return false;
- if(!window.confirm("Confirma que chegou à loja?"))return false;
+ if(busy||preparingRouteDeparture||!storeArrivalReady)return false;
+ const current=assignedDeliveries.find(x=>x.id===d.id);
+ if(!current||courierActionStage(current)!=="store_arrive")return false;
+ if(!window.confirm("Confirma que chegou à loja? Esta ação não registra a saída."))return false;
  busy=true;message("");
  try{
   const {error}=await sb.rpc("pitacco_driver_store_arrive",{p_delivery:d.id});
@@ -1516,8 +1518,8 @@ function card(d){
  const stage=courierActionStage(d);
  const actions=element("div","actions");
  if(stage==="store_arrive"){
-  actions.append(createAction("Cheguei na loja","primary",()=>markStoreArrival(d),!storeArrivalReady));
-  if(!storeArrivalReady)stageExtras.append(element("p","compact-arrival-notice","Registro de chegada indisponível. Atualize a lista."));
+  if(storeArrivalReady)actions.append(createAction("Cheguei na loja","primary",()=>markStoreArrival(d),!storeArrivalReady));
+  else stageExtras.append(element("p","compact-arrival-notice","Confirmação da chegada indisponível. Atualize a lista."));
  }
  const collecting=stage==="collect";
  if(collecting){
@@ -1538,7 +1540,7 @@ function card(d){
    const closeToCustomer=nearbyArrival?.deliveryId===d.id;
    if(closeToCustomer)stageExtras.append(element("p","compact-arrival-notice",
     "⌖ Você está próximo ao cliente ("+nearbyArrival.distanceMeters+" m)."));
-   actions.append(createAction(d.source==="99food"&&d.logistics_provider==="loja"?"Cheguei na entrega":(closeToCustomer?"Confirmar chegada":"Cheguei na entrega"),
+   actions.append(createAction("Cheguei na entrega",
      "primary",()=>requestArrivalConfirmation(d)));
   }else{
    const when=new Date(d.arrived_at);

@@ -30,7 +30,7 @@ test("courier card only advances by user action and verified code",()=>{
  assert.match(html,/createAction\("Coletar"/);
  assert.match(html,/collectButton\.setAttribute\("aria-label","Coletar pedido"\)/);
  assert.match(html,/createAction\("Sair para entrega"/);
- assert.match(html,/closeToCustomer\?"Confirmar chegada":"Cheguei na entrega"/);
+ assert.match(html,/createAction\("Cheguei na entrega",\s*"primary",\(\)=>requestArrivalConfirmation\(d\)\)/);
  assert.match(html,/createAction\("Concluir","primary compact-finish",\(\)=>openDeliveryFinish\(d\)\)/);
  assert.match(html,/pitacco_driver_collect/);
  assert.match(html,/pitacco_driver_depart/);
@@ -96,4 +96,23 @@ test("store arrival never records custody, departure confirms collection before 
  assert.match(sql,/src\.logistics_provider='loja'/);
  assert.doesNotMatch(sql,/src\.source='99food'/);
  assert.match(sql,/d\.collected_at is not null/);
+});
+
+test("one store-arrival action and distinct return/customer labels",()=>{
+ const html=page();
+ assert.equal((html.match(/createAction\(["']Cheguei na loja["']/g)||[]).length,1);
+ assert.match(html,/createAction\('Cheguei para devolver'/);
+ assert.match(html,/createAction\("Cheguei na entrega",\s*"primary",\(\)=>requestArrivalConfirmation\(d\)\)/);
+ const arrival=html.slice(html.indexOf("async function markStoreArrival"),html.indexOf("let checkingPickupPayment"));
+ assert.match(arrival,/courierActionStage\(current\)!=="store_arrive"/);
+ assert.doesNotMatch(arrival,/pitacco_driver_collect|pitacco_driver_depart|departCourierRoute\(|requestRouteDeparture\(/);
+ const sql=readFileSync(new URL("../supabase/migrations/20261214100000_courier_arrival_per_pickup.sql",import.meta.url),"utf8");
+ const fn=sql.slice(sql.indexOf("create or replace function public.pitacco_driver_store_arrive"),sql.indexOf("revoke all on function public.pitacco_driver_store_arrive"));
+ assert.match(fn,/v\.batch_id=d\.batch_id/);
+ assert.match(fn,/b\.departed_at is null/);
+ assert.match(fn,/v\.collected_at is null/);
+ assert.match(fn,/insert into pitacco_private\.courier_store_arrivals/);
+ assert.doesNotMatch(fn,/update public\.(orders|deliveries|delivery_batches)|pitacco_driver_depart|pitacco_driver_collect/);
+ assert.match(sql,/sibling\.courier_id=b\.courier_id and sibling\.store_id=b\.store_id/);
+ assert.match(sql,/old\.batch_id is distinct from new\.batch_id/);
 });
