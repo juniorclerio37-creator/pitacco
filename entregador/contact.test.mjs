@@ -60,3 +60,18 @@ test('iFood intermediary without localizer still opens native dialer to the 0800
  assert.equal(c.href,'tel:08002005011');
  assert.equal(c.localizer,null);
 });
+
+
+test('99Food virtual mobile-format contact is visible and callable, not assumed WhatsApp-capable',()=>{
+ const c=resolveCustomerContact({kind:'virtual',number:'(21) 98888-1234',localizer:'1234'});
+ assert.equal(c.type,'virtual');
+ assert.equal(c.number,'(21) 98888-1234');
+ assert.equal(c.href,'tel:+5521988881234,1234');
+ assert.equal(c.localizer,'1234');
+ assert.equal(resolveCustomerContact({kind:'virtual',number:'***1234'}).href,null);
+});
+test('99Food virtual 0800 retains intermediary behavior',()=>{
+ const c=resolveCustomerContact({kind:'virtual',number:'0800 200 5011',localizer:'1234'});
+ assert.equal(c.type,'intermediary');
+ assert.equal(c.href,'tel:08002005011,1234');
+});

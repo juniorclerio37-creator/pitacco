@@ -26,7 +26,12 @@ export function resolveCustomerContact(contact, now = Date.now()) {
     rawDigits.slice(2):rawDigits;
   // Número intermediário desconhecido, ou telefone misturado com texto/código, nunca vira WhatsApp.
   const real=/^[1-9]\d(?:9\d{8}|[2-9]\d{7})$/.test(national);
-  if(real && contact?.kind!=='intermediary' && rest.length===0){
+  // A provider-labelled virtual number is callable, not proof of a WhatsApp account.
+  if(contact?.kind==='virtual' && real && /^[+0-9\s().-]+$/.test(rawPhone)){
+    return {type:'virtual',label:'Ligar',href:'tel:+55'+national+(localizer?','+localizer:''),
+      number:rawPhone.trim(),localizer};
+  }
+  if(real && contact?.kind!=='intermediary' && contact?.kind!=='virtual' && rest.length===0){
     return {
       type:'real',label:'Conversar no WhatsApp',
       href:'https://wa.me/55'+national,
