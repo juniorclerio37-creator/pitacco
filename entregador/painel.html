@@ -995,6 +995,7 @@ async function ifoodDriverAction(delivery,action,code){
 }
 let storeArrivalReady=false;
 let groupPickupBusy=false;
+let queueReturnEligible=new Set();
 const queueReturnRequests=new Map();
 const currentPickupRows=()=>splitCourierReturns(assignedDeliveries,ownReturnRows).ordinary;
 const pickupBucket=d=>pickupStage(d)?"coleta":deliveryBucket(d);
@@ -1003,15 +1004,13 @@ function pickupNumber(d){
 }
 async function returnIndividualToQueue(d){
  if(busy||groupPickupBusy||checkingPickupPayment||preparingRouteDeparture||!storeArrivalReady||!ownReturnsReady)return;
- // Marketplace reassignment is intentionally unavailable until the
- // backend/provider guard is verified. The draft RPC accepts direct orders.
- if(d.source!=="proprio")return;
+ if(!queueReturnEligible.has(d.id))return;
  if(!window.confirm("Devolver à fila? Pedido #"+pickupNumber(d)+". Este pedido ficará disponível para outro entregador. Caso não seja alocado, você poderá recebê-lo novamente após concluir suas entregas atuais."))return;
  groupPickupBusy=true;renderOrderBucket();
  try{
   await refresh(true);
   const current=currentPickupRows().find(x=>x.id===d.id);
-  if(!storeArrivalReady||!ownReturnsReady||!current||current.courier_id!==d.courier_id||!canReturnToQueue(current,currentPickupRows()))throw Error("O pedido mudou de etapa. Confira a lista.");
+  if(!storeArrivalReady||!ownReturnsReady||!current||current.courier_id!==d.courier_id||!queueReturnEligible.has(current.id)||!canReturnToQueue(current,currentPickupRows()))throw Error("O pedido mudou de etapa. Confira a lista.");
   let id=queueReturnRequests.get(d.id);
   if(!id){id=crypto.randomUUID();queueReturnRequests.set(d.id,id);}
   const {data,error}=await sb.rpc("pitacco_driver_return_to_queue",{p_delivery:d.id,p_expected_courier:d.courier_id,p_request_id:id});
@@ -1613,7 +1612,7 @@ function card(d){
  if(grouped){
   const stageLabel={store_arrive:"Aguardando chegada à loja",collect:"Chegada registrada",depart:"Coletado"}[pickupStage(d)];
   stageExtras.append(element("p","compact-arrival-notice",stageLabel));
-  if(d.source==="proprio"&&storeArrivalReady&&ownReturnsReady&&canReturnToQueue(d,currentPickupRows()))
+  if(queueReturnEligible.has(d.id)&&storeArrivalReady&&ownReturnsReady&&canReturnToQueue(d,currentPickupRows()))
    actions.append(createAction("Devolver à fila","secondary",()=>returnIndividualToQueue(d),groupPickupBusy||busy));
  }
  if(!grouped&&stage==="store_arrive"){
@@ -1823,7 +1822,7 @@ async function refreshSnapshot(){
  void refreshControlNotices();
  void reportControlNativeVersion();
  // Independent, RLS-protected reads run concurrently to shorten launch time.
- const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult]=await Promise.all([
+ const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult,queueEligibleResult]=await Promise.all([
   driver.myAllowedStores(),
   driver.myDeliveries([courier.id]),
   sb.rpc("pitacco_driver_card_badges"),
@@ -1834,6 +1833,7 @@ async function refreshSnapshot(){
   Promise.resolve(sb.from("pitacco_delivery_incidents").select("id,delivery_id,kind,state").eq("courier_id",courier.id).in("state",["open","acknowledged"])).catch(()=>({error:true})),
   Promise.resolve(sb.rpc("pitacco_incident_whatsapp_contacts")).catch(()=>({error:true})),
   Promise.resolve(sb.rpc("pitacco_driver_store_arrival_snapshot")).catch(()=>({error:true})),
+  Promise.resolve(sb.rpc("pitacco_driver_queue_return_eligible")).catch(()=>({error:true})),
   refreshOwnReturns()
  ]);
  incidentContacts.clear();if(!incidentContactResult?.error)for(const c of incidentContactResult?.data||[])incidentContacts.set(c.incident_id,c);
@@ -1874,6 +1874,7 @@ async function refreshSnapshot(){
    ?paymentsResult.data.filter(x=>x?.delivery_id).map(x=>[x.delivery_id,x.payment]):[]);
  list.sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
  storeArrivalReady=!storeArrivalResult?.error&&Array.isArray(storeArrivalResult?.data);
+ queueReturnEligible=new Set(!queueEligibleResult?.error&&Array.isArray(queueEligibleResult?.data)?queueEligibleResult.data.map(row=>row.delivery_id):[]);
  const storeArrivals=new Map(storeArrivalReady?storeArrivalResult.data.map(a=>[a.delivery_id,a.arrived_at]):[]);
  const current=list.filter(d=>!["entregue","cancelada"].includes(d.status)&&!isNotificationDiagnostic(d))
   .map(d=>({...d,store_arrived_at:storeArrivals.get(d.id)||null,store_name:permittedStores.get(d.store_id)||"Loja de origem"}));
