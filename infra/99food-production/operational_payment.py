@@ -36,7 +36,7 @@ def operational_payment(admission,row,first,second,*,now):
         raise ValueError("event_scope")
     orig=operational_detail({"errno":0,"data":e["data"]},oid)
     a=operational_detail(first,oid);b=operational_detail(second,oid)
-    if orig["status"]!=100 or a!=b or a["status"] not in (100,200,400,500):
+    if orig["status"]!=100 or a!=b or (a["status"] not in (100,200,400,500) and not (a["status"]==600 and a["mode"]=="platform")):
         raise ValueError("payment_state")
     if any(orig[k]!=a[k] for k in ("order_id","order_index","mode","items")):raise ValueError("payment_identity")
     def no_refunds(items):
