@@ -62,6 +62,14 @@ begin
  perform set_config('request.jwt.claim.sub',actor::text,true);
  perform pitacco_driver_store_arrive_group(s,c,array[b,z]);
  if (select count(*) from pitacco_driver_store_arrival_snapshot())<>2 then raise exception 'Group arrival not recorded';end if;
+ -- A fresh stop inserted after arrival is not automatically confirmed.
+ insert into deliveries(id,store_id,order_id,courier_id,batch_id,status,source,logistics_provider)
+ values(req2,s,o1,c,batch,'atribuida','proprio','loja');
+ if exists(select 1 from pitacco_driver_store_arrival_snapshot() where delivery_id=req2) then raise exception 'New assignment inherited arrival';end if;
+ perform set_config('request.jwt.claim.sub',manager::text,true);
+ if (select count(*) from pitacco_merchant_courier_store_arrivals(s))<>2 then raise exception 'Merchant sees unconfirmed arrival';end if;
+ perform set_config('request.jwt.claim.sub',actor::text,true);
+ delete from deliveries where id=req2;
  begin perform pitacco_driver_return_to_queue(b,c,req2);raise exception 'Post-arrival return accepted';exception when invalid_parameter_value then null;end;
  begin perform pitacco_driver_depart_group(s,c,array[b,z]);raise exception 'Uncollected departure accepted';exception when raise_exception then if SQLERRM='Uncollected departure accepted' then raise;end if;end;
  update deliveries set collected_at=now(),status='aceita' where id=b;
