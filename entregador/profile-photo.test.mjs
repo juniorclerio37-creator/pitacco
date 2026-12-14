@@ -30,3 +30,26 @@ test("storage candidate remains private and isolates anonymous and authenticated
  assert.match(sql,/name=\(select auth.uid\(\)\)::text\|\|'\/profile.jpg'/);
  assert.match(sql,/pitacco_courier_session_ready\(\)/);
 });
+
+test("customer photo uses an expiring order token and no storage path reaches browser",()=>{
+ const sql=readFileSync(new URL("../docs/sql/courier-profile-photo-candidate.sql",import.meta.url),"utf8");
+ const proxy=readFileSync(new URL("../supabase/functions/courier-tracking-photo/index.ts",import.meta.url),"utf8");
+ const tracking=readFileSync(new URL("../marketing/acompanhar.html",import.meta.url),"utf8");
+ assert.match(sql,/tracking:=public\.pitacco_track_public_order\(p_token\)/);
+ assert.match(sql,/pc\.expires_at>now\(\)/);
+ assert.match(sql,/d\.status='retirada'/);
+ assert.match(sql,/grant execute on function public\.pitacco_tracking_courier_photo_path\(uuid\) to service_role/);
+ assert.match(proxy,/if\(await resolvePath\(\)!==path\)return empty\(\)/);
+ assert.match(proxy,/"Cache-Control": "private, no-store/);
+ assert.match(tracking,/void refreshCourierIdentity\(data\)/);
+ assert.match(tracking,/body:JSON\.stringify\(\{token\}\)/);
+ assert.match(tracking,/clearCourierIdentity\(\);renderLocation\(null\)/);
+});
+test("Android picker is restricted to first-party profile and raster content",()=>{
+ const native=readFileSync(new URL("./android-app/app/src/main/java/br/com/pitacco/entregador/MainActivity.java",import.meta.url),"utf8");
+ assert.match(native,/onShowFileChooser/);
+ assert.match(native,/HOST\.equalsIgnoreCase\(origin\.getHost\(\)\)/);
+ assert.match(native,/Intent\.ACTION_OPEN_DOCUMENT/);
+ assert.match(native,/setAllowFileAccess\(false\)/);
+ assert.match(native,/"content"\.equalsIgnoreCase\(uri\.getScheme\(\)\)/);
+});
