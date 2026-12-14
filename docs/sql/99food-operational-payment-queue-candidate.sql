@@ -25,8 +25,9 @@ begin
  and p.receipt->>'external_order_id'=q.provider_order_id
  and p.receipt->>'provider_finance_state'='unreconciled'
  and p.receipt->>'logistics' in ('loja','marketplace')
- and p.status in ('pending','accepted') and p.preparation_status<>'completed'
- and p.receipt->'provider_status' in ('100'::jsonb,'200'::jsonb,'400'::jsonb,'500'::jsonb)
+ and ((p.status in ('pending','accepted') and p.preparation_status<>'completed'
+ and p.receipt->'provider_status' in ('100'::jsonb,'200'::jsonb,'400'::jsonb,'500'::jsonb))
+ or (p.status='accepted' and p.preparation_status='completed' and p.receipt->>'logistics'='marketplace' and p.receipt->'provider_status'='600'::jsonb))
  order by q.next_payment_at,q.created_at,q.order_id limit 1 for update of q skip locked;
  if not found then return jsonb_build_object('status','empty');end if;
  update pitacco_private.food99_operational_finance set payment_attempts=payment_attempts+1,
