@@ -438,6 +438,7 @@ console.log('PASS 99Food legacy and verified-code completion, route closure and 
  console.log('PASS 99Food production official PIN completion and route isolation');
 // Exercise #399 only after the baseline and all existing regressions.
 // This runner provisions a disposable database; do not run against a live DB.
+await db.exec(await fs.readFile(new URL('courier-live-custody-baseline.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('../../../docs/sql/courier-pickup-group-and-queue-return-candidate.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('courier-pickup-group-full-schema.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS #399 full repository schema: real assignment, queue return, collection and batch departure');
