@@ -4,7 +4,8 @@ Adapter contract: authorize and load an admitted order, recheck policy and
 persist a unique reservation before sending. Never retry a provider mutation
 after a timeout or uncertain result. No default network transport is supplied.
 """
-from project_order import project, request_id, CANCELLED
+from project_order import request_id, CANCELLED
+from lifecycle_projection import project_admitted_lifecycle as project
 from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id
 
 REASONS={1010,1020,1030,1040,1050,1060,1070,1071,1072,1073,1074,1080}
