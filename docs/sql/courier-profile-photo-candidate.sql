@@ -50,14 +50,15 @@ begin
  if tracking is null or tracking->>'status' is distinct from 'accepted'
  or tracking->>'fulfillment' is distinct from 'delivery'
  or tracking->>'delivery_status' is distinct from 'retirada'
- or coalesce(tracking->>'own_delivery_notice','')<>'' then return null;end if;
+ or coalesce(tracking->>'own_delivery_notice','')<>''
+ or coalesce(tracking->>'partner_delivery_notice','')<>'' then return null;end if;
  select c.user_id::text||'/profile.jpg' into path
  from public.public_checkouts pc
  join public.orders o on o.id=pc.order_id and o.store_id=pc.store_id
  join public.deliveries d on d.order_id=o.id and d.store_id=o.store_id
  join public.couriers c on c.id=d.courier_id and c.active and c.fleet_type='propria'
  and (c.store_id=d.store_id or public.pitacco_courier_test_access(c.id,d.store_id))
- where pc.tracking_token=p_token and o.source='proprio' and o.status='accepted'
+ where pc.tracking_token=p_token and pc.expires_at>now() and tracking->>'order_id'=o.id::text and o.source='proprio' and o.status='accepted'
  and d.logistics_provider='loja' and d.status='retirada' and d.collected_at is not null
  and (d.batch_id is null or exists(select 1 from public.delivery_batches b where b.id=d.batch_id
   and b.store_id=d.store_id and b.courier_id=d.courier_id and b.departed_at is not null and b.completed_at is null))
