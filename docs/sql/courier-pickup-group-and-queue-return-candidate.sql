@@ -9,8 +9,10 @@ create table if not exists pitacco_private.courier_queue_returns (
  courier_id uuid not null references public.couriers(id),
  actor_id uuid not null,
  retained_ids uuid[] not null,
- returned_at timestamptz not null default clock_timestamp()
+ returned_at timestamptz not null default clock_timestamp(),
+ resolved_at timestamptz
 );
+alter table pitacco_private.courier_queue_returns add column if not exists resolved_at timestamptz;
 create index if not exists courier_queue_returns_delivery_courier
  on pitacco_private.courier_queue_returns(delivery_id,courier_id,returned_at desc);
 alter table pitacco_private.courier_queue_returns enable row level security;
@@ -42,6 +44,10 @@ begin
  if new.courier_id is not null and new.courier_id is distinct from old.courier_id
  and pitacco_private.courier_queue_return_blocked(new.id,new.courier_id) then
   raise exception 'Entregador ainda finaliza as entregas anteriores' using errcode='22023';
+ end if;
+ if new.courier_id is not null and new.courier_id is distinct from old.courier_id then
+  update pitacco_private.courier_queue_returns set resolved_at=clock_timestamp()
+  where delivery_id=new.id and resolved_at is null;
  end if;
  return new;
 end $f$;
@@ -243,12 +249,11 @@ begin
  from public.deliveries d
  join public.orders o on o.id=d.order_id and o.store_id=d.store_id
  join lateral (select q.request_id,q.returned_at from pitacco_private.courier_queue_returns q
-  where q.delivery_id=d.id and q.store_id=p_store
+  where q.delivery_id=d.id and q.store_id=p_store and q.resolved_at is null
   order by q.returned_at desc,q.request_id limit 1) r on true
  where d.store_id=p_store and d.logistics_provider='loja' and d.status='pendente'
  and d.courier_id is null and d.batch_id is null and o.status='accepted' and o.preparation_status='ready'
- -- Do not display an old queue-return event after a later manual removal.
- and d.updated_at=r.returned_at
+ -- Assignment closes the pending notice even if unrelated writes touch updated_at.
  order by r.returned_at desc limit 250;
 end $f$;
 revoke all on function public.pitacco_merchant_queue_returns(uuid) from public,anon,authenticated,service_role;
