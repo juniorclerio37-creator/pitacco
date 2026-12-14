@@ -135,7 +135,17 @@ create function pitacco_private.food99_native_financial_basis(r jsonb) returns b
  select case when r->>'source'='99food' and r->>'environment'='production'
  and r->>'logistics'='marketplace'
  and r->>'provider_merchant_rule_basis_kind'='products_minus_item_and_delivery_discounts_minus_store_freight'
- and coalesce(r->>'subtotal','') ~ '^[0-9]{1,10}([.][0-9]{1,2})?
+ and coalesce(r->>'subtotal','') ~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ and coalesce(r->>'discount','') ~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ and coalesce(r->>'delivery_fee_discount','') ~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ and coalesce(r->>'provider_store_charged_delivery','') ~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ and coalesce(r->>'provider_merchant_rule_basis','') ~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ then case when (r->>'provider_merchant_rule_basis')::numeric=greatest(0,(r->>'subtotal')::numeric-(r->>'discount')::numeric-(r->>'delivery_fee_discount')::numeric-(r->>'provider_store_charged_delivery')::numeric)
+ then round((r->>'provider_merchant_rule_basis')::numeric*100)::bigint end end $fixture$;
+create function pitacco_private.commission_product_base_by_source(text,jsonb) returns bigint language sql as $fixture$
+ select case when $2->>'provider_finance_state'='unreconciled' then null
+ when $2->>'logistics'='marketplace' then pitacco_private.food99_native_financial_basis($2)
+ else ((($2->>'subtotal')::numeric-($2->>'discount')::numeric)*100)::bigint end $fixture$;
 create function pitacco_private.courier_payment_details(jsonb,numeric) returns jsonb language sql as $$
  select jsonb_build_object('state',case when $1->>'payment_status'='paid' then 'paid' when $1->>'collect_on_delivery'='true' then 'collect' else 'unknown' end,'amount',$1->'amount_to_collect') $$;
 \ir 99food-finance-promotion-candidate.sql
