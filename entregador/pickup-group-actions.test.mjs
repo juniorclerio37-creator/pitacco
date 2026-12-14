@@ -44,3 +44,40 @@ test("partial collection never enables departure",()=>{
  assert.deepEqual(group(rs).deliveryIds,["b","c"]);
  assert.deepEqual(pickupDepartureUnits(group(rs)),[]);
 });
+
+import {readFileSync} from "node:fs";
+const panel=()=>readFileSync(new URL("./painel.html",import.meta.url),"utf8");
+const sql=()=>readFileSync(new URL("../docs/sql/courier-pickup-group-and-queue-return-candidate.sql",import.meta.url),"utf8");
+test("pickup group renders one principal action and retains individual return",()=>{
+ const html=panel();
+ assert.match(html,/pickupGroups\(selected\)/);
+ const render=html.slice(html.indexOf("function renderPickupGroup(plan)"),html.indexOf("async function markStoreArrival"));
+ assert.match(render,/for\(const d of plan.deliveries\)group.append\(card\(d\)\)/);
+ assert.equal((render.match(/createAction\(/g)||[]).length,1);
+ assert.match(render,/store_arrive:"Cheguei à loja",collect:"Coletar pedidos",depart:"Sair para entrega"/);
+ assert.match(html,/if\(!grouped&&stage==="depart"\)/);
+ assert.match(html,/const collecting=!grouped&&stage==="collect"/);
+ assert.match(html,/createAction\("Devolver à fila","secondary",\(\)=>returnIndividualToQueue\(d\)/);
+});
+test("group collection preserves payment prompts; departure never collects implicitly",()=>{
+ const html=panel();
+ const action=html.slice(html.indexOf("async function runPickupGroup(plan)"),html.indexOf("function renderPickupGroup(plan)"));
+ assert.match(action,/pickupPlanStillCurrent\(plan,currentPickupRows\(\)\)/);
+ assert.match(action,/await requestCourierPickup\(row\)/);
+ assert.match(action,/if\(row.collected_at\)continue/);
+ assert.match(action,/if\(pickupStage\(row\)!=="collect"\)/);
+ const depart=action.slice(action.indexOf('sb.rpc("pitacco_driver_depart_group"'));
+ assert.doesNotMatch(depart,/requestCourierPickup|pitacco_driver_collect/);
+ assert.ok(depart.indexOf("if(error)throw")<depart.indexOf("sendIfoodDispatch(row)"));
+ assert.match(action,/p_deliveries:plan.deliveryIds/);
+});
+test("candidate SQL explicitly scopes arrival, departure and return, no order financial mutation",()=>{
+ const s=sql();
+ assert.match(s,/pitacco_driver_store_arrive_group\(p_store uuid,p_courier uuid,p_deliveries uuid\[\]\)/);
+ assert.match(s,/pitacco_driver_depart_group\(p_store uuid,p_courier uuid,p_deliveries uuid\[\]\)/);
+ assert.match(s,/n<>cardinality\(p_deliveries\)/);
+ assert.match(s,/not\(d.id=any\(p_deliveries\)\)/);
+ assert.match(s,/courier_queue_return_assignment_guard before update of courier_id/);
+ assert.match(s,/d.source is distinct from 'proprio'/);
+ assert.doesNotMatch(s,/update public.orders|update public.payments/i);
+});
