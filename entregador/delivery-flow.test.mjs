@@ -30,7 +30,7 @@ test("courier card only advances by user action and verified code",()=>{
  assert.match(html,/createAction\("Coletar"/);
  assert.match(html,/collectButton\.setAttribute\("aria-label","Coletar pedido"\)/);
  assert.match(html,/createAction\("Sair para entrega"/);
- assert.match(html,/createAction\("Cheguei na entrega","primary",\(\)=>requestArrivalConfirmation\(d\)\)/);
+ assert.match(html,/createAction\("Cheguei na entrega",\s*"primary",\(\)=>requestArrivalConfirmation\(d\)\)/);
  assert.match(html,/createAction\("Concluir","primary compact-finish",\(\)=>openDeliveryFinish\(d\)\)/);
  assert.match(html,/pitacco_driver_collect/);
  assert.match(html,/pitacco_driver_depart/);
@@ -102,7 +102,7 @@ test("one store-arrival action and distinct return/customer labels",()=>{
  const html=page();
  assert.equal((html.match(/createAction\(["']Cheguei na loja["']/g)||[]).length,1);
  assert.match(html,/createAction\('Cheguei para devolver'/);
- assert.match(html,/createAction\("Cheguei na entrega","primary",\(\)=>requestArrivalConfirmation\(d\)\)/);
+ assert.match(html,/createAction\("Cheguei na entrega",\s*"primary",\(\)=>requestArrivalConfirmation\(d\)\)/);
  const arrival=html.slice(html.indexOf("async function markStoreArrival"),html.indexOf("let checkingPickupPayment"));
  assert.match(arrival,/courierActionStage\(current\)!=="store_arrive"/);
  assert.doesNotMatch(arrival,/pitacco_driver_collect|pitacco_driver_depart|departCourierRoute\(|requestRouteDeparture\(/);
