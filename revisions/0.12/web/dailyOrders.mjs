@@ -4,7 +4,15 @@ export function businessDay(value=new Date()){
  const parts=Object.fromEntries(dayFormat.formatToParts(d).map(p=>[p.type,p.value]));
  return parts.year+'-'+parts.month+'-'+parts.day;
 }
+// Recovered terminal orders are accounting-only, not operational board cards.
+export function isHistoricalFinancialRecovery(order){
+ const r=order?.receipt;
+ return order?.source==='99food'&&order.status==='accepted'&&order.preparation_status==='completed'&&
+  r?.source==='99food'&&r.environment==='production'&&r.provider_status===600&&r.provider_historical_recovery===true&&
+  r.is_test===false&&r.test===false&&r.provider_sandbox===false;
+}
 export function isDailyOrder(order,stage,day){
+ if(isHistoricalFinancialRecovery(order))return false;
  if(['analysis','preparing','ready','delivery','scheduled'].includes(stage))return true;
  return businessDay(order.created_at)===day;
 }
