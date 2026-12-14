@@ -298,7 +298,7 @@ import {buildNavigationUrl,buildBatchNavigationUrl} from "./navigation.mjs";
 import {suggestedBatchRoutes,compareDeliveryPriority,deliveryPriorityLabel} from "./route-sequence.mjs";
 import {mountCourierSharedMap,freshGps} from "./dispatch-map.mjs";
 import {courierActionStage} from "./delivery-flow.mjs";
-import {sessionFailureKind,statusError} from "./session-recovery.mjs";
+import {sessionFailureKind,statusError,renewCourierSession} from "./session-recovery.mjs";
 import {ownReturnReasons,returnNavigation,splitCourierReturns,returnRouteReady,outstandingCollectedStops} from "./own-return-flow.mjs";
 import {arrivalProximity} from "./arrival-proximity.mjs";
 import {paymentSummaryPanel,courierCollectStep} from "./payment-ui.mjs";
@@ -2062,7 +2062,7 @@ function initializeNativePush(){
   if(!document.hidden)requestRegistration();
  });
 }
-let bootRunning=false,bootInitialized=false,bootRetryTimer=null,bootRetryCount=0;
+let bootRunning=false,bootInitialized=false,bootRetryTimer=null,bootRetryCount=0,bootRenewAttempted=false;
 async function boot(){
  if(bootRunning||bootInitialized)return;
  clearTimeout(bootRetryTimer);bootRunning=true;
@@ -2080,7 +2080,7 @@ async function boot(){
   if(status.mustChangePassword){location.replace("./acesso.html");return;}
   if(readyResult.error)throw readyResult.error;
   if(readyResult.data!==true)throw new Error("Não foi possível confirmar a autorização da sessão.");
-  bootRetryCount=0;
+  bootRetryCount=0;bootRenewAttempted=false;
   storeName=status?.courier?.storeName||"Minha loja";
   loadNavPreferences();
   // Native Firebase must never block orders, maps or courier state on failure.
@@ -2111,6 +2111,10 @@ async function boot(){
   });
   await refresh().catch(handleSessionRefreshError);
  }catch(err){
+  if(sessionFailureKind(err)==="renew"&&!bootRenewAttempted){
+   bootRenewAttempted=true;
+   try{await renewCourierSession(sb.auth,err,false);}catch(renewError){err=renewError;}
+  }
   const kind=sessionFailureKind(err);
   if(kind==="ended"||kind==="denied"){await driver.signOut().catch(()=>{});location.replace("./acesso.html");return;}
   message("Não foi possível confirmar sua sessão. O acesso foi preservado; reconectando…","warning");
@@ -2170,7 +2174,7 @@ $("online").addEventListener("click",async()=>{
  }catch(err){message(String(err?.message??"Falha ao mudar disponibilidade"));}
  finally{busy=false;$("online").disabled=navigator.onLine===false;}
 });
-$("refresh").addEventListener("click",()=>refresh().catch(e=>message(String(e.message))));
+$("refresh").addEventListener("click",()=>{if(!bootInitialized){bootRetryCount=0;bootRenewAttempted=false;void boot();}else refresh().catch(handleSessionRefreshError);});
 $("testAssignmentSound").addEventListener("click",async()=>{
  // Resume browser audio during the user gesture. Older installed Android
  // versions may expose PitaccoPush while silently ignoring "test".
