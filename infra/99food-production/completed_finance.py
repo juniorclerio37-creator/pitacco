@@ -5,6 +5,7 @@ does not infer merchant settlement or authorize a provider/customer charge.
 """
 from finance_reconciliation import reconciliation_evidence, checked_snapshot
 from verify_event import decode_event, APP_SHOP_ID
+from project_order import field, item, OFFLINE_CHANNELS
 
 def prepare_completed_finance(admission,row,first,second,*,now):
     local=admission.get("receipt")
@@ -27,6 +28,10 @@ def prepare_completed_finance(admission,row,first,second,*,now):
     subtotal=amount("amounts","order_price")
     discount=amount("amounts","items_discount")
     freight_discount=amount("amounts","delivery_discount")
+    original=decode_event(row["payload"])["data"]
+    item_sets=[[item(x) for x in field(d,d.get("order_info",{}),"order_items")] for d in (original,first["data"],second["data"])]
+    if item_sets[0]!=item_sets[1] or item_sets[1]!=item_sets[2] or sum(i["total_cents"] for i in item_sets[2])!=subtotal:
+        raise ValueError("final_item_amount_conflict")
     if subtotal<=0 or not 0<=discount<=subtotal:
         raise ValueError("final_product_amount")
     if amount("amounts","refund_price")!=0:
@@ -45,13 +50,15 @@ def prepare_completed_finance(admission,row,first,second,*,now):
     # Preserve the independently verified operational payment/collection.
     if local.get("provider_operational_payment_verified") is not True:
         raise ValueError("operational_payment_not_verified")
-    if local.get("provider_pay_channel")!=b["payment_channel"]:
+    if type(b["payment_channel"]) is not int or b["payment_channel"]<=0 or local.get("provider_pay_channel")!=b["payment_channel"]:
         raise ValueError("operational_payment_conflict")
+    if b["payment_method"]==2 and b["payment_channel"] not in OFFLINE_CHANNELS:
+        raise ValueError("final_payment_channel")
     if mode=="loja" and b["payment_method"]==2:
         if local.get("payment_online") is not False or local.get("courier_collection",{}).get("received") is not True:
             raise ValueError("local_collection_not_confirmed")
     elif b["payment_method"]==1:
-        if local.get("payment_online") is not True or local.get("payment_status")!="paid":
+        if local.get("payment_online") is not True or local.get("payment_status")!="paid" or type(a["payment_time"]) is not int or not 1000000000<=a["payment_time"]<=now+30 or any(t not in (None,a["payment_time"]) for t in (b["payment_time"],c["payment_time"])):
             raise ValueError("local_online_not_confirmed")
     elif mode!="marketplace" or b["payment_method"]!=2:
         raise ValueError("final_payment_method")
