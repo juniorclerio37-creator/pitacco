@@ -10,7 +10,8 @@ import stat
 import time
 from pathlib import Path
 
-from verify_event import verify, exact_id as exact_native_id
+from verify_event import verify_for_shop, exact_id as exact_native_id
+from shop_scope import LEGACY_SCOPE, ShopScope
 
 MAX_PENDING = 10000
 MAX_BYTES = 256 * 1024 * 1024
@@ -54,10 +55,18 @@ class InboxUnavailable(RuntimeError):
 
 
 class Inbox:
-    def __init__(self, directory, *, codec=None):
+    def __init__(self, directory, *, codec=None, scope=LEGACY_SCOPE):
+        if not isinstance(scope,ShopScope):
+            raise InboxUnavailable("invalid_scope")
         self.directory = Path(directory)
         self.codec = codec
-        self.path = self.directory / ("production-inbox-encrypted.sqlite3" if codec is not None else "production-inbox.sqlite3")
+        self.scope = scope
+        if scope != LEGACY_SCOPE:
+            if scope.connection_id is None or codec is None:
+                raise InboxUnavailable("scoped_encrypted_inbox_required")
+            self.path = self.directory / ("production-inbox-"+scope.connection_id+".sqlite3")
+        else:
+            self.path = self.directory / ("production-inbox-encrypted.sqlite3" if codec is not None else "production-inbox.sqlite3")
         self._check_directory()
         # Create the database with mode 0600 before SQLite opens it.
         flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
@@ -69,7 +78,22 @@ class Inbox:
             os.close(fd)
         db = self._connect()
         try:
-            db.executescript(SCHEMA)
+            schema=SCHEMA
+            # Each database is permanently bound to one exact provider scope.
+            # Quote only trusted configuration values, never webhook fields.
+            for field,old,new in zip(("app_id","app_shop_id","shop_id"),LEGACY_SCOPE.provider_identity,scope.provider_identity):
+                schema=schema.replace(field+"='"+old+"'",field+"='"+new.replace("'","''")+"'")
+            db.executescript(schema)
+            if scope != LEGACY_SCOPE:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("CREATE TABLE IF NOT EXISTS marketplace_inbox_binding (singleton INTEGER PRIMARY KEY CHECK(singleton=1), store_id TEXT NOT NULL,connection_id TEXT NOT NULL, app_id TEXT NOT NULL, app_shop_id TEXT NOT NULL,shop_id TEXT NOT NULL)")
+                identity=(scope.store_id,scope.connection_id,*scope.provider_identity)
+                db.execute("INSERT OR IGNORE INTO marketplace_inbox_binding VALUES(1,?,?,?,?,?)",identity)
+                saved=db.execute("SELECT store_id,connection_id,app_id,app_shop_id,shop_id FROM marketplace_inbox_binding WHERE singleton=1").fetchone()
+                if saved!=identity:
+                    db.rollback()
+                    raise InboxUnavailable("inbox_binding_conflict")
+                db.commit()
         finally:
             db.close()
 
@@ -99,7 +123,8 @@ class Inbox:
 
     def record(self, raw, signature, secret):
         # Always validate the signature and scope, including exact retries.
-        m = verify(raw, signature, secret)
+        m = verify_for_shop(raw,signature,secret,app_id=self.scope.app_id,
+                            app_shop_id=self.scope.app_shop_id,shop_id=self.scope.shop_id)
         payload = self.codec.seal(raw,m["body_sha256"]) if self.codec is not None else raw
         db = self._connect()
         try:

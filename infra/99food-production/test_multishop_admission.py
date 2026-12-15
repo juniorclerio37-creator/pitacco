@@ -10,7 +10,7 @@ from test_pitacco_receipt import simple
 from test_project_order import ORDER
 
 def scope(i):
-    return ShopScope(f"00000000-0000-4000-8000-{i:012d}",LEGACY_SCOPE.app_id,
+    return ShopScope("00000000-0000-4000-8000-000000000001",LEGACY_SCOPE.app_id,
                      f"fixture-binding-{i}",str(9000000000000000000+i),
                      f"10000000-0000-4000-8000-{i:012d}")
 
