@@ -132,6 +132,7 @@ function clearCourierIdentity(){
 }
 async function refreshCourierIdentity(d){
  if(d.status!=="accepted"||d.fulfillment!=="delivery"||d.delivery_status!=="retirada"||d.own_delivery_notice||d.partner_delivery_notice){clearCourierIdentity();return;}
+ clearCourierIdentity();
  const generation=++courierIdentityGeneration;
  try{
   const response=await fetch("https://mdevzehqcpcgxspwbiyz.supabase.co/functions/v1/courier-tracking-photo",{
