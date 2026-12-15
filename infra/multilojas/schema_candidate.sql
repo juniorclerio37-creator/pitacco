@@ -343,3 +343,33 @@ begin
 end $food99_intake$;
 revoke all on function pitacco_private.marketplace_99food_intake_v2(uuid,uuid,text,text,text,text)
  from public,anon,authenticated,service_role;
+
+-- Trusted completion adapter: call after the existing iFood completion RPC
+-- in the same transaction and before publishing a new print job. Do not use
+-- this as a backfill: the caller must prove the order was newly admitted.
+create function pitacco_private.marketplace_ifood_project_new_order_v2(
+ p_event uuid,p_order uuid,p_store uuid,p_merchant uuid,p_external_order uuid
+) returns boolean language plpgsql security invoker set search_path='' as $ifood_project$
+declare
+ projection jsonb;
+begin
+ if not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+   where store_id=p_store and provider='ifood' and enabled) then return false; end if;
+ if not exists(select 1 from pitacco_private.ifood_events e
+  join pitacco_private.ifood_order_links l on l.external_id=e.order_id and l.merchant_id=e.merchant_id
+  join pitacco_private.ifood_merchants m on m.merchant_id=l.merchant_id
+  where e.id=p_event and e.done_at is not null and l.order_id=p_order
+   and e.order_id=p_external_order and e.merchant_id=p_merchant
+   and m.store_id=p_store and m.enabled and not m.test_only) then
+  raise exception 'iFood durable order link unavailable';
+ end if;
+ projection:=pitacco_private.marketplace_ifood_intake_v2(p_order,p_store,p_merchant,p_external_order);
+ if projection is null then raise exception 'iFood identity projection unavailable'; end if;
+ update public.orders set receipt=receipt||projection
+ where id=p_order and store_id=p_store and source='ifood'
+  and coalesce(receipt->>'ifood_test','false')='false';
+ if not found then raise exception 'iFood order projection scope mismatch'; end if;
+ return true;
+end $ifood_project$;
+revoke all on function pitacco_private.marketplace_ifood_project_new_order_v2(uuid,uuid,uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;
