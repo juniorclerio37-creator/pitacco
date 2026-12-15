@@ -859,3 +859,26 @@ begin
  return rev;
 end $food99_stage$;
 revoke all on function pitacco_private.marketplace_99food_stage_verified_v2(uuid,uuid,text,text,text,text) from public,anon,authenticated,service_role;
+
+-- Return only the immutable commercial name of orders currently assigned
+-- to this authenticated courier. No credentials, logo digest, customer or
+-- other courier data. Assignment, grouping, GPS, PIN and collection rules
+-- remain in the existing shared store-level pipeline.
+create function public.pitacco_driver_marketplace_brands_v2()
+returns table(delivery_id uuid,provider text,brand_name text)
+language plpgsql stable security definer set search_path='' as $courier_brands$
+begin
+ if auth.uid() is null or not public.pitacco_courier_session_ready() then
+  return;
+ end if;
+ return query
+ select d.id,x.provider,r.name
+ from public.deliveries d
+ join public.couriers c on c.id=d.courier_id and c.user_id=auth.uid() and c.active and c.store_id=d.store_id
+ join pitacco_private.marketplace_order_identity_v2 x on x.order_id=d.order_id and x.store_id=d.store_id
+  and x.provider=d.source::text and x.environment='production'
+ join pitacco_private.marketplace_brand_revisions_v2 r on r.revision=x.brand_revision and r.connection_id=x.connection_id
+ where d.status not in ('entregue','cancelada') and d.logistics_provider='loja';
+end $courier_brands$;
+revoke all on function public.pitacco_driver_marketplace_brands_v2() from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_driver_marketplace_brands_v2() to authenticated;

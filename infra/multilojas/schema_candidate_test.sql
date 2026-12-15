@@ -617,4 +617,13 @@ begin
 end $new_onboarding_test$;
 select set_config('request.jwt.claim.sub','',true);
 
+
+-- Courier read never returns records to an unauthenticated or unassigned actor.
+do $courier_brand_access$
+begin
+ assert not has_function_privilege('anon','public.pitacco_driver_marketplace_brands_v2()','EXECUTE');
+ assert has_function_privilege('authenticated','public.pitacco_driver_marketplace_brands_v2()','EXECUTE');
+ assert (select count(*) from public.pitacco_driver_marketplace_brands_v2())=0;
+end $courier_brand_access$;
+
 rollback;
