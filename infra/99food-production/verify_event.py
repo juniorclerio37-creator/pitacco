@@ -67,7 +67,17 @@ def decode_event(raw):
         raise InvalidEvent("invalid_json") from exc
 
 
-def verify(raw, signature, secret):
+def verify_for_shop(raw, signature, secret, *, app_id, app_shop_id, shop_id):
+    """Verify one independently authorized production shop.
+
+    The caller must load the expected scope and secret from trusted configuration,
+    not from the webhook payload. This function does not authorize a shop or
+    resolve the receiving Pitacco store. Existing callers remain on verify().
+    """
+    app_id = exact_id(app_id)
+    shop_id = exact_id(shop_id)
+    if not isinstance(app_shop_id, str) or not 0 < len(app_shop_id) <= 200 or app_shop_id.strip() != app_shop_id:
+        raise InvalidEvent("credential_scope_unavailable")
     if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BODY:
         raise InvalidEvent("invalid_body")
     if not isinstance(secret, bytes) or not 16 <= len(secret) <= 512:
@@ -80,9 +90,9 @@ def verify(raw, signature, secret):
     if not hmac.compare_digest(expected, signature.lower()):
         raise InvalidEvent("invalid_signature")
     event = decode_event(raw)
-    if not isinstance(event, dict) or exact_id(event.get("app_id")) != APP_ID:
+    if not isinstance(event, dict) or exact_id(event.get("app_id")) != app_id:
         raise InvalidEvent("app_scope")
-    if event.get("app_shop_id") != APP_SHOP_ID:
+    if event.get("app_shop_id") != app_shop_id:
         raise InvalidEvent("store_scope")
     reject_test_marker(event)
     kind = event.get("type")
@@ -109,13 +119,19 @@ def verify(raw, signature, secret):
         for obj in (data, info):
             if isinstance(obj, dict) and "shop" in obj:
                 shop = obj["shop"]
-                if not isinstance(shop, dict) or exact_id(shop.get("shop_id")) != SHOP_ID or shop.get("app_shop_id") != APP_SHOP_ID:
+                if not isinstance(shop, dict) or exact_id(shop.get("shop_id")) != shop_id or shop.get("app_shop_id") != app_shop_id:
                     raise InvalidEvent("shop_scope")
     if kind == "deliveryStatus" and (type(data.get("delivery_status")) is not int or data["delivery_status"] not in (120,130,140,150,160,170,180,190)):
         raise InvalidEvent("unknown_delivery_status")
     if kind == "shopStatus" and (type(data.get("biz_status")) is not int or data["biz_status"] not in (1,2)):
         raise InvalidEvent("unknown_shop_status")
-    return {"environment": "production", "app_id": APP_ID,
-            "app_shop_id": APP_SHOP_ID, "shop_id": SHOP_ID,
+    return {"environment": "production", "app_id": app_id,
+            "app_shop_id": app_shop_id, "shop_id": shop_id,
             "event_type": kind, "order_id": order_id,
             "timestamp": timestamp, "body_sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def verify(raw, signature, secret):
+    """Legacy production scope: unchanged until explicit multi-shop activation."""
+    return verify_for_shop(raw, signature, secret, app_id=APP_ID,
+                           app_shop_id=APP_SHOP_ID, shop_id=SHOP_ID)
