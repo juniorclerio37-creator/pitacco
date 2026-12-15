@@ -7,9 +7,9 @@ test('Play is a separate API 36 project sharing the real courier implementation'
  const direct=read('./android-app/app/build.gradle');
  assert.match(play,/applicationId 'br\.com\.pitacco\.entregador'/);
  assert.match(play,/targetSdk 36/);
- assert.match(play,/versionCode 45/);
+ assert.match(play,/versionCode 47/);
  assert.match(play,/java\.exclude '\*\*\/CourierAppUpdater\.java'/);
- assert.match(direct,/versionCode 44/);
+ assert.match(direct,/versionCode 46/);
  assert.equal(play.match(/versionName '([^']+)'/)[1],direct.match(/versionName '([^']+)'/)[1]);
  assert.match(direct,/targetSdk 35/);
 });

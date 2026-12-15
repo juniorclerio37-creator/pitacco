@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {photoPath,photoCrop,validatePhotoInput,MAX_PHOTO_BYTES} from "./profile-photo.mjs";
+import {photoPath,photoCrop,validatePhotoInput,MAX_PHOTO_BYTES,photoControls,photoObjectMissing} from "./profile-photo.mjs";
 const uid="00000000-0000-4000-8000-000000000001";
 test("photo uses a single authenticated account path",()=>{
  assert.equal(photoPath(uid),uid+"/profile.jpg");
@@ -71,4 +71,19 @@ test("upload is authenticated, bounded and re-encoded before storage",()=>{
  assert.match(sanitizer,/jpeg\.encode\(\{width:512,height:512,data:decoded.data\}/);
  assert.match(upload,/actor\.toLowerCase\(\)\+"\/profile.jpg"/);
  assert.doesNotMatch(upload,/getPublicUrl/);
+});
+
+test("new photo selection works even when previous photo lookup is unavailable",()=>{
+ assert.equal(photoControls({user:uid,busy:false,loaded:false,exists:false}).chooseDisabled,false);
+ assert.equal(photoControls({user:uid,busy:true,loaded:false,exists:false}).chooseDisabled,true);
+ assert.equal(photoControls({user:null,busy:false,loaded:false,exists:false}).chooseDisabled,true);
+ assert.equal(photoControls({user:uid,busy:false,loaded:false,exists:true}).canRemove,false);
+ assert.equal(photoControls({user:uid,busy:false,loaded:true,exists:true}).canRemove,true);
+ assert.equal(photoObjectMissing({statusCode:"400",message:"Object not found"}),true);
+ assert.equal(photoObjectMissing({statusCode:"404",message:"Bucket not found"}),false);
+ assert.equal(photoObjectMissing({statusCode:"503",message:"Service unavailable"}),false);
+ const panel=readFileSync(new URL("./painel.html",import.meta.url),"utf8");
+ assert.match(panel,/if\(!file\|\|!profilePhotoUser\|\|profilePhotoBusy\)return/);
+ assert.match(panel,/session\.user\.id!==user/);
+ assert.match(panel,/profilePhotoRetryAt=Date\.now\(\)\+15000/);
 });
