@@ -65,7 +65,7 @@ class Database:
         return self.query("SELECT jsonb_build_object('enabled',coalesce((SELECT enabled AND actions_enabled FROM pitacco_private.food99_production_pilot WHERE store_id="+uid(APP_SHOP_ID)+"),false),'orders_blocked',pitacco_private.control_store_order_gate("+uid(APP_SHOP_ID)+")->>'orders_blocked','plan_access',pitacco_private.control_store_order_gate("+uid(APP_SHOP_ID)+")->>'plan_access')")
 
     def next_action(self):
-        return self.query("SELECT coalesce((SELECT jsonb_build_object('id',q.id,'action',q.action,'automatic',q.actor_id IS NULL,'reason_id',q.reason_id,'reason',q.reason,'local',jsonb_build_object('id',o.id,'store_id',o.store_id,'source',o.source,'request_id',o.request_id,'status',o.status,'preparation_status',o.preparation_status,'receipt',jsonb_build_object('external_order_id',o.receipt->'external_order_id','environment',o.receipt->'environment','provider_app_id',o.receipt->'provider_app_id','provider_shop_id',o.receipt->'provider_shop_id','provider_app_shop_id',o.receipt->'provider_app_shop_id','is_test',o.receipt->'is_test','test',o.receipt->'test','provider_sandbox',o.receipt->'provider_sandbox','logistics',o.receipt->'logistics','provider_status',o.receipt->'provider_status'))) FROM pitacco_private.food99_production_actions q JOIN public.orders o ON o.id=q.order_id AND o.store_id=q.store_id WHERE q.store_id="+uid(APP_SHOP_ID)+" AND q.state='queued' AND q.action IN ('confirm','ready','cancel') AND pitacco_private.food99_production_can_send(q.id,false) ORDER BY CASE WHEN q.action='confirm' THEN 0 ELSE 1 END,q.created_at,q.id LIMIT 1),'null'::jsonb)")
+        return self.query("SELECT coalesce((SELECT jsonb_build_object('id',q.id,'action',q.action,'automatic',q.actor_id IS NULL,'reason_id',q.reason_id,'reason',q.reason,'local',jsonb_build_object('id',o.id,'store_id',o.store_id,'source',o.source,'request_id',o.request_id,'status',o.status,'preparation_status',o.preparation_status,'receipt',jsonb_build_object('external_order_id',o.receipt->'external_order_id','environment',o.receipt->'environment','provider_app_id',o.receipt->'provider_app_id','provider_shop_id',o.receipt->'provider_shop_id','provider_app_shop_id',o.receipt->'provider_app_shop_id','is_test',o.receipt->'is_test','test',o.receipt->'test','provider_sandbox',o.receipt->'provider_sandbox','logistics',o.receipt->'logistics','provider_status',o.receipt->'provider_status'))) FROM pitacco_private.food99_production_actions q JOIN public.orders o ON o.id=q.order_id AND o.store_id=q.store_id WHERE q.store_id="+uid(APP_SHOP_ID)+" AND NOT (o.receipt?'marketplace_connection_id') AND q.state='queued' AND q.action IN ('confirm','ready','cancel') AND pitacco_private.food99_production_can_send(q.id,false) ORDER BY CASE WHEN q.action='confirm' THEN 0 ELSE 1 END,q.created_at,q.id LIMIT 1),'null'::jsonb)")
     def enqueue_auto(self):
         return self.query("SELECT coalesce(pitacco_private.food99_production_enqueue_auto(),'null'::jsonb)")
     def can_send(self,id,reserved):
@@ -302,3 +302,45 @@ class ScopedAdmissionDatabase:
         result=self.transport._execute(script,private_admission=True)
         if result=={"status":"logging_blocked"}:raise RuntimeError("database_payload_logging_not_safe")
         return result
+
+class ScopedActionDatabase(ScopedAdmissionDatabase):
+    """Bound preparation/cancellation adapter; never use legacy worker fallback."""
+    def _scope_args(self):
+        return uid(self.scope.connection_id)+","+uid(self.scope.store_id)
+
+    def _action_args(self,id):
+        return uid(id)+","+self._scope_args()
+
+    def preflight(self):
+        return self.transport.query("SELECT pitacco_private.marketplace_99food_action_preflight_v2("+self._scope_args()+")")
+
+    def next_action(self):
+        return self.transport.query("SELECT coalesce(pitacco_private.marketplace_99food_next_action_v2("+self._scope_args()+"),'null'::jsonb)")
+
+    def enqueue_auto(self):
+        return self.transport.query("SELECT coalesce(pitacco_private.marketplace_99food_enqueue_auto_v2("+self._scope_args()+"),'null'::jsonb)")
+
+    def can_send(self,id,reserved):
+        if type(reserved) is not bool:raise ValueError("invalid_phase")
+        return self.transport.query("SELECT to_jsonb(pitacco_private.marketplace_99food_action_can_send_v2("+self._action_args(id)+","+str(reserved).lower()+"))")
+
+    def reserve(self,id):
+        return self.transport.query("SELECT to_jsonb(pitacco_private.marketplace_99food_action_reserve_v2("+self._action_args(id)+"))")
+
+    def record(self,id,state,errno):
+        if state not in ("acknowledged","uncertain","review") or (state=="acknowledged" and (type(errno) is not int or errno!=0)) or (state!="acknowledged" and errno is not None):
+            raise ValueError("invalid_record")
+        return self.transport.query("SELECT to_jsonb(pitacco_private.marketplace_99food_action_record_v2("+self._action_args(id)+",'"+state+"',"+("NULL" if errno is None else "0")+"))")
+
+    def commit(self,id,status):
+        if type(status) is not int or status not in (200,400,500):raise ValueError("invalid_status")
+        return self.transport.query("SELECT to_jsonb(pitacco_private.marketplace_99food_action_commit_v2("+self._action_args(id)+","+str(status)+"))")
+
+    def reconcile_cancel(self,oid,request,status,observed):
+        from verify_event import exact_id
+        from project_order import CANCELLED,request_id
+        oid=exact_id(oid)
+        if request!=request_id(oid,scope=self.scope):raise ValueError("request_scope")
+        if type(status) is not int or status not in CANCELLED or type(observed) is not int or not 0<observed<=253402300799:
+            raise ValueError("invalid_cancel_evidence")
+        return self.transport.query("SELECT pitacco_private.marketplace_99food_reconcile_cancel_v2("+self._scope_args()+",'"+oid+"',"+uid(request)+","+str(status)+","+str(observed)+")")

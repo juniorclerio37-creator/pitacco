@@ -1506,3 +1506,33 @@ end $cancel$;
 
 revoke all on function pitacco_private.marketplace_99food_reconcile_cancel_v2(uuid,uuid,text,uuid,integer,bigint) from public,anon,authenticated,service_role;
 
+
+-- Host read-only action selection. Explicit connection and store are bound in
+-- every private operation, not inferred from the public order number.
+create function pitacco_private.marketplace_99food_next_action_v2(p_connection uuid,p_store uuid)
+returns jsonb language sql stable security invoker set search_path='' as $next_scoped_action$
+ select jsonb_build_object('id',q.id,'action',q.action,'automatic',q.actor_id is null,
+  'reason_id',q.reason_id,'reason',q.reason,
+  'local',jsonb_build_object('id',o.id,'store_id',o.store_id,'source',o.source,'request_id',o.request_id,
+  'status',o.status,'preparation_status',o.preparation_status,'receipt',
+  jsonb_build_object('external_order_id',o.receipt->'external_order_id','environment',o.receipt->'environment',
+   'provider_app_id',o.receipt->'provider_app_id','provider_shop_id',o.receipt->'provider_shop_id',
+   'provider_app_shop_id',o.receipt->'provider_app_shop_id','is_test',o.receipt->'is_test','test',o.receipt->'test',
+   'provider_sandbox',o.receipt->'provider_sandbox','logistics',o.receipt->'logistics',
+   'provider_status',o.receipt->'provider_status','marketplace_connection_id',o.receipt->'marketplace_connection_id')))
+ from pitacco_private.food99_production_actions q
+ join public.orders o on o.id=q.order_id and o.store_id=q.store_id
+ join pitacco_private.marketplace_order_identity_v2 x on x.order_id=o.id and x.store_id=o.store_id
+ where q.store_id=p_store and x.connection_id=p_connection and q.state='queued'
+  and pitacco_private.marketplace_99food_action_can_send_v2(q.id,p_connection,p_store,false)
+ order by case when q.action='confirm' then 0 else 1 end,q.created_at,q.id limit 1;
+$next_scoped_action$;
+revoke all on function pitacco_private.marketplace_99food_next_action_v2(uuid,uuid) from public,anon,authenticated,service_role;
+create function pitacco_private.marketplace_99food_action_preflight_v2(p_connection uuid,p_store uuid)
+returns jsonb language sql stable security invoker set search_path='' as $preflight_action$
+ select jsonb_build_object('enabled',pitacco_private.marketplace_99food_admission_ready_v2(p_connection,p_store)
+  and exists(select 1 from pitacco_private.marketplace_99food_runtime_v2 rt where rt.connection_id=p_connection and rt.actions_enabled),
+  'orders_blocked',pitacco_private.control_store_order_gate(p_store)->>'orders_blocked',
+  'plan_access',pitacco_private.control_store_order_gate(p_store)->>'plan_access');
+$preflight_action$;
+revoke all on function pitacco_private.marketplace_99food_action_preflight_v2(uuid,uuid) from public,anon,authenticated,service_role;
