@@ -86,7 +86,7 @@ test('tracking never exposes upstream HTML error messages and offers a safe reco
 
 
 test('partner logistics occurrence is neutral and cannot masquerade as sale cancellation',()=>{
- const start=html.indexOf('function render(d){'),end=html.indexOf('let hasTrackingSnapshot',start);
+ const start=html.indexOf('function render(d){'),end=html.indexOf('let courierIdentityUrl',start);
  const source=html.slice(start,end);
  const elements=new Map(),maps=[];
  const get=id=>{if(!elements.has(id))elements.set(id,{hidden:false,textContent:'',style:{},children:[],replaceChildren(){this.children=[]},append(...x){this.children.push(...x)}});return elements.get(id)};
@@ -109,7 +109,7 @@ test('partner logistics occurrence is neutral and cannot masquerade as sale canc
 });
 
 test('own return hides cancelled customer destination, PIN and ETA while a separate order is unchanged',()=>{
- const source=html.slice(html.indexOf('function render(d){'),html.indexOf('let hasTrackingSnapshot'));
+ const source=html.slice(html.indexOf('function render(d){'),html.indexOf('let courierIdentityUrl'));
  const nodes=new Map(),maps=[];
  const get=id=>{if(!nodes.has(id))nodes.set(id,{hidden:false,textContent:'',style:{},children:[],replaceChildren(){this.children=[]},append(...x){this.children.push(...x)}});return nodes.get(id)};
  const doc={title:'',visibilityState:'visible',documentElement:{style:{setProperty(){}}},createElement:()=>({append(){},textContent:'',className:''})};
