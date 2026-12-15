@@ -726,4 +726,51 @@ begin
  assert not has_function_privilege('authenticated','pitacco_private.marketplace_99food_admit_v2(uuid,uuid,uuid,text,bigint,jsonb)','EXECUTE');
 end $scoped_admission_rehearsal$;
 
+
+-- Actual journal, print fanout, readiness, and cancellation (no provider POST).
+do $scoped_actions_rehearsal$
+declare a uuid:='d4090000-0000-4000-8000-000000000001';
+ actor uuid:='d4090000-0000-4000-8000-000000000099';
+ c uuid; other_c uuid; o uuid; q uuid; req uuid; i integer; ext text;
+ ts bigint:=floor(extract(epoch from clock_timestamp()))::bigint;
+begin
+ insert into public.print_sectors(store_id,sector,printer,width,copies,enabled,sources)
+ values(a,'multilojas-fixture','CI',80,1,true,array['99food']::text[]);
+ for i in 1..3 loop
+  ext:=(9000000000000000100+i)::text;
+  select id,request_id into o,req from public.orders where store_id=a and receipt->>'external_order_id'=ext;
+  select connection_id into c from pitacco_private.marketplace_order_identity_v2 where order_id=o;
+  select id into other_c from pitacco_private.marketplace_connections_v2
+   where store_id=a and provider='99food' and environment='production' and id<>c limit 1;
+  update pitacco_private.marketplace_99food_scope_v2 set enabled=true where connection_id=c;
+  perform set_config('request.jwt.claim.sub',actor::text,true);
+  assert public.pitacco_99food_production_capabilities(a,array[o])='[]'::jsonb;
+  update pitacco_private.marketplace_99food_runtime_v2 set actions_enabled=true,print_enabled=true,delivery_enabled=true where connection_id=c;
+  assert public.pitacco_99food_production_capabilities(a,array[o])=jsonb_build_array(o);
+  assert public.pitacco_99food_production_request(o,'confirm')->>'status'='queued';
+  select id into q from pitacco_private.food99_production_actions where order_id=o and action='confirm';
+  assert not pitacco_private.marketplace_99food_action_reserve_v2(q,other_c,a);
+  assert pitacco_private.marketplace_99food_action_reserve_v2(q,c,a);
+  assert not pitacco_private.marketplace_99food_action_reserve_v2(q,c,a);
+  assert not pitacco_private.marketplace_99food_action_record_v2(q,other_c,a,'acknowledged',0);
+  assert pitacco_private.marketplace_99food_action_record_v2(q,c,a,'acknowledged',0);
+  assert not pitacco_private.marketplace_99food_action_commit_v2(q,other_c,a,200);
+  assert pitacco_private.marketplace_99food_action_commit_v2(q,c,a,200);
+  assert (select count(*)=1 from public.print_jobs where order_id=o and receipt->>'marketplace_connection_id'=c::text);
+  assert public.pitacco_99food_production_request(o,'ready')->>'status'='queued';
+  select id into q from pitacco_private.food99_production_actions where order_id=o and action='ready';
+  assert pitacco_private.marketplace_99food_action_reserve_v2(q,c,a);
+  assert pitacco_private.marketplace_99food_action_record_v2(q,c,a,'acknowledged',0);
+  assert pitacco_private.marketplace_99food_action_commit_v2(q,c,a,200);
+  assert (select count(*)=1 from public.deliveries where order_id=o and status='pendente' and requires_delivery_code);
+  if i=3 then
+   assert pitacco_private.marketplace_99food_reconcile_cancel_v2(other_c,a,ext,req,921,ts)->>'status'='not_admitted';
+   assert pitacco_private.marketplace_99food_reconcile_cancel_v2(c,a,ext,req,921,ts)->>'status'='cancelled';
+   assert (select status='cancelled' from public.orders where id=o);
+   assert (select status='cancelada' from public.deliveries where order_id=o);
+  end if;
+ end loop;
+ perform set_config('request.jwt.claim.sub','',true);
+end $scoped_actions_rehearsal$;
+
 rollback;
