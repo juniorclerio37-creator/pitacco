@@ -135,3 +135,62 @@ def verify(raw, signature, secret):
     """Legacy production scope: unchanged until explicit multi-shop activation."""
     return verify_for_shop(raw, signature, secret, app_id=APP_ID,
                            app_shop_id=APP_SHOP_ID, shop_id=SHOP_ID)
+
+
+class ProductionShopRegistry:
+    """Read-only candidate registry built exclusively from trusted backend records.
+
+    Not a persistence layer or authorization grant. The caller is responsible for
+    providing only authorized production bindings and resolving secrets in its vault.
+    A signed event is returned only after the exact registered identity is verified.
+    Legacy receiver continues using verify() until the complete rollout is approved.
+    """
+    def __init__(self, records):
+        self._by_scope = {}
+        self._by_shop = set()
+        self._by_connection = set()
+        slots = set()
+        for row in records:
+            if row.get("environment") != "production":
+                raise InvalidEvent("registry_environment")
+            if row.get("authorized") is not True:
+                raise InvalidEvent("registry_unauthorized")
+            app = exact_id(row.get("app_id"))
+            shop = exact_id(row.get("shop_id"))
+            app_shop = row.get("app_shop_id")
+            store = row.get("store_id")
+            connection = row.get("connection_id")
+            slot = row.get("slot")
+            for value in (app_shop, store, connection):
+                if not isinstance(value, str) or not 0 < len(value) <= 200 or value.strip() != value:
+                    raise InvalidEvent("registry_identity")
+            if type(slot) is not int or not 1 <= slot <= 3:
+                raise InvalidEvent("registry_slot")
+            key = (app, app_shop)
+            # A provider shop and an internal connection must never point to
+            # multiple tenants, even under different app identifiers.
+            if key in self._by_scope or shop in self._by_shop or connection in self._by_connection or (store, slot) in slots:
+                raise InvalidEvent("registry_duplicate")
+            self._by_scope[key] = (store, connection, shop, slot)
+            self._by_shop.add(shop)
+            self._by_connection.add(connection)
+            slots.add((store, slot))
+
+    def verify(self, raw, signature, resolve_secret):
+        if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BODY:
+            raise InvalidEvent("invalid_body")
+        # Untrusted fields select only a candidate already present in the
+        # authorized registry. They cannot introduce or authorize a binding.
+        candidate = decode_event(raw)
+        app = exact_id(candidate.get("app_id"))
+        app_shop = candidate.get("app_shop_id")
+        if not isinstance(app_shop, str):
+            raise InvalidEvent("store_scope")
+        binding = self._by_scope.get((app, app_shop))
+        if binding is None:
+            raise InvalidEvent("unknown_registry_scope")
+        store, connection, shop, slot = binding
+        secret = resolve_secret(connection)
+        result = verify_for_shop(raw, signature, secret, app_id=app,
+                                 app_shop_id=app_shop, shop_id=shop)
+        return dict(result, store_id=store, connection_id=connection, slot=slot)
