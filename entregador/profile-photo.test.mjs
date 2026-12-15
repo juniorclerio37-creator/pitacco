@@ -60,13 +60,15 @@ test("Android picker is restricted to first-party profile and raster content",()
 
 test("upload is authenticated, bounded and re-encoded before storage",()=>{
  const upload=readFileSync(new URL("../supabase/functions/courier-profile-upload/index.ts",import.meta.url),"utf8");
- assert.match(upload,/npm:jpeg-js@0\.4\.4/);
+ const sanitizer=readFileSync(new URL("../supabase/functions/courier-profile-upload/canonical-photo.ts",import.meta.url),"utf8");
+ assert.match(sanitizer,/npm:jpeg-js@0\.4\.4/);
+ assert.match(upload,/canonicalCourierPhoto\(bytes.subarray\(0,length\)\)/);
  assert.match(upload,/\/auth\/v1\/user/);
  assert.match(upload,/pitacco_courier_session_ready/);
  assert.match(upload,/pitacco_reserve_courier_photo_upload/);
  assert.match(upload,/length\+value.length>MAX/);
- assert.match(upload,/tolerantDecoding:false,maxResolutionInMP:1,maxMemoryUsageInMB:24/);
- assert.match(upload,/jpeg\.encode\(\{width:512,height:512,data:decoded.data\}/);
+ assert.match(sanitizer,/tolerantDecoding:false,maxResolutionInMP:1,maxMemoryUsageInMB:24/);
+ assert.match(sanitizer,/jpeg\.encode\(\{width:512,height:512,data:decoded.data\}/);
  assert.match(upload,/actor\.toLowerCase\(\)\+"\/profile.jpg"/);
  assert.doesNotMatch(upload,/getPublicUrl/);
 });
