@@ -300,7 +300,7 @@ begin
   'display_number','1234','items','[]'::jsonb,'logistics','loja','address','Fixture'),false);
  select order_id into o from pitacco_private.ifood_order_links where external_id=e and merchant_id=m;
  assert o is not null;
- assert exists(select 1 from public.orders where id=o and not (receipt ? 'merchant_id'));
+ assert exists(select 1 from public.orders where id=o and not (receipt ? 'merchant_id') and receipt->'marketplace_identity'->>'name'='Marca B');
  begin
   perform pitacco_private.marketplace_ifood_project_new_order_v2(gen_random_uuid(),o,a,m,e);
   raise exception 'Missing durable event unexpectedly accepted';
@@ -469,5 +469,46 @@ begin
  assert not has_function_privilege('authenticated','pitacco_private.marketplace_import_99food_v2(uuid,text,text,text)','EXECUTE');
  assert not has_function_privilege('service_role','pitacco_private.marketplace_import_99food_v2(uuid,text,text,text)','EXECUTE');
 end $legacy_food99_test$;
+
+
+-- The completion wrapper must attach the identity without a second explicit
+-- projection call. The preceding actual iFood fixture exercises that path.
+do $wrapper_assert$
+declare a uuid:='d4090000-0000-4000-8000-000000000001';
+begin
+ assert exists(select 1 from public.orders o
+  join pitacco_private.ifood_order_links l on l.order_id=o.id
+  join pitacco_private.marketplace_order_identity_v2 x on x.order_id=o.id
+  where o.store_id=a and o.receipt->'marketplace_identity'->>'name'='Marca B');
+end $wrapper_assert$;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub','d4090000-0000-4000-8000-000000000099',true);
+do $account_inventory_test$
+declare a uuid:='d4090000-0000-4000-8000-000000000001';
+ b uuid:='d4090000-0000-4000-8000-000000000002';
+ rows jsonb; c jsonb; next_revision uuid;
+begin
+ rows:=public.pitacco_marketplace_accounts_v2(a,'ifood');
+ assert jsonb_array_length(rows)=3;
+ c:=rows->1;
+ assert c->>'name'='Marca B' and c->>'slot'='2';
+ assert not (c?'credential') and not (c?'logo_sha256');
+ next_revision:=public.pitacco_marketplace_brand_edit_v2(a,(c->>'id')::uuid,(c->>'revision')::uuid,'Marca B editada','keep');
+ assert next_revision::text<>c->>'revision';
+ assert public.pitacco_marketplace_accounts_v2(a,'ifood')->1->>'name'='Marca B editada';
+ begin
+  perform public.pitacco_marketplace_accounts_v2(b,'ifood');
+  raise exception 'Cross store inventory unexpectedly allowed';
+ exception when insufficient_privilege then null; end;
+ begin
+  perform public.pitacco_marketplace_brand_edit_v2(a,(c->>'id')::uuid,next_revision,'Logo inválido','replace');
+  raise exception 'Unverified logo unexpectedly accepted';
+ exception when raise_exception then
+  if sqlerrm<>'Envio de logotipo indisponível' then raise; end if;
+ end;
+end $account_inventory_test$;
+reset role;
+select set_config('request.jwt.claim.sub','',true);
 
 rollback;

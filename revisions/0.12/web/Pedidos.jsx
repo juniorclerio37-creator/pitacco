@@ -1,3 +1,4 @@
+import {marketplaceOrderName} from './marketplaceOrderIdentity.mjs';
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Bike, CheckCircle2, ChevronDown, ChefHat, Clock3, ClipboardList, FileText, Plus, Printer, ShoppingBag, TrendingUp, Truck, UserRound, UtensilsCrossed} from 'lucide-react';
 import './pedidos.css';
@@ -185,7 +186,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   const changed=mobileNewAttentionStages(previous.entries,entries);
   if(changed.length)setMobileCollapsed(prev=>reopenMobileStages(prev,changed));
  },[mobileLayout,storeId,dailyOrders,stage,allReturns]);
- const filtered=useMemo(()=>dailyOrders.filter(o=>(mobileLayout|| (filter==='all'?(!terminal.has(stage(o))||(!popupLayout&&terminal.has(stage(o))&&['completed','cancelled'].includes(boardStage(o)))):boardStage(o)===filter))&&(!search||[number(o),o.receipt?.customer,o.receipt?.phone,...receiptItems(o.receipt).map(i=>i.name)].join(' ').toLowerCase().includes(search.toLowerCase()))),[dailyOrders,filter,search,stage,popupLayout,mobileLayout,badgeByOrder]);
+ const filtered=useMemo(()=>dailyOrders.filter(o=>(mobileLayout|| (filter==='all'?(!terminal.has(stage(o))||(!popupLayout&&terminal.has(stage(o))&&['completed','cancelled'].includes(boardStage(o)))):boardStage(o)===filter))&&(!search||[number(o),marketplaceOrderName(o),o.receipt?.customer,o.receipt?.phone,...receiptItems(o.receipt).map(i=>i.name)].join(' ').toLowerCase().includes(search.toLowerCase()))),[dailyOrders,filter,search,stage,popupLayout,mobileLayout,badgeByOrder]);
  const current=orders.find(o=>o.id===selected);
  const closeDetails=()=>{setSelected(null);setDecision(null)};
  const cancelPollId=decision?.status==='99food'&&decision.submitted?decision.id:null;
@@ -348,6 +349,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
        <small>{o.created_at?(businessDay(o.created_at)!==day?scheduledTime.format(new Date(o.created_at)):new Date(o.created_at).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'})):''}</small>
        <b className="pedidos-compact-total" title={o.receipt?.provider_merchant_rule_basis_kind?'Base financeira calculada, não é o total pago pelo cliente':undefined}>{brl(o.gross)}</b>
       </span>
+      {marketplaceOrderName(o)&&<span className="pedidos-compact-item" title={marketplaceOrderName(o)}><strong>{marketplaceOrderName(o)}</strong></span>}
       <span className="pedidos-compact-customer" title={o.receipt?.customer||'Cliente'}>{popupLayout&&<UserRound size={16} aria-hidden="true"/>}<span>{o.receipt?.customer||'Cliente'}</span></span>
       {firstItem&&<span className="pedidos-compact-item" title={items.map(i=>(i.quantity||1)+' × '+i.name).join(' · ')}>{popupLayout&&<UtensilsCrossed size={15} aria-hidden="true"/>}<span>{firstItem.quantity||1} × {firstItem.name}{items.length>1&&<small> +{items.length-1}</small>}</span></span>}
       {scheduleInfo(o)&&<span className="scheduled-order-info"><strong>{scheduleInfo(o).modality} agendada: {scheduleInfo(o).when}</strong>{o.status==='pending'&&<small>Aceite exclusivamente manual</small>}{o.status==='accepted'&&scheduleInfo(o).waiting&&<small>Pedido aceito · preparo a partir de {scheduleInfo(o).release}</small>}</span>}
@@ -421,7 +423,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   {selectedReturn&&<OwnReturnDialog key={selectedReturn.delivery_id} row={selectedReturn} client={client} onClose={()=>setReturnSelected(null)} onSaved={async()=>{await refreshReturns();setReturnSelected(null)}}/>}
   {current&&!returns.orderIds.has(current.id)&&<OrderDetails key={current.id} order={current} delivery={currentDelivery} number={number(current)}
    stage={stage(current)} stageLabel={stages.find(([id])=>id===stage(current))?.[1]||'Em andamento'}
-   platform={<PlatformIcon source={current.source}/>} origin={sourceLabel(current.source)||current.channel||'Loja'}
+   platform={<PlatformIcon source={current.source}/>} origin={[sourceLabel(current.source)||current.channel||'Loja',marketplaceOrderName(current)].filter(Boolean).join(' · ')}
    localizer={currentLocalizer} items={receiptItems(current.receipt)} modifiers={readableModifiers}
    deliveryBadge={<DeliveryBadge order={current} delivery={currentDelivery}/>}
    courierName={couriers.find(courier=>courier.id===currentDelivery?.courier_id)?.name}

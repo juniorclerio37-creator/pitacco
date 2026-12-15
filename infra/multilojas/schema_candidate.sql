@@ -552,3 +552,110 @@ begin
 end $import_food99$;
 revoke all on function pitacco_private.marketplace_import_99food_v2(uuid,text,text,text)
  from public,anon,authenticated,service_role;
+
+-- Integrate with the existing iFood completion transaction in rehearsal.
+-- The original function retains every provider/lease/payment/logistics check.
+-- Acquire the same advisory lock before checking whether the link is new.
+alter function public.pitacco_ifood_complete(uuid,uuid,jsonb,boolean) set schema pitacco_private;
+alter function pitacco_private.pitacco_ifood_complete(uuid,uuid,jsonb,boolean) rename to pitacco_ifood_complete_legacy_v2;
+revoke all on function pitacco_private.pitacco_ifood_complete_legacy_v2(uuid,uuid,jsonb,boolean)
+ from public,anon,authenticated,service_role;
+create function public.pitacco_ifood_complete(p_event uuid,p_lease uuid,p_order jsonb,p_test boolean)
+ returns void language plpgsql security definer set search_path='' as $ifood_complete_multilojas$
+declare
+ e pitacco_private.ifood_events%rowtype;
+ s uuid; o uuid; new_link boolean:=false; r jsonb;
+begin
+ if p_test is false and p_order is not null then
+  select * into e from pitacco_private.ifood_events where id=p_event and lease=p_lease and done_at is null for update;
+  if found then
+   select m.store_id into s from pitacco_private.ifood_merchants m
+    where m.merchant_id=e.merchant_id and m.enabled and not m.test_only;
+   if exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+    where store_id=s and provider='ifood' and enabled) then
+    perform pg_advisory_xact_lock(hashtextextended('ifood-order:'||e.order_id::text,0));
+    new_link:=not exists(select 1 from pitacco_private.ifood_order_links where external_id=e.order_id);
+   end if;
+  end if;
+ end if;
+ perform pitacco_private.pitacco_ifood_complete_legacy_v2(p_event,p_lease,p_order,p_test);
+ if new_link then
+  select l.order_id into o from pitacco_private.ifood_order_links l
+   where l.external_id=e.order_id and l.merchant_id=e.merchant_id;
+  if o is not null then
+   if not pitacco_private.marketplace_ifood_project_new_order_v2(p_event,o,s,e.merchant_id,e.order_id) then
+    raise exception 'iFood new order projection unavailable';
+   end if;
+   select receipt into r from public.orders where id=o and store_id=s;
+   -- These jobs belong only to the newly inserted order and are not visible
+   -- to a spooler until the transaction commits. Preserve sector/copy/payment.
+   update public.print_jobs j set receipt=coalesce(j.receipt,'{}'::jsonb)||
+    jsonb_build_object('marketplace_connection_id',r->'marketplace_connection_id','marketplace_identity',r->'marketplace_identity'),
+    receipt_text=(r->'marketplace_identity'->>'name')||chr(10)||coalesce(j.receipt_text,'')
+    where j.order_id=o and j.store_id=s;
+  end if;
+ end if;
+end $ifood_complete_multilojas$;
+revoke all on function public.pitacco_ifood_complete(uuid,uuid,jsonb,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_ifood_complete(uuid,uuid,jsonb,boolean) to service_role;
+
+-- Preserve the legacy 99Food pilot admission function and all its checks.
+-- This wrapper adds identity only for a newly admitted order in a rollout
+-- explicitly enabled for that store. It does NOT extend the pilot's scope.
+alter function pitacco_private.food99_production_admit(uuid,uuid,text,bigint,jsonb) rename to food99_production_admit_legacy_v2;
+revoke all on function pitacco_private.food99_production_admit_legacy_v2(uuid,uuid,text,bigint,jsonb) from public,anon,authenticated,service_role;
+create function pitacco_private.food99_production_admit(p_store uuid,p_request uuid,p_event_digest text,p_event_time bigint,p_receipt jsonb)
+ returns jsonb language plpgsql security invoker set search_path='' as $food99_admit_multilojas$
+declare result jsonb;
+begin
+ result:=pitacco_private.food99_production_admit_legacy_v2(p_store,p_request,p_event_digest,p_event_time,p_receipt);
+ if result->>'status'='admitted' and exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+  where store_id=p_store and provider='99food' and enabled) then
+  if not pitacco_private.marketplace_99food_project_new_order_v2(
+   (result->>'order_id')::uuid,p_store,p_receipt->>'provider_app_id',p_receipt->>'provider_app_shop_id',
+   p_receipt->>'provider_shop_id',p_receipt->>'external_order_id',p_request,p_event_digest) then
+   raise exception '99Food new order projection unavailable';
+  end if;
+ end if;
+ return result;
+end $food99_admit_multilojas$;
+revoke all on function pitacco_private.food99_production_admit(uuid,uuid,text,bigint,jsonb) from public,anon,authenticated,service_role;
+
+-- Read-only manager-facing inventory. Return null before provisioning,
+-- so installed legacy clients and stores are not treated as activated.
+create function public.pitacco_marketplace_accounts_v2(p_store uuid,p_provider text)
+ returns jsonb language plpgsql stable security definer set search_path='' as $accounts_read$
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501'; end if;
+ if p_provider not in ('ifood','99food') or p_provider is null then raise exception 'Canal inválido'; end if;
+ if not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+  where store_id=p_store and provider=p_provider) then return null; end if;
+ return coalesce((select jsonb_agg(jsonb_build_object('id',c.id,'store_id',c.store_id,
+  'provider',c.provider,'slot',c.slot,'state',c.state,'external_shop_id',c.external_shop_id,
+  'revision',r.revision,'name',r.name,'has_logo',r.logo_sha256 is not null) order by c.slot)
+ from pitacco_private.marketplace_connections_v2 c
+ left join pitacco_private.marketplace_brand_current_v2 cur on cur.connection_id=c.id
+ left join pitacco_private.marketplace_brand_revisions_v2 r on r.revision=cur.revision
+ where c.store_id=p_store and c.provider=p_provider and c.environment='production' and c.state<>'retired'),'[]'::jsonb);
+end $accounts_read$;
+revoke all on function public.pitacco_marketplace_accounts_v2(uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_marketplace_accounts_v2(uuid,text) to authenticated;
+
+-- Name/removal endpoint. No arbitrary logo hash or URL may be supplied by
+-- the manager. Physical upload remains a separate verified server workflow.
+create function public.pitacco_marketplace_brand_edit_v2(
+ p_store uuid,p_connection uuid,p_expected uuid,p_name text,p_logo_action text
+) returns uuid language plpgsql security definer set search_path='' as $brand_edit$
+declare c pitacco_private.marketplace_connections_v2%rowtype;
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501'; end if;
+ select * into c from pitacco_private.marketplace_connections_v2 where id=p_connection and store_id=p_store
+  and environment='production' and state in ('authorized','paused') for update;
+ if not found or not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+   where store_id=p_store and provider=c.provider) then raise exception 'Conta indisponível'; end if;
+ if p_logo_action is null or p_logo_action not in ('keep','remove') then raise exception 'Envio de logotipo indisponível'; end if;
+ if p_expected is null then raise exception 'Revisão obrigatória'; end if;
+ return pitacco_private.marketplace_brand_save_v2(p_store,p_connection,p_expected,p_name,p_logo_action,null);
+end $brand_edit$;
+revoke all on function public.pitacco_marketplace_brand_edit_v2(uuid,uuid,uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_marketplace_brand_edit_v2(uuid,uuid,uuid,text,text) to authenticated;
