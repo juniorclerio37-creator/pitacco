@@ -189,3 +189,65 @@ create policy marketplace_logos_no_direct_client_access_v2 on storage.objects
  as restrictive for all to anon,authenticated
  using (bucket_id <> 'pitacco-marketplace-logos')
  with check (bucket_id <> 'pitacco-marketplace-logos');
+
+-- Staged ingestion helper. Caller must verify the official event and persist
+-- the order in the same transaction before calling. No client grants.
+create function pitacco_private.marketplace_bind_order_v2(
+ p_order uuid,p_store uuid,p_provider text,p_environment text,
+ p_external_shop text,p_external_order text
+) returns jsonb language plpgsql security invoker set search_path='' as $bind_marketplace$
+declare
+ c pitacco_private.marketplace_connections_v2%rowtype;
+ o public.orders%rowtype;
+ old_identity pitacco_private.marketplace_order_identity_v2%rowtype;
+ chosen uuid;
+ result jsonb;
+begin
+ if p_provider is null or p_provider not in ('ifood','99food')
+  or p_environment is distinct from 'production'
+  or p_external_order is null or length(p_external_order) not between 1 and 200
+  or p_external_shop is null then
+  raise exception 'Invalid marketplace scope';
+ end if;
+ -- Brand saves and identity assignment use the same connection row lock.
+ select * into c from pitacco_private.marketplace_connections_v2
+ where store_id=p_store and provider=p_provider and environment=p_environment
+  and external_shop_id=p_external_shop for update;
+ if not found then raise exception 'Marketplace connection unavailable'; end if;
+ select * into o from public.orders where id=p_order and store_id=p_store
+  and source::text=p_provider for update;
+ if not found then raise exception 'Marketplace order scope mismatch'; end if;
+ if (o.receipt->>'external_order_id') is distinct from p_external_order
+  or (case when p_provider='ifood' then o.receipt->>'merchant_id'
+      else o.receipt->>'provider_shop_id' end) is distinct from p_external_shop
+  or (p_provider='99food' and (o.receipt->>'environment') is distinct from p_environment)
+  or (p_provider='ifood' and coalesce(o.receipt->>'environment','production')<>'production')
+  or coalesce(o.receipt->>'is_test','false') not in ('false','0')
+  or coalesce(o.receipt->>'test','false') not in ('false','0')
+  or coalesce(o.receipt->>'test_only','false') not in ('false','0')
+  or coalesce(o.receipt->>'provider_sandbox','false') not in ('false','0') then
+  raise exception 'Marketplace receipt scope mismatch';
+ end if;
+ select * into old_identity from pitacco_private.marketplace_order_identity_v2 where order_id=p_order;
+ if found then
+  if old_identity.connection_id<>c.id or old_identity.external_order_id<>p_external_order then
+   raise exception 'Marketplace historical identity conflict';
+  end if;
+  chosen:=old_identity.brand_revision;
+ else
+  if c.state<>'authorized' then raise exception 'Marketplace connection not active'; end if;
+  select revision into chosen from pitacco_private.marketplace_brand_current_v2 where connection_id=c.id;
+  if chosen is null then raise exception 'Marketplace brand unavailable'; end if;
+  insert into pitacco_private.marketplace_order_identity_v2
+   (order_id,connection_id,store_id,provider,environment,brand_revision,external_order_id)
+  values(p_order,c.id,c.store_id,c.provider,c.environment,chosen,p_external_order);
+ end if;
+ select jsonb_build_object('marketplace_connection_id',c.id,'marketplace_identity',
+   jsonb_build_object('connection_id',c.id,'provider',c.provider,'name',r.name,
+    'logo_revision',case when r.logo_sha256 is not null then r.revision else null end))
+ into result from pitacco_private.marketplace_brand_revisions_v2 r
+ where r.revision=chosen and r.connection_id=c.id;
+ return result;
+end $bind_marketplace$;
+revoke all on function pitacco_private.marketplace_bind_order_v2(uuid,uuid,text,text,text,text)
+ from public,anon,authenticated,service_role;
