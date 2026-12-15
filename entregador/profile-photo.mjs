@@ -32,3 +32,13 @@ export async function prepareCourierPhoto(file){
   throw Error("Não foi possível reduzir a foto. Escolha outra imagem.");
  }finally{URL.revokeObjectURL(url);}
 }
+
+export function photoControls({user,busy,loaded,exists}){
+ return {label:exists?"Trocar foto":loaded?"Adicionar foto":"Adicionar foto",
+ chooseDisabled:!user||!!busy,canRemove:!!user&&!busy&&!!loaded&&!!exists};
+}
+export function photoObjectMissing(error){
+ const code=String(error?.code||error?.error||"").toLowerCase();
+ const message=String(error?.message||"").trim().toLowerCase();
+ return ["nosuchkey","object_not_found"].includes(code)||/^(object not found|no such key|the resource was not found)$/.test(message);
+}
