@@ -14,9 +14,13 @@ from provider_writer import ProductionWriter
 from token_reader import read_token
 from token_renewal_host import mutation_token
 from order_actions import execute
+from shop_scope import LEGACY_SCOPE
 
 class Adapter:
-    def __init__(self,db,reader,writer,job):
+    def __init__(self,db,reader,writer,job,*,scope=LEGACY_SCOPE):
+        self.scope=scope
+        if any(getattr(x,'scope',LEGACY_SCOPE)!=scope for x in (db,reader,writer)):
+            raise ValueError('adapter_scope')
         self.db=db;self.reader=reader;self.writer=writer;self.job=job
         self.reserved=False
     def authorize(self,local,action,automatic):
@@ -42,7 +46,9 @@ class Adapter:
             return self.db.reconcile_cancel(local['receipt']['external_order_id'],local['request_id'],status,int(time.time())).get('status') in ('cancelled','duplicate')
         return self.db.commit(id,status)
 
-def cycle(db,reader,writer,*,enabled=False):
+def cycle(db,reader,writer,*,enabled=False,scope=LEGACY_SCOPE):
+    if any(getattr(x,'scope',LEGACY_SCOPE)!=scope for x in (db,reader,writer)):
+        raise ValueError('adapter_scope')
     p=db.preflight()
     if not enabled:return {"status":"checked","preflight":p}
     if p.get("enabled") is not True or p.get("orders_blocked")!="false" or p.get("plan_access")!="ready":
@@ -53,8 +59,8 @@ def cycle(db,reader,writer,*,enabled=False):
         job=db.next_action()
     if job is None:return {"status":"empty"}
     if job.get("action") not in ("confirm","ready","cancel"):return {"status":"review"}
-    return execute(job["local"],job["action"],Adapter(db,reader,writer,job),
-                   enabled=True,automatic=job["automatic"],reason_id=job.get("reason_id"),reason=job.get("reason"))
+    return execute(job["local"],job["action"],Adapter(db,reader,writer,job,scope=scope),
+                   enabled=True,automatic=job["automatic"],reason_id=job.get("reason_id"),reason=job.get("reason"),scope=scope)
 
 def main():
     parser=argparse.ArgumentParser()

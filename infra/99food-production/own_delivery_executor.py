@@ -8,12 +8,14 @@ import time
 from own_delivery_plan import plan_own_delivery, valid_uuid, confirmation
 from project_order import project
 from verify_event import exact_id
+from shop_scope import LEGACY_SCOPE
 
 
 def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
-                         enabled=False, code=None, clock=time.time):
+                         enabled=False, code=None, clock=time.time, scope=LEGACY_SCOPE):
     if enabled is not True:
         return {"status":"disabled"}
+    if getattr(adapter,"scope",LEGACY_SCOPE)!=scope:raise ValueError("adapter_scope")
     if not valid_uuid(delivery_id) or not valid_uuid(actor_id):
         raise ValueError("invalid_scope")
     if action not in ("dispatch","track","verify_code"):
@@ -21,14 +23,16 @@ def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
     state=adapter.load(delivery_id,actor_id,action)
     if not isinstance(state,dict) or state.get("delivery",{}).get("id")!=delivery_id:
         return {"status":"blocked"}
+    if scope!=LEGACY_SCOPE and (state.get("order",{}).get("receipt",{}).get("marketplace_connection_id")!=scope.connection_id or state["order"].get("store_id")!=scope.store_id):
+        return {"status":"blocked"}
     oid=exact_id(state["order"]["receipt"]["external_order_id"])
     start=clock()
     response=adapter.detail(oid)
     now=clock()
     if not 0<=now-start<=25:
         return {"status":"deferred"}
-    plan=plan_own_delivery(state,response,action,now=int(now),code=code)
-    before_status=project(response,oid)["provider_status"]
+    plan=plan_own_delivery(state,response,action,now=int(now),code=code,scope=scope)
+    before_status=project(response,oid,scope=scope)["provider_status"]
     # No request parameters (especially the PIN) are passed to journal methods.
     expected=state["order"]["receipt"]["provider_status"]
     reservation=adapter.reserve(delivery_id,actor_id,action,expected)
@@ -47,7 +51,7 @@ def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
     if action=="verify_code" and isinstance(ack,dict) and type(ack.get("errno")) is int and ack["errno"]==12040:
         try:
             start=clock()
-            current=project(adapter.detail(oid),oid)
+            current=project(adapter.detail(oid),oid,scope=scope)
             if 0<=clock()-start<=25 and current["mode"]=="own" and current["provider_status"]==before_status and before_status in (400,500) and expected in (400,500):
                 if adapter.reject_invalid_code(reservation,before_status,12040) is True:
                     return {"status":"invalid_code"}
@@ -66,9 +70,9 @@ def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
     try:
         start=clock()
         after=adapter.detail(oid)
-        if not 0<=clock()-start<=25 or confirmation(action,ack,after,oid)!="confirmed":
+        if not 0<=clock()-start<=25 or confirmation(action,ack,after,oid,scope=scope)!="confirmed":
             return {"status":"review"}
-        status=project(after,oid)["provider_status"]
+        status=project(after,oid,scope=scope)["provider_status"]
     except Exception:
         # Preserve positive acknowledgement for a later GET-only recovery.
         return {"status":"review"}
@@ -77,7 +81,7 @@ def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
     return {"status":"confirmed","provider_status":status}
 
 
-def recover_own_delivery(delivery_id, actor_id, adapter, *, enabled=False, clock=time.time):
+def recover_own_delivery(delivery_id, actor_id, adapter, *, enabled=False, clock=time.time, scope=LEGACY_SCOPE):
     """Recover only a durable positive PIN acknowledgement, using GET alone.
 
     The trusted adapter authenticates the actor and returns only a matching
@@ -85,12 +89,15 @@ def recover_own_delivery(delivery_id, actor_id, adapter, *, enabled=False, clock
     """
     if enabled is not True:
         return {"status":"disabled"}
+    if getattr(adapter,"scope",LEGACY_SCOPE)!=scope:raise ValueError("adapter_scope")
     if not valid_uuid(delivery_id) or not valid_uuid(actor_id):
         raise ValueError("invalid_scope")
     evidence=adapter.recovery_context(delivery_id,actor_id)
     if not isinstance(evidence,dict):
         return {"status":"blocked"}
     if evidence.get("delivery_id")!=delivery_id or evidence.get("actor_id")!=actor_id:
+        return {"status":"blocked"}
+    if scope!=LEGACY_SCOPE and (evidence.get("connection_id")!=scope.connection_id or evidence.get("store_id")!=scope.store_id):
         return {"status":"blocked"}
     if evidence.get("state")=="committed" and evidence.get("proof_confirmed") is True:
         return {"status":"confirmed","provider_status":600}
@@ -101,7 +108,7 @@ def recover_own_delivery(delivery_id, actor_id, adapter, *, enabled=False, clock
     try:
         oid=exact_id(evidence["external_order_id"])
         start=clock()
-        current=project(adapter.detail(oid),oid)
+        current=project(adapter.detail(oid),oid,scope=scope)
         if not 0<=clock()-start<=25 or current["mode"]!="own" or current["provider_status"]!=600:
             return {"status":"review"}
         if adapter.commit(evidence["id"],delivery_id,actor_id,"verify_code",600) is True:

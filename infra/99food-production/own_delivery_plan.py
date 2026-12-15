@@ -10,6 +10,7 @@ import re
 import uuid
 from project_order import project, request_id
 from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id
+from shop_scope import LEGACY_SCOPE
 
 DISPATCH = "/v1/order/selfdelivery/dispatch"
 TRACK = "/v1/order/selfdelivery/updateCourierTrack"
@@ -64,30 +65,31 @@ def coordinate(value, now):
     return dict(value)
 
 
-def plan_own_delivery(state, response, action, *, now, code=None):
+def plan_own_delivery(state, response, action, *, now, code=None, scope=LEGACY_SCOPE):
     require(epoch(now), "clock")
     o, d, c = state["order"], state["delivery"], state["courier"]
     r = o["receipt"]
     oid = exact_id(r["external_order_id"])
     require(all(valid_uuid(x.get("id")) for x in (o, d, c)), "local_id")
     require(state.get("authorized") is True and state.get("admitted") is True
-            and all(x.get("store_id") == APP_SHOP_ID for x in (o, d, c))
+            and all(x.get("store_id") == scope.store_id for x in (o, d, c))
             and d.get("order_id") == o["id"] and d.get("courier_id") == c["id"]
             and c.get("active") is True and c.get("fleet_type") == "propria"
             and o.get("source") == d.get("source") == "99food"
             and d.get("logistics_provider") == r.get("logistics") == "loja"
             and o.get("status") == "accepted" and o.get("preparation_status") == "ready"
-            and o.get("request_id") == request_id(oid)
+            and o.get("request_id") == request_id(oid,scope=scope)
             and r.get("environment") == "production"
             and (r.get("provider_app_id"), r.get("provider_shop_id"),
-                 r.get("provider_app_shop_id")) == (APP_ID, SHOP_ID, APP_SHOP_ID)
+                 r.get("provider_app_shop_id")) == (scope.app_id, scope.shop_id, scope.app_shop_id)
             and all(r.get(k) is False for k in ("is_test", "test", "provider_sandbox")),
             "local_scope")
+    require(scope==LEGACY_SCOPE or r.get("marketplace_connection_id")==scope.connection_id,"connection_scope")
     require(d.get("status") == "retirada" and state.get("custody_confirmed") is True
             and d.get("collected_at") is not None
             and d.get("delivery_code_verified_at") is None
             and state.get("return_active") is False, "custody")
-    p = project(response, oid)
+    p = project(response, oid,scope=scope)
     status = p["provider_status"]
     require(p["mode"] == "own" and not p["terminal"]
             and (status == r.get("provider_status") or (action in ("track","verify_code") and status in (400,500) and r.get("provider_status") in (400,500))), "provider_state")
@@ -120,7 +122,7 @@ def plan_own_delivery(state, response, action, *, now, code=None):
     return {"path": path, "params": params, "delivery_id": d["id"]}
 
 
-def confirmation(action, ack, after, oid):
+def confirmation(action, ack, after, oid, *, scope=LEGACY_SCOPE):
     """Classify a fresh official read after a single reserved POST.
 
     Do not interpret a timeout as an invalid PIN or success. GPS confirms
@@ -130,7 +132,7 @@ def confirmation(action, ack, after, oid):
         return "review"
     if action == "track":
         return "acknowledged"
-    p = project(after, oid)
+    p = project(after, oid,scope=scope)
     if p["mode"] != "own":
         return "review"
     if action == "dispatch" and p["provider_status"] in (400, 500):

@@ -5,6 +5,7 @@ import unicodedata
 from plan_event import plan_event
 from project_order import request_id
 from verify_event import decode_event, exact_id, reject_test_marker
+from shop_scope import LEGACY_SCOPE
 
 
 def rider_fields(event):
@@ -30,9 +31,11 @@ def persist_rider(db,oid,rid,ts,partner,observed,event):
     if result not in ("advance","duplicate","stale"):
         raise RuntimeError("rider_persistence_unconfirmed")
 
-def reconcile_partner(row, db, reader, *, enabled=False, clock=time.time):
+def reconcile_partner(row, db, reader, *, enabled=False, clock=time.time, scope=LEGACY_SCOPE):
     if enabled is not True or db.partner_enabled() is not True:
         return {"status": "disabled"}
+    if any(getattr(x,"scope",LEGACY_SCOPE)!=scope for x in (db,reader)):
+        raise ValueError("adapter_scope")
     if row.get("event_type") not in ("deliveryStatus","orderFinish"):
         return {"status": "unsupported"}
     event = decode_event(row["payload"])
@@ -42,9 +45,9 @@ def reconcile_partner(row, db, reader, *, enabled=False, clock=time.time):
     if type(ts) is not int or not 0 < ts <= 253402300799 or event.get("timestamp") != ts:
         raise ValueError("event_timestamp")
     oid = exact_id(row["order_id"])
-    rid = request_id(oid)
+    rid = request_id(oid,scope=scope)
     started = clock()
-    plan = plan_event(row, reader)
+    plan = plan_event(row, reader,scope=scope)
     observed = clock()
     if not 0 <= observed - started <= 25:
         return {"status": "deferred"}
@@ -74,12 +77,14 @@ def reconcile_partner(row, db, reader, *, enabled=False, clock=time.time):
     return {"status": result}
 
 
-def reconcile_queue(inbox, db, reader, *, clock=time.time):
+def reconcile_queue(inbox, db, reader, *, clock=time.time, scope=LEGACY_SCOPE):
+    if any(getattr(x,'scope',LEGACY_SCOPE)!=scope for x in (inbox,db,reader)):
+        raise ValueError('adapter_scope')
     row = inbox.pending_partner()
     if row is None:
         return {"status": "empty"}
     try:
-        result = reconcile_partner(row, db, reader, enabled=True, clock=clock)
+        result = reconcile_partner(row, db, reader, enabled=True, clock=clock,scope=scope)
     except (RuntimeError, OSError, TimeoutError):
         if not inbox.defer_partner(row["body_sha256"]):
             raise RuntimeError("retry_unconfirmed")

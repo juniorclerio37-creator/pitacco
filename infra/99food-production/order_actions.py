@@ -6,6 +6,7 @@ after a timeout or uncertain result. No default network transport is supplied.
 """
 from project_order import project, request_id, CANCELLED
 from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id
+from shop_scope import LEGACY_SCOPE
 
 REASONS={1010,1020,1030,1040,1050,1060,1070,1071,1072,1073,1074,1080}
 OWN_REASONS={1060,1071,1072}
@@ -35,21 +36,25 @@ def plan_action(p, action, reason_id=None, reason=None):
     return path,params
 
 
-def execute(local, action, adapter, *, enabled=False, automatic=False, reason_id=None, reason=None):
+def execute(local, action, adapter, *, enabled=False, automatic=False, reason_id=None, reason=None, scope=LEGACY_SCOPE):
     if enabled is not True:
         return {"status":"disabled"}
+    if getattr(adapter,"scope",LEGACY_SCOPE)!=scope:
+        raise ValueError("adapter_scope")
     r=local.get("receipt") or {}
     oid=exact_id(r.get("external_order_id"))
-    if (local.get("source")!="99food" or local.get("store_id")!=APP_SHOP_ID
-        or local.get("request_id")!=request_id(oid) or r.get("environment")!="production"
-        or r.get("provider_app_id")!=APP_ID or r.get("provider_shop_id")!=SHOP_ID
-        or r.get("provider_app_shop_id")!=APP_SHOP_ID
+    if (local.get("source")!="99food" or local.get("store_id")!=scope.store_id
+        or local.get("request_id")!=request_id(oid,scope=scope) or r.get("environment")!="production"
+        or r.get("provider_app_id")!=scope.app_id or r.get("provider_shop_id")!=scope.shop_id
+        or r.get("provider_app_shop_id")!=scope.app_shop_id
         or any(r.get(k) is not False for k in ("is_test","test","provider_sandbox"))):
         raise ValueError("local_scope")
+    if scope!=LEGACY_SCOPE and r.get("marketplace_connection_id")!=scope.connection_id:
+        raise ValueError("connection_scope")
     if automatic and action!="confirm": raise ValueError("automatic_action")
     if adapter.authorize(local,action,automatic) is not True:
         return {"status":"blocked"}
-    before=project(adapter.detail(oid),oid)
+    before=project(adapter.detail(oid),oid,scope=scope)
     if before["logistics"]!=r.get("logistics") or before["provider_status"]!=r.get("provider_status"):
         return {"status":"review"}
     if action=="confirm" and local.get("status")!="pending":
@@ -73,7 +78,7 @@ def execute(local, action, adapter, *, enabled=False, automatic=False, reason_id
     if adapter.record(reservation,"acknowledged",0) is not True:
         return {"status":"review"}
     try:
-        after=project(adapter.detail(oid),oid)
+        after=project(adapter.detail(oid),oid,scope=scope)
     except Exception:
         return {"status":"review"}
     status=after["provider_status"]

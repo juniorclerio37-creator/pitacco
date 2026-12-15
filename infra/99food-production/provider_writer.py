@@ -6,11 +6,13 @@ import ssl
 import urllib.request
 from provider_reader import BASE, NoRedirect, token_value, ProviderError
 from verify_event import exact_id, unique_object, invalid_constant
+from shop_scope import LEGACY_SCOPE
 
 PATHS=frozenset(("/v1/order/order/confirm","/v1/order/order/ready","/v1/order/order/cancel"))
 
 class ProductionWriter:
-    def __init__(self,read_token,opener=None,*,own_delivery_enabled=False,clock=None):
+    def __init__(self,read_token,opener=None,*,own_delivery_enabled=False,clock=None,scope=LEGACY_SCOPE):
+        self.scope=scope
         import time
         self.own_delivery_enabled=own_delivery_enabled is True
         self.clock=clock or time.time

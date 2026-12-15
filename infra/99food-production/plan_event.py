@@ -7,18 +7,20 @@ The result is a preview; not a write to public.orders or an ACK to 99Food.
 import hashlib
 import json
 from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, decode_event
+from shop_scope import LEGACY_SCOPE
 from project_order import project
 from partner_logistics import partner_status
 
 
-def plan_event(row, reader):
-    if row.get("app_id")!=APP_ID or row.get("app_shop_id")!=APP_SHOP_ID or row.get("shop_id")!=SHOP_ID:
+def plan_event(row, reader, *, scope=LEGACY_SCOPE):
+    if getattr(reader,'scope',LEGACY_SCOPE)!=scope:raise ValueError('reader_scope')
+    if row.get("app_id")!=scope.app_id or row.get("app_shop_id")!=scope.app_shop_id or row.get("shop_id")!=scope.shop_id:
         raise ValueError("event_scope")
     raw=row.get("payload")
     if not isinstance(raw,bytes) or hashlib.sha256(raw).hexdigest()!=row.get("body_sha256"):
         raise ValueError("event_integrity")
     event=decode_event(raw)
-    if exact_id(event.get("app_id"))!=APP_ID or event.get("app_shop_id")!=APP_SHOP_ID or event.get("type")!=row.get("event_type"):
+    if exact_id(event.get("app_id"))!=scope.app_id or event.get("app_shop_id")!=scope.app_shop_id or event.get("type")!=row.get("event_type"):
         raise ValueError("event_scope")
     kind=row["event_type"]
     if kind in ("shopStatus","autoOnlineResult"):
@@ -28,8 +30,8 @@ def plan_event(row, reader):
     if exact_id(event["data"]["order_id"])!=oid:
         raise ValueError("order_scope")
     response=reader.detail(oid)
-    projection=project(response,oid)
-    partner=partner_status(event,response) if kind=='deliveryStatus' else None
+    projection=project(response,oid,scope=scope)
+    partner=partner_status(event,response,scope=scope) if kind=='deliveryStatus' else None
     # Even a signed Ready event plus provider 400 does NOT prove a local
     # pickup. Terminal conflicts and financial effects require reconciliation.
     if projection["terminal"]:
