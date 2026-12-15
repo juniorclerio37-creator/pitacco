@@ -11,6 +11,7 @@ from database_adapter import Database
 from provider_reader import ProductionReader
 from provider_writer import ProductionWriter
 from token_renewal_host import mutation_token
+from multishop_courier_host import route_courier
 
 class Handler(BaseHTTPRequestHandler):
     server_version="Pitacco"
@@ -58,10 +59,14 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,OSError):
             self.reply(400,{"status":"invalid_request"});return
         try:
-            with mutation_token() as token:
+            if os.environ.get("PITACCO_99FOOD_MULTISHOP_COURIER_ENABLED")=="true":
                 status,result=handle(raw,self.headers.get("Authorization"),self.headers.get("apikey"),
-                    Database(),ProductionReader(lambda:token),
-                    ProductionWriter(lambda:token,own_delivery_enabled=True),enabled=True)
+                    None,None,None,enabled=True,resolve=route_courier)
+            else:
+                with mutation_token() as token:
+                    status,result=handle(raw,self.headers.get("Authorization"),self.headers.get("apikey"),
+                        Database(),ProductionReader(lambda:token),
+                        ProductionWriter(lambda:token,own_delivery_enabled=True),enabled=True)
         except Exception:
             status,result=503,{"status":"unavailable"}
         self.reply(status,result)

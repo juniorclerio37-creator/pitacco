@@ -86,8 +86,15 @@ class Handler(BaseHTTPRequestHandler):
             raw=self.rfile.read(int(length))
             if len(raw)!=int(length):return self.reply(400,1,"incomplete")
             if self.server.cutover is not None:
-                meta=verify(raw,signature,self.server.secret)
-                if meta["timestamp"]<self.server.cutover:
+                from verify_event import decode_event,exact_id,APP_ID,APP_SHOP_ID
+                candidate=decode_event(raw)
+                # Scoped ingress enforces its own per-account cutover before
+                # persistence. The legacy cutover must not reject other shops.
+                meta=(verify(raw,signature,self.server.secret)
+                      if not getattr(self.server.inbox,'scoped',None) or
+                      (exact_id(candidate.get('app_id'))==APP_ID and candidate.get('app_shop_id')==APP_SHOP_ID)
+                      else None)
+                if meta is not None and meta["timestamp"]<self.server.cutover:
                     return self.reply(409,1,"before cutover")
             evidence=self.server.inbox.record(raw,signature,self.server.secret)
             if evidence.get("recorded") is not True:raise RuntimeError("not durable")

@@ -44,7 +44,7 @@ def verify_actor(authorization,apikey,opener=None):
     except Exception:
         return None
 
-def handle(raw,authorization,apikey,db,reader,writer,*,enabled=False,auth=verify_actor):
+def handle(raw,authorization,apikey,db,reader,writer,*,enabled=False,auth=verify_actor,resolve=None):
     if enabled is not True:return 503,{"status":"disabled"}
     if not isinstance(raw,bytes) or not 1<=len(raw)<=512:return 400,{"status":"invalid_request"}
     try:
@@ -59,7 +59,10 @@ def handle(raw,authorization,apikey,db,reader,writer,*,enabled=False,auth=verify
     actor=auth(authorization,apikey)
     if not valid_uuid(actor):return 401,{"status":"denied"}
     try:
-        result=courier_code(data["delivery_id"],actor,db,reader,writer,enabled=True,code=code)
+        if resolve is None:
+            result=courier_code(data["delivery_id"],actor,db,reader,writer,enabled=True,code=code)
+        else:
+            result=resolve(data["delivery_id"],actor,code)
         status=result.get("status")
         if status=="blocked":return 403,{"status":"denied"}
         if status in ("ready","confirmed","invalid_code","disabled"):
