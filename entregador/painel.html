@@ -104,6 +104,7 @@ a.btn{text-decoration:none}
     <span id="availability">Carregando disponibilidade...</span>
     <span id="availableHelp">Sua loja organiza as entregas para você.</span>
   </div>
+  <section class="courier-today-strip" aria-label="Ganhos de hoje"><span>Ganhos hoje</span><strong id="homeTodayEarnings">—</strong></section>
   <section class="courier-dashboard-balances" aria-label="Resumo financeiro e entregas de hoje">
     <button class="balance-stat balance-stat--today" id="homeBalanceLink" type="button" aria-label="Abrir ganhos e saldo acumulado">
       <span class="balance-stat-icon" aria-hidden="true">▣</span>
@@ -129,6 +130,10 @@ a.btn{text-decoration:none}
   </section>
   <div class="dashboard-legacy-fields" aria-hidden="true">
     <strong id="active">—</strong><strong id="done">—</strong>
+  </div>
+  <div class="courier-ready-strip" role="status" aria-live="polite">
+    <span class="ready-strip-icon" aria-hidden="true">▣</span>
+    <div><strong id="readyOwnCount">Consultando pedidos prontos na loja…</strong><small>Somente entrega própria · todas as lojas autorizadas</small></div>
   </div>
   <nav class="delivery-bucket-nav" role="group" aria-label="Filtrar pedidos por etapa">
     <button type="button" data-order-bucket="coleta" class="delivery-bucket-btn" aria-pressed="true">
@@ -301,7 +306,7 @@ import {courierActionStage} from "./delivery-flow.mjs";
 import {ownReturnReasons,returnNavigation,splitCourierReturns,returnRouteReady,outstandingCollectedStops} from "./own-return-flow.mjs";
 import {arrivalProximity} from "./arrival-proximity.mjs";
 import {paymentSummaryPanel,courierCollectStep} from "./payment-ui.mjs";
-import {deliveryBucket,compactPaymentChip,safeFinishedToday,isNotificationDiagnostic} from "./compact-dashboard.mjs";
+import {deliveryBucket,compactPaymentChip,safeFinishedToday,isNotificationDiagnostic,readyOwnCountLabel,compactOrderMetrics} from "./compact-dashboard.mjs";
 import {pickupEquipmentReminderType,showPickupReminder} from "./pickup-reminder.mjs";
 import {showArrivalConfirmation,showDeliveryFinish,reconcileIfoodConfirmation} from "./delivery-confirmation.mjs";
 import {isMerchantIfoodDelivery,ifoodDispatchOutcome,recordDepartureAndDispatch,dispatchBeforeArrival} from "./ifood-departure.mjs";
@@ -619,6 +624,15 @@ let lastHistoryRequest=0;
 let earnPeriod="hoje", earnRequest=0, lastEarningsReport=null;
 let storeName="Minha loja", navProvider="google", navMode="address", assignedDeliveries=[];
 let orderBucket="coleta", finishedToday=[], historyReady=false;
+let readyCountRequest=0;
+async function loadReadyOwnCount(){
+ const ticket=++readyCountRequest;
+ try{
+  const {data,error}=await sb.rpc("pitacco_driver_ready_own_orders_count");
+  if(ticket!==readyCountRequest)return;
+  $("readyOwnCount").textContent=readyOwnCountLabel(error?null:data);
+ }catch{if(ticket===readyCountRequest)$("readyOwnCount").textContent=readyOwnCountLabel(null);}
+}
 let permittedStores=new Map();
 let assignmentAudio, assignmentBaseline, nativePushRegistered=false;
 let nativeTestPending=false, nativeTestTimeout=0;
@@ -773,6 +787,7 @@ function renderEarnings(report){
  $("earnRange").textContent=from&&to?(from===to?from:from+" – "+to):"Entregas concluídas";
  $("homeTodayBalance").textContent="A conferir";
  $("homeTodayCount").textContent=String(Number(report.today.count??0));
+ $("homeTodayEarnings").textContent=brl.format(numValue(report.today.amount));
  $("homeMonthBalance").textContent=brl.format(numValue(report.month.amount));
  $("miniToday").textContent="A conferir";
  renderOrderBucketCounts();
@@ -1496,7 +1511,8 @@ function card(d){
  identity.append(element("span","compact-customer",d.customer_name||"Cliente"));
  if(permittedStores.size>1)identity.append(element("small","compact-store","LOJA • "+(d.store_name||"Loja de origem")));
  if(d.notes)identity.append(element("small","compact-note-flag","• Observações no detalhe"));
- opener.append(source,identity);
+ const detailArrow=element("span","compact-detail-arrow","›");detailArrow.setAttribute("aria-hidden","true");
+ opener.append(source,identity,detailArrow);
  details.append(opener);
  const addressRow=element("div","card-address-row compact-address-row");
  addressRow.append(element("span","compact-address-pin","⌖"));
@@ -1510,6 +1526,12 @@ function card(d){
   addressRow.append(route);
  }
  details.append(addressRow);
+ const metrics=compactOrderMetrics(d,routeOrigins.get(d.store_id));
+ const metricRow=element("div","compact-order-metrics");
+ for(const [label,value,late] of [[metrics.late?"Atrasado":"Prazo",metrics.deadline,metrics.late],["Dist. em linha reta",metrics.distance,false],["Sua taxa",metrics.fee,false]]){
+  const metric=element("div","compact-order-metric"+(late?" metric-late":""));metric.append(element("small","",label),element("strong","",value));metricRow.append(metric);
+ }
+ details.append(metricRow);
  const payment=paymentOf(d);
  const paymentSlot=element("div","compact-card-payment");
  paymentSlot.append(compactPaymentChip(payment));
@@ -1800,6 +1822,7 @@ async function refreshSnapshot(){
  if(!document.querySelector(".app-view[data-view=rotas]")?.hidden)mountCourierMapIfNeeded();
  renderRouteSuggestions(normalCurrent);
  renderOrderBucket();
+ void loadReadyOwnCount();
  await Promise.all([loadEarnings(),loadSafeHistory()]);
 }
 let nativeFirebaseUnavailable=false;
