@@ -9,10 +9,11 @@ begin
  insert into public.stores(name) values('CI other store') returning id into other_store;
  insert into auth.users(id,email) values(manager,'manager-'||manager||'@example.invalid'),(actor,'courier-'||actor||'@example.invalid');
  insert into public.profiles(id,email,role) values(manager,'manager-'||manager||'@example.invalid','gestor'),(actor,'courier-'||actor||'@example.invalid','entregador') on conflict(id) do update set role=excluded.role;
- insert into public.store_members(store_id,user_id,role) values(s,manager,'gestor');
+ insert into public.store_members(store_id,user_id,role) values(s,manager,'gestor'),(other_store,manager,'gestor');
  insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by)
- select s,v.revision,'free',(now() at time zone 'America/Sao_Paulo')::date-1,x,manager
+ select fixture.store_id,v.revision,'free',(now() at time zone 'America/Sao_Paulo')::date-1,x,manager
  from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x
+ cross join (values(s),(other_store)) fixture(store_id)
  where v.revision='2026-11-24-v4' and x->>'code'='free';
  insert into public.couriers(user_id,name,fleet_type,store_id,active,available)
  values(actor,'CI courier','propria',s,true,true) returning id into c;
