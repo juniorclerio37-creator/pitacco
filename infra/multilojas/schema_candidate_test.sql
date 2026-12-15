@@ -355,4 +355,34 @@ begin
  end;
 end $food99_projection_test$;
 
+
+-- Exercise the actual authenticated request RPC, not a simulated counter.
+insert into auth.users(id,email) values('d4090000-0000-4000-8000-000000000099','multilojas-manager@example.invalid');
+insert into public.store_members(store_id,user_id,role)
+ values('d4090000-0000-4000-8000-000000000001','d4090000-0000-4000-8000-000000000099','gestor');
+update pitacco_private.ifood_control set merchant_linking=true;
+-- One existing connection already exists in the receipt test. Reserve two more.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','d4090000-0000-4000-8000-000000000099',true);
+do $ifood_capacity_test$
+declare
+ a uuid:='d4090000-0000-4000-8000-000000000001';
+ m1 uuid:='d4090000-0000-4000-8000-000000000003';
+ m2 uuid:='d4090000-0000-4000-8000-000000000004';
+ m3 uuid:='d4090000-0000-4000-8000-000000000005';
+ r1 uuid;
+begin
+ r1:=public.pitacco_ifood_central_request(a,m1);
+ assert public.pitacco_ifood_central_request(a,m2) is not null;
+ assert public.pitacco_ifood_central_request(a,m1)=r1;
+ begin
+  perform public.pitacco_ifood_central_request(a,m3);
+  raise exception 'Fourth combined iFood slot unexpectedly accepted';
+ exception when raise_exception then
+  if sqlerrm<>'Limite de contas iFood atingido' then raise; end if;
+ end;
+end $ifood_capacity_test$;
+reset role;
+select set_config('request.jwt.claim.sub','',true);
+
 rollback;
