@@ -60,3 +60,23 @@ export function safeFinishedToday(row,today){
  const key=Object.fromEntries(parts.map(p=>[p.type,p.value]));
  return key.year+"-"+key.month+"-"+key.day===today;
 }
+
+export function readyOwnCountLabel(value){
+ if(typeof value==="string"&&/^\d+$/.test(value))value=Number(value);
+ if(!Number.isSafeInteger(value)||value<0)return "Pedidos prontos na loja · indisponível";
+ return value===1?"1 pedido pronto na loja":value+" pedidos prontos na loja";
+}
+export function compactOrderMetrics(delivery,origin,now=Date.now()){
+ const due=Date.parse(delivery?.deliver_by);
+ const validNumber=v=>v!==null&&v!==undefined&&v!==""&&typeof v!=="boolean"&&Number.isFinite(Number(v));
+ const point=p=>validNumber(p?.latitude)&&validNumber(p?.longitude)&&Math.abs(Number(p.latitude))<=90&&Math.abs(Number(p.longitude))<=180&&(Number(p.latitude)!==0||Number(p.longitude)!==0);
+ let distance=null;
+ if(point(delivery)&&point(origin)){
+  const rad=Math.PI/180, a=Number(origin.latitude)*rad,b=Number(delivery.latitude)*rad;
+  const h=Math.sin((b-a)/2)**2+Math.cos(a)*Math.cos(b)*Math.sin((Number(delivery.longitude)-Number(origin.longitude))*rad/2)**2;
+  distance=6371*2*Math.asin(Math.sqrt(Math.min(1,Math.max(0,h))));
+ }
+ const fee=validNumber(delivery?.courier_payment)&&Number(delivery.courier_payment)>=0?money(delivery.courier_payment):"—";
+ return {late:Number.isFinite(due)&&due<=now,deadline:Number.isFinite(due)?new Intl.DateTimeFormat("pt-BR",{hour:"2-digit",minute:"2-digit",timeZone:"America/Sao_Paulo"}).format(new Date(due)):"—",
+ distance:distance===null?"—":new Intl.NumberFormat("pt-BR",{maximumFractionDigits:1}).format(distance)+" km",fee};
+}
