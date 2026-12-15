@@ -1,7 +1,7 @@
 import {isKitchenJob,kitchenReceiptRows} from './kitchenReceipt.mjs';
 import {receiptContact} from './receiptContact.mjs';
 import {scheduleInfo} from './scheduleInfo.mjs';
-import {clean,amount,cash,first,platformName,deliveryAddress,isPaid,collectionAtDelivery,voucherMethod,voucherLabel,terminalReminder,nonDeliveryReceipt,storeDeliveryAlert} from './approvedReceipt.mjs';
+import {clean,amount,cash,first,platformName,deliveryAddress,isPaid,collectionAtDelivery,voucherMethod,voucherLabel,terminalReminder,nonDeliveryReceipt,storeDeliveryAlert,marketplaceReceiptIdentity} from './approvedReceipt.mjs';
 import {receiptQrMatrix,receiptMenuMessage} from './receiptMenuQr.mjs';
 import {receiptLogoDimensions,monochromeLogo,drawReceiptPlatformMark} from './receiptBranding.mjs';
 export const receiptFontSize=value=>['small','medium','large'].includes(value)?value:'medium';
@@ -59,19 +59,20 @@ export function renderReceiptCanvas(job,width=80,opts={},makeCanvas=()=>document
   if(y+pad>16000)throw Error('Comanda de cozinha muito longa.');
   canvas.height=Math.ceil(y+pad);ctx.fillStyle='#fff';ctx.fillRect(0,0,w,canvas.height);for(const op of ops)op(ctx);return canvas;
  }
- if(opts.printLogo===true&&opts.logoImage){
+ const identity=marketplaceReceiptIdentity(job,opts),logoImage=identity.logoImage;
+ if(opts.printLogo===true&&logoImage){
   try{
-   const dims=receiptLogoDimensions(opts.logoImage.naturalWidth||opts.logoImage.width,opts.logoImage.naturalHeight||opts.logoImage.height,width,opts.logoSize);
-   const logo=monochromeLogo(opts.logoImage,dims,makeCanvas);
+   const dims=receiptLogoDimensions(logoImage.naturalWidth||logoImage.width,logoImage.naturalHeight||logoImage.height,width,opts.logoSize);
+   const logo=monochromeLogo(logoImage,dims,makeCanvas);
    if(logo){const top=y,left=Math.floor((w-logo.width)/2);ops.push(c=>c.drawImage(logo,left,top));y+=logo.height+10;}
   }catch{/* A missing or unreadable logo never blocks an order print. */}
  }
- const store=first(opts.storeName,r.store_name,r.company_name,r.store?.name);
+ const store=identity.name;
  if(store)lines(store.toUpperCase(),{size:base+9,bold:true,align:'center'});
  if(job.test===true)banner('TESTE DE IMPRESSÃO — SEM VALIDADE',base,true);
  if(job.manualCopy===true)banner('SEGUNDA VIA — REIMPRESSÃO MANUAL',base,true);
- const subtitle=first(r.store_tagline,r.store?.tagline);if(subtitle)lines(subtitle,{align:'center'});
- const shopPhone=first(opts.whatsapp,r.store_phone,r.store?.phone);if(shopPhone&&opts.showWhatsapp!==false)lines(shopPhone,{align:'center'});
+ const subtitle=identity.scoped?'':first(r.store_tagline,r.store?.tagline);if(subtitle)lines(subtitle,{align:'center'});
+ const shopPhone=identity.scoped?'':first(opts.whatsapp,r.store_phone,r.store?.phone);if(shopPhone&&opts.showWhatsapp!==false)lines(shopPhone,{align:'center'});
  const platform=platformName(first(r.platform,r.marketplace,r.source,job.platform,job.source));
  const number=platform==='Loja'?first(r.display_number,r.order_number,r.number,r.display_id,r.external_order_number,job.order_id?.slice(0,8)):first(r.external_order_number,r.marketplace_order_number,r.original_order_number,r.order_number,r.display_number,r.number,job.order_id?.slice(0,8));
  if(opts.platformIcon!==false){
@@ -135,7 +136,7 @@ export function renderReceiptCanvas(job,width=80,opts={},makeCanvas=()=>document
  else if(pay.state==='paid'){lines('Forma de pagamento: '+pay.method,{bold:true});banner(pay.online?'PAGO ONLINE':'PEDIDO PAGO',base+5,false);if(!nonDeliveryReceipt(r))lines('NÃO COBRAR NA ENTREGA',{bold:true,align:'center'})}
  else if(pay.state==='collect'){lines('Forma de pagamento: '+pay.method,{bold:true});banner('COBRAR NA ENTREGA',base+4,false);pair('Valor a cobrar:',cash(pay.due/100),true);if(pay.method==='Dinheiro'){if(pay.given!==null){pair('Cliente entregará:',cash(pay.given/100));banner('TROCO: '+cash(pay.change/100),base+5,false)}else lines(pay.invalidChange?'Conferir valor informado para troco.':'Troco não solicitado.',{bold:true})}else if(terminalReminder(pay.method))lines('LEVAR MAQUININHA',{bold:true,align:'center'})}
  else{lines('Forma de pagamento: '+pay.method);banner('PAGAMENTO A CONFERIR',base+3,false)}
- if(opts.menuQr===true&&opts.menuUrl){
+ if(!identity.scoped&&opts.menuQr===true&&opts.menuUrl){
   let matrix=null;try{matrix=receiptQrMatrix(opts.menuUrl)}catch{}
   if(matrix){
    rule();lines('PEÇA PELO NOSSO CARDÁPIO',{bold:true,align:'center',size:base+2});
