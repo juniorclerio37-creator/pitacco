@@ -34,7 +34,7 @@ begin
  insert into public.deliveries(store_id,order_id,customer_name,address,source,logistics_provider,status)
  values(s,o,'CI preparando','Rua Exemplo','proprio','loja','pendente');
  insert into public.orders(store_id,channel,gross,status,source,preparation_status,receipt)
- values(s,'Retirada',20,'accepted','proprio','ready','{"logistics":"retirada"}');
+ values(s,'Delivery próprio',20,'accepted','proprio','ready','{"logistics":"retirada"}');
  insert into public.orders(store_id,channel,gross,status,source,preparation_status,receipt)
  values(other_store,'Delivery próprio',20,'accepted','proprio','ready','{"logistics":"loja"}') returning id into o;
  insert into public.deliveries(store_id,order_id,customer_name,address,source,logistics_provider,status)
