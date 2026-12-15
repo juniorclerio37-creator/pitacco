@@ -237,3 +237,68 @@ class Database:
     def resolve_delivery_scope(self,delivery,actor):
         value=self.query("SELECT coalesce(pitacco_private.marketplace_99food_resolve_delivery_v2("+uid(delivery)+","+uid(actor)+"),'null'::jsonb)")
         return None if value is None else ShopScope(**value)
+
+class ScopedAdmissionDatabase:
+    """Private, explicitly bound intake adapter for the #409 rehearsal.
+
+    Deliberately does not expose the single-pilot action/own-logistics methods.
+    Production host workers must not use it until all mutation lanes have been
+    migrated and the per-connection operational rollout has been approved.
+    """
+    def __init__(self,scope,transport=None):
+        if not isinstance(scope,ShopScope) or scope.connection_id is None:
+            raise ValueError("explicit_connection_required")
+        self.scope=scope
+        self.transport=transport or Database()
+
+    def admission_privacy_ready(self):
+        return self.transport.admission_privacy_ready()
+
+    def admission_enabled(self):
+        s=self.scope
+        return self.transport.query(
+            "SELECT to_jsonb(pitacco_private.marketplace_99food_admission_ready_v2("
+            +uid(s.connection_id)+","+uid(s.store_id)+"))")
+
+    def admitted(self,order_id,request_id):
+        from verify_event import exact_id
+        from project_order import request_id as expected_request
+        oid=exact_id(order_id)
+        if request_id!=expected_request(oid,scope=self.scope):
+            return False
+        return self.transport.query(
+            "SELECT to_jsonb(exists(select 1 from pitacco_private.food99_production_admissions a "
+            "join pitacco_private.marketplace_order_identity_v2 x on x.order_id=a.order_id "
+            "and x.store_id=a.store_id and x.external_order_id=a.provider_order_id "
+            "where a.store_id="+uid(self.scope.store_id)+" and x.connection_id="+uid(self.scope.connection_id)
+            +" and a.provider_order_id='"+oid+"' and a.request_id="+uid(request_id)+"))")
+
+    def admit(self,store,request,digest,timestamp,receipt):
+        import base64
+        from project_order import request_id as expected_request
+        s=self.scope
+        if store!=s.store_id or not isinstance(digest,str) or not re.fullmatch("[a-f0-9]{64}",digest):
+            raise ValueError("invalid_scope")
+        if type(timestamp) is not int or not 0<timestamp<=253402300799:
+            raise ValueError("invalid_timestamp")
+        if not isinstance(receipt,dict) or any(k in receipt for k in ("marketplace_identity","marketplace_connection_id")):
+            raise ValueError("invalid_receipt")
+        if (receipt.get("provider_app_id"),receipt.get("provider_app_shop_id"),receipt.get("provider_shop_id"))!=s.provider_identity:
+            raise ValueError("receipt_scope")
+        if request!=expected_request(receipt.get("external_order_id"),scope=s):
+            raise ValueError("request_scope")
+        raw=json.dumps(receipt,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+        if not 0<len(raw)<=1048576:raise ValueError("invalid_receipt")
+        payload=base64.b64encode(raw).decode("ascii")
+        uid(s.connection_id);uid(store);uid(request)
+        if not re.fullmatch("[A-Za-z0-9+/=]+",payload):raise ValueError("invalid_payload")
+        script=(
+            "SELECT ("+ADMISSION_LOG_SAFE+") AS safe\n"
+            "\\gset\n\\if :safe\n"
+            "SELECT pitacco_private.marketplace_99food_admit_v2($1::uuid,$2::uuid,$3::uuid,$4::text,$5::bigint,convert_from(decode($6::text,'base64'),'UTF8')::jsonb)\n"
+            "\\bind '"+s.connection_id+"' '"+store+"' '"+request+"' '"+digest+"' '"+str(timestamp)+"' '"+payload+"'\n"
+            "\\g\n\\else\nSELECT jsonb_build_object('status','logging_blocked');\n\\endif\n"
+        )
+        result=self.transport._execute(script,private_admission=True)
+        if result=={"status":"logging_blocked"}:raise RuntimeError("database_payload_logging_not_safe")
+        return result

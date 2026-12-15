@@ -1112,3 +1112,16 @@ begin
  return jsonb_build_object('status','admitted','order_id',new_order);
 end $admit$;
 revoke all on function pitacco_private.marketplace_99food_admit_v2(uuid,uuid,uuid,text,bigint,jsonb) from public,anon,authenticated,service_role;
+
+create function pitacco_private.marketplace_99food_admission_ready_v2(p_connection uuid,p_store uuid)
+returns boolean language sql stable security invoker set search_path='' as $ready_admit$
+ select exists(
+  select 1 from pitacco_private.marketplace_connections_v2 c
+  join pitacco_private.marketplace_99food_scope_v2 s on s.connection_id=c.id and s.store_id=c.store_id
+  join pitacco_private.marketplace_99food_runtime_v2 rt on rt.connection_id=c.id
+  join pitacco_private.marketplace_intake_rollout_v2 ro on ro.store_id=c.store_id and ro.provider=c.provider
+  where c.id=p_connection and c.store_id=p_store and c.provider='99food' and c.environment='production'
+   and c.state='authorized' and s.enabled and ro.enabled and rt.admission_enabled
+ );
+$ready_admit$;
+revoke all on function pitacco_private.marketplace_99food_admission_ready_v2(uuid,uuid) from public,anon,authenticated,service_role;
