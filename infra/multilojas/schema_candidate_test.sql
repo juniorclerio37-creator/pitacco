@@ -282,4 +282,39 @@ begin
  assert not has_function_privilege('service_role','pitacco_private.marketplace_99food_intake_v2(uuid,uuid,text,text,text,text)','EXECUTE');
 end $food99_intake_test$;
 
+
+do $ifood_projection_test$
+declare
+ a uuid:='d4090000-0000-4000-8000-000000000001';
+ m uuid:='d4090000-0000-4000-8000-000000000002';
+ e uuid:=gen_random_uuid();
+ event_id uuid:=gen_random_uuid();
+ l uuid; o uuid; c uuid;
+begin
+ update pitacco_private.ifood_merchants set enabled=true where merchant_id=m;
+ assert public.pitacco_ifood_central_enqueue(event_id,m,e,'PLACED',now(),true);
+ select lease into l from public.pitacco_ifood_claim(event_id);
+ assert l is not null;
+ perform public.pitacco_ifood_complete(event_id,l,jsonb_build_object(
+  'external_order_id',e,'merchant_id',m,'total',20,'created_at',now(),
+  'display_number','1234','items','[]'::jsonb,'logistics','loja','address','Fixture'),false);
+ select order_id into o from pitacco_private.ifood_order_links where external_id=e and merchant_id=m;
+ assert o is not null;
+ begin
+  perform pitacco_private.marketplace_ifood_project_new_order_v2(gen_random_uuid(),o,a,m,e);
+  raise exception 'Missing durable event unexpectedly accepted';
+ exception when raise_exception then
+  if sqlerrm<>'iFood durable order link unavailable' then raise; end if;
+ end;
+ assert pitacco_private.marketplace_ifood_project_new_order_v2(event_id,o,a,m,e);
+ select id into c from pitacco_private.marketplace_connections_v2 where store_id=a
+  and provider='ifood' and environment='production' and slot=2;
+ assert exists(select 1 from public.orders where id=o and gross=20 and status='pending'
+  and receipt->>'marketplace_connection_id'=c::text
+  and receipt->'marketplace_identity'->>'name'='Marca B');
+ assert pitacco_private.marketplace_ifood_project_new_order_v2(event_id,o,a,m,e);
+ assert (select count(*) from pitacco_private.marketplace_order_identity_v2 where order_id=o)=1;
+ assert not has_function_privilege('authenticated','pitacco_private.marketplace_ifood_project_new_order_v2(uuid,uuid,uuid,uuid,uuid)','EXECUTE');
+end $ifood_projection_test$;
+
 rollback;
