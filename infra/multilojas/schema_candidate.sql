@@ -251,3 +251,39 @@ begin
 end $bind_marketplace$;
 revoke all on function pitacco_private.marketplace_bind_order_v2(uuid,uuid,text,text,text,text)
  from public,anon,authenticated,service_role;
+
+-- Staged iFood adapter. Disabled by default, including for stores with legacy
+-- production connections. Do not enable until the event/print pipeline audit.
+create table pitacco_private.marketplace_intake_rollout_v2 (
+ store_id uuid not null references public.stores(id),
+ provider text not null check(provider in ('ifood','99food')),
+ enabled boolean not null default false,
+ primary key(store_id,provider)
+);
+alter table pitacco_private.marketplace_intake_rollout_v2 enable row level security;
+revoke all on pitacco_private.marketplace_intake_rollout_v2 from public,anon,authenticated,service_role;
+
+-- Called only by the trusted iFood completion transaction, AFTER the existing
+-- event lease and merchant authorization checks. Never a browser endpoint.
+-- Returns the receipt projection; does not enqueue printing or alter finances.
+create function pitacco_private.marketplace_ifood_intake_v2(
+ p_order uuid,p_store uuid,p_merchant uuid,p_external_order uuid
+) returns jsonb language plpgsql security invoker set search_path='' as $ifood_intake$
+declare
+ result jsonb;
+begin
+ if not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+    where store_id=p_store and provider='ifood' and enabled) then
+  return null;
+ end if;
+ if not exists(select 1 from pitacco_private.ifood_merchants m
+    where m.store_id=p_store and m.merchant_id=p_merchant
+     and m.enabled and not m.test_only) then
+  raise exception 'iFood merchant authorization unavailable';
+ end if;
+ result:=pitacco_private.marketplace_bind_order_v2(p_order,p_store,'ifood','production',
+  p_merchant::text,p_external_order::text);
+ return result;
+end $ifood_intake$;
+revoke all on function pitacco_private.marketplace_ifood_intake_v2(uuid,uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;
