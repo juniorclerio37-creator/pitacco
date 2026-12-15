@@ -90,3 +90,91 @@ revoke all on function pitacco_private.marketplace_brand_revision_v2_guard() fro
 create trigger marketplace_brand_revision_v2_guard
  before update or delete on pitacco_private.marketplace_brand_revisions_v2
  for each row execute function pitacco_private.marketplace_brand_revision_v2_guard();
+
+-- Private metadata for a raster object independently validated and written by
+-- the future trusted storage adapter. This is NOT an upload endpoint.
+create table pitacco_private.marketplace_logo_assets_v2 (
+ connection_id uuid not null,
+ store_id uuid not null,
+ provider text not null,
+ environment text not null,
+ sha256 text not null check (sha256 ~ '^[a-f0-9]{64}$'),
+ mime text not null check (mime in ('image/png','image/jpeg','image/webp')),
+ size_bytes integer not null check (size_bytes between 1 and 5242880),
+ created_at timestamptz not null default now(),
+ primary key (connection_id,sha256),
+ foreign key (connection_id,store_id,provider,environment)
+ references pitacco_private.marketplace_connections_v2(id,store_id,provider,environment)
+);
+alter table pitacco_private.marketplace_logo_assets_v2 enable row level security;
+revoke all on pitacco_private.marketplace_logo_assets_v2 from public,anon,authenticated,service_role;
+create trigger marketplace_logo_asset_v2_guard
+ before update or delete on pitacco_private.marketplace_logo_assets_v2
+ for each row execute function pitacco_private.marketplace_brand_revision_v2_guard();
+
+create table pitacco_private.marketplace_brand_current_v2 (
+ connection_id uuid primary key,
+ store_id uuid not null,
+ provider text not null,
+ environment text not null,
+ revision uuid not null,
+ foreign key (revision,connection_id,store_id,provider,environment)
+ references pitacco_private.marketplace_brand_revisions_v2(revision,connection_id,store_id,provider,environment)
+);
+alter table pitacco_private.marketplace_brand_current_v2 enable row level security;
+revoke all on pitacco_private.marketplace_brand_current_v2 from public,anon,authenticated,service_role;
+
+-- Transactional compare-and-swap for the current revision. No public RPC, no
+-- SECURITY DEFINER, and no grants to API roles. The eventual adapter must
+-- verify the authenticated manager separately, and bind p_store to that scope.
+create function pitacco_private.marketplace_brand_save_v2(
+ p_store uuid,p_connection uuid,p_expected uuid,p_name text,p_logo_action text,p_logo_sha text
+) returns uuid language plpgsql security invoker set search_path='' as $$
+declare
+ c pitacco_private.marketplace_connections_v2%rowtype;
+ current_revision uuid;
+ old_sha text;
+ next_sha text;
+ next_revision uuid;
+begin
+ select * into c from pitacco_private.marketplace_connections_v2
+  where id=p_connection and store_id=p_store and state in ('authorized','paused')
+  for update;
+ if not found then raise exception 'Marketplace connection unavailable'; end if;
+ if p_name is null or length(btrim(p_name)) not between 1 and 200
+  or p_name<>btrim(p_name) or p_name ~ '[[:cntrl:]]' then
+  raise exception 'Invalid brand name';
+ end if;
+ select cur.revision,r.logo_sha256 into current_revision,old_sha
+  from pitacco_private.marketplace_brand_current_v2 cur
+  join pitacco_private.marketplace_brand_revisions_v2 r on r.revision=cur.revision
+  where cur.connection_id=c.id;
+ if current_revision is distinct from p_expected then raise exception 'Brand revision conflict'; end if;
+ case p_logo_action
+ when 'keep' then
+  if p_logo_sha is not null then raise exception 'Unexpected logo digest'; end if;
+  next_sha:=old_sha;
+ when 'remove' then
+  if p_logo_sha is not null then raise exception 'Unexpected logo digest'; end if;
+  next_sha:=null;
+ when 'replace' then
+  if p_logo_sha is null or not exists(
+   select 1 from pitacco_private.marketplace_logo_assets_v2 a
+    where a.connection_id=c.id and a.store_id=c.store_id and a.provider=c.provider
+     and a.environment=c.environment and a.sha256=p_logo_sha
+  ) then raise exception 'Verified logo unavailable'; end if;
+  next_sha:=p_logo_sha;
+ else raise exception 'Invalid logo action';
+ end case;
+ insert into pitacco_private.marketplace_brand_revisions_v2
+  (connection_id,store_id,provider,environment,name,logo_sha256)
+ values(c.id,c.store_id,c.provider,c.environment,p_name,next_sha)
+ returning revision into next_revision;
+ insert into pitacco_private.marketplace_brand_current_v2
+  (connection_id,store_id,provider,environment,revision)
+ values(c.id,c.store_id,c.provider,c.environment,next_revision)
+ on conflict(connection_id) do update set revision=excluded.revision;
+ return next_revision;
+end $$;
+revoke all on function pitacco_private.marketplace_brand_save_v2(uuid,uuid,uuid,text,text,text)
+ from public,anon,authenticated,service_role;
