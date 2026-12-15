@@ -1087,15 +1087,18 @@ async function ifoodDriverAction(delivery,action,code){
 }
 let storeArrivalReady=false;
 let groupPickupBusy=false;
+// Only explicit missing-RPC evidence permits compatibility with the old backend.
+// Once the grouped backend is observed, a transient failure never re-enables legacy actions.
+let pickupBackendMode='unknown',pickupBackendReady=false;
 let queueReturnEligible=new Set();
 const queueReturnRequests=new Map();
 const currentPickupRows=()=>splitCourierReturns(assignedDeliveries,ownReturnRows).ordinary;
-const pickupBucket=d=>pickupStage(d)?"coleta":deliveryBucket(d);
+const pickupBucket=d=>pickupBackendMode!=="legacy"&&pickupStage(d)?"coleta":deliveryBucket(d);
 function pickupNumber(d){
  return String(orderCardBadges.get(d.id)?.public_number||"Pedido sem número");
 }
 async function returnIndividualToQueue(d){
- if(busy||groupPickupBusy||checkingPickupPayment||preparingRouteDeparture||!storeArrivalReady||!ownReturnsReady)return;
+ if(busy||groupPickupBusy||checkingPickupPayment||preparingRouteDeparture||!pickupBackendReady||!storeArrivalReady||!ownReturnsReady)return;
  if(!queueReturnEligible.has(d.id))return;
  if(!window.confirm("Devolver à fila? Pedido #"+pickupNumber(d)+". Este pedido ficará disponível para outro entregador. Caso não seja alocado, você poderá recebê-lo novamente após concluir suas entregas atuais."))return;
  groupPickupBusy=true;renderOrderBucket();
@@ -1114,13 +1117,13 @@ async function returnIndividualToQueue(d){
  finally{groupPickupBusy=false;renderOrderBucket();}
 }
 async function runPickupGroup(plan){
- if(busy||groupPickupBusy||checkingPickupPayment||preparingRouteDeparture||!storeArrivalReady||!ownReturnsReady)return;
+ if(busy||groupPickupBusy||checkingPickupPayment||preparingRouteDeparture||!pickupBackendReady||!storeArrivalReady||!ownReturnsReady)return;
  const action={store_arrive:"Confirma que chegou à loja para",collect:"Confirma que recebeu fisicamente",depart:"Confirma a saída da loja com"}[plan.stage];
  if(!action||!window.confirm(action+" "+plan.deliveryIds.length+" pedido(s)?"))return;
  groupPickupBusy=true;renderOrderBucket();
  try{
   await refresh(true);
-  if(!storeArrivalReady||!ownReturnsReady||!pickupPlanStillCurrent(plan,currentPickupRows()))throw Error("O grupo mudou. Confira os pedidos e confirme novamente.");
+  if(!pickupBackendReady||!storeArrivalReady||!ownReturnsReady||!pickupPlanStillCurrent(plan,currentPickupRows()))throw Error("O grupo mudou. Confira os pedidos e confirme novamente.");
   const args={p_store:plan.storeId,p_courier:plan.courierId,p_deliveries:plan.deliveryIds};
   if(plan.stage==="store_arrive"){
    const {error}=await sb.rpc("pitacco_driver_store_arrive_group",args);
@@ -1171,9 +1174,9 @@ function renderPickupGroup(plan){
  for(const d of plan.deliveries)group.append(card(d));
  const label={store_arrive:"Cheguei à loja",collect:"Coletar pedidos",depart:"Sair para entrega"}[plan.stage];
  const actions=element("div","actions");
- actions.append(createAction(label,"primary",()=>runPickupGroup(plan),groupPickupBusy||busy||!storeArrivalReady||!ownReturnsReady));
+ actions.append(createAction(label,"primary",()=>runPickupGroup(plan),groupPickupBusy||busy||!pickupBackendReady||!storeArrivalReady||!ownReturnsReady));
  group.append(actions);
- if(!storeArrivalReady||!ownReturnsReady)group.append(element("p","compact-arrival-notice","Atualize a lista para confirmar esta etapa."));
+ if(!pickupBackendReady||!storeArrivalReady||!ownReturnsReady)group.append(element("p","compact-arrival-notice","Atualize a lista para confirmar esta etapa."));
  return group;
 }
 async function markStoreArrival(d){
@@ -1706,7 +1709,7 @@ function card(d){
  // O cartão exibe somente a ação que corresponde à etapa atual.
  const stage=courierActionStage(d);
  const actions=element("div","actions");
- const grouped=Boolean(pickupStage(d));
+ const grouped=pickupBackendMode!=="legacy"&&Boolean(pickupStage(d));
  if(grouped){
   const stageLabel={store_arrive:"Aguardando chegada à loja",collect:"Chegada registrada",depart:"Coletado"}[pickupStage(d)];
   stageExtras.append(element("p","compact-arrival-notice",stageLabel));
@@ -1829,7 +1832,7 @@ function renderOrderBucket(){
   return;
  }
  for(const row of visibleReturns)target.append(ownReturnCard(row));
- if(orderBucket==="coleta"){
+ if(orderBucket==="coleta"&&pickupBackendMode!=="legacy"){
   const groups=pickupGroups(selected);
   for(const group of groups)target.append(renderPickupGroup(group));
   for(const delivery of selected.filter(d=>!pickupStage(d)).slice(0,50))target.append(card(delivery));
@@ -1980,7 +1983,11 @@ async function refreshSnapshot(){
    ?paymentsResult.data.filter(x=>x?.delivery_id).map(x=>[x.delivery_id,x.payment]):[]);
  list.sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
  storeArrivalReady=!storeArrivalResult?.error&&Array.isArray(storeArrivalResult?.data);
- queueReturnEligible=new Set(!queueEligibleResult?.error&&Array.isArray(queueEligibleResult?.data)?queueEligibleResult.data.map(row=>row.delivery_id):[]);
+ pickupBackendReady=!queueEligibleResult?.error&&Array.isArray(queueEligibleResult?.data);
+ if(pickupBackendReady)pickupBackendMode="group";
+ else if(pickupBackendMode!=="group"&&["PGRST202","42883"].includes(queueEligibleResult?.error?.code))pickupBackendMode="legacy";
+ else if(pickupBackendMode!=="group")pickupBackendMode="unknown";
+ queueReturnEligible=new Set(pickupBackendReady?queueEligibleResult.data.map(row=>row.delivery_id):[]);
  const storeArrivals=new Map(storeArrivalReady?storeArrivalResult.data.map(a=>[a.delivery_id,a.arrived_at]):[]);
  const current=list.filter(d=>!["entregue","cancelada"].includes(d.status)&&!isNotificationDiagnostic(d))
   .map(d=>({...d,store_arrived_at:storeArrivals.get(d.id)||null,store_name:permittedStores.get(d.store_id)||"Loja de origem"}));
