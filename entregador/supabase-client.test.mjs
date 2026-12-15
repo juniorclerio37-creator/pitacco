@@ -20,12 +20,12 @@ test('uses internal email alias and password, never public signup or SMS',async(
  const client=createDriverAuth(db);
  await client.signIn('(21) 99999-1234','secret');
  assert.deepEqual(params,{email:await courierEmailAlias('+5521999991234'),password:'secret'});
- assert.deepEqual(await client.myCourierRecords(),[{id:'c1'}]);
+ assert.deepEqual(await client.myCourierRecords(),[{id:'c1',user_id:'u1'}]);
  assert.deepEqual(await client.myDeliveries(['c1']),[{id:'d1'}]);
  assert.deepEqual(await client.myDeliveries([]),[]);
 });
 test('rejects invalid credentials without exposing provider details',async()=>{
- const client=createDriverAuth({auth:{signInWithPassword:async()=>({error:new Error('provider details')})}});
+ const client=createDriverAuth({auth:{signInWithPassword:async()=>({error:Object.assign(new Error('provider details'),{code:'invalid_credentials'})})}});
  await assert.rejects(()=>client.signIn('21999991234','bad'),/Celular ou senha inválidos/);
 });
 
