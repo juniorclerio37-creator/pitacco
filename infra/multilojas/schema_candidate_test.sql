@@ -657,4 +657,73 @@ begin
  assert not has_function_privilege('authenticated','pitacco_private.marketplace_99food_resolve_delivery_v2(uuid,uuid)','EXECUTE');
 end $scoped_route_test$;
 
+
+do $scoped_admission_rehearsal$
+declare
+ a uuid:='d4090000-0000-4000-8000-000000000001';
+ u uuid:='d4090000-0000-4000-8000-000000000099';
+ c uuid; i integer; r jsonb; n jsonb; result jsonb; q uuid; o uuid; rev text; terms jsonb;
+ ts bigint:=floor(extract(epoch from clock_timestamp()))::bigint;
+ base jsonb:='{"source":"99food","environment":"production","is_test":false,"test":false,"provider_sandbox":false,"provider_app_id":"5764607618813790295","provider_shop_id":"5764608224175853542","provider_app_shop_id":"8732707e-e0e4-47af-b930-3e7d2d9042b9","external_order_id":"9000000000000000001","display_number":"12","external_order_number":"12","provider_status":100,"logistics":"loja","customer":"Cliente sintético","address":"Endereço sintético","provider_dispatch":{"latitude":-22.74,"longitude":-43.42},"items":[{"name":"Item","quantity":2,"unit_price":14,"total":30,"modifiers":[{"name":"Complemento","quantity":1,"unit_price":1,"total":2,"modifiers":[]}]}],"subtotal":30,"discount":0,"delivery_fee_customer":3,"provider_service_fee":1.5,"total":34.5,"payment":"CASH","payment_status":"pending","payment_on_delivery":true,"collect_on_delivery":true,"amount_to_collect":34.5,"change_for":50,"provider_payment_review":false,"provider_settlement_unverified":true}'::jsonb;
+begin
+ select revision into rev from public.pitacco_plan_catalog_signal where singleton;
+ select x into terms from pitacco_private.plan_catalog_versions v0 cross join lateral jsonb_array_elements(v0.plans) x where v0.revision=rev and x->>'code'='free';
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by)
+ values(a,rev,'free',(now() at time zone 'America/Sao_Paulo')::date-7,terms,u);
+ for i in 1..3 loop
+  select id into c from pitacco_private.marketplace_connections_v2 where store_id=a and provider='99food' and environment='production' and slot=i;
+  if i<>2 then
+   perform pitacco_private.marketplace_99food_stage_verified_v2(a,c,'9000000000000000010','fixture-admission-'||i,
+    (9000000000000000000+i)::text,'Marca ensaio '||i);
+  end if;
+  update pitacco_private.marketplace_99food_scope_v2 set enabled=true where connection_id=c;
+  insert into pitacco_private.marketplace_99food_runtime_v2(connection_id,cutover_at) values(c,now()-interval '1 minute');
+  select base||jsonb_build_object('provider_app_id',s.app_id,'provider_shop_id',m.external_shop_id,
+   'provider_app_shop_id',s.app_shop_id,'external_order_id',(9000000000000000100+i)::text)
+   into r from pitacco_private.marketplace_99food_scope_v2 s join pitacco_private.marketplace_connections_v2 m on m.id=s.connection_id where s.connection_id=c;
+  q:=gen_random_uuid();
+  begin
+   perform pitacco_private.marketplace_99food_admit_v2(c,a,q,repeat(i::text,64),ts,r);
+   raise exception 'Disabled scoped admission unexpectedly accepted';
+  exception when raise_exception then if sqlerrm<>'99FOOD_SCOPED_ADMISSION_DISABLED' then raise;end if;end;
+  update pitacco_private.marketplace_99food_runtime_v2 set admission_enabled=true where connection_id=c;
+  begin
+   perform pitacco_private.marketplace_99food_admit_v2(c,a,q,repeat(i::text,64),ts,r||'{"provider_shop_id":"1"}'::jsonb);
+   raise exception 'Wrong shop unexpectedly admitted';
+  exception when raise_exception then if sqlerrm<>'99FOOD_PRODUCTION_RECEIPT' then raise;end if;end;
+  begin
+   perform pitacco_private.marketplace_99food_admit_v2(c,a,q,repeat(i::text,64),ts,r||'{"amount_to_collect":1}'::jsonb);
+   raise exception 'Wrong payment unexpectedly admitted';
+  exception when raise_exception then if sqlerrm<>'99FOOD_PRODUCTION_PAYMENT' then raise;end if;end;
+  result:=pitacco_private.marketplace_99food_admit_v2(c,a,q,repeat(i::text,64),ts,r);
+  assert result->>'status'='admitted';
+  o:=(result->>'order_id')::uuid;
+  assert (select gross=34.5 and status='pending' and receipt->>'marketplace_connection_id'=c::text from public.orders where id=o);
+  assert pitacco_private.marketplace_99food_admit_v2(c,a,q,repeat(i::text,64),ts,r)->>'status'='duplicate';
+  assert not exists(select 1 from public.deliveries where order_id=o);
+  assert not exists(select 1 from public.print_jobs where order_id=o);
+  if i=3 then
+   begin
+    perform pitacco_private.marketplace_99food_admit_v2(c,a,gen_random_uuid(),repeat('f',64),ts,r||'{"external_order_id":"9000000000000000101"}'::jsonb);
+    raise exception 'Cross-account duplicate unexpectedly accepted';
+   exception when raise_exception then if sqlerrm<>'99FOOD_PRODUCTION_REQUEST_CONFLICT' then raise;end if;end;
+   n:=(r-'provider_dispatch'-'change_for')||'{"logistics":"marketplace","external_order_id":"9000000000000000022","display_number":"22","external_order_number":"22","address":"","items":[{"name":"Produto","quantity":1,"unit_price":39.90,"total":39.90,"modifiers":[]}],"subtotal":39.90,"discount":19.95,"delivery_fee_discount":4.99,"provider_store_charged_delivery":4.99,"provider_merchant_rule_basis":9.97,"provider_merchant_rule_basis_kind":"products_minus_item_and_delivery_discounts_minus_store_freight","provider_customer_total_unknown":true,"provider_customer_total":null,"total":null,"payment":"PIX","payment_status":"paid","payment_online":true,"amount_to_collect":0,"collect_on_delivery":false,"payment_on_delivery":false}'::jsonb;
+   n:=n||'{"external_order_id":"9000000000000000199"}'::jsonb;
+   begin
+    perform pitacco_private.marketplace_99food_admit_v2(c,a,gen_random_uuid(),repeat('f',64),ts,n);
+    raise exception 'Native gate bypassed';
+   exception when raise_exception then if sqlerrm<>'99FOOD_NATIVE_ADMISSION_DISABLED' then raise;end if;end;
+   update pitacco_private.marketplace_99food_runtime_v2 set native_enabled=true where connection_id=c;
+   result:=pitacco_private.marketplace_99food_admit_v2(c,a,gen_random_uuid(),repeat('f',64),ts,n);
+   o:=(result->>'order_id')::uuid;
+   assert (select gross=9.97 and receipt->'total'='null'::jsonb and receipt->'amount_to_collect'='0'::jsonb from public.orders where id=o);
+   assert (select pitacco_private.commission_product_base_by_source('99food',receipt)=997 from public.orders where id=o);
+   update pitacco_private.marketplace_99food_scope_v2 set enabled=false where connection_id=c;
+   assert (select pitacco_private.commission_product_base_by_source('99food',receipt)=997 from public.orders where id=o);
+  end if;
+ end loop;
+ assert (select count(*) from public.orders where store_id=a and receipt->>'external_order_id' in ('9000000000000000101','9000000000000000102','9000000000000000103'))=3;
+ assert not has_function_privilege('authenticated','pitacco_private.marketplace_99food_admit_v2(uuid,uuid,uuid,text,bigint,jsonb)','EXECUTE');
+end $scoped_admission_rehearsal$;
+
 rollback;

@@ -925,3 +925,190 @@ returns jsonb language sql stable security invoker set search_path='' as $scope_
   and d.source='99food' and d.logistics_provider='loja';
 $scope_delivery$;
 revoke all on function pitacco_private.marketplace_99food_resolve_delivery_v2(uuid,uuid) from public,anon,authenticated,service_role;
+
+-- Rehearsal of the actual scoped admission transaction. Every new runtime
+-- binding is disabled; no host service is switched to this API by this file.
+-- Keep the legacy store/order uniqueness until every downstream SQL lookup
+-- is audited. Conflicting provider order IDs are rejected, not merged.
+create table pitacco_private.marketplace_99food_runtime_v2 (
+ connection_id uuid primary key references pitacco_private.marketplace_99food_scope_v2(connection_id),
+ admission_enabled boolean not null default false,
+ native_enabled boolean not null default false,
+ cutover_at timestamptz not null default clock_timestamp()
+);
+alter table pitacco_private.marketplace_99food_runtime_v2 enable row level security;
+revoke all on pitacco_private.marketplace_99food_runtime_v2 from public,anon,authenticated,service_role;
+
+-- The money formula is unchanged. Historical scoped receipts use the exact
+-- registered tuple even if an account is later paused. The admission gate
+-- independently verifies active authorization and the store's plan.
+create or replace function pitacco_private.food99_native_financial_basis(p_receipt jsonb)
+returns bigint language plpgsql stable set search_path='' as $native$
+declare subtotal numeric; discounts numeric; freight_discount numeric; freight numeric; basis numeric;
+begin
+ if p_receipt->>'source' is distinct from '99food'
+ or p_receipt->>'environment' is distinct from 'production'
+ or p_receipt->>'logistics' is distinct from 'marketplace'
+
+ or not coalesce((
+  (not (p_receipt?'marketplace_connection_id')
+   and p_receipt->>'provider_app_id'='5764607618813790295'
+   and p_receipt->>'provider_shop_id'='5764608224175853542'
+   and p_receipt->>'provider_app_shop_id'='8732707e-e0e4-47af-b930-3e7d2d9042b9')
+  or exists(select 1 from pitacco_private.marketplace_99food_scope_v2 s
+   join pitacco_private.marketplace_connections_v2 c on c.id=s.connection_id
+   where c.id::text=p_receipt->>'marketplace_connection_id' and c.provider='99food' and c.environment='production'
+    and s.app_id=p_receipt->>'provider_app_id' and s.app_shop_id=p_receipt->>'provider_app_shop_id'
+    and c.external_shop_id=p_receipt->>'provider_shop_id')
+ ),false)
+ or p_receipt->'is_test' is distinct from 'false'::jsonb
+ or p_receipt->'test' is distinct from 'false'::jsonb
+ or p_receipt->'provider_sandbox' is distinct from 'false'::jsonb
+ or p_receipt->>'provider_merchant_rule_basis_kind' is distinct from 'products_minus_item_and_delivery_discounts_minus_store_freight'
+ or pitacco_private.commission_product_base(p_receipt) is null
+ or coalesce(p_receipt->>'delivery_fee_discount','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ or coalesce(p_receipt->>'provider_store_charged_delivery','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ or coalesce(p_receipt->>'provider_merchant_rule_basis','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ then return null;end if;
+ subtotal:=(p_receipt->>'subtotal')::numeric;
+ discounts:=(p_receipt->>'discount')::numeric;
+ freight_discount:=(p_receipt->>'delivery_fee_discount')::numeric;
+ freight:=(p_receipt->>'provider_store_charged_delivery')::numeric;
+ basis:=greatest(0,subtotal-discounts-freight_discount-freight);
+ if (p_receipt->>'provider_merchant_rule_basis')::numeric<>basis then return null;end if;
+ return round(basis*100)::bigint;
+end $native$;
+revoke all on function pitacco_private.food99_native_financial_basis(jsonb) from public,anon,authenticated,service_role;
+-- The source dispatcher now calls a STABLE registry lookup rather than a
+-- purely IMMUTABLE function. Review expression-index dependencies at cutover.
+alter function pitacco_private.commission_product_base_by_source(text,jsonb) stable;
+
+create function pitacco_private.marketplace_99food_admit_v2(
+ p_connection uuid,p_store uuid,p_request uuid,p_event_digest text,p_event_time bigint,p_receipt jsonb
+) returns jsonb language plpgsql security invoker set search_path='' as $admit$
+declare
+ oid text; existing public.orders%rowtype; prev pitacco_private.food99_production_admissions%rowtype;
+ total numeric; subtotal numeric; freight numeric; service numeric; collect numeric;
+ pay jsonb; new_order uuid; cutoff timestamptz; native boolean; basis bigint;
+ scope_app text; scope_app_shop text; scope_shop text; native_enabled boolean; projection jsonb;
+begin
+
+ select s.app_id,s.app_shop_id,c.external_shop_id,rt.cutover_at,rt.native_enabled
+ into scope_app,scope_app_shop,scope_shop,cutoff,native_enabled
+ from pitacco_private.marketplace_connections_v2 c
+ join pitacco_private.marketplace_99food_scope_v2 s on s.connection_id=c.id and s.store_id=c.store_id
+ join pitacco_private.marketplace_99food_runtime_v2 rt on rt.connection_id=c.id
+ join pitacco_private.marketplace_intake_rollout_v2 ro on ro.store_id=c.store_id and ro.provider=c.provider
+ where c.id=p_connection and c.store_id=p_store and c.provider='99food' and c.environment='production'
+  and c.state='authorized' and s.enabled and ro.enabled and rt.admission_enabled
+ for update of c for share of s,rt,ro;
+ if not found then raise exception '99FOOD_SCOPED_ADMISSION_DISABLED';end if;
+ -- Reject caller-chosen brand snapshots; the private binding creates them.
+ if p_receipt?'marketplace_identity' or p_receipt?'marketplace_connection_id' then
+  raise exception '99FOOD_SCOPED_IDENTITY_INPUT';
+ end if;
+ if p_request is null or coalesce(p_event_digest,'') !~ '^[a-f0-9]{64}$'
+ or p_event_time is null or p_event_time<extract(epoch from cutoff)
+ or p_event_time<extract(epoch from clock_timestamp())-250
+ or p_event_time>extract(epoch from clock_timestamp())+30 then
+  raise exception '99FOOD_PRODUCTION_EVENT';
+ end if;
+ if jsonb_typeof(p_receipt) is distinct from 'object'
+ or p_receipt->>'source' is distinct from '99food'
+ or p_receipt->>'environment' is distinct from 'production'
+ or p_receipt->'is_test' is distinct from 'false'::jsonb
+ or p_receipt->'test' is distinct from 'false'::jsonb
+ or p_receipt->'provider_sandbox' is distinct from 'false'::jsonb
+
+ or p_receipt->>'provider_app_id' is distinct from scope_app
+ or p_receipt->>'provider_shop_id' is distinct from scope_shop
+ or p_receipt->>'provider_app_shop_id' is distinct from scope_app_shop
+ or coalesce(p_receipt->>'logistics','') not in ('loja','marketplace')
+ or p_receipt->'provider_status' is distinct from '100'::jsonb
+ or p_receipt->'provider_payment_review' is distinct from 'false'::jsonb
+ or p_receipt->'provider_settlement_unverified' is distinct from 'true'::jsonb
+ or coalesce(p_receipt->>'external_order_id','') !~ '^[1-9][0-9]{0,18}$'
+ or coalesce(p_receipt->>'display_number','') !~ '^[1-9][0-9]{0,11}$'
+ or p_receipt->>'external_order_number' is distinct from p_receipt->>'display_number'
+ or jsonb_typeof(p_receipt->'items') is distinct from 'array'
+ then raise exception '99FOOD_PRODUCTION_RECEIPT';end if;
+ if jsonb_array_length(p_receipt->'items')<1 then raise exception '99FOOD_PRODUCTION_ITEMS';end if;
+ oid:=p_receipt->>'external_order_id';
+ if oid::numeric>9223372036854775807 then raise exception '99FOOD_PRODUCTION_ID';end if;
+ p_receipt:=p_receipt||jsonb_build_object('marketplace_connection_id',p_connection);
+ native:=p_receipt->>'logistics'='marketplace';
+ if native then
+  if native_enabled is not true then
+   raise exception '99FOOD_NATIVE_ADMISSION_DISABLED';end if;
+  basis:=pitacco_private.food99_native_financial_basis(p_receipt);
+  if basis is null or pitacco_private.commission_product_base_by_source('99food',p_receipt) is distinct from basis then
+   raise exception '99FOOD_PRODUCTION_FINANCIAL';end if;
+  total:=basis::numeric/100;
+  if not coalesce((p_receipt->>'payment' in ('PIX','ONLINE')
+   and p_receipt->>'payment_status'='paid' and p_receipt->'payment_online'='true'::jsonb
+   and p_receipt->'collect_on_delivery'='false'::jsonb and p_receipt->'payment_on_delivery'='false'::jsonb
+   and p_receipt->'amount_to_collect'='0'::jsonb
+   and p_receipt->'provider_customer_total_unknown'=to_jsonb(p_receipt->>'provider_customer_total' is null)
+   and p_receipt->'total' is not distinct from p_receipt->'provider_customer_total'
+   and (p_receipt->>'provider_customer_total' is null or p_receipt->>'provider_customer_total' ~ '^[0-9]{1,10}([.][0-9]{1,2})?$')
+   and not (p_receipt?'provider_dispatch')),false) then raise exception '99FOOD_PRODUCTION_PAYMENT';end if;
+ else
+ if p_receipt->'discount' is distinct from '0'::jsonb or nullif(btrim(p_receipt->>'address'),'') is null then
+  raise exception '99FOOD_PRODUCTION_RECEIPT';end if;
+ if coalesce(p_receipt->>'total','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ or coalesce(p_receipt->>'subtotal','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ or coalesce(p_receipt->>'delivery_fee_customer','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ or coalesce(p_receipt->>'provider_service_fee','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ or coalesce(p_receipt->>'amount_to_collect','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+ then raise exception '99FOOD_PRODUCTION_AMOUNTS';end if;
+ total:=(p_receipt->>'total')::numeric;
+ subtotal:=(p_receipt->>'subtotal')::numeric;
+ freight:=(p_receipt->>'delivery_fee_customer')::numeric;
+ service:=(p_receipt->>'provider_service_fee')::numeric;
+ collect:=(p_receipt->>'amount_to_collect')::numeric;
+ pay:=pitacco_private.courier_payment_details(p_receipt,total);
+ if subtotal<=0 or total<>subtotal+freight+service
+ or pitacco_private.commission_product_base_by_source('99food',p_receipt) is distinct from (subtotal*100)::bigint
+ then raise exception '99FOOD_PRODUCTION_FINANCIAL';end if;
+ if not coalesce((
+  (p_receipt->>'payment' in ('CASH','card_on_delivery') and p_receipt->>'payment_status'='pending'
+   and p_receipt->'collect_on_delivery'='true'::jsonb and p_receipt->'payment_on_delivery'='true'::jsonb
+   and collect=total and pay->>'state'='collect' and (pay->>'amount')::numeric=collect)
+  or (p_receipt->>'payment' in ('PIX','ONLINE') and p_receipt->>'payment_status'='paid'
+   and p_receipt->'collect_on_delivery'='false'::jsonb and p_receipt->'payment_on_delivery'='false'::jsonb
+   and collect=0 and pay->>'state'='paid')
+ ),false) then raise exception '99FOOD_PRODUCTION_PAYMENT';end if;
+ end if;
+ if pitacco_private.control_store_order_gate(p_store)->>'orders_blocked' is distinct from 'false'
+ or pitacco_private.control_store_order_gate(p_store)->>'plan_access' is distinct from 'ready'
+ then raise exception '99FOOD_PRODUCTION_COMMERCIAL_GATE';end if;
+ perform pg_advisory_xact_lock(hashtextextended('99food-production:'||p_store::text||':'||oid,0));
+ select * into prev from pitacco_private.food99_production_admissions where store_id=p_store and provider_order_id=oid;
+ if found then
+
+  if prev.request_id is distinct from p_request or not exists(
+   select 1 from pitacco_private.marketplace_order_identity_v2 x
+   where x.order_id=prev.order_id and x.store_id=p_store and x.connection_id=p_connection and x.external_order_id=oid
+  ) then raise exception '99FOOD_PRODUCTION_REQUEST_CONFLICT';end if;
+  return jsonb_build_object('status','duplicate','order_id',prev.order_id);
+ end if;
+ if exists(select 1 from public.orders where store_id=p_store and
+  (request_id=p_request or (source='99food' and receipt->>'external_order_id'=oid)))
+ then raise exception '99FOOD_PRODUCTION_EXISTING_ORDER_REVIEW';end if;
+ insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
+ values(p_store,'99Food','99food','pending','preparing',total,p_request,p_receipt)
+ returning id into new_order;
+ select * into existing from public.orders where id=new_order;
+ if existing.status is distinct from 'pending' or existing.preparation_status is distinct from 'preparing'
+ or existing.gross is distinct from total or existing.receipt->>'external_order_id' is distinct from oid
+ or exists(select 1 from public.deliveries where order_id=new_order)
+ or exists(select 1 from public.print_jobs where order_id=new_order)
+ then raise exception '99FOOD_PRODUCTION_UNEXPECTED_SIDE_EFFECT';end if;
+ insert into pitacco_private.food99_production_admissions(store_id,provider_order_id,request_id,order_id,event_digest)
+ values(p_store,oid,p_request,new_order,p_event_digest);
+
+ if not pitacco_private.marketplace_99food_project_new_order_v2(new_order,p_store,scope_app,scope_app_shop,
+  scope_shop,oid,p_request,p_event_digest) then raise exception '99Food new order projection unavailable';end if;
+ return jsonb_build_object('status','admitted','order_id',new_order);
+end $admit$;
+revoke all on function pitacco_private.marketplace_99food_admit_v2(uuid,uuid,uuid,text,bigint,jsonb) from public,anon,authenticated,service_role;
