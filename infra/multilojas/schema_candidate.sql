@@ -882,3 +882,46 @@ begin
 end $courier_brands$;
 revoke all on function public.pitacco_driver_marketplace_brands_v2() from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_driver_marketplace_brands_v2() to authenticated;
+
+-- Trusted host lookup, not a client API or activation switch. Resolve from
+-- the immutable admitted order, never from caller-supplied marketplace IDs.
+-- The legacy pilot continues using its original functions until cutover.
+create function pitacco_private.marketplace_99food_resolve_order_v2(p_order uuid,p_store uuid)
+returns jsonb language sql stable security invoker set search_path='' as $scope_order$
+ select jsonb_build_object('store_id',x.store_id,'connection_id',x.connection_id,
+  'app_id',s.app_id,'app_shop_id',s.app_shop_id,'shop_id',c.external_shop_id)
+ from pitacco_private.marketplace_order_identity_v2 x
+ join public.orders o on o.id=x.order_id and o.store_id=x.store_id and o.source='99food'
+ join pitacco_private.food99_production_admissions a on a.order_id=o.id and a.store_id=o.store_id
+  and a.request_id=o.request_id and a.provider_order_id=x.external_order_id
+ join pitacco_private.marketplace_connections_v2 c on c.id=x.connection_id and c.store_id=x.store_id
+  and c.provider=x.provider and c.environment=x.environment
+ join pitacco_private.marketplace_99food_scope_v2 s on s.connection_id=c.id and s.store_id=c.store_id
+ join pitacco_private.marketplace_intake_rollout_v2 r on r.store_id=c.store_id and r.provider=c.provider
+ where x.order_id=p_order and x.store_id=p_store and x.provider='99food' and x.environment='production'
+  and r.enabled and s.enabled and c.state='authorized'
+  and o.receipt->>'marketplace_connection_id'=c.id::text
+  and o.receipt->>'external_order_id'=x.external_order_id
+  and o.receipt->>'provider_app_id'=s.app_id
+  and o.receipt->>'provider_app_shop_id'=s.app_shop_id
+  and o.receipt->>'provider_shop_id'=c.external_shop_id
+  and o.receipt->>'environment'='production'
+  and o.receipt->'is_test'='false'::jsonb and o.receipt->'test'='false'::jsonb
+  and o.receipt->'provider_sandbox'='false'::jsonb;
+$scope_order$;
+revoke all on function pitacco_private.marketplace_99food_resolve_order_v2(uuid,uuid) from public,anon,authenticated,service_role;
+
+-- Host lookup after authenticated courier session verification. It does not
+-- authorize a POST; existing custody/PIN/reservation/commercial gates remain
+-- mandatory in the eventual scoped database mutation implementation.
+create function pitacco_private.marketplace_99food_resolve_delivery_v2(p_delivery uuid,p_actor uuid)
+returns jsonb language sql stable security invoker set search_path='' as $scope_delivery$
+ select pitacco_private.marketplace_99food_resolve_order_v2(d.order_id,d.store_id)
+ from public.deliveries d
+ join public.couriers c on c.id=d.courier_id and c.store_id=d.store_id
+ join auth.users u on u.id=c.user_id
+ where d.id=p_delivery and c.user_id=p_actor and c.active and c.fleet_type='propria'
+  and (u.banned_until is null or u.banned_until<=now())
+  and d.source='99food' and d.logistics_provider='loja';
+$scope_delivery$;
+revoke all on function pitacco_private.marketplace_99food_resolve_delivery_v2(uuid,uuid) from public,anon,authenticated,service_role;

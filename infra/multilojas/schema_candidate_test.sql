@@ -626,4 +626,35 @@ begin
  assert (select count(*) from public.pitacco_driver_marketplace_brands_v2())=0;
 end $courier_brand_access$;
 
+
+do $scoped_route_test$
+declare a uuid:='d4090000-0000-4000-8000-000000000001';
+ b uuid:='d4090000-0000-4000-8000-000000000002';
+ o uuid; c uuid; route jsonb; d uuid; courier uuid;
+ actor uuid:=gen_random_uuid(); other_actor uuid:=gen_random_uuid();
+begin
+ select id into o from public.orders where store_id=a and source='99food' and receipt->>'external_order_id'='9000000000000000012';
+ select connection_id into c from pitacco_private.marketplace_order_identity_v2 where order_id=o;
+ assert o is not null and c is not null;
+ route:=pitacco_private.marketplace_99food_resolve_order_v2(o,a);
+ assert route->>'connection_id'=c::text and route->>'store_id'=a::text and route->>'app_shop_id'='fixture-99-secondary';
+ assert pitacco_private.marketplace_99food_resolve_order_v2(o,b) is null;
+ update pitacco_private.marketplace_99food_scope_v2 set enabled=false where connection_id=c;
+ assert pitacco_private.marketplace_99food_resolve_order_v2(o,a) is null;
+ update pitacco_private.marketplace_99food_scope_v2 set enabled=true where connection_id=c;
+ update pitacco_private.marketplace_intake_rollout_v2 set enabled=false where store_id=a and provider='99food';
+ assert pitacco_private.marketplace_99food_resolve_order_v2(o,a) is null;
+ update pitacco_private.marketplace_intake_rollout_v2 set enabled=true where store_id=a and provider='99food';
+ insert into auth.users(id,email) values(actor,actor::text||'@example.invalid'),(other_actor,other_actor::text||'@example.invalid');
+ insert into public.couriers(user_id,name,fleet_type,store_id,active,available)
+ values(actor,'Scoped courier fixture','propria',a,true,true) returning id into courier;
+ -- Synthetic isolated fixture; the actual dispatch flow has its own guard.
+ -- Only assert lookup of an unrelated actor and non-existent delivery here;
+ -- actual assigned-delivery positive test belongs to the scoped mutation fixture.
+ assert pitacco_private.marketplace_99food_resolve_delivery_v2(gen_random_uuid(),actor) is null;
+ assert pitacco_private.marketplace_99food_resolve_delivery_v2(gen_random_uuid(),other_actor) is null;
+ assert not has_function_privilege('authenticated','pitacco_private.marketplace_99food_resolve_order_v2(uuid,uuid)','EXECUTE');
+ assert not has_function_privilege('authenticated','pitacco_private.marketplace_99food_resolve_delivery_v2(uuid,uuid)','EXECUTE');
+end $scoped_route_test$;
+
 rollback;

@@ -7,6 +7,7 @@ import re
 import subprocess
 import uuid
 from verify_event import APP_SHOP_ID
+from shop_scope import ShopScope
 
 # Restrict payload logging only on the short-lived admission connection.
 # Do not alter server/role/database defaults or suppress ordinary errors.
@@ -226,3 +227,13 @@ class Database:
         from verify_event import exact_id
         oid=exact_id(order_id)
         return self.query("SELECT to_jsonb(exists(select 1 from pitacco_private.food99_production_admissions where store_id="+uid(APP_SHOP_ID)+" and provider_order_id='"+oid+"' and request_id="+uid(request_id)+"))")
+
+    def resolve_order_scope(self,order,store):
+        # Read-only trusted host resolution. Do not return a legacy fallback
+        # when an enrolled secondary binding is missing or disabled.
+        value=self.query("SELECT coalesce(pitacco_private.marketplace_99food_resolve_order_v2("+uid(order)+","+uid(store)+"),'null'::jsonb)")
+        return None if value is None else ShopScope(**value)
+
+    def resolve_delivery_scope(self,delivery,actor):
+        value=self.query("SELECT coalesce(pitacco_private.marketplace_99food_resolve_delivery_v2("+uid(delivery)+","+uid(actor)+"),'null'::jsonb)")
+        return None if value is None else ShopScope(**value)
