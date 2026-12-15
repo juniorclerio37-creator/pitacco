@@ -385,4 +385,49 @@ end $ifood_capacity_test$;
 reset role;
 select set_config('request.jwt.claim.sub','',true);
 
+
+do $legacy_ifood_test$
+declare
+ b uuid:='d4090000-0000-4000-8000-000000000002';
+ m1 uuid:='d4090000-0000-4000-8000-000000000021';
+ m2 uuid:='d4090000-0000-4000-8000-000000000022';
+ m3 uuid:='d4090000-0000-4000-8000-000000000023';
+ ids uuid[]; again uuid[]; original_revision uuid;
+begin
+ insert into pitacco_private.ifood_merchants(merchant_id,store_id,test_only,enabled,credential)
+ values(m1,b,false,true,null);
+ ids:=pitacco_private.marketplace_import_ifood_v2(b);
+ assert cardinality(ids)=1;
+ assert exists(select 1 from pitacco_private.marketplace_connections_v2
+ where id=ids[1] and store_id=b and slot=1 and state='authorized');
+ select revision into original_revision from pitacco_private.marketplace_brand_current_v2 where connection_id=ids[1];
+ assert original_revision is not null;
+ assert pitacco_private.marketplace_import_ifood_v2(b)=ids;
+ insert into pitacco_private.ifood_merchants(merchant_id,store_id,test_only,enabled,credential)
+ values(m2,b,false,false,null),(m3,b,false,true,null);
+ begin
+  perform pitacco_private.marketplace_import_ifood_v2(b);
+  raise exception 'Ambiguous primary unexpectedly chosen';
+ exception when raise_exception then
+  if sqlerrm<>'Explicit iFood slot assignment required' then raise; end if;
+ end;
+ begin
+  perform pitacco_private.marketplace_import_ifood_v2(b,array[m1,m2,m2]);
+  raise exception 'Duplicate slot assignment unexpectedly accepted';
+ exception when raise_exception then
+  if sqlerrm<>'Legacy iFood slot assignment mismatch' then raise; end if;
+ end;
+ again:=pitacco_private.marketplace_import_ifood_v2(b,array[m1,m2,m3]);
+ assert cardinality(again)=3 and again[1]=ids[1];
+ assert exists(select 1 from pitacco_private.marketplace_connections_v2
+ where id=again[2] and slot=2 and state='paused');
+ assert exists(select 1 from pitacco_private.marketplace_connections_v2
+ where id=again[3] and slot=3 and state='authorized');
+ assert (select revision from pitacco_private.marketplace_brand_current_v2 where connection_id=ids[1])=original_revision;
+ assert pitacco_private.marketplace_import_ifood_v2(b,array[m1,m2,m3])=again;
+ assert (select count(*) from pitacco_private.ifood_merchants where store_id=b)=3;
+ assert not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2 where store_id=b and enabled);
+ assert not has_function_privilege('authenticated','pitacco_private.marketplace_import_ifood_v2(uuid,uuid[])','EXECUTE');
+end $legacy_ifood_test$;
+
 rollback;
