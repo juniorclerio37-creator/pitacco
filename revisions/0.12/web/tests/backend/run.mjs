@@ -436,4 +436,7 @@ console.log('PASS 99Food legacy and verified-code completion, route closure and 
  await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-production-own-completion.sql',import.meta.url),'utf8'));
  await db.exec(await fs.readFile(new URL('99food-production-own-completion.test.sql',fixtureDirectory),'utf8'));
  console.log('PASS 99Food production official PIN completion and route isolation');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/courier-ready-own-orders-count-candidate.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('courier-ready-own-count-full-schema.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS #405 full-schema own-ready count, grouped orders and store authorization');
 await db.close();
