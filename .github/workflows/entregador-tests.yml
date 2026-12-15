@@ -27,6 +27,9 @@ on:
       - 'revisions/0.12/web/orderDisplay.mjs'
       - 'revisions/0.12/mount_orders_045.py'
       - 'docs/sql/driver-order-details-contact.sql'
+      - 'scripts/build-courier-worker.mjs'
+      - 'scripts/configure-vps-release.mjs'
+      - 'config/vps-public.json'
       - '.github/workflows/entregador-tests.yml'
   push:
     branches:
@@ -60,6 +63,9 @@ on:
       - 'revisions/0.12/web/orderDisplay.mjs'
       - 'revisions/0.12/mount_orders_045.py'
       - 'docs/sql/driver-order-details-contact.sql'
+      - 'scripts/build-courier-worker.mjs'
+      - 'scripts/configure-vps-release.mjs'
+      - 'config/vps-public.json'
       - '.github/workflows/entregador-tests.yml'
       - '.github/workflows/unified-return-validation.yml'
 permissions:
@@ -75,3 +81,8 @@ jobs:
           node-version: '22'
       - name: Testar regras de acesso e entregas
         run: node --test tests/courier-push.test.mjs tests/courier-native-push-consent.test.mjs entregador/*.test.mjs tests/driver-earnings-dashboard.test.mjs tests/driver-mobile-redesign.test.mjs tests/driver-order-details.test.mjs tests/order-public-labels.test.mjs tests/driver-arrival-privacy.test.mjs tests/ifood-driver-arrival.test.mjs
+
+      - name: Build and validate production courier bundle before publication
+        run: |
+          node scripts/build-courier-worker.mjs
+          node --check web/dist-courier/worker.mjs
