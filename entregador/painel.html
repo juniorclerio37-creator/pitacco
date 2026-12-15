@@ -1898,6 +1898,8 @@ function refresh(afterMutation=false){
   }while(refreshRequested);
  })().catch(error=>{
   readyCountRequest++;$("readyOwnCount").textContent=readyOwnCountLabel(null);
+  pickupBackendReady=false;queueReturnEligible.clear();
+  renderOrderBucket();
   throw error;
  }).finally(()=>{refreshTask=null});
  return refreshTask;
