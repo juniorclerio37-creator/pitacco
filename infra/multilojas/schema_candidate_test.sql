@@ -430,4 +430,44 @@ begin
  assert not has_function_privilege('authenticated','pitacco_private.marketplace_import_ifood_v2(uuid,uuid[])','EXECUTE');
 end $legacy_ifood_test$;
 
+
+do $legacy_food99_test$
+declare
+ s uuid:='8732707e-e0e4-47af-b930-3e7d2d9042b9';
+ app text:='5764607618813790295';
+ shop text:='5764608224175853542';
+ c uuid; rev uuid; before_pilot jsonb;
+begin
+ insert into public.stores(id,name) values(s,'Synthetic legacy 99Food fixture');
+ begin
+  perform pitacco_private.marketplace_import_99food_v2(s,app,s::text,shop);
+  raise exception 'Missing legacy pilot unexpectedly imported';
+ exception when raise_exception then
+  if sqlerrm<>'Legacy 99Food pilot unavailable' then raise; end if;
+ end;
+ insert into pitacco_private.food99_production_pilot(store_id,enabled,cutover_at)
+ values(s,true,now()-interval '1 minute');
+ select to_jsonb(p) into before_pilot from pitacco_private.food99_production_pilot p where store_id=s;
+ begin
+  perform pitacco_private.marketplace_import_99food_v2(s,app,s::text,'9000000000000000099');
+  raise exception 'Wrong legacy shop unexpectedly imported';
+ exception when raise_exception then
+  if sqlerrm<>'Legacy 99Food scope mismatch' then raise; end if;
+ end;
+ c:=pitacco_private.marketplace_import_99food_v2(s,app,s::text,shop);
+ assert exists(select 1 from pitacco_private.marketplace_connections_v2
+  where id=c and store_id=s and slot=1 and state='authorized');
+ assert exists(select 1 from pitacco_private.marketplace_99food_scope_v2
+  where connection_id=c and store_id=s and app_id=app and app_shop_id=s::text and not enabled);
+ select revision into rev from pitacco_private.marketplace_brand_current_v2 where connection_id=c;
+ assert rev is not null;
+ assert pitacco_private.marketplace_import_99food_v2(s,app,s::text,shop)=c;
+ assert (select revision from pitacco_private.marketplace_brand_current_v2 where connection_id=c)=rev;
+ assert (select to_jsonb(p) from pitacco_private.food99_production_pilot p where store_id=s)=before_pilot;
+ assert not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2 where store_id=s and enabled);
+ assert not exists(select 1 from public.orders where store_id=s);
+ assert not has_function_privilege('authenticated','pitacco_private.marketplace_import_99food_v2(uuid,text,text,text)','EXECUTE');
+ assert not has_function_privilege('service_role','pitacco_private.marketplace_import_99food_v2(uuid,text,text,text)','EXECUTE');
+end $legacy_food99_test$;
+
 rollback;
