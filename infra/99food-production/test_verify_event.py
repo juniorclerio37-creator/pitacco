@@ -138,5 +138,57 @@ class MultiShopVerificationTest(unittest.TestCase):
                 self.check(dict(self.event, data=data))
 
 
+class ProductionShopRegistryTest(unittest.TestCase):
+    def row(self, slot=1, store="tenant-a", **overrides):
+        row = dict(environment="production", authorized=True, app_id=APP_ID,
+                   app_shop_id=f"fixture-{store}-{slot}", shop_id=str(9000000000000000000+slot+(0 if store=="tenant-a" else 10)),
+                   store_id=store, connection_id=f"{store}-{slot}", slot=slot)
+        row.update(overrides)
+        return row
+
+    def event(self, row):
+        return encoded(fixture(app_id=row["app_id"], app_shop_id=row["app_shop_id"],
+                               data={"order_id": ORDER, "shop": {"shop_id": row["shop_id"], "app_shop_id": row["app_shop_id"]}}))
+
+    def test_three_per_store_and_correct_routing(self):
+        from verify_event import ProductionShopRegistry
+        rows = [self.row(slot, store) for store in ("tenant-a", "tenant-b") for slot in (1,2,3)]
+        registry = ProductionShopRegistry(rows)
+        secrets = {row["connection_id"]: ("fixture-secret-"+row["connection_id"]).encode() for row in rows}
+        for row in rows:
+            raw = self.event(row)
+            result = registry.verify(raw, hashlib.md5(raw+secrets[row["connection_id"]]).hexdigest(), secrets.__getitem__)
+            self.assertEqual(result["connection_id"], row["connection_id"])
+            self.assertEqual(result["store_id"], row["store_id"])
+            self.assertEqual(result["slot"], row["slot"])
+
+    def test_invalid_or_duplicate_configuration(self):
+        from verify_event import ProductionShopRegistry
+        a = self.row()
+        for b in (self.row(4), self.row(2, authorized=False), self.row(2, environment="sandbox"),
+                  self.row(2, app_shop_id=a["app_shop_id"]), self.row(2, shop_id=a["shop_id"]),
+                  self.row(2, connection_id=a["connection_id"]), self.row(1, app_shop_id="other", shop_id="9000000000000000099", connection_id="other")):
+            with self.subTest(binding=b), self.assertRaises(InvalidEvent):
+                ProductionShopRegistry([a,b])
+
+    def test_unknown_scope_never_resolves_credentials(self):
+        from verify_event import ProductionShopRegistry
+        registry = ProductionShopRegistry([self.row()])
+        raw = self.event(self.row(2))
+        with self.assertRaises(InvalidEvent):
+            registry.verify(raw, sign(raw), lambda _: self.fail("unexpected credential lookup"))
+
+    def test_wrong_signature_and_cross_shop_rejected(self):
+        from verify_event import ProductionShopRegistry
+        a,b = self.row(),self.row(2)
+        registry = ProductionShopRegistry([a,b])
+        raw = self.event(b)
+        with self.assertRaises(InvalidEvent):
+            registry.verify(raw, sign(raw), lambda _: b"wrong-fixture-secret")
+        raw = self.event(dict(b,shop_id=a["shop_id"]))
+        with self.assertRaises(InvalidEvent):
+            registry.verify(raw, sign(raw), lambda _: SECRET)
+
+
 if __name__ == "__main__":
     unittest.main()
