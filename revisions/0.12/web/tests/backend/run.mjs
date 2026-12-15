@@ -150,6 +150,19 @@ console.log('PASS 99Food production admission disabled-by-default, exact payment
 console.log('PASS establishment directory metrics');
 console.log('PASS administrative plan change');
 console.log('PASS deployed Flex baseline before staff overlays');
+// #409 candidate rehearsal: do not install in any production or non-disposable
+// external database. The SQL fixture contains BEGIN/ROLLBACK and the exact schema.
+if(!process.env.DATABASE_URL||(process.env.GITHUB_ACTIONS==='true'&&process.env.DATABASE_URL==='postgres://postgres:isolated-ci-password@localhost:5432/postgres')){
+ const candidateDir=new URL('../../../infra/multilojas/',import.meta.url);
+ const schema=await fs.readFile(new URL('schema_candidate.sql',candidateDir),'utf8');
+ const fixture=await fs.readFile(new URL('schema_candidate_test.sql',candidateDir),'utf8');
+ const include=String.fromCharCode(92)+'ir schema_candidate.sql';
+ if(fixture.split(include).length!==2||!fixture.trimEnd().endsWith('rollback;'))throw Error('Invalid multilojas rehearsal wrapper');
+ await db.exec(fixture.replace(include,()=>schema));
+ await db.exec("do $ begin assert to_regclass('pitacco_private.marketplace_connections_v2') is null; assert to_regclass('pitacco_private.marketplace_brand_current_v2') is null; end $;");
+ console.log('PASS #409 six slots, immutable brand revisions, logo scope and full rollback');
+}
+
 // Dedicated CI rehearsal: stop at the pre-staff schema for a schema-only clone.
 // This is a test harness switch, not a migration or production entry point.
 if(process.env.PITACCO_CI_STAFF_BASELINE_ONLY==='1'){
