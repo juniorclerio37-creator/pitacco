@@ -311,7 +311,7 @@ import {suggestedBatchRoutes,compareDeliveryPriority,deliveryPriorityLabel} from
 import {mountCourierSharedMap,freshGps} from "./dispatch-map.mjs";
 import {courierActionStage} from "./delivery-flow.mjs";
 import {pickupStage,pickupGroups,canReturnToQueue,pickupPlanStillCurrent} from "./pickup-group-actions.mjs";
-import {PHOTO_BUCKET,photoPath,prepareCourierPhoto} from "./profile-photo.mjs";
+import {PHOTO_BUCKET,photoPath,prepareCourierPhoto,photoControls,photoObjectMissing} from "./profile-photo.mjs";
 import {sessionFailureKind,statusError,renewCourierSession} from "./session-recovery.mjs";
 import {ownReturnReasons,returnNavigation,splitCourierReturns,returnRouteReady,outstandingCollectedStops} from "./own-return-flow.mjs";
 import {arrivalProximity} from "./arrival-proximity.mjs";
@@ -325,7 +325,7 @@ const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{autoRefreshTo
 const driver=createDriverAuth(sb);
 const orderDetails=createOrderDetailsController({supabase:sb,routeFor:delivery=>buildNavigationUrl(delivery,navProvider,navMode),paymentFor:delivery=>paymentCards.get(delivery.id)});
 let courier=null, busy=false,routeOrigins=new Map(),lastCompletedBatchStops=new Map();
-let profilePhotoUrl=null,profilePhotoUser=null,profilePhotoBusy=false,profilePhotoExists=false,profilePhotoLoaded=false,profilePhotoGeneration=0;
+let profilePhotoUrl=null,profilePhotoUser=null,profilePhotoBusy=false,profilePhotoExists=false,profilePhotoLoaded=false,profilePhotoGeneration=0,profilePhotoLoading=false,profilePhotoRetryAt=0;
 function drawProfilePhoto(){
  const node=$("profileAvatar");
  if(profilePhotoUrl){
@@ -333,43 +333,49 @@ function drawProfilePhoto(){
   image.style.cssText="width:100%;height:100%;object-fit:cover;border-radius:inherit";
   node.replaceChildren(image);
  }else node.textContent=(courier?.name?.trim().charAt(0)||"E").toUpperCase();
- $("courierPhotoChoose").textContent=profilePhotoExists?"Trocar foto":"Adicionar foto";
- $("courierPhotoChoose").disabled=profilePhotoBusy||!profilePhotoUser||!profilePhotoLoaded;
- $("courierPhotoRemove").hidden=!profilePhotoExists;
- $("courierPhotoRemove").disabled=profilePhotoBusy||!profilePhotoLoaded;
+ const controls=photoControls({user:profilePhotoUser,busy:profilePhotoBusy,loaded:profilePhotoLoaded,exists:profilePhotoExists});
+ $("courierPhotoChoose").textContent=controls.label;
+ $("courierPhotoChoose").disabled=controls.chooseDisabled;
+ $("courierPhotoRemove").hidden=!controls.canRemove;
+ $("courierPhotoRemove").disabled=!controls.canRemove;
 }
 function clearProfilePhoto(){
- profilePhotoGeneration++;profilePhotoUser=null;profilePhotoExists=false;profilePhotoLoaded=false;
+ profilePhotoGeneration++;profilePhotoUser=null;profilePhotoExists=false;profilePhotoLoaded=false;profilePhotoLoading=false;profilePhotoRetryAt=0;
  if(profilePhotoUrl)URL.revokeObjectURL(profilePhotoUrl);profilePhotoUrl=null;drawProfilePhoto();
 }
 async function loadProfilePhoto(force=false){
- const {data:{session}}=await sb.auth.getSession();
- const user=session?.user?.id;
- if(!user||!courier||courier.user_id!==user){clearProfilePhoto();return;}
- if(!force&&profilePhotoUser===user)return;
- if(profilePhotoUser!==user)clearProfilePhoto();
- profilePhotoUser=user;profilePhotoLoaded=false;drawProfilePhoto();
+ // myCourierRecords has already validated the remote user and the active link.
+ // Loading a previous photo must not gate a new authenticated upload.
+ const user=courier?.user_id;
+ if(!user){clearProfilePhoto();return;}
+ if(profilePhotoUser!==user){clearProfilePhoto();profilePhotoUser=user;drawProfilePhoto();}
+ if(!force&&(profilePhotoBusy||profilePhotoLoaded||profilePhotoLoading||Date.now()<profilePhotoRetryAt))return;
+ profilePhotoLoading=true;
  const generation=++profilePhotoGeneration;
  try{
+  const {data:{session},error:sessionError}=await sb.auth.getSession();
+  if(generation!==profilePhotoGeneration)return;
+  if(sessionError)throw sessionError;
+  if(!session||session.user.id!==user){clearProfilePhoto();return;}
   const {data,error}=await sb.storage.from(PHOTO_BUCKET).download(photoPath(user));
   if(generation!==profilePhotoGeneration)return;
-  if(error){
-   const code=String(error.statusCode||error.status||"");
-   if(code!=="404"&&!/not found/i.test(error.message||""))throw error;
-  }
+  if(error&&!photoObjectMissing(error))throw error;
   if(profilePhotoUrl)URL.revokeObjectURL(profilePhotoUrl);
   profilePhotoExists=!!data&&!error;
   profilePhotoUrl=profilePhotoExists?URL.createObjectURL(data):null;
-  profilePhotoLoaded=true;
+  profilePhotoLoaded=true;profilePhotoRetryAt=0;
   $("courierPhotoNotice").textContent="";
  }catch{
-  if(generation===profilePhotoGeneration)$("courierPhotoNotice").textContent="Foto indisponível. Atualize a página para tentar novamente.";
- }finally{if(generation===profilePhotoGeneration)drawProfilePhoto();}
+  if(generation===profilePhotoGeneration){
+   profilePhotoLoaded=false;profilePhotoRetryAt=Date.now()+15000;
+   $("courierPhotoNotice").textContent="Não foi possível consultar a foto atual. Você pode adicionar ou trocar a foto normalmente.";
+  }
+ }finally{if(generation===profilePhotoGeneration){profilePhotoLoading=false;drawProfilePhoto();}}
 }
 $("courierPhotoChoose").addEventListener("click",()=>{$("courierPhotoFile").click();});
 $("courierPhotoFile").addEventListener("change",async()=>{
  const input=$("courierPhotoFile"),file=input.files?.[0];input.value="";
- if(!file||!profilePhotoUser||!profilePhotoLoaded||profilePhotoBusy)return;
+ if(!file||!profilePhotoUser||profilePhotoBusy)return;
  const user=profilePhotoUser;profilePhotoBusy=true;drawProfilePhoto();
  try{
   const photo=await prepareCourierPhoto(file);
@@ -382,7 +388,7 @@ $("courierPhotoFile").addEventListener("change",async()=>{
   });
   if(!result.ok)throw Error(result.status===429?"Aguarde alguns segundos antes de tentar novamente.":"Não foi possível salvar a foto.");
   await loadProfilePhoto(true);
-  if(profilePhotoLoaded)$("courierPhotoNotice").textContent="Foto atualizada.";
+  $("courierPhotoNotice").textContent=profilePhotoLoaded?"Foto atualizada.":"Foto enviada. A visualização será atualizada quando a conexão permitir.";
  }catch(e){$("courierPhotoNotice").textContent=e.message||"Não foi possível salvar a foto.";}
  finally{profilePhotoBusy=false;drawProfilePhoto();}
 });
@@ -782,6 +788,7 @@ function switchView(view){
   if(btn.dataset.tab===next)btn.setAttribute("aria-current","page");else btn.removeAttribute("aria-current");
  }
  if(location.hash!=="#"+next)history.replaceState(null,"","#"+next);
+ if(next==="perfil")void loadProfilePhoto().catch(()=>{});
  if(next==="rotas"){
   if(sharedCourierMap)requestAnimationFrame(()=>{sharedCourierMap.resize();sharedCourierMap.fitAll();});
   else mountCourierMapIfNeeded();
@@ -1934,6 +1941,7 @@ async function refreshSnapshot(){
   throw new Error("Não foi possível confirmar o vínculo do entregador. Tentando sincronizar novamente.");
  }
  courier=records[0];
+ void loadProfilePhoto().catch(()=>{});
  if(ownReturnCourierId!==courier.id){ownReturnRows=[];ownReturnsReady=false;cancelledReturnSeen.clear();ownReturnCourierId=courier.id;if(returnWatch)void sb.removeChannel(returnWatch);try{returnWatch=sb.channel('courier-return:'+courier.id).on('postgres_changes',{event:'UPDATE',schema:'public',table:'deliveries',filter:'courier_id=eq.'+courier.id},()=>{void refresh(true).catch(()=>{})}).subscribe()}catch{}}
  void refreshControlNotices();
  void reportControlNativeVersion();
@@ -1961,7 +1969,7 @@ async function refreshSnapshot(){
  $("greeting").textContent="Olá, "+(courier.name?.split(" ")[0]||"entregador")+"!";
  $("profileName").textContent=courier.name||"Entregador";
  $("profilePhone").textContent=courier.phone||"Celular cadastrado pela loja";
- drawProfilePhoto();void loadProfilePhoto().catch(()=>{});
+ drawProfilePhoto();
  $("storeChip").textContent=currentStoreLabel;
  $("storeChip").title=currentStoreLabel;
  $("profileStore").textContent=currentStoreLabel;
