@@ -63,3 +63,30 @@ revoke all on pitacco_private.marketplace_connections_v2,
 -- Future reviewed server-only functions must authorize tenant and provider,
 -- lock the store during allocation, verify legacy authorization and order
 -- ownership, and prohibit updates to historical brand snapshots. No RPC here.
+
+-- Protect against attaching a verified connection to an unrelated order.
+-- This guard also protects privileged internal callers against accidental cross-tenant writes.
+create function pitacco_private.marketplace_order_identity_v2_guard()
+ returns trigger language plpgsql security invoker set search_path='' as $$
+begin
+ if tg_op<>'INSERT' then raise exception 'Historical marketplace identity is immutable'; end if;
+ if not exists(select 1 from public.orders o where o.id=new.order_id
+   and o.store_id=new.store_id and o.source::text=new.provider) then
+  raise exception 'Marketplace order scope mismatch';
+ end if;
+ return new;
+end $$;
+revoke all on function pitacco_private.marketplace_order_identity_v2_guard() from public,anon,authenticated,service_role;
+create trigger marketplace_order_identity_v2_guard
+ before insert or update or delete on pitacco_private.marketplace_order_identity_v2
+ for each row execute function pitacco_private.marketplace_order_identity_v2_guard();
+
+create function pitacco_private.marketplace_brand_revision_v2_guard()
+ returns trigger language plpgsql security invoker set search_path='' as $$
+begin
+ raise exception 'Historical marketplace brand revision is immutable';
+end $$;
+revoke all on function pitacco_private.marketplace_brand_revision_v2_guard() from public,anon,authenticated,service_role;
+create trigger marketplace_brand_revision_v2_guard
+ before update or delete on pitacco_private.marketplace_brand_revisions_v2
+ for each row execute function pitacco_private.marketplace_brand_revision_v2_guard();
