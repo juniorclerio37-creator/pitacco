@@ -144,4 +144,57 @@ begin
  end;
 end $client_bucket_test$;
 reset role;
+
+do $order_identity_test$
+declare
+ a uuid:='d4090000-0000-4000-8000-000000000001';
+ b uuid:='d4090000-0000-4000-8000-000000000002';
+ shop_a text:='d4090000-0000-4000-8000-000000000001';
+ shop_b text:='d4090000-0000-4000-8000-000000000002';
+ ext_a text:='d4090000-0000-4000-8000-000000000011';
+ ext_b text:='d4090000-0000-4000-8000-000000000012';
+ c uuid; c2 uuid; o uuid; o2 uuid; rev uuid; result jsonb; previous jsonb;
+begin
+ select id into c from pitacco_private.marketplace_connections_v2 where store_id=a
+  and provider='ifood' and environment='production' and slot=1;
+ select id into c2 from pitacco_private.marketplace_connections_v2 where store_id=a
+  and provider='ifood' and environment='production' and slot=2;
+ update pitacco_private.marketplace_connections_v2 set state='authorized' where id in(c,c2);
+ rev:=pitacco_private.marketplace_brand_save_v2(a,c,null,'Marca A','keep',null);
+ perform pitacco_private.marketplace_brand_save_v2(a,c2,null,'Marca B','keep',null);
+ insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
+ values(a,'iFood','ifood','pending','preparing',20,gen_random_uuid(),
+  jsonb_build_object('external_order_id',ext_a,'merchant_id',shop_a,'display_number','1234','total',20))
+ returning id into o;
+ previous:=pitacco_private.marketplace_bind_order_v2(o,a,'ifood','production',shop_a,ext_a);
+ assert previous->'marketplace_identity'->>'name'='Marca A';
+ assert previous->>'marketplace_connection_id'=c::text;
+ perform pitacco_private.marketplace_brand_save_v2(a,c,rev,'Marca A nova','keep',null);
+ result:=pitacco_private.marketplace_bind_order_v2(o,a,'ifood','production',shop_a,ext_a);
+ assert result=previous;
+ insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
+ values(a,'iFood','ifood','pending','preparing',20,gen_random_uuid(),
+  jsonb_build_object('external_order_id',ext_b,'merchant_id',shop_b,'display_number','1234','total',20))
+ returning id into o2;
+ result:=pitacco_private.marketplace_bind_order_v2(o2,a,'ifood','production',shop_b,ext_b);
+ assert result->'marketplace_identity'->>'name'='Marca B';
+ assert result->>'marketplace_connection_id'=c2::text;
+ begin
+  perform pitacco_private.marketplace_bind_order_v2(o,a,'ifood','production',shop_b,ext_a);
+  raise exception 'Cross account order unexpectedly accepted';
+ exception when raise_exception then
+  if sqlerrm<>'Marketplace receipt scope mismatch' then raise; end if;
+ end;
+ begin
+  perform pitacco_private.marketplace_bind_order_v2(o,b,'ifood','production',shop_a,ext_a);
+  raise exception 'Cross store order unexpectedly accepted';
+ exception when raise_exception then
+  if sqlerrm<>'Marketplace connection unavailable' then raise; end if;
+ end;
+ update pitacco_private.marketplace_connections_v2 set state='paused' where id=c;
+ assert pitacco_private.marketplace_bind_order_v2(o,a,'ifood','production',shop_a,ext_a)=previous;
+ assert (select count(*) from pitacco_private.marketplace_order_identity_v2 where store_id=a)=2;
+ assert not has_function_privilege('authenticated','pitacco_private.marketplace_bind_order_v2(uuid,uuid,text,text,text,text)','EXECUTE');
+end $order_identity_test$;
+
 rollback;
