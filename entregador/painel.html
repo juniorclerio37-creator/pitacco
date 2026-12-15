@@ -208,6 +208,13 @@ a.btn{text-decoration:none}
 <section class="app-view" data-view="perfil" id="viewPerfil" hidden>
  <div class="page-title"><span class="eyebrow">SUA CONTA</span><h1>Perfil</h1><p>Seus dados e sua loja ativa.</p></div>
  <section class="profile-card panel-white"><div class="avatar" id="profileAvatar">E</div><div><b id="profileName">Entregador</b><small id="profilePhone">Celular cadastrado pela loja</small></div><button class="icon-button" type="button" id="profileLogout" aria-label="Sair da conta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m7 14 5-5-5-5m5 5H9"/></svg></button></section>
+ <section class="panel-white pref-panel" id="courierPhotoPanel">
+  <h2>Foto de perfil</h2>
+  <p class="profile-meta">Ao cadastrar uma foto, ela será compartilhada automaticamente para identificar você nas suas entregas do cardápio digital e nos marketplaces compatíveis.</p>
+  <input type="file" id="courierPhotoFile" accept="image/jpeg,image/png,image/webp" hidden>
+  <div class="actions"><button class="btn primary" type="button" id="courierPhotoChoose" disabled>Adicionar foto</button><button class="btn ghost" type="button" id="courierPhotoRemove" hidden disabled>Remover foto</button></div>
+  <p id="courierPhotoNotice" role="status" aria-live="polite"></p>
+ </section>
  <section class="panel-white pref-panel"><span class="eyebrow">LOJA ATIVA</span><h2 id="profileStore">Minha loja</h2><span class="profile-meta">Entregas atribuidas exclusivamente pelo estabelecimento.</span></section>
  <section class="panel-white pref-panel"><span class="eyebrow">MINHA LOJA</span><div class="pref-row"><div class="pref-icon store-icon">⌂</div><div><strong id="profileStoreAgain">Minha loja</strong><small>Ativa para suas entregas</small></div><span class="checkmark">✓</span></div></section>
  <p class="note-inline">O cadastro e a redefinição de senha são feitos pelo lojista dentro do painel Pitacco.</p>
@@ -298,6 +305,7 @@ import {buildNavigationUrl,buildBatchNavigationUrl} from "./navigation.mjs";
 import {suggestedBatchRoutes,compareDeliveryPriority,deliveryPriorityLabel} from "./route-sequence.mjs";
 import {mountCourierSharedMap,freshGps} from "./dispatch-map.mjs";
 import {courierActionStage} from "./delivery-flow.mjs";
+import {PHOTO_BUCKET,photoPath,prepareCourierPhoto} from "./profile-photo.mjs";
 import {ownReturnReasons,returnNavigation,splitCourierReturns,returnRouteReady,outstandingCollectedStops} from "./own-return-flow.mjs";
 import {arrivalProximity} from "./arrival-proximity.mjs";
 import {paymentSummaryPanel,courierCollectStep} from "./payment-ui.mjs";
@@ -310,6 +318,73 @@ const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{autoRefreshTo
 const driver=createDriverAuth(sb);
 const orderDetails=createOrderDetailsController({supabase:sb,routeFor:delivery=>buildNavigationUrl(delivery,navProvider,navMode),paymentFor:delivery=>paymentCards.get(delivery.id)});
 let courier=null, busy=false,routeOrigins=new Map(),lastCompletedBatchStops=new Map();
+let profilePhotoUrl=null,profilePhotoUser=null,profilePhotoBusy=false,profilePhotoExists=false,profilePhotoLoaded=false,profilePhotoGeneration=0;
+function drawProfilePhoto(){
+ const node=$("profileAvatar");
+ if(profilePhotoUrl){
+  const image=document.createElement("img");image.src=profilePhotoUrl;image.alt="Sua foto de perfil";
+  image.style.cssText="width:100%;height:100%;object-fit:cover;border-radius:inherit";
+  node.replaceChildren(image);
+ }else node.textContent=(courier?.name?.trim().charAt(0)||"E").toUpperCase();
+ $("courierPhotoChoose").textContent=profilePhotoExists?"Trocar foto":"Adicionar foto";
+ $("courierPhotoChoose").disabled=profilePhotoBusy||!profilePhotoUser||!profilePhotoLoaded;
+ $("courierPhotoRemove").hidden=!profilePhotoExists;
+ $("courierPhotoRemove").disabled=profilePhotoBusy||!profilePhotoLoaded;
+}
+function clearProfilePhoto(){
+ profilePhotoGeneration++;profilePhotoUser=null;profilePhotoExists=false;profilePhotoLoaded=false;
+ if(profilePhotoUrl)URL.revokeObjectURL(profilePhotoUrl);profilePhotoUrl=null;drawProfilePhoto();
+}
+async function loadProfilePhoto(force=false){
+ const {data:{session}}=await sb.auth.getSession();
+ const user=session?.user?.id;
+ if(!user||!courier||courier.user_id!==user){clearProfilePhoto();return;}
+ if(!force&&profilePhotoUser===user)return;
+ if(profilePhotoUser!==user)clearProfilePhoto();
+ profilePhotoUser=user;profilePhotoLoaded=false;drawProfilePhoto();
+ const generation=++profilePhotoGeneration;
+ try{
+  const {data,error}=await sb.storage.from(PHOTO_BUCKET).download(photoPath(user));
+  if(generation!==profilePhotoGeneration)return;
+  if(error){
+   const code=String(error.statusCode||error.status||"");
+   if(code!=="404"&&!/not found/i.test(error.message||""))throw error;
+  }
+  if(profilePhotoUrl)URL.revokeObjectURL(profilePhotoUrl);
+  profilePhotoExists=!!data&&!error;
+  profilePhotoUrl=profilePhotoExists?URL.createObjectURL(data):null;
+  profilePhotoLoaded=true;
+  $("courierPhotoNotice").textContent="";
+ }catch{
+  if(generation===profilePhotoGeneration)$("courierPhotoNotice").textContent="Foto indisponível. Atualize a página para tentar novamente.";
+ }finally{if(generation===profilePhotoGeneration)drawProfilePhoto();}
+}
+$("courierPhotoChoose").addEventListener("click",()=>{$("courierPhotoFile").click();});
+$("courierPhotoFile").addEventListener("change",async()=>{
+ const input=$("courierPhotoFile"),file=input.files?.[0];input.value="";
+ if(!file||!profilePhotoUser||!profilePhotoLoaded||profilePhotoBusy)return;
+ const user=profilePhotoUser;profilePhotoBusy=true;drawProfilePhoto();
+ try{
+  const photo=await prepareCourierPhoto(file);
+  if(profilePhotoUser!==user)throw Error("Sessão alterada.");
+  const {error}=await sb.storage.from(PHOTO_BUCKET).upload(photoPath(user),photo,{upsert:true,contentType:"image/jpeg",cacheControl:"0"});
+  if(error)throw Error("Não foi possível salvar a foto.");
+  await loadProfilePhoto(true);
+  if(profilePhotoLoaded)$("courierPhotoNotice").textContent="Foto atualizada.";
+ }catch(e){$("courierPhotoNotice").textContent=e.message||"Não foi possível salvar a foto.";}
+ finally{profilePhotoBusy=false;drawProfilePhoto();}
+});
+$("courierPhotoRemove").addEventListener("click",async()=>{
+ if(!profilePhotoUser||!profilePhotoExists||profilePhotoBusy||!window.confirm("Remover sua foto de perfil?"))return;
+ const user=profilePhotoUser;profilePhotoBusy=true;drawProfilePhoto();
+ try{
+  const {error}=await sb.storage.from(PHOTO_BUCKET).remove([photoPath(user)]);
+  if(error)throw Error("Não foi possível remover a foto.");
+  await loadProfilePhoto(true);
+  if(profilePhotoLoaded)$("courierPhotoNotice").textContent="Foto removida.";
+ }catch(e){$("courierPhotoNotice").textContent=e.message||"Não foi possível remover a foto.";}
+ finally{profilePhotoBusy=false;drawProfilePhoto();}
+});
 let sharedCourierMap=null,mapLoadPromise=null,mapLastAttempt=0,mapLastGps=null;
 const arrivalSignals=new Map();
 let nearbyArrival=null;
@@ -1742,7 +1817,7 @@ async function refreshSnapshot(){
  $("greeting").textContent="Olá, "+(courier.name?.split(" ")[0]||"entregador")+"!";
  $("profileName").textContent=courier.name||"Entregador";
  $("profilePhone").textContent=courier.phone||"Celular cadastrado pela loja";
- $("profileAvatar").textContent=(courier.name?.trim().charAt(0)||"E").toUpperCase();
+ drawProfilePhoto();void loadProfilePhoto().catch(()=>{});
  $("storeChip").textContent=currentStoreLabel;
  $("storeChip").title=currentStoreLabel;
  $("profileStore").textContent=currentStoreLabel;
@@ -2197,6 +2272,7 @@ document.querySelectorAll("[data-map-mode]").forEach(b=>b.addEventListener("clic
  updateRouteLinks();
 }));
 async function logout(){
+ clearProfilePhoto();
  window.clearTimeout(nativePushRetryTimer);
  nativePushRetryAttempts=5;
  await stopNativeGpsTracking();

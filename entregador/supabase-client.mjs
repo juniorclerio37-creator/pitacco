@@ -61,7 +61,7 @@ export function createDriverAuth(supabase) {
         .select('id,store_id,name,phone,active,available,fleet_type')
         .eq('user_id', userData.user.id).eq('active', true);
       if (error) throw error;
-      return data ?? [];
+      return (data ?? []).map(row=>({...row,user_id:userData.user.id}));
     },
     async myAllowedStores() {
       // Server verifies the authenticated courier identity and permitted store links.

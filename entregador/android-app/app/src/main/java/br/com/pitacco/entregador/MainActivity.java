@@ -26,6 +26,7 @@ import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.WebChromeClient;
+import android.webkit.ValueCallback;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -48,6 +49,8 @@ public class MainActivity extends Activity {
     private static final int BACKGROUND_LOCATION_PERMISSION = 97;
     private static final int ACTIVITY_RECOGNITION_PERMISSION = 98;
     private static final int BACKGROUND_LOCATION_SETTINGS = 99;
+    private static final int PROFILE_PHOTO_PICKER = 100;
+    private ValueCallback<Uri[]> profilePhotoCallback;
     private static final String INITIAL_SETUP_PREFS = "pitacco_delivery_initial_setup";
     private static final String SETUP_STEP = "permission_setup_v2_step";
     private static final int SETUP_DONE = 5;
@@ -101,6 +104,30 @@ public class MainActivity extends Activity {
         root.addView(offline, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (profilePhotoCallback != null) {profilePhotoCallback.onReceiveValue(null);profilePhotoCallback=null;}
+                Uri origin=view.getUrl()==null?null:Uri.parse(view.getUrl());
+                if(origin==null||!isHttps(origin)||!HOST.equalsIgnoreCase(origin.getHost())
+                        ||!"/painel.html".equals(origin.getPath())||params.getMode()!=FileChooserParams.MODE_OPEN) {
+                    callback.onReceiveValue(null);return true;
+                }
+                // Only the profile's explicitly restricted raster picker. No file
+                // paths, broad storage permissions or arbitrary MIME requests.
+                String[] types=params.getAcceptTypes();
+                String accepted=String.join(",",types);
+                if(!accepted.contains("image/jpeg")||!accepted.contains("image/png")||!accepted.contains("image/webp")){
+                    callback.onReceiveValue(null);return true;
+                }
+                profilePhotoCallback=callback;
+                Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                pick.addCategory(Intent.CATEGORY_OPENABLE);pick.setType("image/*");
+                pick.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/jpeg","image/png","image/webp"});
+                pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,false);
+                pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try{startActivityForResult(pick,PROFILE_PHOTO_PICKER);}
+                catch(ActivityNotFoundException e){profilePhotoCallback=null;callback.onReceiveValue(null);}
+                return true;
+            }
             @Override public void onGeolocationPermissionsShowPrompt(
                     String origin, GeolocationPermissions.Callback callback) {
                 // Only the authenticated courier website can ask for GPS.
@@ -525,6 +552,17 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if(requestCode==PROFILE_PHOTO_PICKER){
+            ValueCallback<Uri[]> callback=profilePhotoCallback;profilePhotoCallback=null;
+            if(callback==null)return;
+            Uri uri=resultCode==RESULT_OK&&data!=null?data.getData():null;
+            String type=null;
+            if(uri!=null&&"content".equalsIgnoreCase(uri.getScheme())){
+                try{type=getContentResolver().getType(uri);}catch(Exception ignored){}
+            }
+            callback.onReceiveValue("image/jpeg".equals(type)||"image/png".equals(type)||"image/webp".equals(type)?new Uri[]{uri}:null);
+            return;
+        }
         if (requestCode == BACKGROUND_LOCATION_SETTINGS) {
             waitingForSystem = false;
             continuePermissionSetup(3);
