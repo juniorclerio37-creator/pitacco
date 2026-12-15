@@ -178,3 +178,14 @@ begin
 end $$;
 revoke all on function pitacco_private.marketplace_brand_save_v2(uuid,uuid,uuid,text,text,text)
  from public,anon,authenticated,service_role;
+
+-- Dedicated private bucket for canonical PNG objects. This remains part of
+-- the rollback-only candidate, not a production migration.
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+ values('pitacco-marketplace-logos','pitacco-marketplace-logos',false,5242880,array['image/png']::text[]);
+-- Restrictive even if an existing permissive media policy matches the path.
+-- The backend's service-role Storage client must be separately authorized.
+create policy marketplace_logos_no_direct_client_access_v2 on storage.objects
+ as restrictive for all to anon,authenticated
+ using (bucket_id <> 'pitacco-marketplace-logos')
+ with check (bucket_id <> 'pitacco-marketplace-logos');
