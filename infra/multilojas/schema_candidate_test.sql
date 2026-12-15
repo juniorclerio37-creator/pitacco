@@ -61,9 +61,58 @@ do $$
 declare role_name text; rel text;
 begin
  foreach role_name in array array['anon','authenticated','service_role'] loop
-  foreach rel in array array['marketplace_connections_v2','marketplace_brand_revisions_v2','marketplace_order_identity_v2'] loop
+  foreach rel in array array['marketplace_connections_v2','marketplace_brand_revisions_v2','marketplace_order_identity_v2','marketplace_logo_assets_v2','marketplace_brand_current_v2'] loop
    assert not has_table_privilege(role_name,'pitacco_private.'||rel,'SELECT,INSERT,UPDATE,DELETE');
   end loop;
  end loop;
 end $$;
+do $
+declare
+ a uuid:='d4090000-0000-4000-8000-000000000001';
+ b uuid:='d4090000-0000-4000-8000-000000000002';
+ c uuid; other_c uuid; first_rev uuid; second_rev uuid; third_rev uuid;
+begin
+ select id into c from pitacco_private.marketplace_connections_v2
+ where store_id=a and provider='99food' and environment='production' and slot=1;
+ select id into other_c from pitacco_private.marketplace_connections_v2
+ where store_id=a and provider='99food' and environment='production' and slot=2;
+ begin
+  perform pitacco_private.marketplace_brand_save_v2(a,c,null,'Marca','keep',null);
+  raise exception 'Pending connection unexpectedly writable';
+ exception when raise_exception then
+  if sqlerrm<>'Marketplace connection unavailable' then raise; end if;
+ end;
+ update pitacco_private.marketplace_connections_v2 set state='authorized' where id in(c,other_c);
+ insert into pitacco_private.marketplace_logo_assets_v2(connection_id,store_id,provider,environment,sha256,mime,size_bytes)
+ values(c,a,'99food','production',repeat('c',64),'image/png',128),
+ (other_c,a,'99food','production',repeat('d',64),'image/png',128);
+ first_rev:=pitacco_private.marketplace_brand_save_v2(a,c,null,'Marca inicial','replace',repeat('c',64));
+ second_rev:=pitacco_private.marketplace_brand_save_v2(a,c,first_rev,'Marca atualizada','keep',null);
+ assert (select logo_sha256 from pitacco_private.marketplace_brand_revisions_v2 where revision=second_rev)=repeat('c',64);
+ begin
+  perform pitacco_private.marketplace_brand_save_v2(a,c,first_rev,'Desatualizado','remove',null);
+  raise exception 'Stale revision unexpectedly writable';
+ exception when raise_exception then
+  if sqlerrm<>'Brand revision conflict' then raise; end if;
+ end;
+ begin
+  perform pitacco_private.marketplace_brand_save_v2(a,c,second_rev,'Marca errada','replace',repeat('d',64));
+  raise exception 'Other connection logo unexpectedly accepted';
+ exception when raise_exception then
+  if sqlerrm<>'Verified logo unavailable' then raise; end if;
+ end;
+ begin
+  perform pitacco_private.marketplace_brand_save_v2(b,c,second_rev,'Outra loja','keep',null);
+  raise exception 'Cross tenant write unexpectedly accepted';
+ exception when raise_exception then
+  if sqlerrm<>'Marketplace connection unavailable' then raise; end if;
+ end;
+ third_rev:=pitacco_private.marketplace_brand_save_v2(a,c,second_rev,'Sem logotipo','remove',null);
+ assert (select logo_sha256 from pitacco_private.marketplace_brand_revisions_v2 where revision=third_rev) is null;
+ assert (select logo_sha256 from pitacco_private.marketplace_brand_revisions_v2 where revision=first_rev)=repeat('c',64);
+ assert (select revision from pitacco_private.marketplace_brand_current_v2 where connection_id=c)=third_rev;
+ assert not has_function_privilege('authenticated','pitacco_private.marketplace_brand_save_v2(uuid,uuid,uuid,text,text,text)','EXECUTE');
+ assert not has_function_privilege('service_role','pitacco_private.marketplace_brand_save_v2(uuid,uuid,uuid,text,text,text)','EXECUTE');
+end $;
+
 rollback;
