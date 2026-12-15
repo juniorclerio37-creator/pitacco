@@ -379,3 +379,32 @@ begin
 end $ifood_project$;
 revoke all on function pitacco_private.marketplace_ifood_project_new_order_v2(uuid,uuid,uuid,uuid,uuid)
  from public,anon,authenticated,service_role;
+
+-- Staged bridge after a new 99Food admission. The caller must have validated
+-- the event signature and the official order detail in the existing pipeline.
+-- The admission record and immutable identity must commit together.
+create function pitacco_private.marketplace_99food_project_new_order_v2(
+ p_order uuid,p_store uuid,p_app text,p_app_shop text,p_shop text,
+ p_external_order text,p_request uuid,p_digest text
+) returns boolean language plpgsql security invoker set search_path='' as $food99_project$
+declare
+ projection jsonb;
+begin
+ if not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+   where store_id=p_store and provider='99food' and enabled) then return false; end if;
+ if not exists(select 1 from pitacco_private.food99_production_admissions a
+  where a.store_id=p_store and a.order_id=p_order and a.provider_order_id=p_external_order
+   and a.request_id=p_request and a.event_digest=p_digest) then
+  raise exception '99Food durable admission unavailable';
+ end if;
+ projection:=pitacco_private.marketplace_99food_intake_v2(
+  p_order,p_store,p_app,p_app_shop,p_shop,p_external_order);
+ if projection is null then raise exception '99Food identity projection unavailable'; end if;
+ update public.orders set receipt=receipt||projection
+ where id=p_order and store_id=p_store and source='99food'
+  and receipt->>'environment'='production';
+ if not found then raise exception '99Food order projection scope mismatch'; end if;
+ return true;
+end $food99_project$;
+revoke all on function pitacco_private.marketplace_99food_project_new_order_v2(uuid,uuid,text,text,text,text,uuid,text)
+ from public,anon,authenticated,service_role;
