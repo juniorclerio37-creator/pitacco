@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {deliveryBucket,paymentChipInfo,safeFinishedToday,isNotificationDiagnostic} from "./compact-dashboard.mjs";
+import {deliveryBucket,paymentChipInfo,safeFinishedToday,isNotificationDiagnostic,readyOwnCountLabel,compactOrderMetrics} from "./compact-dashboard.mjs";
 
 test("courier dashboard tabs reflect actual assigned delivery stages",()=>{
  const d={source:"proprio",logistics_provider:"loja"};
@@ -80,4 +80,35 @@ test("synthetic notification delivery is never a real order or a code-confirmati
  assert.match(page,/pitacco_driver_own_code_lengths/);
  assert.match(page,/pitacco_driver_verify_own_code/);
  assert.match(page,/ifoodDriverAction\(d.id,"verify",digits\)/);
+});
+
+test("ready-own count never represents unavailable data as zero",()=>{
+ assert.equal(readyOwnCountLabel(0),"0 pedidos prontos na loja");
+ assert.equal(readyOwnCountLabel("1"),"1 pedido pronto na loja");
+ assert.equal(readyOwnCountLabel(3),"3 pedidos prontos na loja");
+ for(const invalid of [null,undefined,-1,1.5,{},false,""])assert.match(readyOwnCountLabel(invalid),/indisponível/);
+});
+test("card deadline, distance and actual courier pay are not fabricated",()=>{
+ const origin={latitude:-22.7,longitude:-43.45};
+ const d={latitude:-22.71,longitude:-43.45,deliver_by:"2026-12-14T21:33:00-03:00",courier_payment:7.99,delivery_fee:20};
+ const m=compactOrderMetrics(d,origin,Date.parse("2026-12-14T21:41:00-03:00"));
+ assert.equal(m.deadline,"21:33");assert.equal(m.late,true);
+ assert.match(m.distance,/1,1 km/);assert.match(m.fee,/7,99/);
+ const unknown=compactOrderMetrics({latitude:null,longitude:null,courier_payment:null,delivery_fee:20},origin);
+ assert.equal(unknown.distance,"—");assert.equal(unknown.fee,"—");assert.equal(unknown.deadline,"—");assert.equal(unknown.late,false);
+});
+test("ready counter is server-owned, tenant-scoped and counts only eligible own logistics",()=>{
+ const page=readFileSync(new URL("./painel.html",import.meta.url),"utf8");
+ const sql=readFileSync(new URL("../docs/sql/courier-ready-own-orders-count-candidate.sql",import.meta.url),"utf8");
+ assert.match(page,/sb\.rpc\("pitacco_driver_ready_own_orders_count"\)/);
+ assert.match(page,/readyOwnCountLabel\(error\?null:data\)/);
+ assert.match(page,/homeTodayEarnings"\)\.textContent=brl\.format\(numValue\(report.today.amount\)\)/);
+ assert.match(sql,/count\(distinct o.id\)/);
+ assert.match(sql,/o.status='accepted' and o.preparation_status='ready'/);
+ assert.match(sql,/d.logistics_provider='loja'/);
+ assert.match(sql,/d.collected_at is null/);
+ assert.match(sql,/c.user_id=\(select auth.uid\(\)\)/);
+ assert.match(sql,/public.pitacco_courier_test_access\(c.id,o.store_id\)/);
+ assert.match(sql,/own_delivery_returns/);
+ assert.match(sql,/revoke all on function public.pitacco_driver_ready_own_orders_count\(\) from public,anon,authenticated,service_role/);
 });
