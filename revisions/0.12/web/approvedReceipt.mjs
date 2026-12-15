@@ -92,6 +92,24 @@ const collectionAtDelivery=(receipt,method)=>{
  return false;
 };
 
+// Future multi-shop receipts carry a backend-owned snapshot. The renderer never
+// authorizes a connection. Legacy jobs keep their original presentation.
+export function marketplaceReceiptIdentity(job,opts={}){
+ const r=job?.receipt||{};
+ const platform=platformName(first(r.platform,r.marketplace,r.source,job?.platform,job?.source));
+ const scoped=(platform==='iFood'||platform==='99Food')&&
+  (r.marketplace_connection_id!=null||r.marketplace_identity!=null);
+ if(!scoped)return {scoped:false,name:first(opts.storeName,r.store_name,r.company_name,r.store?.name),logoImage:opts.logoImage};
+ const id=r.marketplace_connection_id,s=r.marketplace_identity;
+ const valid=typeof id==='string'&&id.length>0&&id===s?.connection_id&&
+  s?.provider===(platform==='iFood'?'ifood':'99food')&&typeof s?.name==='string'&&Boolean(clean(s.name));
+ if(!valid)return {scoped:true,name:'',logoImage:null};
+ const logo=opts.marketplaceLogo;
+ const matched=typeof s.logo_revision==='string'&&s.logo_revision.length>0&&
+  logo?.connectionId===id&&logo?.revision===s.logo_revision;
+ return {scoped:true,name:clean(s.name),logoImage:matched?logo.image:null};
+}
+
 export function approvedReceipt(job,width=80,opts={}){
  if(isKitchenJob(job))return kitchenReceiptText(job,width);
  const r=job?.receipt;
@@ -113,8 +131,8 @@ export function approvedReceipt(job,width=80,opts={}){
    add(left);add('  '+right);
   }
  };
- const store=first(opts.storeName,r.store_name,r.company_name,r.store?.name);
- if(store){center(store);if(opts.showWhatsapp&&opts.whatsapp)center('WhatsApp: '+opts.whatsapp);}
+ const identity=marketplaceReceiptIdentity(job,opts),store=identity.name;
+ if(store){center(store);if(!identity.scoped&&opts.showWhatsapp&&opts.whatsapp)center('WhatsApp: '+opts.whatsapp);}
  center('CUPOM NAO FISCAL');
  if(r.delivery_service==='priority'){lines.push(doubleRule);center('ENTREGA PRIORITARIA');lines.push(doubleRule);}
  const schedule=scheduleInfo(r);if(schedule){lines.push(doubleRule);center('PEDIDO AGENDADO');add('Modalidade: '+schedule.modality);add('Data/hora: '+schedule.when);if(schedule.release)add('Inicio do preparo: '+schedule.release);center('PRODUCAO CONFORME AGENDAMENTO');lines.push(doubleRule);}
