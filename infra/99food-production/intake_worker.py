@@ -21,19 +21,24 @@ from provider_reader import ProductionReader
 from token_reader import read_token
 from token_renewal_host import mutation_token
 from verify_event import APP_ID,APP_SHOP_ID,SHOP_ID,decode_event,exact_id
+from shop_scope import LEGACY_SCOPE
 
-def cycle(inbox,db,reader,*,enabled=False):
+def cycle(inbox,db,reader,*,enabled=False,scope=LEGACY_SCOPE):
+    if any(getattr(x,'scope',LEGACY_SCOPE)!=scope for x in (inbox,db,reader)):
+        raise ValueError('adapter_scope')
     if not enabled or db.admission_enabled() is not True:
         return {"status":"disabled"}
     row=inbox.pending_order()
     if row is None:
-        cancellation=reconcile(inbox,db,reader)
+        cancellation=reconcile(inbox,db,reader,scope=scope)
         if cancellation["status"]!="empty":
             return cancellation
-        return reconcile_queue(inbox,db,reader)
-    return process_order(row,inbox,db,reader)
+        return reconcile_queue(inbox,db,reader,scope=scope)
+    return process_order(row,inbox,db,reader,scope=scope)
 
-def process_order(row,inbox,db,reader):
+def process_order(row,inbox,db,reader,*,scope=LEGACY_SCOPE):
+    if any(getattr(x,'scope',LEGACY_SCOPE)!=scope for x in (inbox,db,reader)):
+        raise ValueError('adapter_scope')
     if row is None:return {"status":"empty"}
     raw=row["payload"]
     digest=row["body_sha256"]
@@ -41,14 +46,14 @@ def process_order(row,inbox,db,reader):
         raise ValueError("event_integrity")
     event=decode_event(raw)
     oid=exact_id(row["order_id"])
-    if (row["app_id"],row["app_shop_id"],row["shop_id"])!=(APP_ID,APP_SHOP_ID,SHOP_ID) or row["event_type"]!="orderNew" or event["type"]!="orderNew" or exact_id(event["app_id"])!=APP_ID or event["app_shop_id"]!=APP_SHOP_ID or exact_id(event["data"]["order_id"])!=oid or event["timestamp"]!=row["provider_timestamp"]:
+    if (row["app_id"],row["app_shop_id"],row["shop_id"])!=scope.provider_identity or row["event_type"]!="orderNew" or event["type"]!="orderNew" or exact_id(event["app_id"])!=scope.app_id or event["app_shop_id"]!=scope.app_shop_id or exact_id(event["data"]["order_id"])!=oid or event["timestamp"]!=row["provider_timestamp"]:
         raise ValueError("event_scope")
     # Recover safely after a crash between the database commit and inbox update.
-    if db.admitted(oid,request_id(oid)) is True:
+    if db.admitted(oid,request_id(oid,scope=scope)) is True:
         result={"status":"duplicate"}
     else:
         try:
-            result=process_new_order(row,reader,db.admit,enabled=True)
+            result=process_new_order(row,reader,db.admit,enabled=True,scope=scope)
         except ValueError:
             # Unsupported/malformed provider detail requires review; a single
             # incompatible order must not block all later new orders.
@@ -64,16 +69,18 @@ def process_order(row,inbox,db,reader):
             raise RuntimeError("inbox_disposition_unconfirmed")
     return {"status":status}
 
-def run_round(inbox,db,reader,*,enabled=False):
+def run_round(inbox,db,reader,*,enabled=False,scope=LEGACY_SCOPE):
+    if any(getattr(x,'scope',LEGACY_SCOPE)!=scope for x in (inbox,db,reader)):
+        raise ValueError('adapter_scope')
     # Each lane gets a turn, even if new orders or cancellation events pile up.
     if not enabled or db.admission_enabled() is not True:
         return {"status":"disabled"}
     results={}
     for lane,work in (
-        ("partner",lambda:reconcile_queue(inbox,db,reader)),
-        ("cancel",lambda:reconcile(inbox,db,reader)),
-        ("order",lambda:process_order(inbox.pending_order(),inbox,db,reader)),
-        ("recovery",lambda:recover_native(inbox,db,reader))):
+        ("partner",lambda:reconcile_queue(inbox,db,reader,scope=scope)),
+        ("cancel",lambda:reconcile(inbox,db,reader,scope=scope)),
+        ("order",lambda:process_order(inbox.pending_order(),inbox,db,reader,scope=scope)),
+        ("recovery",lambda:recover_native(inbox,db,reader,scope=scope))):
         try:results[lane]=work()["status"]
         except Exception:results[lane]="retry"
     return {"status":"round","lanes":results}

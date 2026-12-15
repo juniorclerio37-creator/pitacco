@@ -8,6 +8,7 @@ from plan_event import plan_event
 from partner_reconciliation import persist_rider
 from project_order import request_id, CANCELLED
 from verify_event import APP_SHOP_ID, decode_event, exact_id, reject_test_marker
+from shop_scope import LEGACY_SCOPE
 
 RECOVERY_INTERVAL=60
 MAX_CANDIDATES=500
@@ -31,15 +32,18 @@ def candidates(db):
       ORDER BY o.created_at,a.provider_order_id LIMIT 500
     ) q""")
 
-def recover(inbox,db,reader,*,clock=time.time):
+def recover(inbox,db,reader,*,clock=time.time,scope=LEGACY_SCOPE):
+    if any(getattr(x,'scope',LEGACY_SCOPE)!=scope for x in (inbox,db,reader)):
+        raise ValueError('adapter_scope')
     if db.partner_enabled() is not True:
         return {"status":"disabled"}
-    rows=candidates(db)
+    # Secondary adapters must provide a query constrained by the immutable connection.
+    rows=candidates(db) if scope==LEGACY_SCOPE else db.native_candidates()
     row=inbox.reserve_native_recovery(rows,int(clock()),RECOVERY_INTERVAL)
     if row is None:
         return {"status":"empty"}
     oid=exact_id(row["oid"]);rid=row["rid"]
-    if rid!=request_id(oid) or db.admitted(oid,rid) is not True:
+    if rid!=request_id(oid,scope=scope) or db.admitted(oid,rid) is not True:
         return {"status":"review"}
     logistics=inbox.original_native_event(oid,"deliveryStatus")
     # New is sufficient to trigger a fresh terminal read, not to prove pickup.
@@ -52,7 +56,7 @@ def recover(inbox,db,reader,*,clock=time.time):
     if type(ts) is not int or ts<=0 or event.get("timestamp")!=ts or exact_id(trigger["order_id"])!=oid:
         return {"status":"review"}
     started=clock()
-    plan=plan_event(trigger,reader)
+    plan=plan_event(trigger,reader,scope=scope)
     observed=clock()
     if not 0<=observed-started<=25:
         return {"status":"deferred"}

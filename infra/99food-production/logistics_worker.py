@@ -13,16 +13,19 @@ from provider_writer import ProductionWriter
 from token_renewal_host import mutation_token
 from own_delivery_executor import execute_own_delivery
 from courier_code_adapter import CourierCodeAdapter
+from shop_scope import LEGACY_SCOPE
 
-def cycle(db,reader,writer,*,enabled=False,clock=time.time):
+def cycle(db,reader,writer,*,enabled=False,clock=time.time,scope=LEGACY_SCOPE):
     if enabled is not True:return {"status":"disabled"}
+    if any(getattr(x,"scope",LEGACY_SCOPE)!=scope for x in (db,reader,writer)):
+        return {"status":"review"}
     job=db.next_own_logistics()
     if job is None:return {"status":"idle"}
     if job.get("action") not in ("dispatch","track"):return {"status":"review"}
     d,a,action=job["delivery_id"],job["actor_id"],job["action"]
     try:
         return execute_own_delivery(d,a,action,
-            CourierCodeAdapter(db,reader,writer,d,a,clock=clock,action=action),enabled=True,clock=clock)
+            CourierCodeAdapter(db,reader,writer,d,a,clock=clock,action=action,scope=scope),enabled=True,clock=clock,scope=scope)
     except Exception:
         return {"status":"review"}
 

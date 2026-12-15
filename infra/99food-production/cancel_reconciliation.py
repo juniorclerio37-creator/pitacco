@@ -1,12 +1,15 @@
 """Queue integration for the independently tested cancellation reconciler."""
 import time
 from reconcile_cancel_event import reconcile as reconcile_row
+from shop_scope import LEGACY_SCOPE
 
-def reconcile(inbox,db,reader,*,now=time.time):
+def reconcile(inbox,db,reader,*,now=time.time,scope=LEGACY_SCOPE):
+    if any(getattr(x,'scope',LEGACY_SCOPE)!=scope for x in (inbox,db,reader)):
+        raise ValueError('adapter_scope')
     row=inbox.pending_cancel()
     if row is None:return {"status":"empty"}
     try:
-        result=reconcile_row(row,db,reader,enabled=True,clock=now)
+        result=reconcile_row(row,db,reader,enabled=True,clock=now,scope=scope)
     except (RuntimeError, OSError, TimeoutError):
         if not inbox.defer_cancel(row["body_sha256"]):
             raise RuntimeError("retry_unconfirmed")
