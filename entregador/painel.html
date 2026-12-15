@@ -104,6 +104,7 @@ a.btn{text-decoration:none}
     <span id="availability">Carregando disponibilidade...</span>
     <span id="availableHelp">Sua loja organiza as entregas para você.</span>
   </div>
+  <section class="courier-today-strip" aria-label="Ganhos de hoje"><span>Ganhos hoje</span><strong id="homeTodayEarnings">—</strong></section>
   <section class="courier-dashboard-balances" aria-label="Resumo financeiro e entregas de hoje">
     <button class="balance-stat balance-stat--today" id="homeBalanceLink" type="button" aria-label="Abrir ganhos e saldo acumulado">
       <span class="balance-stat-icon" aria-hidden="true">▣</span>
@@ -129,6 +130,10 @@ a.btn{text-decoration:none}
   </section>
   <div class="dashboard-legacy-fields" aria-hidden="true">
     <strong id="active">—</strong><strong id="done">—</strong>
+  </div>
+  <div class="courier-ready-strip" role="status" aria-live="polite">
+    <span class="ready-strip-icon" aria-hidden="true">▣</span>
+    <div><strong id="readyOwnCount">Consultando pedidos prontos na loja…</strong><small>Somente entrega própria · todas as lojas autorizadas</small></div>
   </div>
   <nav class="delivery-bucket-nav" role="group" aria-label="Filtrar pedidos por etapa">
     <button type="button" data-order-bucket="coleta" class="delivery-bucket-btn" aria-pressed="true">
@@ -208,6 +213,13 @@ a.btn{text-decoration:none}
 <section class="app-view" data-view="perfil" id="viewPerfil" hidden>
  <div class="page-title"><span class="eyebrow">SUA CONTA</span><h1>Perfil</h1><p>Seus dados e sua loja ativa.</p></div>
  <section class="profile-card panel-white"><div class="avatar" id="profileAvatar">E</div><div><b id="profileName">Entregador</b><small id="profilePhone">Celular cadastrado pela loja</small></div><button class="icon-button" type="button" id="profileLogout" aria-label="Sair da conta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m7 14 5-5-5-5m5 5H9"/></svg></button></section>
+ <section class="panel-white pref-panel" id="courierPhotoPanel">
+  <h2>Foto de perfil</h2>
+  <p class="profile-meta">Ao cadastrar uma foto, ela será compartilhada automaticamente para identificar você nas suas entregas do cardápio digital e nos marketplaces compatíveis.</p>
+  <input type="file" id="courierPhotoFile" accept="image/jpeg,image/png,image/webp" hidden>
+  <div class="actions"><button class="btn primary" type="button" id="courierPhotoChoose" disabled>Adicionar foto</button><button class="btn ghost" type="button" id="courierPhotoRemove" hidden disabled>Remover foto</button></div>
+  <p id="courierPhotoNotice" role="status" aria-live="polite"></p>
+ </section>
  <section class="panel-white pref-panel"><span class="eyebrow">LOJA ATIVA</span><h2 id="profileStore">Minha loja</h2><span class="profile-meta">Entregas atribuidas exclusivamente pelo estabelecimento.</span></section>
  <section class="panel-white pref-panel"><span class="eyebrow">MINHA LOJA</span><div class="pref-row"><div class="pref-icon store-icon">⌂</div><div><strong id="profileStoreAgain">Minha loja</strong><small>Ativa para suas entregas</small></div><span class="checkmark">✓</span></div></section>
  <p class="note-inline">O cadastro e a redefinição de senha são feitos pelo lojista dentro do painel Pitacco.</p>
@@ -298,10 +310,13 @@ import {buildNavigationUrl,buildBatchNavigationUrl} from "./navigation.mjs";
 import {suggestedBatchRoutes,compareDeliveryPriority,deliveryPriorityLabel} from "./route-sequence.mjs";
 import {mountCourierSharedMap,freshGps} from "./dispatch-map.mjs";
 import {courierActionStage} from "./delivery-flow.mjs";
+import {pickupStage,pickupGroups,canReturnToQueue,pickupPlanStillCurrent} from "./pickup-group-actions.mjs";
+import {PHOTO_BUCKET,photoPath,prepareCourierPhoto} from "./profile-photo.mjs";
+import {sessionFailureKind,statusError,renewCourierSession} from "./session-recovery.mjs";
 import {ownReturnReasons,returnNavigation,splitCourierReturns,returnRouteReady,outstandingCollectedStops} from "./own-return-flow.mjs";
 import {arrivalProximity} from "./arrival-proximity.mjs";
 import {paymentSummaryPanel,courierCollectStep} from "./payment-ui.mjs";
-import {deliveryBucket,compactPaymentChip,safeFinishedToday,isNotificationDiagnostic} from "./compact-dashboard.mjs";
+import {deliveryBucket,compactPaymentChip,safeFinishedToday,isNotificationDiagnostic,readyOwnCountLabel,compactOrderMetrics} from "./compact-dashboard.mjs";
 import {pickupEquipmentReminderType,showPickupReminder} from "./pickup-reminder.mjs";
 import {showArrivalConfirmation,showDeliveryFinish,reconcileIfoodConfirmation} from "./delivery-confirmation.mjs";
 import {isMerchantIfoodDelivery,ifoodDispatchOutcome,recordDepartureAndDispatch,dispatchBeforeArrival} from "./ifood-departure.mjs";
@@ -310,6 +325,78 @@ const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{autoRefreshTo
 const driver=createDriverAuth(sb);
 const orderDetails=createOrderDetailsController({supabase:sb,routeFor:delivery=>buildNavigationUrl(delivery,navProvider,navMode),paymentFor:delivery=>paymentCards.get(delivery.id)});
 let courier=null, busy=false,routeOrigins=new Map(),lastCompletedBatchStops=new Map();
+let profilePhotoUrl=null,profilePhotoUser=null,profilePhotoBusy=false,profilePhotoExists=false,profilePhotoLoaded=false,profilePhotoGeneration=0;
+function drawProfilePhoto(){
+ const node=$("profileAvatar");
+ if(profilePhotoUrl){
+  const image=document.createElement("img");image.src=profilePhotoUrl;image.alt="Sua foto de perfil";
+  image.style.cssText="width:100%;height:100%;object-fit:cover;border-radius:inherit";
+  node.replaceChildren(image);
+ }else node.textContent=(courier?.name?.trim().charAt(0)||"E").toUpperCase();
+ $("courierPhotoChoose").textContent=profilePhotoExists?"Trocar foto":"Adicionar foto";
+ $("courierPhotoChoose").disabled=profilePhotoBusy||!profilePhotoUser||!profilePhotoLoaded;
+ $("courierPhotoRemove").hidden=!profilePhotoExists;
+ $("courierPhotoRemove").disabled=profilePhotoBusy||!profilePhotoLoaded;
+}
+function clearProfilePhoto(){
+ profilePhotoGeneration++;profilePhotoUser=null;profilePhotoExists=false;profilePhotoLoaded=false;
+ if(profilePhotoUrl)URL.revokeObjectURL(profilePhotoUrl);profilePhotoUrl=null;drawProfilePhoto();
+}
+async function loadProfilePhoto(force=false){
+ const {data:{session}}=await sb.auth.getSession();
+ const user=session?.user?.id;
+ if(!user||!courier||courier.user_id!==user){clearProfilePhoto();return;}
+ if(!force&&profilePhotoUser===user)return;
+ if(profilePhotoUser!==user)clearProfilePhoto();
+ profilePhotoUser=user;profilePhotoLoaded=false;drawProfilePhoto();
+ const generation=++profilePhotoGeneration;
+ try{
+  const {data,error}=await sb.storage.from(PHOTO_BUCKET).download(photoPath(user));
+  if(generation!==profilePhotoGeneration)return;
+  if(error){
+   const code=String(error.statusCode||error.status||"");
+   if(code!=="404"&&!/not found/i.test(error.message||""))throw error;
+  }
+  if(profilePhotoUrl)URL.revokeObjectURL(profilePhotoUrl);
+  profilePhotoExists=!!data&&!error;
+  profilePhotoUrl=profilePhotoExists?URL.createObjectURL(data):null;
+  profilePhotoLoaded=true;
+  $("courierPhotoNotice").textContent="";
+ }catch{
+  if(generation===profilePhotoGeneration)$("courierPhotoNotice").textContent="Foto indisponível. Atualize a página para tentar novamente.";
+ }finally{if(generation===profilePhotoGeneration)drawProfilePhoto();}
+}
+$("courierPhotoChoose").addEventListener("click",()=>{$("courierPhotoFile").click();});
+$("courierPhotoFile").addEventListener("change",async()=>{
+ const input=$("courierPhotoFile"),file=input.files?.[0];input.value="";
+ if(!file||!profilePhotoUser||!profilePhotoLoaded||profilePhotoBusy)return;
+ const user=profilePhotoUser;profilePhotoBusy=true;drawProfilePhoto();
+ try{
+  const photo=await prepareCourierPhoto(file);
+  if(profilePhotoUser!==user)throw Error("Sessão alterada.");
+  const {data:{session},error:sessionError}=await sb.auth.getSession();
+  if(sessionError||!session||session.user.id!==user)throw Error("Sessão alterada.");
+  const result=await fetch(SUPABASE_URL+"/functions/v1/courier-profile-upload",{
+   method:"POST",headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token,"Content-Type":"image/jpeg"},
+   body:photo,cache:"no-store",signal:AbortSignal.timeout(25000)
+  });
+  if(!result.ok)throw Error(result.status===429?"Aguarde alguns segundos antes de tentar novamente.":"Não foi possível salvar a foto.");
+  await loadProfilePhoto(true);
+  if(profilePhotoLoaded)$("courierPhotoNotice").textContent="Foto atualizada.";
+ }catch(e){$("courierPhotoNotice").textContent=e.message||"Não foi possível salvar a foto.";}
+ finally{profilePhotoBusy=false;drawProfilePhoto();}
+});
+$("courierPhotoRemove").addEventListener("click",async()=>{
+ if(!profilePhotoUser||!profilePhotoExists||profilePhotoBusy||!window.confirm("Remover sua foto de perfil?"))return;
+ const user=profilePhotoUser;profilePhotoBusy=true;drawProfilePhoto();
+ try{
+  const {error}=await sb.storage.from(PHOTO_BUCKET).remove([photoPath(user)]);
+  if(error)throw Error("Não foi possível remover a foto.");
+  await loadProfilePhoto(true);
+  if(profilePhotoLoaded)$("courierPhotoNotice").textContent="Foto removida.";
+ }catch(e){$("courierPhotoNotice").textContent=e.message||"Não foi possível remover a foto.";}
+ finally{profilePhotoBusy=false;drawProfilePhoto();}
+});
 let sharedCourierMap=null,mapLoadPromise=null,mapLastAttempt=0,mapLastGps=null;
 const arrivalSignals=new Map();
 let nearbyArrival=null;
@@ -619,6 +706,15 @@ let lastHistoryRequest=0;
 let earnPeriod="hoje", earnRequest=0, lastEarningsReport=null;
 let storeName="Minha loja", navProvider="google", navMode="address", assignedDeliveries=[];
 let orderBucket="coleta", finishedToday=[], historyReady=false;
+let readyCountRequest=0;
+async function loadReadyOwnCount(){
+ const ticket=++readyCountRequest;
+ try{
+  const {data,error}=await sb.rpc("pitacco_driver_ready_own_orders_count");
+  if(ticket!==readyCountRequest)return;
+  $("readyOwnCount").textContent=readyOwnCountLabel(error?null:data);
+ }catch{if(ticket===readyCountRequest)$("readyOwnCount").textContent=readyOwnCountLabel(null);}
+}
 let permittedStores=new Map();
 let assignmentAudio, assignmentBaseline, nativePushRegistered=false;
 let nativeTestPending=false, nativeTestTimeout=0;
@@ -773,6 +869,7 @@ function renderEarnings(report){
  $("earnRange").textContent=from&&to?(from===to?from:from+" – "+to):"Entregas concluídas";
  $("homeTodayBalance").textContent="A conferir";
  $("homeTodayCount").textContent=String(Number(report.today.count??0));
+ $("homeTodayEarnings").textContent=brl.format(numValue(report.today.amount));
  $("homeMonthBalance").textContent=brl.format(numValue(report.month.amount));
  $("miniToday").textContent="A conferir";
  renderOrderBucketCounts();
@@ -898,15 +995,16 @@ async function confirmCourierCollection(d){
  }finally{busy=false;}
 }
 async function api(action,payload={}){
- const {data:{session}}=await sb.auth.getSession();
- if(!session?.access_token)throw new Error("Sessão expirada");
+ const {data:{session},error}=await sb.auth.getSession();
+ if(error)throw error;
+ if(!session?.access_token)throw Object.assign(new Error("Sessão encerrada"),{code:"session_not_found"});
  const response=await fetch(SUPABASE_URL+"/functions/v1/pitacco-courier-access",{
    method:"POST",headers:{"Content-Type":"application/json","apikey":SUPABASE_PUBLISHABLE_KEY,
    "Authorization":"Bearer "+session.access_token},
    body:JSON.stringify({action,...payload}),cache:"no-store"
  });
  const out=await response.json().catch(()=>({}));
- if(!response.ok)throw new Error(out.error||"Acesso indisponível");
+ if(!response.ok)throw statusError(response.status,out);
  return out;
 }
 function element(tag,cls,txt){
@@ -993,6 +1091,99 @@ async function ifoodDriverAction(delivery,action,code){
  return out;
 }
 let storeArrivalReady=false;
+let groupPickupBusy=false;
+// Only explicit missing-RPC evidence permits compatibility with the old backend.
+// Once the grouped backend is observed, a transient failure never re-enables legacy actions.
+let pickupBackendMode='unknown',pickupBackendReady=false;
+let queueReturnEligible=new Set();
+const queueReturnRequests=new Map();
+const currentPickupRows=()=>splitCourierReturns(assignedDeliveries,ownReturnRows).ordinary;
+const pickupBucket=d=>pickupBackendMode!=="legacy"&&pickupStage(d)?"coleta":deliveryBucket(d);
+function pickupNumber(d){
+ return String(orderCardBadges.get(d.id)?.public_number||"Pedido sem número");
+}
+async function returnIndividualToQueue(d){
+ if(busy||groupPickupBusy||checkingPickupPayment||preparingRouteDeparture||!pickupBackendReady||!storeArrivalReady||!ownReturnsReady)return;
+ if(!queueReturnEligible.has(d.id))return;
+ if(!window.confirm("Devolver à fila? Pedido #"+pickupNumber(d)+". Este pedido ficará disponível para outro entregador. Caso não seja alocado, você poderá recebê-lo novamente após concluir suas entregas atuais."))return;
+ groupPickupBusy=true;renderOrderBucket();
+ try{
+  await refresh(true);
+  const current=currentPickupRows().find(x=>x.id===d.id);
+  if(!storeArrivalReady||!ownReturnsReady||!current||current.courier_id!==d.courier_id||!queueReturnEligible.has(current.id)||!canReturnToQueue(current,currentPickupRows()))throw Error("O pedido mudou de etapa. Confira a lista.");
+  let id=queueReturnRequests.get(d.id);
+  if(!id){id=crypto.randomUUID();queueReturnRequests.set(d.id,id);}
+  const {data,error}=await sb.rpc("pitacco_driver_return_to_queue",{p_delivery:d.id,p_expected_courier:d.courier_id,p_request_id:id});
+  if(error||data!==true)throw Error(error?.message||"Não foi possível devolver o pedido à fila.");
+  queueReturnRequests.delete(d.id);
+  try{await refresh(true);}catch{message("Devolução à fila registrada. Atualize a lista antes de continuar.","warning");return;}
+  message("Pedido #"+pickupNumber(d)+" devolvido à fila.","success");
+ }catch(e){message(String(e?.message||"Não foi possível devolver o pedido à fila."));}
+ finally{groupPickupBusy=false;renderOrderBucket();}
+}
+async function runPickupGroup(plan){
+ if(busy||groupPickupBusy||checkingPickupPayment||preparingRouteDeparture||!pickupBackendReady||!storeArrivalReady||!ownReturnsReady)return;
+ const action={store_arrive:"Confirma que chegou à loja para",collect:"Confirma que recebeu fisicamente",depart:"Confirma a saída da loja com"}[plan.stage];
+ if(!action||!window.confirm(action+" "+plan.deliveryIds.length+" pedido(s)?"))return;
+ groupPickupBusy=true;renderOrderBucket();
+ try{
+  await refresh(true);
+  if(!pickupBackendReady||!storeArrivalReady||!ownReturnsReady||!pickupPlanStillCurrent(plan,currentPickupRows()))throw Error("O grupo mudou. Confira os pedidos e confirme novamente.");
+  const args={p_store:plan.storeId,p_courier:plan.courierId,p_deliveries:plan.deliveryIds};
+  if(plan.stage==="store_arrive"){
+   const {error}=await sb.rpc("pitacco_driver_store_arrive_group",args);
+   if(error)throw Error(error.message||"Chegada coletiva não registrada.");
+   await refresh(true);
+   const rows=currentPickupRows();
+   if(!storeArrivalReady||plan.deliveryIds.some(id=>!rows.find(x=>x.id===id)?.store_arrived_at))throw Error("Chegada registrada, mas a confirmação da lista está indisponível. Atualize.");
+   message("Chegada à loja registrada para "+plan.deliveryIds.length+" pedido(s) no Pitacco.",plan.deliveries.some(d=>d.source==="99food")?"warning":"success");
+  }else if(plan.stage==="collect"){
+   // Keep the existing per-order authenticated collection and equipment
+   // reminder. Do not collect newly assigned orders or retry confirmed ones.
+   for(const id of plan.deliveryIds){
+    await refresh(true);
+    const row=currentPickupRows().find(x=>x.id===id);
+    if(!storeArrivalReady||!ownReturnsReady||!row||row.store_id!==plan.storeId||row.courier_id!==plan.courierId)throw Error("O grupo mudou durante a coleta. Confira a lista.");
+    if(row.collected_at)continue;
+    if(pickupStage(row)!=="collect")throw Error("Confirme a chegada à loja antes de coletar.");
+    if(!(await requestCourierPickup(row))){
+     await refresh(true);
+     message("Coleta interrompida no pedido #"+pickupNumber(row)+". Os pedidos já confirmados permanecem coletados. Tente novamente apenas os pendentes.","warning");
+     return;
+    }
+   }
+   await refresh(true);
+   if(plan.deliveryIds.some(id=>!currentPickupRows().find(x=>x.id===id)?.collected_at))throw Error("Nem todas as coletas foram confirmadas. Atualize a lista.");
+   message("Coleta dos pedidos confirmada. Agora confirme a saída.","success");
+  }else{
+   const {error}=await sb.rpc("pitacco_driver_depart_group",args);
+   if(error)throw Error(error.message||"Saída coletiva não registrada.");
+   // Local departure is authoritative for custody. Provider sync is per stop,
+   // only after commit; the existing 99Food worker consumes local departure.
+   let pending=0;
+   for(const row of plan.deliveries.filter(isMerchantIfoodDelivery)){
+    try{if(ifoodDispatchOutcome(await sendIfoodDispatch(row))==="pending")pending++;}
+    catch{pending++;}
+   }
+   try{await refresh(true);}catch{message("Saída registrada. Atualize a lista quando houver conexão.","warning");return;}
+   message(pending?"Saída registrada. Sincronização iFood pendente em "+pending+" pedido(s).":"Saída para entrega registrada.",pending?"warning":"success");
+  }
+ }catch(e){message(String(e?.message||"Não foi possível confirmar esta etapa."));try{await refresh(true);}catch{}}
+ finally{groupPickupBusy=false;renderOrderBucket();}
+}
+function renderPickupGroup(plan){
+ const group=element("section","card pickup-group");
+ group.setAttribute("aria-label","Retirada por loja");
+ group.append(element("strong","",permittedStores.get(plan.storeId)||"Loja de origem"));
+ group.append(element("p","compact-arrival-notice",plan.deliveries.length+" pedido(s) na retirada"));
+ for(const d of plan.deliveries)group.append(card(d));
+ const label={store_arrive:"Cheguei à loja",collect:"Coletar pedidos",depart:"Sair para entrega"}[plan.stage];
+ const actions=element("div","actions");
+ actions.append(createAction(label,"primary",()=>runPickupGroup(plan),groupPickupBusy||busy||!pickupBackendReady||!storeArrivalReady||!ownReturnsReady));
+ group.append(actions);
+ if(!pickupBackendReady||!storeArrivalReady||!ownReturnsReady)group.append(element("p","compact-arrival-notice","Atualize a lista para confirmar esta etapa."));
+ return group;
+}
 async function markStoreArrival(d){
  if(busy||preparingRouteDeparture||!storeArrivalReady)return false;
  const current=assignedDeliveries.find(x=>x.id===d.id);
@@ -1496,7 +1687,8 @@ function card(d){
  identity.append(element("span","compact-customer",d.customer_name||"Cliente"));
  if(permittedStores.size>1)identity.append(element("small","compact-store","LOJA • "+(d.store_name||"Loja de origem")));
  if(d.notes)identity.append(element("small","compact-note-flag","• Observações no detalhe"));
- opener.append(source,identity);
+ const detailArrow=element("span","compact-detail-arrow","›");detailArrow.setAttribute("aria-hidden","true");
+ opener.append(source,identity,detailArrow);
  details.append(opener);
  const addressRow=element("div","card-address-row compact-address-row");
  addressRow.append(element("span","compact-address-pin","⌖"));
@@ -1510,18 +1702,30 @@ function card(d){
   addressRow.append(route);
  }
  details.append(addressRow);
+ const metrics=compactOrderMetrics(d,routeOrigins.get(d.store_id));
+ const metricRow=element("div","compact-order-metrics");
+ for(const [label,value,late] of [[metrics.late?"Atrasado":"Prazo",metrics.deadline,metrics.late],["Dist. em linha reta",metrics.distance,false],["Sua taxa",metrics.fee,false]]){
+  const metric=element("div","compact-order-metric"+(late?" metric-late":""));metric.append(element("small","",label),element("strong","",value));metricRow.append(metric);
+ }
  const payment=paymentOf(d);
  const paymentSlot=element("div","compact-card-payment");
  paymentSlot.append(compactPaymentChip(payment));
- compact.append(details,paymentSlot,actionSlot);
+ compact.append(details,paymentSlot,actionSlot,metricRow);
  // O cartão exibe somente a ação que corresponde à etapa atual.
  const stage=courierActionStage(d);
  const actions=element("div","actions");
- if(stage==="store_arrive"){
+ const grouped=pickupBackendMode!=="legacy"&&Boolean(pickupStage(d));
+ if(grouped){
+  const stageLabel={store_arrive:"Aguardando chegada à loja",collect:"Chegada registrada",depart:"Coletado"}[pickupStage(d)];
+  stageExtras.append(element("p","compact-arrival-notice",stageLabel));
+  if(queueReturnEligible.has(d.id)&&storeArrivalReady&&ownReturnsReady&&canReturnToQueue(d,currentPickupRows()))
+   actions.append(createAction("Devolver à fila","secondary",()=>returnIndividualToQueue(d),groupPickupBusy||busy));
+ }
+ if(!grouped&&stage==="store_arrive"){
   if(storeArrivalReady)actions.append(createAction("Cheguei na loja","primary",()=>markStoreArrival(d),!storeArrivalReady));
   else stageExtras.append(element("p","compact-arrival-notice","Confirmação da chegada indisponível. Atualize a lista."));
  }
- const collecting=stage==="collect";
+ const collecting=!grouped&&stage==="collect";
  if(collecting){
   const collectButton=createAction("Coletar","primary",()=>requestCourierPickup(d));
   collectButton.setAttribute("aria-label","Coletar pedido");
@@ -1533,7 +1737,7 @@ function card(d){
   syncTools.append(createAction("Sincronizar despacho com iFood","secondary",()=>retryIfoodDispatch(d)));
   stageExtras.append(syncTools);
  }
- if(stage==="depart")
+ if(!grouped&&stage==="depart")
   actions.append(createAction("Sair para entrega","primary",()=>requestRouteDeparture(d)));
  if(stage==="arrive"||stage==="code"){
   if(stage==="arrive"){
@@ -1576,8 +1780,8 @@ function card(d){
 
 function renderOrderBucketCounts(){
  const returns=splitCourierReturns(assignedDeliveries,ownReturnRows);
- const pending=returns.ordinary.filter(d=>deliveryBucket(d)==="coleta").length;
- const progress=returns.ordinary.filter(d=>deliveryBucket(d)==="andamento").length+returns.active.length;
+ const pending=returns.ordinary.filter(d=>pickupBucket(d)==="coleta").length;
+ const progress=returns.ordinary.filter(d=>pickupBucket(d)==="andamento").length+returns.active.length;
  const complete=lastEarningsReport?Number(lastEarningsReport.today?.count||0):finishedToday.length;
  $("bucketCollectCount").textContent=String(pending);
  $("bucketProgressCount").textContent=String(progress);
@@ -1625,7 +1829,7 @@ function renderOrderBucket(){
  const returns=splitCourierReturns(assignedDeliveries,ownReturnRows);
  const visibleReturns=orderBucket==='andamento'?returns.active:[];
  if(!ownReturnsReady)target.append(element('p','notice','Não foi possível confirmar as devoluções. Os cartões já conhecidos permanecem nesta tela. Atualize para conferir.'));
- const selected=returns.ordinary.filter(d=>deliveryBucket(d)===orderBucket).sort((a,b)=>compareDeliveryPriority(a,b));
+ const selected=returns.ordinary.filter(d=>pickupBucket(d)===orderBucket).sort((a,b)=>compareDeliveryPriority(a,b));
  if(!selected.length){
   if(visibleReturns.length){for(const row of visibleReturns)target.append(ownReturnCard(row));return;}
   target.append(element("div","bucket-empty",orderBucket==="coleta"
@@ -1633,7 +1837,11 @@ function renderOrderBucket(){
   return;
  }
  for(const row of visibleReturns)target.append(ownReturnCard(row));
- for(const delivery of selected.slice(0,50))target.append(card(delivery));
+ if(orderBucket==="coleta"&&pickupBackendMode!=="legacy"){
+  const groups=pickupGroups(selected);
+  for(const group of groups)target.append(renderPickupGroup(group));
+  for(const delivery of selected.filter(d=>!pickupStage(d)).slice(0,50))target.append(card(delivery));
+ }else for(const delivery of selected.slice(0,50))target.append(card(delivery));
 }
 document.querySelectorAll("[data-order-bucket]").forEach(button=>button.addEventListener("click",()=>{
  const next=button.dataset.orderBucket;
@@ -1693,7 +1901,12 @@ function refresh(afterMutation=false){
    refreshRequested=false;
    await refreshSnapshot();
   }while(refreshRequested);
- })().finally(()=>{refreshTask=null});
+ })().catch(error=>{
+  readyCountRequest++;$("readyOwnCount").textContent=readyOwnCountLabel(null);
+  pickupBackendReady=false;queueReturnEligible.clear();
+  renderOrderBucket();
+  throw error;
+ }).finally(()=>{refreshTask=null});
  return refreshTask;
 }
 let controlNativeVersion=null;
@@ -1714,13 +1927,18 @@ async function refreshControlNotices(){
 }
 async function refreshSnapshot(){
  const records=await driver.myCourierRecords();
- if(records.length!==1){await driver.signOut().catch(()=>{});location.replace("./acesso.html");return;}
+ if(records.length!==1){
+  // A missing or ambiguous read is not proof that Auth has revoked the session.
+  const status=await api("status");
+  if(status.mustChangePassword){location.replace("./acesso.html");return;}
+  throw new Error("Não foi possível confirmar o vínculo do entregador. Tentando sincronizar novamente.");
+ }
  courier=records[0];
  if(ownReturnCourierId!==courier.id){ownReturnRows=[];ownReturnsReady=false;cancelledReturnSeen.clear();ownReturnCourierId=courier.id;if(returnWatch)void sb.removeChannel(returnWatch);try{returnWatch=sb.channel('courier-return:'+courier.id).on('postgres_changes',{event:'UPDATE',schema:'public',table:'deliveries',filter:'courier_id=eq.'+courier.id},()=>{void refresh(true).catch(()=>{})}).subscribe()}catch{}}
  void refreshControlNotices();
  void reportControlNativeVersion();
  // Independent, RLS-protected reads run concurrently to shorten launch time.
- const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult]=await Promise.all([
+ const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult,queueEligibleResult]=await Promise.all([
   driver.myAllowedStores(),
   driver.myDeliveries([courier.id]),
   sb.rpc("pitacco_driver_card_badges"),
@@ -1731,6 +1949,7 @@ async function refreshSnapshot(){
   Promise.resolve(sb.from("pitacco_delivery_incidents").select("id,delivery_id,kind,state").eq("courier_id",courier.id).in("state",["open","acknowledged"])).catch(()=>({error:true})),
   Promise.resolve(sb.rpc("pitacco_incident_whatsapp_contacts")).catch(()=>({error:true})),
   Promise.resolve(sb.rpc("pitacco_driver_store_arrival_snapshot")).catch(()=>({error:true})),
+  Promise.resolve(sb.rpc("pitacco_driver_queue_return_eligible")).catch(()=>({error:true})),
   refreshOwnReturns()
  ]);
  incidentContacts.clear();if(!incidentContactResult?.error)for(const c of incidentContactResult?.data||[])incidentContacts.set(c.incident_id,c);
@@ -1742,7 +1961,7 @@ async function refreshSnapshot(){
  $("greeting").textContent="Olá, "+(courier.name?.split(" ")[0]||"entregador")+"!";
  $("profileName").textContent=courier.name||"Entregador";
  $("profilePhone").textContent=courier.phone||"Celular cadastrado pela loja";
- $("profileAvatar").textContent=(courier.name?.trim().charAt(0)||"E").toUpperCase();
+ drawProfilePhoto();void loadProfilePhoto().catch(()=>{});
  $("storeChip").textContent=currentStoreLabel;
  $("storeChip").title=currentStoreLabel;
  $("profileStore").textContent=currentStoreLabel;
@@ -1771,6 +1990,11 @@ async function refreshSnapshot(){
    ?paymentsResult.data.filter(x=>x?.delivery_id).map(x=>[x.delivery_id,x.payment]):[]);
  list.sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
  storeArrivalReady=!storeArrivalResult?.error&&Array.isArray(storeArrivalResult?.data);
+ pickupBackendReady=!queueEligibleResult?.error&&Array.isArray(queueEligibleResult?.data);
+ if(pickupBackendReady)pickupBackendMode="group";
+ else if(pickupBackendMode!=="group"&&["PGRST202","42883"].includes(queueEligibleResult?.error?.code))pickupBackendMode="legacy";
+ else if(pickupBackendMode!=="group")pickupBackendMode="unknown";
+ queueReturnEligible=new Set(pickupBackendReady?queueEligibleResult.data.map(row=>row.delivery_id):[]);
  const storeArrivals=new Map(storeArrivalReady?storeArrivalResult.data.map(a=>[a.delivery_id,a.arrived_at]):[]);
  const current=list.filter(d=>!["entregue","cancelada"].includes(d.status)&&!isNotificationDiagnostic(d))
   .map(d=>({...d,store_arrived_at:storeArrivals.get(d.id)||null,store_name:permittedStores.get(d.store_id)||"Loja de origem"}));
@@ -1800,6 +2024,7 @@ async function refreshSnapshot(){
  if(!document.querySelector(".app-view[data-view=rotas]")?.hidden)mountCourierMapIfNeeded();
  renderRouteSuggestions(normalCurrent);
  renderOrderBucket();
+ void loadReadyOwnCount();
  await Promise.all([loadEarnings(),loadSafeHistory()]);
 }
 let nativeFirebaseUnavailable=false;
@@ -2055,10 +2280,14 @@ function initializeNativePush(){
   if(!document.hidden)requestRegistration();
  });
 }
+let bootRunning=false,bootInitialized=false,bootRetryTimer=null,bootRetryCount=0,bootRenewAttempted=false;
 async function boot(){
+ if(bootRunning||bootInitialized)return;
+ clearTimeout(bootRetryTimer);bootRunning=true;
  try{
   const {data:local,error:sessionError}=await sb.auth.getSession();
-  if(sessionError||!local?.session?.access_token){
+  if(sessionError)throw sessionError;
+  if(!local?.session?.access_token){
    location.replace("./acesso.html");return;
   }
   // Both services validate the authenticated courier independently.
@@ -2066,9 +2295,10 @@ async function boot(){
   const [status,readyResult]=await Promise.all([
    api("status"),sb.rpc("pitacco_courier_session_ready")
   ]);
-  if(status.mustChangePassword||readyResult.error||readyResult.data!==true){
-   location.replace("./acesso.html");return;
-  }
+  if(status.mustChangePassword){location.replace("./acesso.html");return;}
+  if(readyResult.error)throw readyResult.error;
+  if(readyResult.data!==true)throw new Error("Não foi possível confirmar a autorização da sessão.");
+  bootRetryCount=0;bootRenewAttempted=false;
   storeName=status?.courier?.storeName||"Minha loja";
   loadNavPreferences();
   // Native Firebase must never block orders, maps or courier state on failure.
@@ -2090,18 +2320,34 @@ async function boot(){
   // Network diagnostics must never delay the dispatch / delivery screen.
   void checkNativePushStatus();
   switchView(location.hash.slice(1));
-  await refresh();
-  setInterval(()=>{if(!document.hidden&&!busy)refresh().catch(e=>message(String(e.message)))},15000);
+  bootInitialized=true;
+  setInterval(()=>{if(!document.hidden&&!busy)refresh().catch(handleSessionRefreshError)},15000);
   setInterval(()=>{if(!document.hidden&&courier?.available)
    window.PitaccoGps?.postMessage?.("motion_status")},15000);
   document.addEventListener("visibilitychange",()=>{
-   if(!document.hidden&&!busy)refresh().catch(e=>message(String(e.message)));
+   if(!document.hidden&&!busy)refresh().catch(handleSessionRefreshError);
   });
+  await refresh().catch(handleSessionRefreshError);
  }catch(err){
-  message("Acesso não autorizado ou falha de conexão: "+String(err?.message??"Tente novamente"));
-  $("cards").replaceChildren(element("div","empty","Não foi possível carregar as entregas."));
- }
+  if(sessionFailureKind(err)==="renew"&&!bootRenewAttempted){
+   bootRenewAttempted=true;
+   try{await renewCourierSession(sb.auth,err,false);}catch(renewError){err=renewError;}
+  }
+  const kind=sessionFailureKind(err);
+  if(kind==="ended"||kind==="denied"){await driver.signOut().catch(()=>{});location.replace("./acesso.html");return;}
+  message("Não foi possível confirmar sua sessão. O acesso foi preservado; reconectando…","warning");
+  if(bootRetryCount<5)bootRetryTimer=setTimeout(()=>void boot(),[1500,3000,6000,12000,30000][bootRetryCount++]);
+ }finally{bootRunning=false;}
 }
+function handleSessionRefreshError(err){
+ const kind=sessionFailureKind(err);
+ if(kind==="ended"||kind==="denied"){
+  void driver.signOut().catch(()=>{}).finally(()=>location.replace("./acesso.html"));return;
+ }
+ message("Não foi possível sincronizar agora. Sua sessão foi preservada; tente novamente.","warning");
+}
+window.addEventListener("online",()=>{if(!bootInitialized){bootRetryCount=0;void boot();}});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!bootInitialized){bootRetryCount=0;void boot();}});
 $("courierMapAll").addEventListener("click",()=>{
  if(!sharedCourierMap?.fitAll())
   $('courierMapStatus').textContent='Ainda não há coordenadas confirmadas para centralizar o mapa.';
@@ -2146,7 +2392,7 @@ $("online").addEventListener("click",async()=>{
  }catch(err){message(String(err?.message??"Falha ao mudar disponibilidade"));}
  finally{busy=false;$("online").disabled=navigator.onLine===false;}
 });
-$("refresh").addEventListener("click",()=>refresh().catch(e=>message(String(e.message))));
+$("refresh").addEventListener("click",()=>{if(!bootInitialized){bootRetryCount=0;bootRenewAttempted=false;void boot();}else refresh().catch(handleSessionRefreshError);});
 $("testAssignmentSound").addEventListener("click",async()=>{
  // Resume browser audio during the user gesture. Older installed Android
  // versions may expose PitaccoPush while silently ignoring "test".
@@ -2197,6 +2443,7 @@ document.querySelectorAll("[data-map-mode]").forEach(b=>b.addEventListener("clic
  updateRouteLinks();
 }));
 async function logout(){
+ clearProfilePhoto();
  window.clearTimeout(nativePushRetryTimer);
  nativePushRetryAttempts=5;
  await stopNativeGpsTracking();

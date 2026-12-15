@@ -1,0 +1,22 @@
+name: Pitacco — validação de fotos privadas
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/courier-profile-upload/**'
+      - 'supabase/functions/courier-tracking-photo/**'
+      - '.github/workflows/courier-photo-validation.yml'
+permissions:
+  contents: read
+jobs:
+  photo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Verify Edge Functions and execute JPEG regressions
+        run: |
+          deno check supabase/functions/courier-profile-upload/index.ts supabase/functions/courier-tracking-photo/index.ts
+          deno test supabase/functions/courier-profile-upload/canonical-photo.test.ts

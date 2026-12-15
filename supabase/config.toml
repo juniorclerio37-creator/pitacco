@@ -74,3 +74,11 @@ verify_jwt = false
 # Courier endpoint validates the user JWT and active assigned delivery itself.
 [functions.pitacco-99food-courier-code]
 verify_jwt = false
+
+# The endpoint authorizes an expiring public order token, not a user JWT.
+[functions.courier-tracking-photo]
+verify_jwt = false
+
+# Upload verifies user identity, session readiness and canonical JPEG itself.
+[functions.courier-profile-upload]
+verify_jwt = false
