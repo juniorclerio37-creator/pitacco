@@ -115,4 +115,33 @@ begin
  assert not has_function_privilege('service_role','pitacco_private.marketplace_brand_save_v2(uuid,uuid,uuid,text,text,text)','EXECUTE');
 end $brand_revision_test$;
 
+
+do $private_bucket_test$
+begin
+ assert exists(select 1 from storage.buckets where id='pitacco-marketplace-logos'
+  and public=false and file_size_limit=5242880 and allowed_mime_types=array['image/png']::text[]);
+ assert exists(select 1 from pg_catalog.pg_policies where schemaname='storage'
+  and tablename='objects' and policyname='marketplace_logos_no_direct_client_access_v2'
+  and permissive='RESTRICTIVE' and cmd='ALL'
+  and roles @> array['anon','authenticated']::name[]);
+end $private_bucket_test$;
+-- Prove restrictive policy wins even against a broad permissive policy.
+-- These grants, objects and policy exist ONLY in this transaction.
+grant select,insert on storage.objects to authenticated,anon;
+create policy multilojas_fixture_allow_all on storage.objects
+ as permissive for all to anon,authenticated using(true) with check(true);
+insert into storage.objects(id,bucket_id,name)
+ values(gen_random_uuid(),'pitacco-marketplace-logos','fixture/private');
+set local role authenticated;
+do $client_bucket_test$
+begin
+ assert not exists(select 1 from storage.objects where bucket_id='pitacco-marketplace-logos');
+ begin
+  insert into storage.objects(id,bucket_id,name)
+   values(gen_random_uuid(),'pitacco-marketplace-logos','fixture/forbidden');
+  raise exception 'Direct client upload unexpectedly allowed';
+ exception when insufficient_privilege then null;
+ end;
+end $client_bucket_test$;
+reset role;
 rollback;
