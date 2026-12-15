@@ -745,3 +745,117 @@ begin
 end $logo_read$;
 revoke all on function public.pitacco_marketplace_print_logo_v2(uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_marketplace_print_logo_v2(uuid,uuid,uuid,uuid) to authenticated;
+
+-- Attach a newly verified iFood approval to a stable slot. The old approval
+-- has already verified the official authorization, owner and store manager.
+-- Do not silently invent missing legacy slot assignments.
+create function pitacco_private.marketplace_register_ifood_v2(p_store uuid,p_merchant uuid,p_name text)
+returns uuid language plpgsql security invoker set search_path='' as $ifood_register$
+declare c pitacco_private.marketplace_connections_v2%rowtype; next_slot smallint; name text;
+begin
+ perform 1 from public.stores where id=p_store for update;
+ if not found then raise exception 'Loja indisponível'; end if;
+ if not exists(select 1 from pitacco_private.ifood_merchants where store_id=p_store and merchant_id=p_merchant
+  and enabled and not test_only and credential is null) then raise exception 'Vínculo iFood indisponível'; end if;
+ if exists(select 1 from pitacco_private.ifood_merchants m where m.store_id=p_store and not m.test_only
+  and m.merchant_id<>p_merchant and not exists(select 1 from pitacco_private.marketplace_connections_v2 x
+   where x.store_id=p_store and x.provider='ifood' and x.environment='production'
+    and x.external_shop_id=m.merchant_id::text and x.state in ('authorized','paused'))) then
+  raise exception 'Migração das contas iFood existentes necessária';
+ end if;
+ select * into c from pitacco_private.marketplace_connections_v2 where provider='ifood'
+  and environment='production' and external_shop_id=p_merchant::text;
+ if found then
+  if c.store_id<>p_store or c.state='retired' then raise exception 'Identidade iFood conflitante'; end if;
+  update pitacco_private.marketplace_connections_v2 set state='authorized' where id=c.id;
+ else
+  select min(n)::smallint into next_slot from generate_series(1,3) n where not exists(
+   select 1 from pitacco_private.marketplace_connections_v2 x where x.store_id=p_store and x.provider='ifood'
+    and x.environment='production' and x.state<>'retired' and x.slot=n);
+  if next_slot is null then raise exception 'Limite de contas iFood atingido'; end if;
+  insert into pitacco_private.marketplace_connections_v2(store_id,provider,environment,external_shop_id,slot,state)
+   values(p_store,'ifood','production',p_merchant::text,next_slot,'authorized') returning * into c;
+ end if;
+ if not exists(select 1 from pitacco_private.marketplace_brand_current_v2 where connection_id=c.id) then
+  name:=left(coalesce(nullif(btrim(regexp_replace(p_name,'[[:cntrl:]]',' ','g')),''),'iFood - '||p_merchant::text),200);
+  perform pitacco_private.marketplace_brand_save_v2(p_store,c.id,null,name,'keep',null);
+ end if;
+ return c.id;
+end $ifood_register$;
+revoke all on function pitacco_private.marketplace_register_ifood_v2(uuid,uuid,text) from public,anon,authenticated,service_role;
+
+alter function public.pitacco_ifood_central_approve(uuid,uuid,uuid,text) set schema pitacco_private;
+alter function pitacco_private.pitacco_ifood_central_approve(uuid,uuid,uuid,text) rename to pitacco_ifood_central_approve_legacy_v2;
+revoke all on function pitacco_private.pitacco_ifood_central_approve_legacy_v2(uuid,uuid,uuid,text) from public,anon,authenticated,service_role;
+create function public.pitacco_ifood_central_approve(p_request uuid,p_actor uuid,p_merchant uuid,p_provider_name text)
+returns boolean language plpgsql security definer set search_path='' as $ifood_approve$
+declare approved boolean; s uuid;
+begin
+ approved:=pitacco_private.pitacco_ifood_central_approve_legacy_v2(p_request,p_actor,p_merchant,p_provider_name);
+ if approved is true then
+  select store_id into s from pitacco_private.ifood_central_requests where id=p_request and merchant_id=p_merchant and state='active';
+  if exists(select 1 from pitacco_private.marketplace_intake_rollout_v2 where store_id=s and provider='ifood') then
+   perform pitacco_private.marketplace_register_ifood_v2(s,p_merchant,p_provider_name);
+  end if;
+ end if;
+ return approved;
+end $ifood_approve$;
+revoke all on function public.pitacco_ifood_central_approve(uuid,uuid,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_ifood_central_approve(uuid,uuid,uuid,text) to service_role;
+
+-- Manager request reserves one of three 99Food slots. It is NOT a provider
+-- authorization, never stores credentials, and never enables an event receiver.
+create function public.pitacco_marketplace_99food_request_v2(p_store uuid,p_shop text)
+returns uuid language plpgsql security definer set search_path='' as $food99_request$
+declare c pitacco_private.marketplace_connections_v2%rowtype; next_slot smallint;
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501'; end if;
+ if p_shop is null or p_shop !~ '^[1-9][0-9]{0,18}$' then raise exception 'Identificador da 99Food inválido'; end if;
+ if p_shop::numeric>9223372036854775807 then raise exception 'Identificador da 99Food inválido'; end if;
+ perform 1 from public.stores where id=p_store for update;
+ if not found or not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2 where store_id=p_store and provider='99food') then
+  raise exception 'Cadastro 99Food indisponível'; end if;
+ select * into c from pitacco_private.marketplace_connections_v2 where provider='99food' and environment='production' and external_shop_id=p_shop;
+ if found then
+  if c.store_id<>p_store or c.state='retired' then raise exception 'Identificador indisponível'; end if;
+  return c.id;
+ end if;
+ select min(n)::smallint into next_slot from generate_series(1,3) n where not exists(
+  select 1 from pitacco_private.marketplace_connections_v2 x where x.store_id=p_store and x.provider='99food'
+   and x.environment='production' and x.state<>'retired' and x.slot=n);
+ if next_slot is null then raise exception 'Limite de contas 99Food atingido'; end if;
+ insert into pitacco_private.marketplace_connections_v2(store_id,provider,environment,external_shop_id,slot,state)
+ values(p_store,'99food','production',p_shop,next_slot,'pending') returning * into c;
+ return c.id;
+exception when unique_violation then raise exception 'Identificador ou vaga indisponível';
+end $food99_request$;
+revoke all on function public.pitacco_marketplace_99food_request_v2(uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_marketplace_99food_request_v2(uuid,text) to authenticated;
+
+-- Host-only metadata staging after independently verifying authorization with
+-- the provider. New scopes deliberately stay disabled until all workers,
+-- cancellations, renewals, logistics and finance support the exact binding.
+create function pitacco_private.marketplace_99food_stage_verified_v2(
+ p_store uuid,p_connection uuid,p_app text,p_app_shop text,p_shop text,p_name text
+) returns uuid language plpgsql security invoker set search_path='' as $food99_stage$
+declare c pitacco_private.marketplace_connections_v2%rowtype; rev uuid; name text;
+begin
+ select * into c from pitacco_private.marketplace_connections_v2 where id=p_connection and store_id=p_store
+  and provider='99food' and environment='production' and external_shop_id=p_shop and state in ('pending','authorized','paused') for update;
+ if not found then raise exception 'Conta 99Food indisponível'; end if;
+ if p_app is null or p_app !~ '^[1-9][0-9]{0,18}$' or p_app_shop is null or length(p_app_shop) not between 1 and 200
+  or p_app_shop<>btrim(p_app_shop) then raise exception 'Autorização 99Food inválida'; end if;
+ if p_app::numeric>9223372036854775807 then raise exception 'Autorização 99Food inválida'; end if;
+ insert into pitacco_private.marketplace_99food_scope_v2(connection_id,store_id,app_id,app_shop_id,enabled)
+ values(c.id,p_store,p_app,p_app_shop,false) on conflict(connection_id) do nothing;
+ if not exists(select 1 from pitacco_private.marketplace_99food_scope_v2 where connection_id=c.id and store_id=p_store
+  and app_id=p_app and app_shop_id=p_app_shop) then raise exception 'Autorização 99Food conflitante'; end if;
+ if c.state='pending' then update pitacco_private.marketplace_connections_v2 set state='authorized' where id=c.id; end if;
+ select revision into rev from pitacco_private.marketplace_brand_current_v2 where connection_id=c.id;
+ if rev is null then
+  name:=left(coalesce(nullif(btrim(regexp_replace(p_name,'[[:cntrl:]]',' ','g')),''),'99Food - '||p_shop),200);
+  rev:=pitacco_private.marketplace_brand_save_v2(p_store,c.id,null,name,'keep',null);
+ end if;
+ return rev;
+end $food99_stage$;
+revoke all on function pitacco_private.marketplace_99food_stage_verified_v2(uuid,uuid,text,text,text,text) from public,anon,authenticated,service_role;

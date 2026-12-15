@@ -576,4 +576,45 @@ begin
  exception when insufficient_privilege then null; end;
 end $logo_commit_test$;
 
+
+do $new_onboarding_test$
+declare
+ s uuid:='d4090000-0000-4000-8000-000000000031';
+ actor uuid:='d4090000-0000-4000-8000-000000000099';
+ owner_id uuid:=gen_random_uuid();
+ m1 uuid:='d4090000-0000-4000-8000-000000000032';
+ m2 uuid:='d4090000-0000-4000-8000-000000000033';
+ req uuid; c1 uuid; c2 uuid; c3 uuid; rev uuid;
+begin
+ insert into public.stores(id,name) values(s,'Synthetic onboarding fixture');
+ insert into public.store_members(store_id,user_id,role) values(s,actor,'gestor');
+ insert into auth.users(id,email) values(owner_id,owner_id::text||'@example.invalid');
+ insert into pitacco_private.platform_owner(user_id) values(owner_id);
+ insert into pitacco_private.ifood_merchants(merchant_id,store_id,test_only,enabled,credential) values(m1,s,false,true,null);
+ perform pitacco_private.marketplace_import_ifood_v2(s);
+ insert into pitacco_private.marketplace_intake_rollout_v2(store_id,provider) values(s,'ifood'),(s,'99food');
+ perform set_config('request.jwt.claim.sub',actor::text,true);
+ req:=public.pitacco_ifood_central_request(s,m2);
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ perform public.pitacco_owner_ifood_central_review(req,'awaiting');
+ assert public.pitacco_ifood_central_approve(req,owner_id,m2,'Segunda conta iFood');
+ assert exists(select 1 from pitacco_private.marketplace_connections_v2 where store_id=s and provider='ifood'
+  and slot=2 and external_shop_id=m2::text and state='authorized');
+ perform set_config('request.jwt.claim.sub',actor::text,true);
+ c1:=public.pitacco_marketplace_99food_request_v2(s,'9000000000000000041');
+ c2:=public.pitacco_marketplace_99food_request_v2(s,'9000000000000000042');
+ c3:=public.pitacco_marketplace_99food_request_v2(s,'9000000000000000043');
+ assert public.pitacco_marketplace_99food_request_v2(s,'9000000000000000042')=c2;
+ assert (select count(*) from pitacco_private.marketplace_connections_v2 where store_id=s and provider='99food' and state='pending')=3;
+ begin
+  perform public.pitacco_marketplace_99food_request_v2(s,'9000000000000000044');
+  raise exception 'Fourth 99Food slot unexpectedly accepted';
+ exception when raise_exception then if sqlerrm<>'Limite de contas 99Food atingido' then raise; end if; end;
+ rev:=pitacco_private.marketplace_99food_stage_verified_v2(s,c2,'9000000000000000050','synthetic-secondary','9000000000000000042','Marca 99');
+ assert rev is not null and exists(select 1 from pitacco_private.marketplace_99food_scope_v2 where connection_id=c2 and not enabled);
+ assert not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2 where store_id=s and enabled);
+ assert not has_function_privilege('authenticated','pitacco_private.marketplace_99food_stage_verified_v2(uuid,uuid,text,text,text,text)','EXECUTE');
+end $new_onboarding_test$;
+select set_config('request.jwt.claim.sub','',true);
+
 rollback;
