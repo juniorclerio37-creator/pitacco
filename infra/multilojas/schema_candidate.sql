@@ -430,3 +430,69 @@ begin
  end if;
  execute replace(definition,old_guard,new_guard);
 end $ifood_capacity_patch$;
+
+-- Stage existing production iFood connections without copying credentials or
+-- changing the old integration. Explicit ordering is required for multiple
+-- existing merchants, so the primary brand is never guessed.
+create function pitacco_private.marketplace_import_ifood_v2(
+ p_store uuid,p_ordered_merchants uuid[] default null
+) returns uuid[] language plpgsql security invoker set search_path='' as $import_ifood$
+declare
+ known uuid[]; chosen uuid[]; merchant uuid; i integer;
+ c pitacco_private.marketplace_connections_v2%rowtype;
+ m pitacco_private.ifood_merchants%rowtype;
+ ids uuid[]:=array[]::uuid[]; brand text; store_name text;
+begin
+ select name into store_name from public.stores where id=p_store for update;
+ if not found then raise exception 'Marketplace store unavailable'; end if;
+ perform 1 from pitacco_private.ifood_merchants where store_id=p_store for share;
+ select coalesce(array_agg(merchant_id order by merchant_id),array[]::uuid[]) into known
+ from pitacco_private.ifood_merchants where store_id=p_store and not test_only;
+ if cardinality(known)>3 then raise exception 'Legacy iFood capacity conflict'; end if;
+ if p_ordered_merchants is null then
+  if cardinality(known)>1 then raise exception 'Explicit iFood slot assignment required'; end if;
+  chosen:=known;
+ else
+  chosen:=p_ordered_merchants;
+  if coalesce(array_ndims(chosen),1)<>1 or cardinality(chosen)<>cardinality(known)
+   or exists(select 1 from unnest(chosen) x where x is null)
+   or (select count(distinct x) from unnest(chosen) x)<>cardinality(chosen)
+   or not (known @> chosen and chosen @> known) then
+    raise exception 'Legacy iFood slot assignment mismatch';
+  end if;
+ end if;
+ if exists(select 1 from pitacco_private.marketplace_connections_v2 x
+   where x.store_id=p_store and x.provider='ifood' and x.environment='production'
+    and x.state<>'retired' and not exists(select 1 from unnest(chosen) y where y::text=x.external_shop_id)) then
+  raise exception 'Existing iFood mapping conflict';
+ end if;
+ i:=0;
+ foreach merchant in array chosen loop
+  i:=i+1;
+  select * into strict m from pitacco_private.ifood_merchants
+   where store_id=p_store and merchant_id=merchant and not test_only;
+  select * into c from pitacco_private.marketplace_connections_v2
+   where provider='ifood' and environment='production' and external_shop_id=merchant::text;
+  if found then
+   if c.store_id<>p_store or c.slot<>i or c.state not in ('authorized','paused') then
+    raise exception 'Existing iFood mapping conflict';
+   end if;
+  else
+   insert into pitacco_private.marketplace_connections_v2(store_id,provider,environment,external_shop_id,slot,state)
+   values(p_store,'ifood','production',merchant::text,i,case when m.enabled then 'authorized' else 'paused' end)
+   returning * into c;
+  end if;
+  if not exists(select 1 from pitacco_private.marketplace_brand_current_v2 where connection_id=c.id) then
+   select nullif(btrim(regexp_replace(provider_name,'[[:cntrl:]]',' ','g')),'') into brand
+    from pitacco_private.ifood_central_requests
+    where store_id=p_store and merchant_id=merchant and state='active';
+   if brand is null and i=1 then brand:=nullif(btrim(regexp_replace(store_name,'[[:cntrl:]]',' ','g')),''); end if;
+   brand:=left(coalesce(brand,'iFood - '||merchant::text),200);
+   perform pitacco_private.marketplace_brand_save_v2(p_store,c.id,null,brand,'keep',null);
+  end if;
+  ids:=array_append(ids,c.id);
+ end loop;
+ return ids;
+end $import_ifood$;
+revoke all on function pitacco_private.marketplace_import_ifood_v2(uuid,uuid[])
+ from public,anon,authenticated,service_role;
