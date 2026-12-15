@@ -1536,3 +1536,322 @@ returns jsonb language sql stable security invoker set search_path='' as $prefli
   'plan_access',pitacco_private.control_store_order_gate(p_store)->>'plan_access');
 $preflight_action$;
 revoke all on function pitacco_private.marketplace_99food_action_preflight_v2(uuid,uuid) from public,anon,authenticated,service_role;
+
+-- Historical identity proof is independent of enabled status. A disabled
+-- connection cannot send new operations, but a durable positive ACK must
+-- still be recoverable without redirecting to a different marketplace.
+create function pitacco_private.marketplace_99food_persisted_scope_v2(p_order uuid,p_store uuid)
+returns boolean language sql stable security invoker set search_path='' as $persisted_scope$
+ select exists(
+ select 1 from public.orders o
+ join pitacco_private.food99_production_admissions a on a.order_id=o.id and a.store_id=o.store_id
+   and a.request_id=o.request_id and a.provider_order_id=o.receipt->>'external_order_id'
+ left join pitacco_private.marketplace_order_identity_v2 x on x.order_id=o.id and x.store_id=o.store_id
+ left join pitacco_private.marketplace_connections_v2 c on c.id=x.connection_id and c.store_id=x.store_id
+  and c.provider=x.provider and c.environment=x.environment
+ left join pitacco_private.marketplace_99food_scope_v2 s on s.connection_id=c.id and s.store_id=c.store_id
+ where o.id=p_order and o.store_id=p_store and o.source='99food'
+ and o.receipt->>'environment'='production' and o.receipt->'is_test'='false'::jsonb
+ and o.receipt->'test'='false'::jsonb and o.receipt->'provider_sandbox'='false'::jsonb
+ and ((x.order_id is null and not (o.receipt?'marketplace_connection_id')
+   and o.store_id='8732707e-e0e4-47af-b930-3e7d2d9042b9'::uuid
+   and o.receipt->>'provider_app_id'='5764607618813790295'
+   and o.receipt->>'provider_shop_id'='5764608224175853542'
+   and o.receipt->>'provider_app_shop_id'='8732707e-e0e4-47af-b930-3e7d2d9042b9')
+  or (x.provider='99food' and x.environment='production'
+   and x.external_order_id=a.provider_order_id and x.connection_id::text=o.receipt->>'marketplace_connection_id'
+   and s.app_id=o.receipt->>'provider_app_id' and s.app_shop_id=o.receipt->>'provider_app_shop_id'
+   and c.external_shop_id=o.receipt->>'provider_shop_id')));
+$persisted_scope$;
+revoke all on function pitacco_private.marketplace_99food_persisted_scope_v2(uuid,uuid) from public,anon,authenticated,service_role;
+
+create function pitacco_private.marketplace_99food_partner_gate_v2(p_order uuid)
+returns table(cutover_at timestamptz)
+language sql stable security invoker set search_path='' as $partner_gate$
+ select rt.cutover_at from public.orders o
+ join pitacco_private.marketplace_order_identity_v2 x on x.order_id=o.id and x.store_id=o.store_id
+ join pitacco_private.marketplace_99food_runtime_v2 rt on rt.connection_id=x.connection_id
+ where o.id=p_order and rt.partner_enabled and rt.native_enabled and rt.admission_enabled
+  and pitacco_private.marketplace_99food_resolve_order_v2(o.id,o.store_id)->>'connection_id'=x.connection_id::text
+ union all
+ select p.cutover_at from public.orders o join pitacco_private.food99_production_pilot p on p.store_id=o.store_id and p.enabled and p.partner_status_enabled
+ where o.id=p_order and not (o.receipt?'marketplace_connection_id')
+  and not exists(select 1 from pitacco_private.marketplace_order_identity_v2 x where x.order_id=o.id)
+  and pitacco_private.marketplace_99food_persisted_scope_v2(o.id,o.store_id);
+$partner_gate$;
+revoke all on function pitacco_private.marketplace_99food_partner_gate_v2(uuid) from public,anon,authenticated,service_role;
+create function pitacco_private.marketplace_99food_own_gate_v2(p_order uuid)
+returns table(cutover_at timestamptz)
+language sql stable security invoker set search_path='' as $own_gate$
+ select rt.cutover_at from public.orders o
+ join pitacco_private.marketplace_order_identity_v2 x on x.order_id=o.id and x.store_id=o.store_id
+ join pitacco_private.marketplace_99food_runtime_v2 rt on rt.connection_id=x.connection_id
+ cross join lateral pitacco_private.marketplace_99food_action_gate_v2(o.id) a
+ where o.id=p_order and rt.own_logistics_enabled and a.delivery_enabled
+ union all
+ select p.cutover_at from public.orders o
+ join pitacco_private.food99_production_pilot p on p.store_id=o.store_id and p.enabled and p.actions_enabled and p.delivery_enabled and p.own_logistics_enabled
+ where o.id=p_order and not (o.receipt?'marketplace_connection_id')
+  and not exists(select 1 from pitacco_private.marketplace_order_identity_v2 x where x.order_id=o.id)
+  and pitacco_private.marketplace_99food_persisted_scope_v2(o.id,o.store_id);
+$own_gate$;
+revoke all on function pitacco_private.marketplace_99food_own_gate_v2(uuid) from public,anon,authenticated,service_role;
+
+create function pitacco_private.marketplace_99food_partner_enabled_v2(p_connection uuid,p_store uuid)
+returns boolean language sql stable security invoker set search_path='' as $partner_enabled$
+ select pitacco_private.marketplace_99food_admission_ready_v2(p_connection,p_store)
+ and exists(select 1 from pitacco_private.marketplace_99food_runtime_v2 rt where rt.connection_id=p_connection and rt.native_enabled and rt.partner_enabled);
+$partner_enabled$;
+revoke all on function pitacco_private.marketplace_99food_partner_enabled_v2(uuid,uuid) from public,anon,authenticated,service_role;
+
+create function pitacco_private.marketplace_99food_complete_native_v2(
+ p_connection uuid,p_store uuid,p_external text,p_request uuid,p_event bigint,p_observed bigint
+) returns text language plpgsql security invoker set search_path='' as $complete$
+declare s uuid:=p_store;
+ o public.orders%rowtype; cutoff timestamptz;
+begin
+ if p_external is null or p_external!~'^[1-9][0-9]{0,18}$' or p_request is null
+ or p_event is null or p_event<=0 or p_event>extract(epoch from clock_timestamp())+30
+ or p_observed is null or p_observed not between extract(epoch from clock_timestamp())-30 and extract(epoch from clock_timestamp())+5
+ then return 'review';end if;
+ select rt.cutover_at into cutoff from pitacco_private.marketplace_99food_runtime_v2 rt
+ where rt.connection_id=p_connection and pitacco_private.marketplace_99food_partner_enabled_v2(p_connection,s) for share;
+ if not found then return 'disabled';end if;
+ if p_event<extract(epoch from cutoff) then return 'review';end if;
+ select p.* into o from public.orders p join pitacco_private.food99_production_admissions a
+ on a.order_id=p.id and a.store_id=p.store_id and a.request_id=p.request_id
+ where a.store_id=s and a.provider_order_id=p_external and a.request_id=p_request
+ and p.source='99food' and p.created_at>=cutoff and p.receipt->>'external_order_id'=p_external
+ and pitacco_private.marketplace_99food_resolve_order_v2(p.id,p.store_id)->>'connection_id'=p_connection::text
+ and pitacco_private.food99_native_financial_basis(p.receipt) is not null for update of p;
+ if not found then return 'not_admitted';end if;
+ if o.status='accepted' and o.preparation_status='completed' and o.receipt->'provider_status'='600'::jsonb
+ then return 'duplicate';end if;
+ if o.status not in ('pending','accepted') or o.preparation_status='completed'
+ or o.receipt->'provider_status' not in ('100'::jsonb,'200'::jsonb,'400'::jsonb,'500'::jsonb)
+ or exists(select 1 from public.deliveries d where d.order_id=o.id)
+ or exists(select 1 from pitacco_private.food99_production_actions j where j.order_id=o.id and j.action='cancel' and j.state in ('reserved','acknowledged'))
+ then return 'review';end if;
+ update public.orders set status='accepted',preparation_status='completed',
+ accepted_at=coalesce(accepted_at,clock_timestamp()),
+ receipt=receipt||jsonb_build_object('provider_status',600,'provider_native_completion_confirmed_at',clock_timestamp())
+ where id=o.id;
+ update pitacco_private.food99_production_actions set state='review',provider_status=600
+ where order_id=o.id and state='queued';
+ insert into public.operation_audit(store_id,order_id,action,details)
+ values(s,o.id,'99food_production_native_completed',jsonb_build_object('provider_status',600,'official_observed_epoch',p_observed));
+ return 'advance';
+end $complete$;
+
+create function pitacco_private.marketplace_99food_record_partner_v2(
+ p_connection uuid,p_store uuid,p_external text,p_request uuid,p_event bigint,p_delivery integer,p_status integer,p_observed bigint
+) returns text language plpgsql security invoker set search_path='' as $partner$
+declare s uuid:=p_store;
+ oid uuid; previous pitacco_private.food99_production_partner_status%rowtype;
+ next_state text; terminal boolean; was_terminal boolean; cutoff timestamptz;
+begin
+ if p_external is null or p_external!~'^[1-9][0-9]{0,18}$' or p_request is null
+ or p_event is null or p_event<=0 or p_event>extract(epoch from clock_timestamp())+30
+ or p_observed is null or p_observed not between extract(epoch from clock_timestamp())-30 and extract(epoch from clock_timestamp())+5
+ or p_delivery is null or p_delivery not in (120,130,140,150,160,170,180,190)
+ or p_status is null or p_status not in (100,200,400,500,600,901,902,903,921,922,923,941,942,943,944,945,946,961,971,981)
+ then return 'review';end if;
+ select rt.cutover_at into cutoff from pitacco_private.marketplace_99food_runtime_v2 rt
+ where rt.connection_id=p_connection and pitacco_private.marketplace_99food_partner_enabled_v2(p_connection,s) for share;
+ if not found then return 'disabled';end if;
+ if p_event<extract(epoch from cutoff) then return 'review';end if;
+ select o.id into oid from public.orders o join pitacco_private.food99_production_admissions a
+ on a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id
+ where a.store_id=s and a.provider_order_id=p_external and a.request_id=p_request
+ and o.source='99food' and o.created_at>=cutoff
+ and o.receipt->>'external_order_id'=p_external and o.receipt->>'environment'='production'
+ and o.receipt->>'logistics'='marketplace' and o.receipt->'is_test'='false'::jsonb
+ and o.receipt->'test'='false'::jsonb and o.receipt->'provider_sandbox'='false'::jsonb
+ and pitacco_private.marketplace_99food_resolve_order_v2(o.id,o.store_id)->>'connection_id'=p_connection::text for update of o;
+ if not found then return 'not_admitted';end if;
+ if p_status=600 and exists(select 1 from public.orders where id=oid and pitacco_private.food99_native_financial_basis(receipt) is not null) then
+  if pitacco_private.marketplace_99food_complete_native_v2(p_connection,s,p_external,p_request,p_event,p_observed) not in ('advance','duplicate') then
+   return 'review';end if;
+ end if;
+ terminal:=p_status not in (100,200,400,500);
+ next_state:=case when p_status=600 then 'delivered' when terminal then 'attention'
+ else case p_delivery when 120 then 'courier_on_way' when 130 then 'courier_arrived'
+ when 140 then 'in_delivery' when 150 then 'customer_arrived' when 160 then 'checking'
+ when 180 then 'reassigning' else 'attention' end end;
+ select * into previous from pitacco_private.food99_production_partner_status where order_id=oid;
+ if found then
+  was_terminal:=previous.provider_order_status not in (100,200,400,500);
+  if was_terminal then
+   if previous.provider_order_status=p_status then return 'duplicate';end if;
+   return 'review';
+  end if;
+  if terminal then p_event:=greatest(p_event,previous.provider_timestamp);
+  elsif p_event<previous.provider_timestamp then return 'stale';
+  elsif p_event=previous.provider_timestamp then
+   if previous.provider_order_status=p_status and previous.provider_delivery_status=p_delivery then return 'duplicate';end if;
+   return 'review';
+  end if;
+ end if;
+ insert into pitacco_private.food99_production_partner_status(order_id,provider_timestamp,provider_delivery_status,provider_order_status,state)
+ values(oid,p_event,p_delivery,p_status,next_state)
+ on conflict(order_id) do update set provider_timestamp=excluded.provider_timestamp,
+ provider_delivery_status=excluded.provider_delivery_status,provider_order_status=excluded.provider_order_status,
+ state=excluded.state,observed_at=clock_timestamp();
+ return 'advance';
+end $partner$;
+
+create function pitacco_private.marketplace_99food_record_rider_v2(
+ p_connection uuid,p_store uuid,p_external text,p_request uuid,p_event bigint,p_delivery integer,p_status integer,p_observed bigint,p_name text,p_phone text
+) returns text language plpgsql security invoker set search_path='' as $rider$
+declare s uuid:=p_store;
+ oid uuid; cutoff timestamptz; previous pitacco_private.food99_production_rider%rowtype;
+begin
+ if p_external is null or p_external!~'^[1-9][0-9]{0,18}$' or p_request is null
+ or p_event is null or p_event<=0 or p_event>extract(epoch from clock_timestamp())+30
+ or p_observed is null or p_observed not between extract(epoch from clock_timestamp())-30 and extract(epoch from clock_timestamp())+5
+ or p_delivery is null or p_delivery not in (120,130,140,150,160,170,180,190)
+ or p_status is null or p_status not in (100,200,400,500,600,901,902,903,921,922,923,941,942,943,944,945,946,961,971,981)
+ then return 'review';end if;
+ select rt.cutover_at into cutoff from pitacco_private.marketplace_99food_runtime_v2 rt
+ where rt.connection_id=p_connection and pitacco_private.marketplace_99food_partner_enabled_v2(p_connection,s) for share;
+ if not found then return 'disabled';end if;
+ if p_event<extract(epoch from cutoff) then return 'review';end if;
+ select o.id into oid from public.orders o join pitacco_private.food99_production_admissions a
+ on a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id
+ where a.store_id=s and a.provider_order_id=p_external and a.request_id=p_request
+ and o.source='99food' and o.created_at>=cutoff and o.receipt->>'external_order_id'=p_external
+ and o.receipt->>'environment'='production' and o.receipt->>'logistics'='marketplace'
+ and o.receipt->'is_test'='false'::jsonb and o.receipt->'test'='false'::jsonb and o.receipt->'provider_sandbox'='false'::jsonb
+ and pitacco_private.marketplace_99food_resolve_order_v2(o.id,o.store_id)->>'connection_id'=p_connection::text for update of o;
+ if not found then return 'not_admitted';end if;
+ -- A terminal order never exposes an active contact. Reassignment clears it.
+ if p_delivery=180 or p_status not in (100,200,400,500) then p_name:=null;p_phone:=null;end if;
+ if p_name is not null and (char_length(p_name)>160 or p_name~'[[:cntrl:]]') then p_name:=null;end if;
+ if p_phone is not null and p_phone!~'^\+?[0-9]{8,15}$' then p_phone:=null;end if;
+ select * into previous from pitacco_private.food99_production_rider where order_id=oid;
+ if found and previous.event_at>p_event then return 'stale';end if;
+ if found and previous.event_at=p_event and p_status in (100,200,400,500) then
+  if previous.rider_name is not distinct from p_name and previous.rider_phone is not distinct from p_phone then return 'duplicate';end if;
+  -- Two different identities at the same timestamp: fail closed.
+  p_name:=null;p_phone:=null;
+ end if;
+ insert into pitacco_private.food99_production_rider(order_id,event_at,rider_name,rider_phone)
+ values(oid,p_event,p_name,p_phone)
+ on conflict(order_id) do update set event_at=excluded.event_at,rider_name=excluded.rider_name,rider_phone=excluded.rider_phone;
+ return 'advance';
+end $rider$;
+
+create or replace function public.pitacco_99food_partner_statuses(p_store uuid,p_orders uuid[])
+returns jsonb language plpgsql stable security definer set search_path='' as $read$
+begin
+ if auth.uid() is null or p_store is null or public.is_store_manager(p_store) is not true then
+  raise exception 'Loja indisponível' using errcode='42501';
+ end if;
+ if coalesce(cardinality(p_orders),0)>100 then raise exception '99FOOD_BATCH_LIMIT';end if;
+ return coalesce((select jsonb_agg(jsonb_build_object(
+  'order_id',x.order_id,'state',x.state,'provider_order_status',x.provider_order_status,
+  'provider_delivery_status',x.provider_delivery_status,'observed_at',x.observed_at,
+  'rider_name',case when x.provider_order_status in (100,200,400,500) and x.state not in ('reassigning','attention') and r.event_at=x.provider_timestamp and o.preparation_status is distinct from 'completed' and o.status in ('pending','accepted') then r.rider_name end,
+  'rider_phone',case when x.provider_order_status in (100,200,400,500) and x.state not in ('reassigning','attention') and r.event_at=x.provider_timestamp and o.preparation_status is distinct from 'completed' and o.status in ('pending','accepted') then r.rider_phone end)
+  order by x.order_id)
+ from pitacco_private.food99_production_partner_status x
+ left join pitacco_private.food99_production_rider r on r.order_id=x.order_id
+ join pitacco_private.food99_production_admissions a on a.order_id=x.order_id
+ join public.orders o on o.id=a.order_id and o.store_id=a.store_id and o.request_id=a.request_id
+ cross join lateral pitacco_private.marketplace_99food_partner_gate_v2(o.id) p
+ where a.store_id=p_store and a.order_id=any(p_orders) and o.source='99food'
+ and o.created_at>=p.cutover_at and o.receipt->>'external_order_id'=a.provider_order_id
+ and o.receipt->>'environment'='production' and o.receipt->>'logistics'='marketplace'
+ and o.receipt->'provider_sandbox'='false'::jsonb and o.receipt->'is_test'='false'::jsonb
+ and o.receipt->'test'='false'::jsonb),'[]'::jsonb);
+end $read$;
+
+create or replace function pitacco_private.food99_prod_ready_departed(
+ p_delivery uuid,p_actor uuid
+) returns boolean language sql stable security invoker set search_path='' as $compat$
+ select exists(select 1 from public.deliveries d
+ join public.orders o on o.id=d.order_id and o.store_id=d.store_id
+ join pitacco_private.food99_production_admissions a on a.order_id=o.id and a.store_id=o.store_id
+ and a.request_id=o.request_id and a.provider_order_id=o.receipt->>'external_order_id'
+ join public.couriers c on c.id=d.courier_id and c.store_id=d.store_id and c.user_id=p_actor and c.active and c.fleet_type='propria'
+ join pitacco_private.food99_production_actions j on j.order_id=o.id and j.store_id=o.store_id
+ and j.action='ready' and j.state='committed' and j.provider_errno=0
+ and j.provider_status in (400,500) and j.acknowledged_at is not null and j.committed_at is not null
+ where d.id=p_delivery
+ and d.source='99food' and d.logistics_provider='loja' and d.status='retirada' and d.collected_at is not null
+ and o.source='99food' and o.status='accepted' and o.preparation_status='ready'
+ and o.receipt->>'environment'='production' and o.receipt->'provider_status' in ('400'::jsonb,'500'::jsonb)
+ and o.receipt->'test'='false'::jsonb and o.receipt->'is_test'='false'::jsonb and o.receipt->'provider_sandbox'='false'::jsonb
+ and o.receipt->>'logistics'='loja'
+ and pitacco_private.marketplace_99food_persisted_scope_v2(o.id,o.store_id)
+ and not exists(select 1 from pitacco_private.food99_production_own_journal x where x.order_id=o.id and x.action='dispatch')
+ and ((d.batch_id is null and exists(select 1 from public.operation_audit x
+ where x.store_id=d.store_id and x.order_id=o.id and x.actor=p_actor and x.action='courier_departed_single'
+ and x.details->>'delivery'=d.id::text and x.details->>'courier'=d.courier_id::text))
+ or (d.batch_id is not null and exists(select 1 from public.delivery_batches b
+ where b.id=d.batch_id and b.store_id=d.store_id and b.courier_id=d.courier_id
+ and b.departed_at is not null and b.completed_at is null))))
+$compat$;
+
+create or replace function pitacco_private.food99_prod_own_eligible(
+ p_delivery uuid,p_actor uuid,p_action text,p_expected integer
+) returns boolean language plpgsql security invoker set search_path='' as $eligible$
+declare o public.orders%rowtype; d public.deliveries%rowtype; active_return boolean;
+begin
+ if p_actor is null or p_action is null or p_action not in ('dispatch','track','verify_code')
+ or p_expected is null or p_expected not in (200,400,500) then return false;end if;
+ select * into d from public.deliveries where id=p_delivery;
+ if not found then return false;end if;
+ select * into o from public.orders where id=d.order_id and store_id=d.store_id;
+ if not found
+ or o.source is distinct from '99food' or d.source is distinct from '99food'
+ or d.logistics_provider is distinct from 'loja' or o.receipt->>'logistics' is distinct from 'loja'
+ or o.receipt->>'environment' is distinct from 'production'
+ or o.receipt->'is_test' is distinct from 'false'::jsonb
+ or o.receipt->'test' is distinct from 'false'::jsonb
+ or o.receipt->'provider_sandbox' is distinct from 'false'::jsonb
+ or not pitacco_private.marketplace_99food_persisted_scope_v2(o.id,o.store_id)
+ or o.receipt->'provider_status' is distinct from to_jsonb(p_expected)
+ or o.status is distinct from 'accepted' or o.preparation_status is distinct from 'ready'
+ or d.status is distinct from 'retirada' or d.collected_at is null or d.delivery_code_verified_at is not null
+ or d.requires_delivery_code is distinct from true
+ or not exists(select 1 from pitacco_private.food99_production_admissions a
+  where a.order_id=o.id and a.store_id=o.store_id and a.request_id=o.request_id
+  and a.provider_order_id=o.receipt->>'external_order_id')
+ or not exists(select 1 from pitacco_private.marketplace_99food_own_gate_v2(o.id) p where o.created_at>=p.cutover_at)
+ or not exists(select 1 from public.couriers c join auth.users u on u.id=c.user_id
+  where c.id=d.courier_id and c.store_id=d.store_id and c.user_id=p_actor
+  and c.active and c.fleet_type='propria' and (u.banned_until is null or u.banned_until<=now()))
+ or pitacco_private.control_store_order_gate(o.store_id)->>'orders_blocked' is distinct from 'false'
+ or pitacco_private.control_store_order_gate(o.store_id)->>'plan_access' is distinct from 'ready'
+ or exists(select 1 from pitacco_private.food99_production_actions a where a.order_id=o.id and a.state<>'committed')
+ then return false;end if;
+ -- A deployment without the physical return workflow cannot send logistics.
+ if to_regclass('pitacco_private.own_delivery_returns') is null then return false;end if;
+ select exists(select 1 from pitacco_private.own_delivery_returns r where r.delivery_id=d.id) into active_return;
+ if active_return then return false;end if;
+ if p_action='dispatch' then
+  return p_expected=200 and not(o.receipt ? 'provider_dispatch_confirmed_at') and (
+   (d.batch_id is null and exists(select 1 from public.operation_audit a
+    where a.store_id=d.store_id and a.order_id=o.id and a.actor=p_actor
+    and a.action='courier_departed_single' and a.details->>'delivery'=d.id::text
+    and a.details->>'courier'=d.courier_id::text))
+   or (d.batch_id is not null and exists(select 1 from public.delivery_batches b
+    where b.id=d.batch_id and b.store_id=d.store_id and b.courier_id=d.courier_id
+    and b.departed_at is not null and b.completed_at is null)));
+ end if;
+ if p_expected not in (400,500) or (not exists(select 1 from pitacco_private.food99_production_own_journal j
+ where j.order_id=o.id and j.delivery_id=d.id and j.courier_id=d.courier_id and j.action='dispatch' and j.state='committed')
+ and not pitacco_private.food99_prod_ready_departed(d.id,p_actor))
+ then return false;end if;
+ if p_action='track' then return true;end if;
+ -- The same canonical collection check used by the sandbox courier flow.
+ return p_action='verify_code' and d.arrived_at is not null
+ and pitacco_private.courier_payment_details(o.receipt,o.gross)->>'state'='paid'
+ and pitacco_private.courier_payment_details(o.receipt,o.gross)->>'received_by_courier'='true'
+ and o.receipt->'courier_collection'->>'courier_id'=d.courier_id::text;
+end $eligible$;
+revoke all on function pitacco_private.marketplace_99food_complete_native_v2(uuid,uuid,text,uuid,bigint,bigint),
+ pitacco_private.marketplace_99food_record_partner_v2(uuid,uuid,text,uuid,bigint,integer,integer,bigint),
+ pitacco_private.marketplace_99food_record_rider_v2(uuid,uuid,text,uuid,bigint,integer,integer,bigint,text,text)
+ from public,anon,authenticated,service_role;

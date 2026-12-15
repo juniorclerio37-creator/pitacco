@@ -773,4 +773,30 @@ begin
  perform set_config('request.jwt.claim.sub','',true);
 end $scoped_actions_rehearsal$;
 
+
+do $scoped_native_rehearsal$
+declare a uuid:='d4090000-0000-4000-8000-000000000001';
+ actor uuid:='d4090000-0000-4000-8000-000000000099';
+ c uuid; other_c uuid; o uuid; req uuid; status jsonb; ts bigint:=floor(extract(epoch from clock_timestamp()))::bigint;
+ ext text:='9000000000000000199';
+begin
+ select id,request_id into o,req from public.orders where store_id=a and receipt->>'external_order_id'=ext;
+ select connection_id into c from pitacco_private.marketplace_order_identity_v2 where order_id=o;
+ select id into other_c from pitacco_private.marketplace_connections_v2 where store_id=a and provider='99food' and environment='production' and id<>c limit 1;
+ assert pitacco_private.marketplace_99food_complete_native_v2(c,a,ext,req,ts,ts)='disabled';
+ update pitacco_private.marketplace_99food_runtime_v2 set partner_enabled=true where connection_id=c;
+ assert pitacco_private.marketplace_99food_record_partner_v2(c,a,ext,req,ts,140,400,ts)='advance';
+ assert pitacco_private.marketplace_99food_record_rider_v2(c,a,ext,req,ts,140,400,ts,'Synthetic rider','21000000000')='advance';
+ update pitacco_private.marketplace_99food_runtime_v2 set native_enabled=true,partner_enabled=true where connection_id=other_c;
+ assert pitacco_private.marketplace_99food_record_partner_v2(other_c,a,ext,req,ts,140,400,ts)='not_admitted';
+ perform set_config('request.jwt.claim.sub',actor::text,true);
+ status:=public.pitacco_99food_partner_statuses(a,array[o]);
+ assert status->0->>'rider_name'='Synthetic rider';
+ assert pitacco_private.marketplace_99food_complete_native_v2(c,a,ext,req,ts,ts)='advance';
+ assert (select gross=9.97 and preparation_status='completed' and receipt->'provider_status'='600'::jsonb from public.orders where id=o);
+ assert not exists(select 1 from public.deliveries where order_id=o);
+ assert pitacco_private.marketplace_99food_complete_native_v2(c,a,ext,req,ts,ts)='duplicate';
+ perform set_config('request.jwt.claim.sub','',true);
+end $scoped_native_rehearsal$;
+
 rollback;
