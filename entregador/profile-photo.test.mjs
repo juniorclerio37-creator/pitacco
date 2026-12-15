@@ -18,7 +18,8 @@ test("allow only bounded raster input and crop center",()=>{
 test("photo UI explains automatic use and does not expose public storage links",()=>{
  const panel=readFileSync(new URL("./painel.html",import.meta.url),"utf8");
  assert.match(panel,/compartilhada automaticamente/);
- assert.match(panel,/storage\.from\(PHOTO_BUCKET\)\.upload\(photoPath\(user\)/);
+ assert.match(panel,/\/functions\/v1\/courier-profile-upload/);
+ assert.doesNotMatch(panel,/storage\.from\(PHOTO_BUCKET\)\.upload/);
  assert.match(panel,/storage\.from\(PHOTO_BUCKET\)\.remove\(\[photoPath\(user\)\]/);
  assert.doesNotMatch(panel,/getPublicUrl\(photoPath/);
  assert.match(panel,/URL\.revokeObjectURL\(profilePhotoUrl\)/);
@@ -26,7 +27,10 @@ test("photo UI explains automatic use and does not expose public storage links",
 test("storage candidate remains private and isolates anonymous and authenticated callers",()=>{
  const sql=readFileSync(new URL("../docs/sql/courier-profile-photo-candidate.sql",import.meta.url),"utf8");
  assert.match(sql,/'courier-profile-photos','courier-profile-photos',false,262144/);
- assert.match(sql,/as restrictive for all to anon,authenticated/);
+ assert.match(sql,/as restrictive for all to anon/);
+ assert.match(sql,/as restrictive for insert to authenticated/);
+ assert.match(sql,/as restrictive for update to authenticated/);
+ assert.match(sql,/grant execute on function public\.pitacco_reserve_courier_photo_upload\(uuid\) to service_role/);
  assert.match(sql,/name=\(select auth.uid\(\)\)::text\|\|'\/profile.jpg'/);
  assert.match(sql,/pitacco_courier_session_ready\(\)/);
 });
@@ -52,4 +56,17 @@ test("Android picker is restricted to first-party profile and raster content",()
  assert.match(native,/Intent\.ACTION_OPEN_DOCUMENT/);
  assert.match(native,/setAllowFileAccess\(false\)/);
  assert.match(native,/"content"\.equalsIgnoreCase\(uri\.getScheme\(\)\)/);
+});
+
+test("upload is authenticated, bounded and re-encoded before storage",()=>{
+ const upload=readFileSync(new URL("../supabase/functions/courier-profile-upload/index.ts",import.meta.url),"utf8");
+ assert.match(upload,/npm:jpeg-js@0\.4\.4/);
+ assert.match(upload,/\/auth\/v1\/user/);
+ assert.match(upload,/pitacco_courier_session_ready/);
+ assert.match(upload,/pitacco_reserve_courier_photo_upload/);
+ assert.match(upload,/length\+value.length>MAX/);
+ assert.match(upload,/tolerantDecoding:false,maxResolutionInMP:1,maxMemoryUsageInMB:24/);
+ assert.match(upload,/jpeg\.encode\(\{width:512,height:512,data:decoded.data\}/);
+ assert.match(upload,/actor\.toLowerCase\(\)\+"\/profile.jpg"/);
+ assert.doesNotMatch(upload,/getPublicUrl/);
 });
