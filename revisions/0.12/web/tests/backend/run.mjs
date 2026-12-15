@@ -464,6 +464,16 @@ await db.exec(await fs.readFile(new URL('courier-live-custody-baseline.sql',fixt
 await db.exec(await fs.readFile(new URL('../../../docs/sql/courier-pickup-group-and-queue-return-candidate.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('courier-pickup-group-full-schema.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS #399 full repository schema: real assignment, queue return, collection and batch departure');
+if(!process.env.DATABASE_URL||(process.env.GITHUB_ACTIONS==='true'&&process.env.DATABASE_URL==='postgres://postgres:isolated-ci-password@localhost:5432/postgres')){
+ const folder=new URL('../../../infra/multilojas/',import.meta.url);
+ const base=await fs.readFile(new URL('schema_candidate.sql',folder),'utf8');
+ const late=await fs.readFile(new URL('schema_candidate_own_completion.sql',folder),'utf8');
+ const gate=await fs.readFile(new URL('schema_candidate_queue.sql',folder),'utf8');
+ const test=await fs.readFile(new URL('schema_candidate_queue_test.sql',folder),'utf8');
+ await db.exec('begin;\n'+base+'\n'+late+'\n'+gate+'\n'+test+'\nrollback;');
+ console.log('PASS #409 actual cross-account grouping and pre-collection return to queue');
+}
+
 await db.exec(await fs.readFile(new URL('../../../docs/sql/courier-ready-own-orders-count-candidate.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('courier-ready-own-count-full-schema.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS #405 full-schema own-ready count, grouped orders and store authorization');
