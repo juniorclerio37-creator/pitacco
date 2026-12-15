@@ -1531,11 +1531,10 @@ function card(d){
  for(const [label,value,late] of [[metrics.late?"Atrasado":"Prazo",metrics.deadline,metrics.late],["Dist. em linha reta",metrics.distance,false],["Sua taxa",metrics.fee,false]]){
   const metric=element("div","compact-order-metric"+(late?" metric-late":""));metric.append(element("small","",label),element("strong","",value));metricRow.append(metric);
  }
- details.append(metricRow);
  const payment=paymentOf(d);
  const paymentSlot=element("div","compact-card-payment");
  paymentSlot.append(compactPaymentChip(payment));
- compact.append(details,paymentSlot,actionSlot);
+ compact.append(details,paymentSlot,actionSlot,metricRow);
  // O cartão exibe somente a ação que corresponde à etapa atual.
  const stage=courierActionStage(d);
  const actions=element("div","actions");
@@ -1715,7 +1714,10 @@ function refresh(afterMutation=false){
    refreshRequested=false;
    await refreshSnapshot();
   }while(refreshRequested);
- })().finally(()=>{refreshTask=null});
+ })().catch(error=>{
+  readyCountRequest++;$("readyOwnCount").textContent=readyOwnCountLabel(null);
+  throw error;
+ }).finally(()=>{refreshTask=null});
  return refreshTask;
 }
 let controlNativeVersion=null;
