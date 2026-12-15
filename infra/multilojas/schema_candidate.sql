@@ -408,3 +408,25 @@ begin
 end $food99_project$;
 revoke all on function pitacco_private.marketplace_99food_project_new_order_v2(uuid,uuid,text,text,text,text,uuid,text)
  from public,anon,authenticated,service_role;
+
+-- Harden the existing authorized iFood request RPC, preserving its permission
+-- checks, merchant advisory lock and store row lock. Rehearsal only.
+-- The union counts linked (including paused) and pending merchants once.
+-- The candidate merchant itself is excluded to permit retries without
+-- consuming a second slot. Existing approvals retain their own hard cap.
+do $ifood_capacity_patch$
+declare
+ definition text;
+ old_guard constant text:=' if (select count(*) from pitacco_private.ifood_central_requests where store_id=p_store and state in (''pending'',''awaiting'') and merchant_id<>p_merchant)>=3 then raise exception ''Limite de solicitações pendentes atingido''; end if;';
+ new_guard constant text:=' if (select count(*) from (
+  select merchant_id from pitacco_private.ifood_merchants where store_id=p_store and not test_only and merchant_id<>p_merchant
+  union
+  select merchant_id from pitacco_private.ifood_central_requests where store_id=p_store and state in (''pending'',''awaiting'') and merchant_id<>p_merchant
+ ) occupied)>=3 then raise exception ''Limite de contas iFood atingido''; end if;';
+begin
+ select pg_get_functiondef('public.pitacco_ifood_central_request(uuid,uuid)'::regprocedure) into definition;
+ if strpos(definition,old_guard)=0 or strpos(definition,'perform 1 from public.stores where id=p_store for update;')=0 then
+  raise exception 'IFOOD_CAPACITY_BASELINE_CHANGED';
+ end if;
+ execute replace(definition,old_guard,new_guard);
+end $ifood_capacity_patch$;
