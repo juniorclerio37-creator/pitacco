@@ -43,7 +43,10 @@ test('the first dispatch refresh reads authorized records concurrently and prese
  assert.match(panel,/sb\.rpc\("pitacco_driver_payment_cards"\)/);
  assert.match(panel,/Promise\.resolve\(sb\.rpc\("pitacco_driver_store_arrival_snapshot"\)\)\.catch/);
  assert.match(panel,/Promise\.resolve\(sb\.rpc\("pitacco_driver_queue_return_eligible"\)\)\.catch/);
- assert.match(panel,/queueReturnEligible=new Set\(!queueEligibleResult\?\.error/);
+ assert.match(panel,/pickupBackendReady=!queueEligibleResult\?\.error&&Array\.isArray\(queueEligibleResult\?\.data\)/);
+ assert.match(panel,/queueReturnEligible=new Set\(pickupBackendReady\?queueEligibleResult\.data\.map\(row=>row\.delivery_id\):\[\]\)/);
+ assert.match(panel,/pickupBackendReady=false;queueReturnEligible\.clear\(\)/);
+ assert.match(panel,/pickupBackendMode!=="group"&&\["PGRST202","42883"\]\.includes\(queueEligibleResult\?\.error\?\.code\)/);
  assert.match(panel,/storeArrivalReady=!storeArrivalResult\?\.error&&Array\.isArray\(storeArrivalResult\?\.data\)/);
  assert.match(panel,/driver\.myAllowedStores\(\)/);
  assert.match(panel,/driver\.myDeliveries\(\[courier\.id\]\)/);
