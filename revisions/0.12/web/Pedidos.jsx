@@ -8,6 +8,7 @@ import {mobileStageGroups,mobileSectionExpanded,mobileAttentionSnapshot,mobileNe
 import {nativeIfoodCancelCandidate} from './partner-delivery-card.mjs';
 import {usePartnerDeliveryCards} from './usePartnerDeliveryCards.mjs';
 import {useCourierStoreArrivals,ownCourierArrival} from './useCourierStoreArrivals.mjs';
+import {useCourierQueueReturns,queueReturnNotice} from './useCourierQueueReturns.mjs';
 import {observeWindowsBoardHeight} from './windowsBoardHeight.mjs';
 import {scheduleInfo} from './scheduleInfo.mjs';
 import {orderDeadline} from './orderDeadline.mjs';
@@ -139,6 +140,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
  };
  const partnerCards=usePartnerDeliveryCards(client,storeId,orders);
  const courierArrivals=useCourierStoreArrivals(client,storeId);
+ const queueReturns=useCourierQueueReturns(client,storeId);
  const {rows:returnRows,refresh:refreshReturns}=useOwnReturns(client,storeId);
  const [returnSelected,setReturnSelected]=useState(null);
  useEffect(()=>{setReturnSelected(null)},[storeId]);
@@ -327,6 +329,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
    const firstItem=items[0];
    const deadline=orderDeadline(o,delivery,stage(o),clock);
    const storeArrival=ownCourierArrival(o,delivery,courierArrivals.get(o.id),clock);
+   const queueNotice=queueReturnNotice(o,delivery,queueReturns.get(o.id),dispatchMode);
    const arrivedCourier=couriers.find(c=>c.id===delivery?.courier_id)?.name;
    
    return <article key={o.id} aria-label={'Card do pedido '+number(o)} data-source={o.source} data-mobile-stage={mobileLayout?stage(o):undefined}
@@ -335,6 +338,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
      <span className="pedidos-courier-at-store-title"><Bike size={18} aria-hidden="true"/> ENTREGADOR NA LOJA <i aria-hidden="true"/></span>
      <span className="pedidos-courier-at-store-info"><span>{arrivedCourier||'Entregador'} · Aguardando retirada</span><b aria-label="Tempo de espera">{storeArrival.elapsed}</b></span>
     </div>}
+    {queueNotice&&<div className="order-detail-note" role="status"><strong>{queueNotice.title}</strong><p>{queueNotice.detail}</p></div>}
     {groupMode&&stage(o)==='ready'&&canAssign(o,delivery)&&<label className="group-order-checkbox"><input type="checkbox" checked={groupIds.includes(o.id)} onChange={()=>toggleGroup(o.id)}/> Incluir no agrupamento</label>}
     <button type="button" className="pedidos-card-select" aria-haspopup="dialog" aria-expanded={current?.id===o.id} onClick={()=>setSelected(o.id)}>
      <div className="pedidos-compact-content">
@@ -442,6 +446,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
 {stage(current)==='ready'&&currentDelivery?.logistics_provider==='marketplace'&&<p role="status" className="order-detail-note">Aguardando retirada pelo parceiro</p>}
 {current.source==='ifood'&&currentDelivery?.logistics_provider==='loja'&&current.status==='accepted'&&current.receipt?.ifood_status!=='DISPATCHED'&&['ready','delivery'].includes(stage(current))&&<p role="status" className="order-detail-note">O despacho só é confirmado quando o iFood enviar DISPATCHED. No aplicativo do entregador, registre a coleta e toque em Sair para entrega. Se a saída já foi registrada, confira Sincronizar despacho com iFood.</p>}
 {stage(current)==='delivery'&&<p role="status" className="order-detail-note">A conclusão exige chegada e comprovação registradas pelo entregador; pedidos de marketplaces aguardam a confirmação oficial.</p>}
+{queueReturnNotice(current,currentDelivery,queueReturns.get(current.id),dispatchMode)&&<p role="status" className="order-detail-note">Devolvido à fila pelo entregador · {queueReturnNotice(current,currentDelivery,queueReturns.get(current.id),dispatchMode).detail}</p>}
 {canAssign(current,currentDelivery)&&isAutomaticDispatch(dispatchMode)&&!currentDelivery.manual_dispatch_hold&&<p role="status" className="order-detail-note">Atribuição automática ativa · você pode selecionar manualmente</p>}
 {current.status==='accepted'&&scheduleInfo(current)?.waiting&&<p className="order-detail-note">Agendamento aceito. Preparo liberado a partir de {scheduleInfo(current).release}.</p>}
 {(waitingIfood||ifoodCancelPending||current.receipt?.ifood_manual_cancel==='failed')&&<div role="status" className="order-detail-meta">

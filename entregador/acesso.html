@@ -100,6 +100,7 @@ if(document.documentElement.classList.contains('pitacco-native')){
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.mjs";
 import { createDriverAuth } from "./supabase-client.mjs";
+import {sessionFailureKind,statusError,renewCourierSession} from "./session-recovery.mjs";
 import {discoverCourierReleaseWithFallback,compareCourierVersions,courierReleaseLabel} from "./app-update.mjs";
 const $ = id => document.getElementById(id);
 const sections = ["loading","login","change","setupError"];
@@ -130,8 +131,9 @@ async function showAppDownload(){
 void showAppDownload();
 
 async function call(action,payload={}){
- const {data:{session}}=await sb.auth.getSession();
- if(!session?.access_token) throw new Error("Sua sessão expirou. Entre novamente.");
+ const {data:{session},error}=await sb.auth.getSession();
+ if(error)throw error;
+ if(!session?.access_token)throw Object.assign(new Error("Sua sessão terminou."),{code:"session_not_found"});
  const response=await fetch(SUPABASE_URL+"/functions/v1/pitacco-courier-access",{
    method:"POST",
    headers:{"Content-Type":"application/json","Authorization":"Bearer "+session.access_token,"apikey":SUPABASE_PUBLISHABLE_KEY},
@@ -139,30 +141,47 @@ async function call(action,payload={}){
    cache:"no-store",
  });
  const result=await response.json().catch(()=>({}));
- if(!response.ok) throw new Error(result.error||"Não foi possível acessar o serviço");
+ if(!response.ok)throw statusError(response.status,result);
  return result;
 }
+let sessionCheckRunning=false,sessionRetryTimer=null,sessionRetryCount=0,sessionRenewAttempted=false;
 async function routeSession(){
+ if(sessionCheckRunning)return;
+ clearTimeout(sessionRetryTimer);sessionCheckRunning=true;
  try {
    // getSession reuses the locally persisted token. Both following server
    // checks validate that token and are independent: run them concurrently.
    const {data:local,error:sessionError}=await sb.auth.getSession();
    if(sessionError)throw sessionError;
-   if(!local?.session?.access_token){show("login");return;}
+   if(!local?.session?.access_token){sessionRetryCount=0;show("login");return;}
    show("loading");
    const [status,readyResult]=await Promise.all([
      call("status"),sb.rpc("pitacco_courier_session_ready")
    ]);
    if(status.mustChangePassword){show("change");return;}
-   if(readyResult.error||readyResult.data!==true)
-     throw new Error("Sessão não autorizada. Entre novamente.");
+   if(readyResult.error)throw readyResult.error;
+   if(readyResult.data!==true)throw new Error("Não foi possível confirmar a autorização da sessão.");
+   sessionRetryCount=0;sessionRenewAttempted=false;
    window.location.assign("./painel.html");
  } catch(err) {
-   await auth.signOut().catch(()=>{});
-   show("login");
-   const expired=/auth session missing|session not found|sessão (inválida|expirou)/i.test(String(err?.message??""));
-   alertError("loginError",expired?"Sua sessão terminou. Entre novamente com seu celular e sua senha.":String(err?.message??"Não foi possível autenticar"));
- }
+   if(sessionFailureKind(err)==="renew"&&!sessionRenewAttempted){
+    sessionRenewAttempted=true;
+    try{await renewCourierSession(sb.auth,err,false);}catch(renewError){err=renewError;}
+   }
+   const kind=sessionFailureKind(err);
+   if(kind==="ended"||kind==="denied"){
+    await auth.signOut().catch(()=>{});
+    sessionRetryCount=0;show("login");
+    alertError("loginError",kind==="denied"?"Acesso não autorizado. Consulte a loja.":"Sua sessão terminou. Entre novamente.");
+   }else{
+    show("setupError");
+    $("setupMessage").textContent="Conexão temporariamente indisponível. Sua sessão foi preservada. Tentando reconectar…";
+    if(sessionRetryCount<4){
+     const delay=[1500,3000,6000,12000][sessionRetryCount++];
+     sessionRetryTimer=setTimeout(()=>void routeSession(),delay);
+    }else $("setupMessage").textContent="Não foi possível confirmar sua sessão. Tente novamente quando a conexão voltar.";
+   }
+ }finally{sessionCheckRunning=false;}
 }
 $("loginForm").addEventListener("submit",async event=>{
  event.preventDefault();alertError("loginError","");
@@ -192,6 +211,7 @@ $("changeForm").addEventListener("submit",async event=>{
  finally{$("changeButton").disabled=false;}
 });
 $("switchAccount").addEventListener("click",async()=>{await auth.signOut().catch(()=>{});show("login");});
-$("tryAgain").addEventListener("click",()=>location.reload());
+$("tryAgain").addEventListener("click",()=>{sessionRetryCount=0;sessionRenewAttempted=false;void routeSession();});
+window.addEventListener("online",()=>{if(!$("setupError").classList.contains("hidden")){sessionRetryCount=0;void routeSession();}});
 if(document.documentElement.classList.contains('pitacco-native'))routeSession();
 </script></body></html>

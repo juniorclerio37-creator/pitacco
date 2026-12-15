@@ -911,3 +911,61 @@ button{font-family:inherit}button:focus-visible,a:focus-visible{outline:3px soli
 }
 
 .incident-whatsapp{display:flex!important;align-items:center;justify-content:center;text-align:center;background:#128c4a!important;color:#fff!important;border-radius:9px;text-decoration:none!important;padding:11px;font-weight:650}
+
+/* #405: high-density order cards; explicit actions remain in the existing stage machine. */
+.courier-today-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 5px;padding:6px 11px;border:1px solid #e1ebe4;border-radius:11px;background:#f5fbf7;color:#285842;font-size:12px;font-weight:700}
+.courier-today-strip strong{font-size:16px;line-height:1.2;color:#187247;font-variant-numeric:tabular-nums}
+.courier-ready-strip{display:flex;align-items:center;gap:9px;margin:7px 0 8px;padding:7px 11px;border:1px solid #f2d8bc;border-radius:12px;background:#fff8ee;color:#894415}
+.ready-strip-icon{display:grid;place-items:center;flex:0 0 27px;height:27px;border-radius:8px;background:#ffe5c9;color:#c55a10}
+.courier-ready-strip div{display:grid;gap:2px;min-width:0}
+.courier-ready-strip strong{font-size:12px;line-height:1.3}
+.courier-ready-strip small{font-size:10px;line-height:1.2;color:#865c40}
+.courier-dashboard-balances{margin-bottom:7px!important}
+.courier-dashboard-balances .balance-stat{padding:7px 6px!important;min-height:0}
+.courier-dashboard-balances .balance-stat-icon{display:none}
+.delivery-bucket-nav .delivery-bucket-btn{min-height:44px;line-height:1.15}
+.compact-delivery-card .compact-detail-arrow{margin-left:auto;flex:0 0 auto;font-size:22px;line-height:1;color:#9a663a}
+.compact-order-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;min-width:0}
+.compact-order-metric{padding:5px 6px;background:#f6f7fa;border-radius:8px;display:grid;gap:2px;min-width:0}
+.compact-order-metric small{font-size:9px;color:#586579;line-height:1.15}
+.compact-order-metric strong{font-size:12px;color:#213247;font-variant-numeric:tabular-nums;line-height:1.2;overflow-wrap:anywhere}
+.compact-order-metric.metric-late{background:#fff0ee}
+.compact-order-metric.metric-late small,.compact-order-metric.metric-late strong{color:#a82525}
+#viewPedidos .courier-order-list{gap:8px}
+#viewPedidos .card-modern.compact-delivery-card{padding:10px 11px 9px 14px!important;border-radius:14px!important;box-shadow:0 3px 10px #26364d0b!important}
+#viewPedidos .compact-card-main{gap:6px}
+#viewPedidos .compact-card-open{min-height:36px}
+#viewPedidos .compact-source-badge{height:31px;width:38px;flex-basis:38px;border-radius:9px}
+#viewPedidos .compact-card-payment .compact-payment-chip{padding:6px 7px;gap:5px;border-radius:9px;min-height:0}
+#viewPedidos .compact-card-action:empty{display:none}
+#viewPedidos .compact-card-action .btn{min-height:44px!important;box-shadow:none;padding:7px 6px!important;border-radius:9px!important}
+#viewPedidos .compact-stage-extras{margin-top:6px;padding-top:5px}
+#viewPedidos .compact-stage-extras .courier-secondary-tools:not([open]){margin:2px 0!important;padding:1px 0!important}
+#viewPedidos .compact-stage-extras .courier-secondary-tools summary{font-size:11px}
+@media(max-width:680px){
+ #viewPedidos .compact-delivery-layout{grid-template-columns:minmax(0,1.4fr) minmax(110px,.9fr);grid-template-areas:"main payment" "main action" "metrics metrics";gap:5px 8px}
+ #viewPedidos .compact-card-main{grid-area:main}
+ #viewPedidos .compact-card-payment{grid-area:payment}
+ #viewPedidos .compact-card-action{grid-area:action}
+ #viewPedidos .compact-delivery-layout:has(.compact-card-action:empty){grid-template-areas:"main payment" "metrics metrics"}
+ #viewPedidos .compact-address-row .address{font-size:12px!important;line-height:1.25!important}
+ #viewPedidos .compact-order-number{font-size:16px}
+ #viewPedidos .compact-customer{font-size:11px}
+ #viewPedidos .compact-payment-copy strong{font-size:11px}
+ #viewPedidos .compact-payment-copy small{font-size:10px}
+ #viewPedidos .compact-card-action .btn{font-size:12px!important}
+ #viewPedidos .delivery-bucket-btn{flex-direction:row;justify-content:center;font-size:10px;gap:4px}
+ #viewPedidos .delivery-bucket-btn .bucket-icon{display:none}
+ #viewPedidos .delivery-bucket-btn span:last-child{display:flex;flex-direction:column;align-items:center}
+ #viewPedidos .courier-dashboard-balances .balance-stat-copy strong{font-size:13px}
+}
+@media(max-width:350px){
+ .courier-ready-strip small{font-size:9px}
+ .compact-order-metric{padding:4px}
+ .compact-order-metric small{font-size:9px}
+ .compact-order-metric strong{font-size:11px}
+ #viewPedidos .compact-card-action .btn{font-size:11px!important}
+}
+
+#viewPedidos .compact-order-metrics{grid-column:1/-1}
+@media(max-width:680px){#viewPedidos .compact-order-metrics{grid-area:metrics}#viewPedidos .compact-card-main{align-self:start}}

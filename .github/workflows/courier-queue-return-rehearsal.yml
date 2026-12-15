@@ -1,0 +1,33 @@
+name: Pitacco — retirada coletiva e devolução à fila (banco isolado)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/sql/courier-pickup-group-and-queue-return-candidate.sql'
+      - 'tests/courier-queue-return-rehearsal.sql'
+      - '.github/workflows/courier-queue-return-rehearsal.yml'
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-queue-test
+          POSTGRES_DB: pitacco_queue_return_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run disposable database contract rehearsal
+        env:
+          PGPASSWORD: isolated-queue-test
+        run: psql -X -h localhost -U postgres -d pitacco_queue_return_test -v ON_ERROR_STOP=1 -f tests/courier-queue-return-rehearsal.sql
