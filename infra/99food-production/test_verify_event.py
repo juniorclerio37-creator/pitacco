@@ -2,7 +2,7 @@ import hashlib
 import json
 import unittest
 
-from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, InvalidEvent, verify
+from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, InvalidEvent, verify, verify_for_shop
 
 SECRET = b"fixture-production-secret-not-real"
 ORDER = 5764709462220803681
@@ -90,6 +90,52 @@ class VerificationTest(unittest.TestCase):
 
     def test_hash_stable_for_identical_retry(self):
         self.assertEqual(self.checked(fixture())["body_sha256"], self.checked(fixture())["body_sha256"])
+
+
+class MultiShopVerificationTest(unittest.TestCase):
+    def setUp(self):
+        self.secondary_app_shop = "fixture-secondary"
+        self.secondary_shop = "9000000000000000001"
+        self.secondary_secret = b"secondary-fixture-secret-not-real"
+        self.event = fixture(app_shop_id=self.secondary_app_shop,
+                             data={"order_id": ORDER, "shop": {
+                                 "shop_id": self.secondary_shop,
+                                 "app_shop_id": self.secondary_app_shop}})
+
+    def check(self, event, secret=None, **scope):
+        raw = encoded(event)
+        expected = dict(app_id=APP_ID, app_shop_id=self.secondary_app_shop,
+                        shop_id=self.secondary_shop)
+        expected.update(scope)
+        signature = hashlib.md5(raw + (secret or self.secondary_secret)).hexdigest()
+        return verify_for_shop(raw, signature, self.secondary_secret, **expected)
+
+    def test_secondary_scope_is_explicit_and_exact(self):
+        result = self.check(self.event)
+        self.assertEqual(result["shop_id"], self.secondary_shop)
+        self.assertEqual(result["app_shop_id"], self.secondary_app_shop)
+        self.assertEqual(result["order_id"], str(ORDER))
+
+    def test_legacy_entrypoint_still_rejects_secondary_shop(self):
+        raw = encoded(self.event)
+        signature = hashlib.md5(raw + self.secondary_secret).hexdigest()
+        with self.assertRaises(InvalidEvent):
+            verify(raw, signature, self.secondary_secret)
+
+    def test_wrong_scope_or_secret_rejected(self):
+        for scope in (dict(app_id="2"), dict(app_shop_id=APP_SHOP_ID),
+                      dict(shop_id=SHOP_ID), dict(app_shop_id="")):
+            with self.subTest(scope=scope), self.assertRaises(InvalidEvent):
+                self.check(self.event, **scope)
+        with self.assertRaises(InvalidEvent):
+            self.check(self.event, secret=SECRET)
+
+    def test_nested_shop_conflict_and_test_marker_rejected(self):
+        for data in ({"order_id": ORDER, "shop": {"shop_id": SHOP_ID,
+                                                 "app_shop_id": self.secondary_app_shop}},
+                     {"order_id": ORDER, "is_test": 1}):
+            with self.subTest(data=data), self.assertRaises(InvalidEvent):
+                self.check(dict(self.event, data=data))
 
 
 if __name__ == "__main__":
