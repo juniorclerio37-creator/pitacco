@@ -66,7 +66,7 @@ begin
   end loop;
  end loop;
 end $$;
-do $
+do $brand_revision_test$
 declare
  a uuid:='d4090000-0000-4000-8000-000000000001';
  b uuid:='d4090000-0000-4000-8000-000000000002';
@@ -113,6 +113,6 @@ begin
  assert (select revision from pitacco_private.marketplace_brand_current_v2 where connection_id=c)=third_rev;
  assert not has_function_privilege('authenticated','pitacco_private.marketplace_brand_save_v2(uuid,uuid,uuid,text,text,text)','EXECUTE');
  assert not has_function_privilege('service_role','pitacco_private.marketplace_brand_save_v2(uuid,uuid,uuid,text,text,text)','EXECUTE');
-end $;
+end $brand_revision_test$;
 
 rollback;
