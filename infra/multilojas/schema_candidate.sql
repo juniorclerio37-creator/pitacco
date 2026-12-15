@@ -218,8 +218,14 @@ begin
   and source::text=p_provider for update;
  if not found then raise exception 'Marketplace order scope mismatch'; end if;
  if (o.receipt->>'external_order_id') is distinct from p_external_order
-  or (case when p_provider='ifood' then o.receipt->>'merchant_id'
-      else o.receipt->>'provider_shop_id' end) is distinct from p_external_shop
+  or (p_provider='ifood' and (
+    (o.receipt ? 'merchant_id' and o.receipt->>'merchant_id' is distinct from p_external_shop)
+    or (not (o.receipt ? 'merchant_id') and not exists(
+      select 1 from pitacco_private.ifood_order_links l
+      where l.order_id=p_order and l.external_id::text=p_external_order
+       and l.merchant_id::text=p_external_shop))
+    or coalesce(o.receipt->>'ifood_test','false') not in ('false','0')))
+  or (p_provider='99food' and o.receipt->>'provider_shop_id' is distinct from p_external_shop)
   or (p_provider='99food' and (o.receipt->>'environment') is distinct from p_environment)
   or (p_provider='ifood' and coalesce(o.receipt->>'environment','production')<>'production')
   or coalesce(o.receipt->>'is_test','false') not in ('false','0')
