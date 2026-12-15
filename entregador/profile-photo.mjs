@@ -34,7 +34,7 @@ export async function prepareCourierPhoto(file){
 }
 
 export function photoControls({user,busy,loaded,exists}){
- return {label:exists?"Trocar foto":loaded?"Adicionar foto":"Adicionar foto",
+ return {label:exists?"Trocar foto":"Adicionar foto",
  chooseDisabled:!user||!!busy,canRemove:!!user&&!busy&&!!loaded&&!!exists};
 }
 export function photoObjectMissing(error){

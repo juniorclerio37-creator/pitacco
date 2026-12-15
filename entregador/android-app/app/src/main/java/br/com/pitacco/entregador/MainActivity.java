@@ -114,10 +114,17 @@ public class MainActivity extends Activity {
                 // Only the profile's explicitly restricted raster picker. No file
                 // paths, broad storage permissions or arbitrary MIME requests.
                 String[] types=params.getAcceptTypes();
-                String accepted=String.join(",",types);
-                if(!accepted.contains("image/jpeg")||!accepted.contains("image/png")||!accepted.contains("image/webp")){
-                    callback.onReceiveValue(null);return true;
+                boolean hasRaster=false,unsupported=false;
+                if(types!=null)for(String group:types){
+                    if(group==null)continue;
+                    for(String raw:group.split(",")){
+                        String type=raw.trim().toLowerCase(java.util.Locale.ROOT);
+                        if(type.isEmpty())continue;
+                        if("image/jpeg".equals(type)||"image/png".equals(type)||"image/webp".equals(type))hasRaster=true;
+                        else unsupported=true;
+                    }
                 }
+                if(!hasRaster||unsupported){callback.onReceiveValue(null);return true;}
                 profilePhotoCallback=callback;
                 Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 pick.addCategory(Intent.CATEGORY_OPENABLE);pick.setType("image/*");
