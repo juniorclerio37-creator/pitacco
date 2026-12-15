@@ -449,6 +449,15 @@ console.log('PASS 99Food legacy and verified-code completion, route closure and 
  await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-production-own-completion.sql',import.meta.url),'utf8'));
  await db.exec(await fs.readFile(new URL('99food-production-own-completion.test.sql',fixtureDirectory),'utf8'));
  console.log('PASS 99Food production official PIN completion and route isolation');
+if(!process.env.DATABASE_URL||(process.env.GITHUB_ACTIONS==='true'&&process.env.DATABASE_URL==='postgres://postgres:isolated-ci-password@localhost:5432/postgres')){
+ const folder=new URL('../../../infra/multilojas/',import.meta.url);
+ const base=await fs.readFile(new URL('schema_candidate.sql',folder),'utf8');
+ const late=await fs.readFile(new URL('schema_candidate_own_completion.sql',folder),'utf8');
+ const test=await fs.readFile(new URL('schema_candidate_own_completion_test.sql',folder),'utf8');
+ await db.exec('begin;\n'+base+'\n'+late+'\n'+test+'\nrollback;');
+ console.log('PASS #409 scoped full-schema courier PIN completion and payment protection');
+}
+
 // Exercise #399 only after the baseline and all existing regressions.
 // This runner provisions a disposable database; do not run against a live DB.
 await db.exec(await fs.readFile(new URL('courier-live-custody-baseline.sql',fixtureDirectory),'utf8'));

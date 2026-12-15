@@ -1,0 +1,68 @@
+
+-- Full-schema rehearsal: physical custody and canonical payment, two
+-- marketplace accounts assigned to one shared courier. No network calls.
+do $own_multilojas_late$
+declare
+ a uuid:=gen_random_uuid(); manager uuid:=gen_random_uuid(); actor uuid:=gen_random_uuid(); courier uuid:=gen_random_uuid();
+ c uuid; other_c uuid; o uuid; d uuid; q uuid; j uuid; i integer;
+ ext text; r jsonb; brand uuid;
+ ts bigint:=floor(extract(epoch from clock_timestamp()))::bigint;
+begin
+ insert into auth.users(id,email) values(actor,actor::text||'@example.invalid'),(manager,manager::text||'@example.invalid');
+ insert into public.stores(id,name,delivery_mode,dispatch_mode,latitude,longitude) values(a,'Synthetic multilojas PIN','propria','manual',-22.75,-43.43);
+ insert into public.store_members(store_id,user_id,role) values(a,manager,'gestor');
+ insert into pitacco_private.commercial_contracts(store_id,revision,plan_code,effective_from,terms,assigned_by)
+ select a,v.revision,'free',(now() at time zone 'America/Sao_Paulo')::date-7,x,manager
+ from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x
+ where v.revision=(select revision from public.pitacco_plan_catalog_signal where singleton) and x->>'code'='free';
+ insert into pitacco_private.marketplace_intake_rollout_v2(store_id,provider,enabled) values(a,'99food',true);
+ insert into public.couriers(id,user_id,name,fleet_type,store_id,active,available) values(courier,actor,'Fixture courier','propria',a,true,true);
+ for i in 1..2 loop
+  insert into pitacco_private.marketplace_connections_v2(store_id,provider,environment,external_shop_id,slot)
+  values(a,'99food','production',(9000000000000000300+i)::text,i) returning id into c;
+  brand:=pitacco_private.marketplace_99food_stage_verified_v2(a,c,'9000000000000000300','late-fixture-'||i,(9000000000000000300+i)::text,'Marca '||i);
+  update pitacco_private.marketplace_99food_scope_v2 set enabled=true where connection_id=c;
+  insert into pitacco_private.marketplace_99food_runtime_v2(connection_id,admission_enabled,actions_enabled,delivery_enabled,own_logistics_enabled,cutover_at)
+  values(c,true,true,true,true,now()-interval '1 minute');
+  ext:=(9000000000000000400+i)::text;q:=gen_random_uuid();o:=gen_random_uuid();d:=gen_random_uuid();
+  r:=jsonb_build_object('source','99food','environment','production','is_test',false,'test',false,'provider_sandbox',false,
+   'provider_app_id','9000000000000000300','provider_shop_id',(9000000000000000300+i)::text,'provider_app_shop_id','late-fixture-'||i,
+   'external_order_id',ext,'display_number','99','logistics','loja','provider_status',400,'payment','CASH','payment_status','pending',
+   'payment_on_delivery',true,'collect_on_delivery',true,'amount_to_collect',25,'subtotal',25,'discount',0,'total',25,
+   'items','[{"name":"Fixture","quantity":1,"unit_price":25,"total":25,"modifiers":[]}]'::jsonb);
+  insert into public.orders(id,store_id,channel,source,status,preparation_status,gross,request_id,receipt)
+  values(o,a,'99Food','99food','accepted','ready',25,q,r);
+  insert into pitacco_private.food99_production_admissions(store_id,provider_order_id,request_id,order_id,event_digest)
+  values(a,ext,q,o,repeat((i+5)::text,64));
+  assert pitacco_private.marketplace_99food_project_new_order_v2(o,a,'9000000000000000300','late-fixture-'||i,(9000000000000000300+i)::text,ext,q,repeat((i+5)::text,64));
+  insert into public.deliveries(id,store_id,order_id,customer_name,address,status,source,logistics_provider,requires_delivery_code,latitude,longitude,deliver_by)
+  values(d,a,o,'Fixture','Fixture','pendente','99food','loja',true,-22.74,-43.42,now()+interval '1 hour');
+  begin
+   update public.deliveries set courier_id=courier,status='atribuida' where id=d;
+   raise exception 'Assignment without Ready unexpectedly passed';
+  exception when check_violation then null;end;
+  insert into pitacco_private.food99_production_actions(store_id,order_id,action,actor_id,state,provider_errno,provider_status,acknowledged_at,committed_at)
+  values(a,o,'ready',manager,'committed',0,400,now(),now());
+  update public.deliveries set courier_id=courier,status='atribuida' where id=d;
+  update public.deliveries set status='aceita' where id=d;
+  update public.deliveries set status='retirada',collected_at=now()-interval '5 minutes',arrived_at=now()-interval '1 minute' where id=d;
+  assert not pitacco_private.food99_prod_ready_departed(d,actor);
+  insert into public.operation_audit(store_id,order_id,actor,action,details)
+  values(a,o,actor,'courier_departed_single',jsonb_build_object('delivery',d,'courier',courier));
+  assert pitacco_private.food99_prod_ready_departed(d,actor);
+  assert pitacco_private.marketplace_99food_own_reserve_v2(d,actor,c,a,'verify_code',400) is null;
+  update public.orders set receipt=receipt||jsonb_build_object('courier_collection',jsonb_build_object('received',true,'courier_id',courier,'amount',25,'method','CASH','received_at',now())) where id=o;
+  assert pitacco_private.marketplace_99food_own_reserve_v2(d,manager,c,a,'verify_code',400) is null;
+  j:=pitacco_private.marketplace_99food_own_reserve_v2(d,actor,c,a,'verify_code',400);
+  assert j is not null;
+  assert pitacco_private.marketplace_99food_own_can_send_v2(j,d,actor,c,a,'verify_code',400);
+  assert not pitacco_private.marketplace_99food_own_record_v2(j,gen_random_uuid(),a,'acknowledged',0);
+  assert pitacco_private.marketplace_99food_own_record_v2(j,c,a,'acknowledged',0);
+  assert not pitacco_private.marketplace_99food_own_commit_v2(j,d,actor,gen_random_uuid(),a,600,ts,true);
+  assert pitacco_private.marketplace_99food_own_commit_v2(j,d,actor,c,a,600,ts,true);
+  assert (select status='entregue' and delivery_code_verified_at is not null from public.deliveries where id=d);
+  assert pitacco_private.marketplace_99food_own_commit_v2(j,d,actor,c,a,600,ts,true);
+  assert (select count(*)=1 from public.operation_audit where order_id=o and action='99food_production_code_verified');
+ end loop;
+ assert (select count(*)=2 from public.deliveries where store_id=a and courier_id=courier and status='entregue');
+end $own_multilojas_late$;

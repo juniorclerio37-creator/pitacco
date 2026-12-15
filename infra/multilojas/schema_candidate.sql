@@ -1855,3 +1855,71 @@ revoke all on function pitacco_private.marketplace_99food_complete_native_v2(uui
  pitacco_private.marketplace_99food_record_partner_v2(uuid,uuid,text,uuid,bigint,integer,integer,bigint),
  pitacco_private.marketplace_99food_record_rider_v2(uuid,uuid,text,uuid,bigint,integer,integer,bigint,text,text)
  from public,anon,authenticated,service_role;
+
+-- Bind every own-fleet journal operation to the same order, account and
+-- authenticated actor. All physical custody, payment and PIN checks remain
+-- in the canonical production functions.
+create function pitacco_private.marketplace_99food_delivery_bound_v2(p_delivery uuid,p_actor uuid,p_connection uuid,p_store uuid)
+returns boolean language sql stable security invoker set search_path='' as $delivery_bound$
+ select exists(select 1 from public.deliveries d
+ join public.couriers c on c.id=d.courier_id and c.store_id=d.store_id and c.user_id=p_actor and c.active and c.fleet_type='propria'
+ join auth.users u on u.id=c.user_id
+ join pitacco_private.marketplace_order_identity_v2 x on x.order_id=d.order_id and x.store_id=d.store_id
+ where d.id=p_delivery and d.store_id=p_store and x.connection_id=p_connection and d.source='99food' and d.logistics_provider='loja'
+ and (u.banned_until is null or u.banned_until<=now())
+ and pitacco_private.marketplace_99food_persisted_scope_v2(d.order_id,d.store_id));
+$delivery_bound$;
+create function pitacco_private.marketplace_99food_own_bound_v2(p_id uuid,p_connection uuid,p_store uuid)
+returns boolean language sql stable security invoker set search_path='' as $own_bound$
+ select exists(select 1 from pitacco_private.food99_production_own_journal j
+ join pitacco_private.marketplace_order_identity_v2 x on x.order_id=j.order_id and x.store_id=j.store_id
+ where j.id=p_id and j.store_id=p_store and x.connection_id=p_connection and pitacco_private.marketplace_99food_persisted_scope_v2(j.order_id,j.store_id));
+$own_bound$;
+create function pitacco_private.marketplace_99food_own_reserve_v2(p_delivery uuid,p_actor uuid,p_connection uuid,p_store uuid,p_action text,p_expected integer)
+returns uuid language plpgsql security invoker set search_path='' as $own_reserve$
+begin
+ if not pitacco_private.marketplace_99food_delivery_bound_v2(p_delivery,p_actor,p_connection,p_store) then return null;end if;
+ return pitacco_private.food99_prod_own_reserve(p_delivery,p_actor,p_action,p_expected);
+end $own_reserve$;
+create function pitacco_private.marketplace_99food_own_can_send_v2(p_id uuid,p_delivery uuid,p_actor uuid,p_connection uuid,p_store uuid,p_action text,p_expected integer)
+returns boolean language sql security invoker set search_path='' as $own_send$
+ select pitacco_private.marketplace_99food_own_bound_v2(p_id,p_connection,p_store)
+ and pitacco_private.marketplace_99food_delivery_bound_v2(p_delivery,p_actor,p_connection,p_store)
+ and pitacco_private.food99_prod_own_can_send(p_id,p_delivery,p_actor,p_action,p_expected);
+$own_send$;
+create function pitacco_private.marketplace_99food_own_record_v2(p_id uuid,p_connection uuid,p_store uuid,p_state text,p_errno integer)
+returns boolean language plpgsql security invoker set search_path='' as $own_record$
+begin
+ if not pitacco_private.marketplace_99food_own_bound_v2(p_id,p_connection,p_store) then return false;end if;
+ return pitacco_private.food99_prod_own_record(p_id,p_state,p_errno);
+end $own_record$;
+create function pitacco_private.marketplace_99food_own_reject_v2(p_id uuid,p_connection uuid,p_store uuid,p_status integer,p_errno integer)
+returns boolean language plpgsql security invoker set search_path='' as $own_reject$
+begin
+ if not pitacco_private.marketplace_99food_own_bound_v2(p_id,p_connection,p_store) then return false;end if;
+ return pitacco_private.food99_prod_own_reject_code(p_id,p_status,p_errno);
+end $own_reject$;
+create function pitacco_private.marketplace_99food_own_track_v2(p_id uuid,p_connection uuid,p_store uuid)
+returns boolean language plpgsql security invoker set search_path='' as $own_track$
+begin
+ if not pitacco_private.marketplace_99food_own_bound_v2(p_id,p_connection,p_store) then return false;end if;
+ return pitacco_private.food99_prod_own_commit_track(p_id);
+end $own_track$;
+create function pitacco_private.marketplace_99food_own_commit_v2(p_id uuid,p_delivery uuid,p_actor uuid,p_connection uuid,p_store uuid,p_status integer,p_observed bigint,p_code boolean)
+returns boolean language plpgsql security invoker set search_path='' as $own_commit$
+begin
+ if not pitacco_private.marketplace_99food_own_bound_v2(p_id,p_connection,p_store)
+ or not pitacco_private.marketplace_99food_delivery_bound_v2(p_delivery,p_actor,p_connection,p_store) then return false;end if;
+ if p_code is true then return pitacco_private.food99_prod_own_commit_code(p_id,p_delivery,p_actor,p_status,p_observed);end if;
+ if p_code is false then return pitacco_private.food99_prod_own_commit_dispatch(p_id,p_delivery,p_actor,p_status,p_observed);end if;
+ return false;
+end $own_commit$;
+revoke all on function pitacco_private.marketplace_99food_delivery_bound_v2(uuid,uuid,uuid,uuid),
+ pitacco_private.marketplace_99food_own_bound_v2(uuid,uuid,uuid),
+ pitacco_private.marketplace_99food_own_reserve_v2(uuid,uuid,uuid,uuid,text,integer),
+ pitacco_private.marketplace_99food_own_can_send_v2(uuid,uuid,uuid,uuid,uuid,text,integer),
+ pitacco_private.marketplace_99food_own_record_v2(uuid,uuid,uuid,text,integer),
+ pitacco_private.marketplace_99food_own_reject_v2(uuid,uuid,uuid,integer,integer),
+ pitacco_private.marketplace_99food_own_track_v2(uuid,uuid,uuid),
+ pitacco_private.marketplace_99food_own_commit_v2(uuid,uuid,uuid,uuid,uuid,integer,bigint,boolean)
+ from public,anon,authenticated,service_role;
