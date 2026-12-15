@@ -659,3 +659,36 @@ begin
 end $brand_edit$;
 revoke all on function public.pitacco_marketplace_brand_edit_v2(uuid,uuid,uuid,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_marketplace_brand_edit_v2(uuid,uuid,uuid,text,text) to authenticated;
+
+-- Supplementary account breakdown. Use the same registered gross/fees/status
+-- as the period report; do not add a cash receipt, commission, or payout.
+-- Unmapped historical orders stay explicitly unassigned, never guessed.
+create function public.pitacco_marketplace_account_report_v2(p_store uuid,p_start date,p_end date)
+returns jsonb language plpgsql stable security definer set search_path='' as $account_report$
+declare from_at timestamptz; until_at timestamptz;
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501'; end if;
+ if p_start is null or p_end is null or p_end<p_start or p_end-p_start>365 then raise exception 'Informe um período de até 366 dias'; end if;
+ if not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2 where store_id=p_store) then return null; end if;
+ from_at:=p_start::timestamp at time zone 'America/Sao_Paulo';
+ until_at:=(p_end+1)::timestamp at time zone 'America/Sao_Paulo';
+ return coalesce((select jsonb_agg(to_jsonb(t) order by t.provider,t.name,t.connection_id) from (
+ select o.source::text as provider,x.connection_id,
+  coalesce(max(cur_brand.name),max(hist_brand.name),'Histórico sem conta identificada') as name,
+  count(*) filter(where o.status in ('accepted','historical')) as sales_count,
+  coalesce(sum(o.gross) filter(where o.status in ('accepted','historical')),0) as sales,
+  coalesce(sum(o.fees) filter(where o.status in ('accepted','historical')),0) as fees,
+  count(*) filter(where o.status='pending') as pending_count,
+  coalesce(sum(o.gross) filter(where o.status='pending'),0) as pending
+ from public.orders o
+ left join pitacco_private.marketplace_order_identity_v2 x on x.order_id=o.id and x.store_id=o.store_id and x.provider=o.source::text
+ left join pitacco_private.marketplace_brand_revisions_v2 hist_brand on hist_brand.revision=x.brand_revision
+ left join pitacco_private.marketplace_brand_current_v2 cur on cur.connection_id=x.connection_id
+ left join pitacco_private.marketplace_brand_revisions_v2 cur_brand on cur_brand.revision=cur.revision
+ where o.store_id=p_store and o.source in ('ifood','99food')
+  and o.status in ('accepted','historical','pending') and o.created_at>=from_at and o.created_at<until_at
+ group by o.source,x.connection_id
+ ) t),'[]'::jsonb);
+end $account_report$;
+revoke all on function public.pitacco_marketplace_account_report_v2(uuid,date,date) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_marketplace_account_report_v2(uuid,date,date) to authenticated;

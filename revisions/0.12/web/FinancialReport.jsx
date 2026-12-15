@@ -1,3 +1,4 @@
+import MarketplaceAccountReport from './MarketplaceAccountReport.jsx';
 import MarketplaceReconciliation from './MarketplaceReconciliation.jsx';
 import OrderProfitReport from './OrderProfitReport.jsx';
 import React, {useEffect, useRef, useState} from 'react';
@@ -136,6 +137,7 @@ export default function FinancialReport({client,store,initialView='report',navig
     </form>
     {error&&<p role="alert">{error}</p>}
     {report&&<>
+      <MarketplaceAccountReport key={store.id+':'+report.start+':'+report.end} client={client} storeId={store.id} start={report.start} end={report.end}/>
       {report.localUnavailable?<p role="status">Detalhamento de comandas indisponível nesta versão do servidor.</p>:<p>Mesas e comandas: recebimentos brutos já incluídos nos recebimentos gerais. Estornos registrados por data da devolução; o líquido se refere apenas a comandas. Não somar novamente aos totais. A taxa de serviço não representa um repasse efetuado ao garçom.</p>}
       <div style={{overflowX:'auto'}}>
         <table ref={table}>

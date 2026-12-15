@@ -511,4 +511,44 @@ end $account_inventory_test$;
 reset role;
 select set_config('request.jwt.claim.sub','',true);
 
+
+-- Account report is an analytical subdivision, not another financial ledger.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','d4090000-0000-4000-8000-000000000099',true);
+do $account_financial_test$
+declare
+ a uuid:='d4090000-0000-4000-8000-000000000001';
+ b uuid:='d4090000-0000-4000-8000-000000000002';
+ d date:=(now() at time zone 'America/Sao_Paulo')::date;
+ rows jsonb;
+begin
+ rows:=public.pitacco_marketplace_account_report_v2(a,d-1,d+1);
+ assert jsonb_typeof(rows)='array';
+ assert exists(select 1 from jsonb_array_elements(rows) x where x->>'provider'='99food'
+  and x->>'name'='Marca 99 secundária' and (x->>'pending')::numeric=20);
+ assert exists(select 1 from jsonb_array_elements(rows) x where x->>'provider'='ifood' and x->>'name'='Marca B editada');
+ begin
+  perform public.pitacco_marketplace_account_report_v2(b,d,d);
+  raise exception 'Cross store financial report unexpectedly allowed';
+ exception when insufficient_privilege then null; end;
+end $account_financial_test$;
+reset role;
+select set_config('request.jwt.claim.sub','',true);
+-- Compare the sum of the analytical rows directly to the existing orders.
+do $account_totals_test$
+declare a uuid:='d4090000-0000-4000-8000-000000000001';
+ d date:=(now() at time zone 'America/Sao_Paulo')::date;
+ total numeric; report_total numeric; sold numeric; sold_report numeric; fees_total numeric; fees_report numeric;
+begin
+ select coalesce(sum(gross) filter(where status='pending'),0),coalesce(sum(gross) filter(where status in('accepted','historical')),0),
+ coalesce(sum(fees) filter(where status in('accepted','historical')),0)
+ into total,sold,fees_total from public.orders where store_id=a and source in ('ifood','99food')
+  and created_at>=(d-1)::timestamp at time zone 'America/Sao_Paulo' and created_at<(d+2)::timestamp at time zone 'America/Sao_Paulo';
+ perform set_config('request.jwt.claim.sub','d4090000-0000-4000-8000-000000000099',true);
+ select coalesce(sum((x->>'pending')::numeric),0),coalesce(sum((x->>'sales')::numeric),0),coalesce(sum((x->>'fees')::numeric),0)
+ into report_total,sold_report,fees_report from jsonb_array_elements(public.pitacco_marketplace_account_report_v2(a,d-1,d+1)) x;
+ assert total=report_total and sold=sold_report and fees_total=fees_report;
+end $account_totals_test$;
+select set_config('request.jwt.claim.sub','',true);
+
 rollback;
