@@ -1,0 +1,16 @@
+# Proposed, not installed or enabled by CI.
+[Unit]
+Description=Pitacco 99Food scoped worker (%i)
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/pitacco-99food-production/multishop
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PITACCO_99FOOD_MULTISHOP_WORKERS_ENABLED=false
+ExecStart=/usr/bin/python3 /opt/pitacco-99food-production/multishop/multishop_runtime.py %i once
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=180
