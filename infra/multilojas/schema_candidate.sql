@@ -496,3 +496,59 @@ begin
 end $import_ifood$;
 revoke all on function pitacco_private.marketplace_import_ifood_v2(uuid,uuid[])
  from public,anon,authenticated,service_role;
+
+-- Preserve the sole existing 99Food production pilot as slot 1. This is a
+-- metadata-only import, not a new provider authorization. The caller must
+-- attest that the exact legacy credential binding was independently verified.
+-- Never copy secrets, enable the rollout, or change the current pilot.
+create function pitacco_private.marketplace_import_99food_v2(
+ p_store uuid,p_app text,p_app_shop text,p_shop text
+) returns uuid language plpgsql security invoker set search_path='' as $import_food99$
+declare
+ c pitacco_private.marketplace_connections_v2%rowtype;
+ legacy_enabled boolean; brand text;
+begin
+ if p_store is distinct from '8732707e-e0e4-47af-b930-3e7d2d9042b9'::uuid
+  or p_app is distinct from '5764607618813790295'
+  or p_app_shop is distinct from p_store::text
+  or p_shop is distinct from '5764608224175853542' then
+  raise exception 'Legacy 99Food scope mismatch';
+ end if;
+ select name into brand from public.stores where id=p_store for update;
+ if not found then raise exception 'Marketplace store unavailable'; end if;
+ select enabled into legacy_enabled from pitacco_private.food99_production_pilot
+ where store_id=p_store for share;
+ if not found then raise exception 'Legacy 99Food pilot unavailable'; end if;
+ select * into c from pitacco_private.marketplace_connections_v2
+ where provider='99food' and environment='production' and external_shop_id=p_shop;
+ if found then
+  if c.store_id<>p_store or c.slot<>1 or c.state not in ('authorized','paused') then
+   raise exception 'Existing 99Food mapping conflict';
+  end if;
+ else
+  if exists(select 1 from pitacco_private.marketplace_connections_v2
+   where store_id=p_store and provider='99food' and environment='production'
+    and slot=1 and state<>'retired') then
+   raise exception 'Existing 99Food primary slot conflict';
+  end if;
+  insert into pitacco_private.marketplace_connections_v2
+   (store_id,provider,environment,external_shop_id,slot,state)
+  values(p_store,'99food','production',p_shop,1,
+   case when legacy_enabled then 'authorized' else 'paused' end)
+  returning * into c;
+ end if;
+ insert into pitacco_private.marketplace_99food_scope_v2
+  (connection_id,store_id,app_id,app_shop_id,enabled)
+ values(c.id,p_store,p_app,p_app_shop,false) on conflict(connection_id) do nothing;
+ if not exists(select 1 from pitacco_private.marketplace_99food_scope_v2
+  where connection_id=c.id and store_id=p_store and app_id=p_app and app_shop_id=p_app_shop) then
+  raise exception 'Existing 99Food authorization mapping conflict';
+ end if;
+ if not exists(select 1 from pitacco_private.marketplace_brand_current_v2 where connection_id=c.id) then
+  brand:=left(coalesce(nullif(btrim(regexp_replace(brand,'[[:cntrl:]]',' ','g')),''),'99Food'),200);
+  perform pitacco_private.marketplace_brand_save_v2(p_store,c.id,null,brand,'keep',null);
+ end if;
+ return c.id;
+end $import_food99$;
+revoke all on function pitacco_private.marketplace_import_99food_v2(uuid,text,text,text)
+ from public,anon,authenticated,service_role;
