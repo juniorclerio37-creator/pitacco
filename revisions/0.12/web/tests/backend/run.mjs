@@ -445,4 +445,7 @@ console.log('PASS #399 full repository schema: real assignment, queue return, co
 await db.exec(await fs.readFile(new URL('../../../docs/sql/courier-ready-own-orders-count-candidate.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('courier-ready-own-count-full-schema.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS #405 full-schema own-ready count, grouped orders and store authorization');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/courier-profile-photo-candidate.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('courier-photo-privacy.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS #401 private photo policy, rate gate and order-scoped tracking in full schema with Storage fixture');
 await db.close();
