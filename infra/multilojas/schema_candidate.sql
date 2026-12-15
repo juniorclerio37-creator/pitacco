@@ -1923,3 +1923,20 @@ revoke all on function pitacco_private.marketplace_99food_delivery_bound_v2(uuid
  pitacco_private.marketplace_99food_own_track_v2(uuid,uuid,uuid),
  pitacco_private.marketplace_99food_own_commit_v2(uuid,uuid,uuid,uuid,uuid,integer,bigint,boolean)
  from public,anon,authenticated,service_role;
+
+-- Private host inventory. No tokens or secrets leave the vault. Only
+-- explicitly enrolled production accounts with an admission gate qualify.
+create function pitacco_private.marketplace_99food_runtime_registry_v2()
+returns jsonb language sql stable security invoker set search_path='' as $runtime_registry$
+ select coalesce(jsonb_agg(jsonb_build_object(
+ 'store_id',c.store_id,'connection_id',c.id,'app_id',s.app_id,'app_shop_id',s.app_shop_id,
+ 'shop_id',c.external_shop_id,'slot',c.slot,'environment','production','authorized',true,
+ 'cutover',floor(extract(epoch from rt.cutover_at))::bigint,
+ 'actions',rt.actions_enabled,'logistics',rt.own_logistics_enabled and rt.delivery_enabled)
+ order by c.store_id,c.slot),'[]'::jsonb)
+ from pitacco_private.marketplace_connections_v2 c
+ join pitacco_private.marketplace_99food_scope_v2 s on s.connection_id=c.id and s.store_id=c.store_id
+ join pitacco_private.marketplace_99food_runtime_v2 rt on rt.connection_id=c.id
+ where pitacco_private.marketplace_99food_admission_ready_v2(c.id,c.store_id);
+$runtime_registry$;
+revoke all on function pitacco_private.marketplace_99food_runtime_registry_v2() from public,anon,authenticated,service_role;
