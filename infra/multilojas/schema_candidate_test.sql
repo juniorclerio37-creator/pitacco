@@ -197,4 +197,40 @@ begin
  assert not has_function_privilege('authenticated','pitacco_private.marketplace_bind_order_v2(uuid,uuid,text,text,text,text)','EXECUTE');
 end $order_identity_test$;
 
+
+do $ifood_intake_test$
+declare
+ a uuid:='d4090000-0000-4000-8000-000000000001';
+ m uuid:='d4090000-0000-4000-8000-000000000002';
+ e uuid:='d4090000-0000-4000-8000-000000000012';
+ o uuid;
+ result jsonb;
+begin
+ select id into o from public.orders where store_id=a and receipt->>'external_order_id'=e::text;
+ assert o is not null;
+ assert pitacco_private.marketplace_ifood_intake_v2(o,a,m,e) is null;
+ insert into pitacco_private.marketplace_intake_rollout_v2(store_id,provider) values(a,'ifood');
+ assert pitacco_private.marketplace_ifood_intake_v2(o,a,m,e) is null;
+ update pitacco_private.marketplace_intake_rollout_v2 set enabled=true where store_id=a and provider='ifood';
+ begin
+  perform pitacco_private.marketplace_ifood_intake_v2(o,a,m,e);
+  raise exception 'Unverified merchant unexpectedly admitted';
+ exception when raise_exception then
+  if sqlerrm<>'iFood merchant authorization unavailable' then raise; end if;
+ end;
+ insert into pitacco_private.ifood_merchants(merchant_id,store_id,test_only,enabled,credential)
+ values(m,a,false,true,null);
+ result:=pitacco_private.marketplace_ifood_intake_v2(o,a,m,e);
+ assert result->'marketplace_identity'->>'name'='Marca B';
+ update pitacco_private.ifood_merchants set enabled=false where merchant_id=m;
+ begin
+  perform pitacco_private.marketplace_ifood_intake_v2(o,a,m,e);
+  raise exception 'Disabled merchant unexpectedly admitted';
+ exception when raise_exception then
+  if sqlerrm<>'iFood merchant authorization unavailable' then raise; end if;
+ end;
+ assert not has_function_privilege('authenticated','pitacco_private.marketplace_ifood_intake_v2(uuid,uuid,uuid,uuid)','EXECUTE');
+ assert not has_function_privilege('service_role','pitacco_private.marketplace_ifood_intake_v2(uuid,uuid,uuid,uuid)','EXECUTE');
+end $ifood_intake_test$;
+
 rollback;
