@@ -233,4 +233,53 @@ begin
  assert not has_function_privilege('service_role','pitacco_private.marketplace_ifood_intake_v2(uuid,uuid,uuid,uuid)','EXECUTE');
 end $ifood_intake_test$;
 
+
+do $food99_intake_test$
+declare
+ a uuid:='d4090000-0000-4000-8000-000000000001';
+ app text:='9000000000000000010';
+ appshop text:='fixture-99-secondary';
+ shop text:='9000000000000000002';
+ ext text:='9000000000000000012';
+ c uuid; o uuid; result jsonb;
+begin
+ select id into c from pitacco_private.marketplace_connections_v2
+  where store_id=a and provider='99food' and environment='production' and slot=2;
+ perform pitacco_private.marketplace_brand_save_v2(a,c,null,'Marca 99 secundária','keep',null);
+ insert into public.orders(store_id,channel,source,status,preparation_status,gross,request_id,receipt)
+ values(a,'99Food','99food','pending','preparing',20,gen_random_uuid(),
+  jsonb_build_object('external_order_id',ext,'provider_shop_id',shop,'provider_app_id',app,
+   'provider_app_shop_id',appshop,'environment','production','is_test',false,'test',false,
+   'provider_sandbox',false,'display_number','1234','total',20))
+ returning id into o;
+ assert pitacco_private.marketplace_99food_intake_v2(o,a,app,appshop,shop,ext) is null;
+ insert into pitacco_private.marketplace_intake_rollout_v2(store_id,provider,enabled) values(a,'99food',true);
+ insert into pitacco_private.marketplace_99food_scope_v2(connection_id,store_id,app_id,app_shop_id)
+ values(c,a,app,appshop);
+ begin
+  perform pitacco_private.marketplace_99food_intake_v2(o,a,app,appshop,shop,ext);
+  raise exception 'Disabled authorization unexpectedly admitted';
+ exception when raise_exception then
+  if sqlerrm<>'99Food merchant authorization unavailable' then raise; end if;
+ end;
+ update pitacco_private.marketplace_99food_scope_v2 set enabled=true where connection_id=c;
+ result:=pitacco_private.marketplace_99food_intake_v2(o,a,app,appshop,shop,ext);
+ assert result->'marketplace_identity'->>'name'='Marca 99 secundária';
+ assert result->>'marketplace_connection_id'=c::text;
+ begin
+  perform pitacco_private.marketplace_99food_intake_v2(o,a,app,appshop,'9000000000000000001',ext);
+  raise exception 'Wrong shop unexpectedly admitted';
+ exception when raise_exception then
+  if sqlerrm<>'99Food merchant authorization unavailable' then raise; end if;
+ end;
+ begin
+  perform pitacco_private.marketplace_99food_intake_v2(o,a,app,'other-shop',shop,ext);
+  raise exception 'Wrong app shop unexpectedly admitted';
+ exception when raise_exception then
+  if sqlerrm<>'99Food merchant authorization unavailable' then raise; end if;
+ end;
+ assert not has_function_privilege('authenticated','pitacco_private.marketplace_99food_intake_v2(uuid,uuid,text,text,text,text)','EXECUTE');
+ assert not has_function_privilege('service_role','pitacco_private.marketplace_99food_intake_v2(uuid,uuid,text,text,text,text)','EXECUTE');
+end $food99_intake_test$;
+
 rollback;
