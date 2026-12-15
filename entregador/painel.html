@@ -374,8 +374,13 @@ $("courierPhotoFile").addEventListener("change",async()=>{
  try{
   const photo=await prepareCourierPhoto(file);
   if(profilePhotoUser!==user)throw Error("Sessão alterada.");
-  const {error}=await sb.storage.from(PHOTO_BUCKET).upload(photoPath(user),photo,{upsert:true,contentType:"image/jpeg",cacheControl:"0"});
-  if(error)throw Error("Não foi possível salvar a foto.");
+  const {data:{session},error:sessionError}=await sb.auth.getSession();
+  if(sessionError||!session||session.user.id!==user)throw Error("Sessão alterada.");
+  const result=await fetch(SUPABASE_URL+"/functions/v1/courier-profile-upload",{
+   method:"POST",headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token,"Content-Type":"image/jpeg"},
+   body:photo,cache:"no-store",signal:AbortSignal.timeout(25000)
+  });
+  if(!result.ok)throw Error(result.status===429?"Aguarde alguns segundos antes de tentar novamente.":"Não foi possível salvar a foto.");
   await loadProfilePhoto(true);
   if(profilePhotoLoaded)$("courierPhotoNotice").textContent="Foto atualizada.";
  }catch(e){$("courierPhotoNotice").textContent=e.message||"Não foi possível salvar a foto.";}
