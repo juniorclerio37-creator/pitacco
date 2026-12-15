@@ -947,7 +947,7 @@ button{font-family:inherit}button:focus-visible,a:focus-visible{outline:3px soli
  #viewPedidos .compact-card-main{grid-area:main}
  #viewPedidos .compact-card-payment{grid-area:payment}
  #viewPedidos .compact-card-action{grid-area:action}
- #viewPedidos .compact-card-action:empty+.compact-card-payment{grid-column:1/-1}
+ #viewPedidos .compact-delivery-layout:has(.compact-card-action:empty) .compact-card-payment{grid-column:1/-1}
  #viewPedidos .compact-address-row .address{font-size:12px!important;line-height:1.25!important}
  #viewPedidos .compact-order-number{font-size:16px}
  #viewPedidos .compact-customer{font-size:11px}
