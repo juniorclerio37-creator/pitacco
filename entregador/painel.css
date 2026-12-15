@@ -943,11 +943,11 @@ button{font-family:inherit}button:focus-visible,a:focus-visible{outline:3px soli
 #viewPedidos .compact-stage-extras .courier-secondary-tools:not([open]){margin:2px 0!important;padding:1px 0!important}
 #viewPedidos .compact-stage-extras .courier-secondary-tools summary{font-size:11px}
 @media(max-width:680px){
- #viewPedidos .compact-delivery-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"main main" "payment action";gap:6px}
+ #viewPedidos .compact-delivery-layout{grid-template-columns:minmax(0,1.4fr) minmax(110px,.9fr);grid-template-areas:"main payment" "main action" "metrics metrics";gap:5px 8px}
  #viewPedidos .compact-card-main{grid-area:main}
  #viewPedidos .compact-card-payment{grid-area:payment}
  #viewPedidos .compact-card-action{grid-area:action}
- #viewPedidos .compact-delivery-layout:has(.compact-card-action:empty) .compact-card-payment{grid-column:1/-1}
+ #viewPedidos .compact-delivery-layout:has(.compact-card-action:empty){grid-template-areas:"main payment" "metrics metrics"}
  #viewPedidos .compact-address-row .address{font-size:12px!important;line-height:1.25!important}
  #viewPedidos .compact-order-number{font-size:16px}
  #viewPedidos .compact-customer{font-size:11px}
@@ -966,3 +966,6 @@ button{font-family:inherit}button:focus-visible,a:focus-visible{outline:3px soli
  .compact-order-metric strong{font-size:11px}
  #viewPedidos .compact-card-action .btn{font-size:11px!important}
 }
+
+#viewPedidos .compact-order-metrics{grid-column:1/-1}
+@media(max-width:680px){#viewPedidos .compact-order-metrics{grid-area:metrics}#viewPedidos .compact-card-main{align-self:start}}
