@@ -300,6 +300,7 @@ begin
   'display_number','1234','items','[]'::jsonb,'logistics','loja','address','Fixture'),false);
  select order_id into o from pitacco_private.ifood_order_links where external_id=e and merchant_id=m;
  assert o is not null;
+ assert exists(select 1 from public.orders where id=o and not (receipt ? 'merchant_id'));
  begin
   perform pitacco_private.marketplace_ifood_project_new_order_v2(gen_random_uuid(),o,a,m,e);
   raise exception 'Missing durable event unexpectedly accepted';
@@ -316,5 +317,42 @@ begin
  assert (select count(*) from pitacco_private.marketplace_order_identity_v2 where order_id=o)=1;
  assert not has_function_privilege('authenticated','pitacco_private.marketplace_ifood_project_new_order_v2(uuid,uuid,uuid,uuid,uuid)','EXECUTE');
 end $ifood_projection_test$;
+
+
+do $food99_projection_test$
+declare
+ a uuid:='d4090000-0000-4000-8000-000000000001';
+ app text:='9000000000000000010';
+ appshop text:='fixture-99-secondary';
+ shop text:='9000000000000000002';
+ ext text:='9000000000000000012';
+ digest text:=repeat('9',64);
+ o uuid; req uuid;
+begin
+ select id,request_id into o,req from public.orders
+ where store_id=a and source='99food' and receipt->>'external_order_id'=ext;
+ assert o is not null;
+ begin
+  perform pitacco_private.marketplace_99food_project_new_order_v2(o,a,app,appshop,shop,ext,req,digest);
+  raise exception 'Missing admission unexpectedly accepted';
+ exception when raise_exception then
+  if sqlerrm<>'99Food durable admission unavailable' then raise; end if;
+ end;
+ -- Synthetic admission record only; the live admission path still has its
+ -- one-store restriction and is not activated by this fixture.
+ insert into pitacco_private.food99_production_admissions(store_id,provider_order_id,request_id,order_id,event_digest)
+ values(a,ext,req,o,digest);
+ assert pitacco_private.marketplace_99food_project_new_order_v2(o,a,app,appshop,shop,ext,req,digest);
+ assert exists(select 1 from public.orders where id=o and gross=20 and status='pending'
+  and receipt->'marketplace_identity'->>'name'='Marca 99 secundária');
+ assert pitacco_private.marketplace_99food_project_new_order_v2(o,a,app,appshop,shop,ext,req,digest);
+ assert (select count(*) from pitacco_private.marketplace_order_identity_v2 where order_id=o)=1;
+ begin
+  perform pitacco_private.marketplace_99food_project_new_order_v2(o,a,app,appshop,shop,ext,req,repeat('8',64));
+  raise exception 'Mismatched digest unexpectedly accepted';
+ exception when raise_exception then
+  if sqlerrm<>'99Food durable admission unavailable' then raise; end if;
+ end;
+end $food99_projection_test$;
 
 rollback;
