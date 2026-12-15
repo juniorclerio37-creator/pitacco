@@ -5,20 +5,21 @@ fresh detail. It cannot override a contradictory fresh value, status or scope.
 The customer total remains unknown when neither source supplies it.
 """
 from project_order import project, field
-from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, decode_event
+from verify_event import exact_id, decode_event
+from shop_scope import LEGACY_SCOPE
 from pitacco_receipt import brl, text, receipt_item
 from platform_financial import native_financial_preview
 
-def prepare_platform_receipt(response, order_id, raw):
-    p=project(response,order_id)
+def prepare_platform_receipt(response, order_id, raw, *, scope=LEGACY_SCOPE):
+    p=project(response,order_id,scope=scope)
     if p["mode"]!="platform":
         raise ValueError("native_platform_required")
     e=decode_event(raw)
-    if (e.get("type")!="orderNew" or exact_id(e.get("app_id"))!=APP_ID
-        or e.get("app_shop_id")!=APP_SHOP_ID
+    if (e.get("type")!="orderNew" or exact_id(e.get("app_id"))!=scope.app_id
+        or e.get("app_shop_id")!=scope.app_shop_id
         or exact_id(e["data"]["order_id"])!=p["order_id"]):
         raise ValueError("event_scope")
-    ep=project({"errno":0,"data":e["data"]},order_id)
+    ep=project({"errno":0,"data":e["data"]},order_id,scope=scope)
     if ep["mode"]!="platform" or ep["provider_status"]!=100:
         raise ValueError("event_state")
     if ep["payment_method"]!=p["payment_method"] or ep["payment_channel"]!=p["payment_channel"]:
@@ -61,8 +62,8 @@ def prepare_platform_receipt(response, order_id, raw):
     # for the merchant to prepare an order, nor are they invented.
     customer=text(address.get("first_name")) or text(address.get("name"))
     r={"source":"99food","environment":"production","is_test":False,"test":False,
-       "provider_sandbox":False,"provider_app_id":APP_ID,"provider_shop_id":SHOP_ID,
-       "provider_app_shop_id":APP_SHOP_ID,"external_order_id":p["order_id"],
+       "provider_sandbox":False,"provider_app_id":scope.app_id,"provider_shop_id":scope.shop_id,
+       "provider_app_shop_id":scope.app_shop_id,"external_order_id":p["order_id"],
        "external_order_number":str(p["order_index"]),"display_number":str(p["order_index"]),
        "provider_status":100,"logistics":"marketplace","customer":customer,
        "address":text(address.get("formatted_address") or address.get("poi_address")),

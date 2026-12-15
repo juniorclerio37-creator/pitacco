@@ -35,7 +35,7 @@ test('login and dispatch panel require both server checks, in parallel, without 
 
 test('the first dispatch refresh reads authorized records concurrently and preserves financial data',()=>{
  const panel=read('entregador/painel.html');
- assert.match(panel,/\[authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult,queueEligibleResult\]=await Promise\.all/);
+ assert.match(panel,/\[authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult,queueEligibleResult,marketplaceBrandResult\]=await Promise\.all/);
  assert.match(panel,/Promise\.resolve\(sb\.rpc\('pitacco_own_return_list',\{p_store:null\}\)\)\.catch/);
  assert.match(panel,/ownReturnsReady=!result\?\.error&&Array\.isArray\(result\?\.data\)/);
  assert.match(panel,/refreshOwnReturns\(\)\s*\]\);/);
@@ -48,6 +48,8 @@ test('the first dispatch refresh reads authorized records concurrently and prese
  assert.match(panel,/pickupBackendReady=false;queueReturnEligible\.clear\(\)/);
  assert.match(panel,/pickupBackendMode!=="group"&&\["PGRST202","42883"\]\.includes\(queueEligibleResult\?\.error\?\.code\)/);
  assert.match(panel,/storeArrivalReady=!storeArrivalResult\?\.error&&Array\.isArray\(storeArrivalResult\?\.data\)/);
+ assert.match(panel,/Promise\.resolve\(sb\.rpc\("pitacco_driver_marketplace_brands_v2"\)\)\.catch/);
+ assert.match(panel,/marketplaceBrands\.get\(d\.id\)\?\.provider===d\.source/);
  assert.match(panel,/driver\.myAllowedStores\(\)/);
  assert.match(panel,/driver\.myDeliveries\(\[courier\.id\]\)/);
  assert.match(panel,/sb\.rpc\("pitacco_driver_card_badges"\)/);

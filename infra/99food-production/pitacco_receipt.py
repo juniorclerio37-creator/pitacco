@@ -7,7 +7,7 @@ No database write, provider mutation or automatic acceptance here.
 """
 import math
 from project_order import project, field, obj, integer
-from verify_event import APP_SHOP_ID, APP_ID, SHOP_ID
+from shop_scope import LEGACY_SCOPE
 
 def brl(cents):
     return integer(cents,"cents") / 100
@@ -25,8 +25,8 @@ def receipt_item(x):
             "unit_price":brl(x["unit_cents"]),"total":brl(x["total_cents"]),
             "modifiers":[receipt_item(y) for y in x["modifiers"]]}
 
-def prepare_receipt(response,order_id):
-    p=project(response,order_id)
+def prepare_receipt(response,order_id,*,scope=LEGACY_SCOPE):
+    p=project(response,order_id,scope=scope)
     d=response["data"]; info=d.get("order_info",{})
     blockers=list(p["review"])
     if p["provider_status"] not in (100,200):
@@ -91,8 +91,8 @@ def prepare_receipt(response,order_id):
     locator=text(address.get("locator"),80)
     receipt={"source":"99food","environment":"production","is_test":False,
              "test":False,"provider_sandbox":False,
-             "provider_app_id":APP_ID,"provider_shop_id":SHOP_ID,
-             "provider_app_shop_id":APP_SHOP_ID,
+             "provider_app_id":scope.app_id,"provider_shop_id":scope.shop_id,
+             "provider_app_shop_id":scope.app_shop_id,
              "external_order_id":p["order_id"],
              "external_order_number":str(p["order_index"]),
              "display_number":str(p["order_index"]),

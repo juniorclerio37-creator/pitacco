@@ -9,7 +9,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, unique_object, invalid_constant
+from verify_event import exact_id, unique_object, invalid_constant
+from shop_scope import LEGACY_SCOPE
 
 BASE="https://openapi.99food.com"
 GET_TOKEN="/v1/auth/authtoken/get"
@@ -64,18 +65,19 @@ def token_value(token):
 
 
 class ProductionReader:
-    def __init__(self,read_token,fetch=fetch_json):
+    def __init__(self,read_token,fetch=fetch_json,*,scope=LEGACY_SCOPE):
+        self.scope=scope
         self.read_token=read_token
         self.fetch=fetch
 
     def detail(self,order_id):
         order_id=exact_id(order_id)
-        if order_id in (APP_ID,SHOP_ID):
+        if order_id in (self.scope.app_id,self.scope.shop_id):
             raise ValueError("invalid_order_id")
         return self.fetch(GET_ORDER,{"auth_token":token_value(self.read_token()),"order_id":order_id})
 
     def store(self):
         d=self.fetch(GET_STORE,{"auth_token":token_value(self.read_token())})["data"]
-        if exact_id(d.get("shop_id"))!=SHOP_ID or d.get("app_shop_id")!=APP_SHOP_ID:
+        if exact_id(d.get("shop_id"))!=self.scope.shop_id or d.get("app_shop_id")!=self.scope.app_shop_id:
             raise ValueError("shop_scope")
         return {k:d.get(k) for k in ("biz_status","sub_biz_status","auto_switch")}

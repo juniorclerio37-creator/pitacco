@@ -8,16 +8,19 @@ import hashlib
 import json
 import time
 
-from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, decode_event
+from verify_event import exact_id, decode_event
+from shop_scope import LEGACY_SCOPE
 from pitacco_receipt import prepare_receipt
 from platform_receipt import prepare_platform_receipt
 from project_order import project
 
 
-def process_new_order(row, reader, admit, *, enabled=False, now=time.time):
+def process_new_order(row, reader, admit, *, enabled=False, now=time.time, scope=LEGACY_SCOPE):
     if enabled is not True:
         return {"status":"disabled"}
-    if row.get("app_id")!=APP_ID or row.get("app_shop_id")!=APP_SHOP_ID or row.get("shop_id")!=SHOP_ID:
+    if getattr(reader,"scope",LEGACY_SCOPE)!=scope:
+        raise ValueError("reader_scope")
+    if (row.get("app_id"),row.get("app_shop_id"),row.get("shop_id"))!=scope.provider_identity:
         raise ValueError("event_scope")
     if row.get("event_type")!="orderNew":
         return {"status":"not_new"}
@@ -32,14 +35,14 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time):
     if ts>now()+30 or now()-ts>250:
         return {"status":"expired"}
     oid=exact_id(row.get("order_id"))
-    if (exact_id(e.get("app_id"))!=APP_ID or e.get("app_shop_id")!=APP_SHOP_ID
+    if (exact_id(e.get("app_id"))!=scope.app_id or e.get("app_shop_id")!=scope.app_shop_id
         or e.get("type")!="orderNew" or exact_id(e["data"]["order_id"])!=oid):
         raise ValueError("event_scope")
     # A signed event is only a trigger. Fresh detail is authoritative.
     def prepare(detail):
-        if project(detail,oid)["mode"]=="platform":
-            return prepare_platform_receipt(detail,oid,raw)
-        return prepare_receipt(detail,oid)
+        if project(detail,oid,scope=scope)["mode"]=="platform":
+            return prepare_platform_receipt(detail,oid,raw,scope=scope)
+        return prepare_receipt(detail,oid,scope=scope)
     candidate=prepare(reader.detail(oid))
     if candidate["review"] or candidate["receipt"] is None:
         return {"status":"review","reason":"receipt_not_verified"}
@@ -50,7 +53,7 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time):
         return {"status":"review","reason":"provider_detail_changed"}
     if now()-ts>250:
         return {"status":"expired"}
-    result=admit(APP_SHOP_ID,candidate["request_id"],digest,ts,candidate["receipt"])
+    result=admit(scope.store_id,candidate["request_id"],digest,ts,candidate["receipt"])
     if not isinstance(result,dict) or result.get("status") not in ("admitted","duplicate"):
         raise ValueError("admission_unconfirmed")
     return {"status":result["status"]}
