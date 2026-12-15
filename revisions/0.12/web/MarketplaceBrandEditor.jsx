@@ -62,7 +62,7 @@ export default function MarketplaceBrandEditor({connection,canEdit=false,onSave}
   {logoAction==='keep'&&connection?.logo_url&&<img src={connection.logo_url} alt="Logotipo atual da conta" style={{maxWidth:160,maxHeight:100,objectFit:'contain'}}/>}
   {logoAction==='remove'&&<p>Os novos pedidos usarão somente o nome comercial.</p>}
   {logoAction!=='keep'&&<button type="button" className="secondary" disabled={!editable||busy} onClick={()=>selectAction('keep')}>Manter logotipo atual</button>}
-  {logoAction!=='remove'&&(connection?.logo_url||preparedLogo)&&<button type="button" className="secondary" disabled={!editable||busy} onClick={()=>selectAction('remove')}>Remover logotipo dos novos pedidos</button>}
+  {logoAction!=='remove'&&(connection?.logo_url||connection?.has_logo||preparedLogo)&&<button type="button" className="secondary" disabled={!editable||busy} onClick={()=>selectAction('remove')}>Remover logotipo dos novos pedidos</button>}
   {!editable&&<p role="status">Edição indisponível até a autorização da conta e da revisão.</p>}
   <button disabled={!editable||busy} type="submit">{busy?'Processando…':'Salvar identidade visual'}</button>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}

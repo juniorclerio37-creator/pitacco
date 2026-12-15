@@ -1,28 +1,14 @@
-import React,{useEffect,useState,useRef} from 'react';
-import {marketplaceBrandName} from './marketplaceBrand.mjs';
+import React,{useEffect,useState} from 'react';
+import MarketplaceBrandEditor from './MarketplaceBrandEditor.jsx';
+import {saveMarketplaceBrandFromPanel} from './marketplaceBrandUpload.mjs';
 const slotNames=['Conta principal','Conta secundária 1','Conta secundária 2'];
 const states={authorized:'Autorizada',paused:'Pausada',pending:'Aguardando autorização'};
 function Account({client,connection,onSaved}){
- const [name,setName]=useState(connection.name||''),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const running=useRef(false);
- async function save(e){
-  e.preventDefault();if(running.current||!connection.revision)return;
-  running.current=true;setBusy(true);setError('');
-  try{
-   const r=await client.rpc('pitacco_marketplace_brand_edit_v2',{p_store:connection.store_id,p_connection:connection.id,
-    p_expected:connection.revision,p_name:marketplaceBrandName(name),p_logo_action:'keep'});
-   if(r.error||typeof r.data!=='string'||r.data===connection.revision)throw Error('Não foi possível confirmar a alteração. Atualize as contas.');
-   onSaved();
-  }catch(e){setError(e.message||'Não foi possível salvar.')}finally{running.current=false;setBusy(false)}
- }
+ const editable=Boolean(connection.revision&&['authorized','paused'].includes(connection.state));
  return <div className="panel"><strong>{connection.name||slotNames[connection.slot-1]}</strong><p>{states[connection.state]||'Indisponível'}</p>
   <small>{connection.external_shop_id}</small>
-  {connection.revision&&['authorized','paused'].includes(connection.state)&&<form onSubmit={save}>
-   <label>Nome comercial<input required maxLength={200} value={name} disabled={busy} onChange={e=>setName(e.target.value)}/></label>
-   <button type="submit" disabled={busy||name===connection.name}>{busy?'Salvando…':'Salvar nome comercial'}</button>
-  </form>}
-  <p>{connection.has_logo?'Logotipo cadastrado.':'Sem logotipo individual.'} Envio de nova imagem ainda indisponível.</p>
-  {error&&<p role="alert">{error}</p>}
+  {editable&&<MarketplaceBrandEditor connection={connection} canEdit onSave={async draft=>{const saved=await saveMarketplaceBrandFromPanel(client,connection,draft);onSaved();return saved;}}/>}
+  {connection.has_logo&&<p>Logotipo individual cadastrado.</p>}
  </div>
 }
 export default function MarketplaceAccountsPanel({client,storeId,provider,manager}){

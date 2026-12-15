@@ -692,3 +692,56 @@ begin
 end $account_report$;
 revoke all on function public.pitacco_marketplace_account_report_v2(uuid,date,date) from public,anon,authenticated,service_role;
 grant execute on function public.pitacco_marketplace_account_report_v2(uuid,date,date) to authenticated;
+
+-- JPEG is used by the actual bounded server-side codec, already available
+-- in the self-hosted Edge runtime. Preserve existing PNG assets.
+update storage.buckets set allowed_mime_types=array['image/png','image/jpeg']::text[]
+ where id='pitacco-marketplace-logos';
+-- Backend-only commit. The edge function authenticates the actor, decodes the
+-- pixels and verifies persisted bytes before invoking this narrow RPC.
+create function public.pitacco_marketplace_logo_commit_v2(
+ p_actor uuid,p_store uuid,p_connection uuid,p_expected uuid,p_name text,p_sha text,p_size integer
+) returns uuid language plpgsql security definer set search_path='' as $logo_commit$
+declare c pitacco_private.marketplace_connections_v2%rowtype;
+begin
+ if p_actor is null or not (
+   exists(select 1 from public.store_members m where m.store_id=p_store and m.user_id=p_actor and m.role='gestor')
+   or exists(select 1 from pitacco_private.platform_owner po where po.user_id=p_actor)
+ ) then raise exception 'Sem permissão' using errcode='42501'; end if;
+ if p_expected is null or p_sha is null or p_sha !~ '^[a-f0-9]{64}$' or p_size is null or p_size not between 4 and 1048576 then
+  raise exception 'Imagem inválida'; end if;
+ select * into c from pitacco_private.marketplace_connections_v2 where id=p_connection and store_id=p_store
+  and environment='production' and state in ('authorized','paused') for update;
+ if not found or not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+  where store_id=p_store and provider=c.provider) then raise exception 'Conta indisponível'; end if;
+ if not exists(select 1 from storage.objects where bucket_id='pitacco-marketplace-logos'
+  and name='marketplace-logos/'||p_store::text||'/'||p_connection::text||'/'||p_sha) then
+  raise exception 'Imagem não armazenada'; end if;
+ insert into pitacco_private.marketplace_logo_assets_v2(connection_id,store_id,provider,environment,sha256,mime,size_bytes)
+ values(c.id,c.store_id,c.provider,c.environment,p_sha,'image/jpeg',p_size)
+ on conflict(connection_id,sha256) do nothing;
+ if not exists(select 1 from pitacco_private.marketplace_logo_assets_v2 where connection_id=c.id and sha256=p_sha
+  and mime='image/jpeg' and size_bytes=p_size) then raise exception 'Imagem conflitante'; end if;
+ return pitacco_private.marketplace_brand_save_v2(p_store,c.id,p_expected,p_name,'replace',p_sha);
+end $logo_commit$;
+revoke all on function public.pitacco_marketplace_logo_commit_v2(uuid,uuid,uuid,uuid,text,text,integer)
+ from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_marketplace_logo_commit_v2(uuid,uuid,uuid,uuid,text,text,integer) to service_role;
+
+-- Read the immutable logo only for a print job belonging to the authenticated
+-- store manager; do not accept a storage path or digest from the browser.
+create function public.pitacco_marketplace_print_logo_v2(p_store uuid,p_job uuid,p_connection uuid,p_revision uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $logo_read$
+begin
+ if auth.uid() is null or not public.is_store_manager(p_store) then raise exception 'Sem permissão' using errcode='42501'; end if;
+ return (select jsonb_build_object('sha256',r.logo_sha256,'mime',a.mime,'size_bytes',a.size_bytes)
+  from public.print_jobs j
+  join pitacco_private.marketplace_order_identity_v2 x on x.order_id=j.order_id and x.store_id=j.store_id
+  join pitacco_private.marketplace_brand_revisions_v2 r on r.revision=x.brand_revision and r.connection_id=x.connection_id
+  join pitacco_private.marketplace_logo_assets_v2 a on a.connection_id=x.connection_id and a.sha256=r.logo_sha256
+  where j.id=p_job and j.store_id=p_store and x.connection_id=p_connection and x.brand_revision=p_revision
+   and j.receipt->>'marketplace_connection_id'=p_connection::text
+   and j.receipt->'marketplace_identity'->>'logo_revision'=p_revision::text);
+end $logo_read$;
+revoke all on function public.pitacco_marketplace_print_logo_v2(uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_marketplace_print_logo_v2(uuid,uuid,uuid,uuid) to authenticated;

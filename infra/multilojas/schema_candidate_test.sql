@@ -119,7 +119,7 @@ end $brand_revision_test$;
 do $private_bucket_test$
 begin
  assert exists(select 1 from storage.buckets where id='pitacco-marketplace-logos'
-  and public=false and file_size_limit=5242880 and allowed_mime_types=array['image/png']::text[]);
+  and public=false and file_size_limit=5242880 and allowed_mime_types=array['image/png','image/jpeg']::text[]);
  assert exists(select 1 from pg_catalog.pg_policies where schemaname='storage'
   and tablename='objects' and policyname='marketplace_logos_no_direct_client_access_v2'
   and permissive='RESTRICTIVE' and cmd='ALL'
@@ -550,5 +550,30 @@ begin
  assert total=report_total and sold=sold_report and fees_total=fees_report;
 end $account_totals_test$;
 select set_config('request.jwt.claim.sub','',true);
+
+
+do $logo_commit_test$
+declare a uuid:='d4090000-0000-4000-8000-000000000001';
+ actor uuid:='d4090000-0000-4000-8000-000000000099';
+ c uuid; old_rev uuid; new_rev uuid; sha text:=repeat('e',64);
+begin
+ select m.id,cur.revision into c,old_rev from pitacco_private.marketplace_connections_v2 m
+ join pitacco_private.marketplace_brand_current_v2 cur on cur.connection_id=m.id
+ where m.store_id=a and m.provider='ifood' and m.slot=2 and m.environment='production';
+ begin
+  perform public.pitacco_marketplace_logo_commit_v2(actor,a,c,old_rev,'Marca com logo',sha,128);
+  raise exception 'Missing object unexpectedly accepted';
+ exception when raise_exception then if sqlerrm<>'Imagem não armazenada' then raise; end if; end;
+ insert into storage.objects(id,bucket_id,name) values(gen_random_uuid(),'pitacco-marketplace-logos',
+  'marketplace-logos/'||a::text||'/'||c::text||'/'||sha);
+ new_rev:=public.pitacco_marketplace_logo_commit_v2(actor,a,c,old_rev,'Marca com logo',sha,128);
+ assert exists(select 1 from pitacco_private.marketplace_brand_revisions_v2 where revision=new_rev and logo_sha256=sha);
+ assert not has_function_privilege('authenticated','public.pitacco_marketplace_logo_commit_v2(uuid,uuid,uuid,uuid,text,text,integer)','EXECUTE');
+ assert has_function_privilege('service_role','public.pitacco_marketplace_logo_commit_v2(uuid,uuid,uuid,uuid,text,text,integer)','EXECUTE');
+ begin
+  perform public.pitacco_marketplace_logo_commit_v2(gen_random_uuid(),a,c,new_rev,'Outra marca',sha,128);
+  raise exception 'Unauthorized upload unexpectedly allowed';
+ exception when insufficient_privilege then null; end;
+end $logo_commit_test$;
 
 rollback;
