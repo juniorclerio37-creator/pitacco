@@ -1,6 +1,5 @@
 // Server validates the actual JPEG and strips metadata before writing private storage.
-import jpeg from "npm:jpeg-js@0.4.4";
-const MAX=262144;
+import {canonicalCourierPhoto,MAX} from "./canonical-photo.ts";
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const origin="https://entregador.pitacco.com.br";
 const headers={"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info","Vary":"Origin","Cache-Control":"no-store"};
@@ -41,15 +40,9 @@ Deno.serve(async (req:Request)=>{
    }
   }finally{reader.releaseLock();}
   let output:Uint8Array;
-  try{
-   if(length<4||bytes[0]!==255||bytes[1]!==216||bytes[length-2]!==255||bytes[length-1]!==217)return reply(422);
-   const decoded=jpeg.decode(bytes.subarray(0,length),{useTArray:true,formatAsRGBA:true,tolerantDecoding:false,maxResolutionInMP:1,maxMemoryUsageInMB:24});
-   if(decoded.width!==512||decoded.height!==512||decoded.data.length!==512*512*4)return reply(422);
-   output=new Uint8Array(jpeg.encode({width:512,height:512,data:decoded.data},80).data);
-   if(output.length>MAX)return reply(422);
-  }catch{return reply(422);}
+  try{output=canonicalCourierPhoto(bytes.subarray(0,length));}catch{return reply(422);}
   if(!await checkSession())return reply(403);
-  const result=await request("/storage/v1/object/courier-profile-photos/"+actor.toLowerCase()+"/profile.jpg",{method:"POST",headers:{...adminHeaders,"Content-Type":"image/jpeg","x-upsert":"true","cache-control":"max-age=0"},body:output});
+  const result=await request("/storage/v1/object/courier-profile-photos/"+actor.toLowerCase()+"/profile.jpg",{method:"POST",headers:{...adminHeaders,"Content-Type":"image/jpeg","x-upsert":"true","cache-control":"max-age=0"},body:new Blob([new Uint8Array(output)],{type:"image/jpeg"})});
   return reply(result.ok?204:503);
  }catch{return reply(503);}
 });
