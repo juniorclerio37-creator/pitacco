@@ -799,4 +799,45 @@ begin
  perform set_config('request.jwt.claim.sub','',true);
 end $scoped_native_rehearsal$;
 
+
+do $owner_diag_test$
+declare a uuid:='d4090000-0000-4000-8000-000000000001';
+ actor uuid:='d4090000-0000-4000-8000-000000000099';
+ owner_id uuid; result jsonb;
+begin
+ select user_id into owner_id from pitacco_private.platform_owner limit 1;
+ perform set_config('request.jwt.claim.sub',actor::text,true);
+ begin
+  perform public.pitacco_owner_marketplace_diagnostics_v2(a,'99food');
+  raise exception 'Merchant unexpectedly accessed owner diagnostics';
+ exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ result:=public.pitacco_owner_marketplace_diagnostics_v2(a,'99food');
+ assert jsonb_array_length(result->'accounts')=3;
+ assert (result->'accounts'->0->>'slot')='1';
+ assert not (result->'accounts'->0?'credential') and not (result->'accounts'->0?'token');
+ assert jsonb_array_length(public.pitacco_owner_marketplace_diagnostics_v2(a,'ifood')->'accounts')=3;
+ assert not has_function_privilege('anon','public.pitacco_owner_marketplace_diagnostics_v2(uuid,text)','EXECUTE');
+ perform set_config('request.jwt.claim.sub','',true);
+end $owner_diag_test$;
+
+do $reprint_snapshot_test$
+declare a uuid:='d4090000-0000-4000-8000-000000000001';
+ actor uuid:='d4090000-0000-4000-8000-000000000099';
+ c uuid; o uuid; original jsonb; current_revision uuid; old_count bigint;
+ req uuid:=gen_random_uuid();
+begin
+ select id,receipt into o,original from public.orders where store_id=a and receipt->>'external_order_id'='9000000000000000101';
+ c:=(original->>'marketplace_connection_id')::uuid;
+ select revision into current_revision from pitacco_private.marketplace_brand_current_v2 where connection_id=c;
+ perform pitacco_private.marketplace_brand_save_v2(a,c,current_revision,'Marca alterada depois da venda','remove',null);
+ select count(*) into old_count from public.print_jobs where order_id=o;
+ perform set_config('request.jwt.claim.sub',actor::text,true);
+ perform public.reprint_order(o,req,'Ensaio reimpressão multilojas');
+ assert (select count(*) from public.print_jobs where order_id=o)>old_count;
+ assert exists(select 1 from public.print_jobs where order_id=o and request_id=req and receipt->'marketplace_identity'=original->'marketplace_identity');
+ assert not exists(select 1 from public.print_jobs where order_id=o and receipt->'marketplace_identity'->>'name'='Marca alterada depois da venda');
+ perform set_config('request.jwt.claim.sub','',true);
+end $reprint_snapshot_test$;
+
 rollback;

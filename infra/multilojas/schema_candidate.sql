@@ -1940,3 +1940,60 @@ returns jsonb language sql stable security invoker set search_path='' as $runtim
  where pitacco_private.marketplace_99food_admission_ready_v2(c.id,c.store_id);
 $runtime_registry$;
 revoke all on function pitacco_private.marketplace_99food_runtime_registry_v2() from public,anon,authenticated,service_role;
+
+-- Owner-only per-store inventory; no provider credentials, raw events,
+-- customer details or image digests. SQL switches are not a live VPS heartbeat.
+create function public.pitacco_owner_marketplace_diagnostics_v2(p_store uuid,p_provider text)
+returns jsonb language plpgsql stable security definer set search_path='' as $owner_marketplace_diag$
+begin
+ if auth.uid() is null or not exists(select 1 from pitacco_private.platform_owner where user_id=auth.uid()) then
+  raise exception 'Sem permissão' using errcode='42501';end if;
+ if p_provider is null or p_provider not in ('ifood','99food') then raise exception 'Canal inválido';end if;
+ if not exists(select 1 from public.stores where id=p_store) then raise exception 'Loja indisponível';end if;
+ return jsonb_build_object('configured',exists(select 1 from pitacco_private.marketplace_intake_rollout_v2 where store_id=p_store and provider=p_provider),
+ 'rollout_enabled',coalesce((select enabled from pitacco_private.marketplace_intake_rollout_v2 where store_id=p_store and provider=p_provider),false),
+ 'accounts',coalesce((select jsonb_agg(jsonb_build_object(
+ 'connection_id',c.id,'slot',c.slot,'name',r.name,'state',c.state,'has_logo',r.logo_sha256 is not null,
+ 'external_shop_id',c.external_shop_id,
+ 'authorization_registered',case when p_provider='ifood' then exists(select 1 from pitacco_private.ifood_merchants m where m.store_id=p_store and m.merchant_id::text=c.external_shop_id and not m.test_only and m.enabled)
+ else exists(select 1 from pitacco_private.marketplace_99food_scope_v2 s where s.connection_id=c.id and s.enabled) end,
+ 'admission_enabled',case when p_provider='99food' then coalesce(rt.admission_enabled,false) else null end,
+ 'actions_enabled',case when p_provider='99food' then coalesce(rt.actions_enabled,false) else null end,
+ 'own_logistics_enabled',case when p_provider='99food' then coalesce(rt.own_logistics_enabled,false) else null end,
+ 'orders_count',(select count(*) from pitacco_private.marketplace_order_identity_v2 x where x.connection_id=c.id and x.store_id=p_store),
+ 'pending_actions',case when p_provider='99food' then (select count(*) from pitacco_private.food99_production_actions q join pitacco_private.marketplace_order_identity_v2 x on x.order_id=q.order_id and x.store_id=q.store_id where x.connection_id=c.id and q.state in ('queued','reserved','acknowledged','uncertain','review')) else null end)
+ order by c.slot)
+ from pitacco_private.marketplace_connections_v2 c
+ left join pitacco_private.marketplace_brand_current_v2 cur on cur.connection_id=c.id
+ left join pitacco_private.marketplace_brand_revisions_v2 r on r.revision=cur.revision
+ left join pitacco_private.marketplace_99food_runtime_v2 rt on rt.connection_id=c.id
+ where c.store_id=p_store and c.provider=p_provider and c.environment='production' and c.state<>'retired'),'[]'::jsonb));
+end $owner_marketplace_diag$;
+revoke all on function public.pitacco_owner_marketplace_diagnostics_v2(uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.pitacco_owner_marketplace_diagnostics_v2(uuid,text) to authenticated;
+
+-- Any NEW print job (including canonical reprint) derives its brand from
+-- the durable order binding, not from current brand, client receipt or store.
+-- Do not rewrite queued/printed jobs or manufacture new jobs.
+create function pitacco_private.marketplace_print_snapshot_v2()
+returns trigger language plpgsql security definer set search_path='' as $print_snapshot$
+declare snapshot jsonb; n text; rev uuid; logo text;
+begin
+ select r.name,r.revision,r.logo_sha256 into n,rev,logo
+ from pitacco_private.marketplace_order_identity_v2 x
+ join pitacco_private.marketplace_brand_revisions_v2 r on r.revision=x.brand_revision and r.connection_id=x.connection_id
+ where x.order_id=new.order_id and x.store_id=new.store_id and x.environment='production';
+ if not found then return new;end if;
+ select jsonb_build_object('marketplace_connection_id',x.connection_id,
+ 'marketplace_identity',jsonb_build_object('connection_id',x.connection_id,'provider',x.provider,'name',n,
+ 'logo_revision',case when logo is not null then rev::text else null end))
+ into snapshot from pitacco_private.marketplace_order_identity_v2 x where x.order_id=new.order_id and x.store_id=new.store_id;
+ new.receipt:=coalesce(new.receipt,'{}'::jsonb)||snapshot;
+ if left(coalesce(new.receipt_text,''),length(n)+1)<>n||chr(10) then
+  new.receipt_text:=n||chr(10)||coalesce(new.receipt_text,'');
+ end if;
+ return new;
+end $print_snapshot$;
+revoke all on function pitacco_private.marketplace_print_snapshot_v2() from public,anon,authenticated,service_role;
+create trigger marketplace_print_snapshot_v2 before insert on public.print_jobs
+for each row execute function pitacco_private.marketplace_print_snapshot_v2();
