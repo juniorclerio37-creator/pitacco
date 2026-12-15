@@ -287,3 +287,59 @@ begin
 end $ifood_intake$;
 revoke all on function pitacco_private.marketplace_ifood_intake_v2(uuid,uuid,uuid,uuid)
  from public,anon,authenticated,service_role;
+
+-- Exact 99Food production authorization scope. No credentials are stored here.
+-- Populate only from an officially verified provider binding, never from an event.
+create table pitacco_private.marketplace_99food_scope_v2 (
+ connection_id uuid primary key,
+ store_id uuid not null,
+ provider text not null default '99food' check(provider='99food'),
+ environment text not null default 'production' check(environment='production'),
+ app_id text not null check(app_id ~ '^[1-9][0-9]{0,18}$'),
+ app_shop_id text not null check(length(app_shop_id) between 1 and 200 and app_shop_id=btrim(app_shop_id)),
+ enabled boolean not null default false,
+ foreign key(connection_id,store_id,provider,environment)
+  references pitacco_private.marketplace_connections_v2(id,store_id,provider,environment),
+ unique(app_id,app_shop_id)
+);
+alter table pitacco_private.marketplace_99food_scope_v2 enable row level security;
+revoke all on pitacco_private.marketplace_99food_scope_v2 from public,anon,authenticated,service_role;
+
+-- Staged bridge; not a replacement for signed webhook verification,
+-- official detail retrieval, financial admission, or delivery rules.
+-- Only the trusted admission transaction may invoke this after its checks.
+create function pitacco_private.marketplace_99food_intake_v2(
+ p_order uuid,p_store uuid,p_app text,p_app_shop text,p_shop text,p_external_order text
+) returns jsonb language plpgsql security invoker set search_path='' as $food99_intake$
+declare
+ c uuid;
+ receipt jsonb;
+begin
+ if not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+    where store_id=p_store and provider='99food' and enabled) then
+  return null;
+ end if;
+ if p_external_order is null or p_external_order !~ '^[1-9][0-9]{0,18}$'
+  or p_external_order::numeric>9223372036854775807 then
+  raise exception '99Food invalid order identity';
+ end if;
+ select s.connection_id into c
+ from pitacco_private.marketplace_99food_scope_v2 s
+ join pitacco_private.marketplace_connections_v2 m on m.id=s.connection_id
+ where s.store_id=p_store and s.app_id=p_app and s.app_shop_id=p_app_shop
+  and m.external_shop_id=p_shop and m.state='authorized' and s.enabled
+ for share of s;
+ if not found then raise exception '99Food merchant authorization unavailable'; end if;
+ select o.receipt into receipt from public.orders o where o.id=p_order
+  and o.store_id=p_store and o.source='99food';
+ if not found or receipt->>'provider_app_id' is distinct from p_app
+  or receipt->>'provider_app_shop_id' is distinct from p_app_shop
+  or receipt->'is_test' is distinct from 'false'::jsonb
+  or receipt->'test' is distinct from 'false'::jsonb
+  or receipt->'provider_sandbox' is distinct from 'false'::jsonb then
+  raise exception '99Food receipt authorization scope mismatch';
+ end if;
+ return pitacco_private.marketplace_bind_order_v2(p_order,p_store,'99food','production',p_shop,p_external_order);
+end $food99_intake$;
+revoke all on function pitacco_private.marketplace_99food_intake_v2(uuid,uuid,text,text,text,text)
+ from public,anon,authenticated,service_role;
