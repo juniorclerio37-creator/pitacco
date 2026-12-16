@@ -48,6 +48,25 @@ begin
  end loop;
  perform set_config('request.jwt.claim.sub',manager::text,true);
  perform set_config('request.jwt.claims',jsonb_build_object('sub',manager,'role','authenticated','aal','aal2')::text,true);
+ -- Exercise the canonical automatic assignment path with the same shared
+ -- courier and two independent marketplace identities. Roll back only this
+ -- subcase so the original manual assignment/return test still runs.
+ begin
+  update public.stores set dispatch_mode='automatico',max_orders_per_trip=1 where id=a;
+  batch_id_value:=public.dg_assign_route(ids[1],courier,true,true);
+  assert batch_id_value is not null;
+  begin
+   perform public.dg_assign_route(ids[2],courier,true,true);
+   raise exception 'Automatic assignment exceeded configured capacity' using errcode='P4092';
+  exception when raise_exception then null;end;
+  assert (select status='pendente' and courier_id is null and batch_id is null from public.deliveries where id=ids[2]);
+  update public.stores set max_orders_per_trip=2 where id=a;
+  assert public.dg_assign_route(ids[2],courier,true,true)=batch_id_value;
+  assert (select count(*)=2 from public.deliveries where id=any(ids) and courier_id=multilojas_return_test.courier and batch_id=batch_id_value);
+  assert (select count(distinct x.connection_id)=2 from public.deliveries d join pitacco_private.marketplace_order_identity_v2 x on x.order_id=d.order_id where d.id=any(ids));
+  raise sqlstate 'P4091' using message='rollback automatic route rehearsal';
+ exception when sqlstate 'P4091' then null;end;
+ assert (select count(*)=2 from public.deliveries where id=any(ids) and courier_id is null and status='pendente');
  batch_id_value:=public.assign_delivery_batch(a,courier,ids);
  assert batch_id_value is not null;
  assert (select count(*)=2 from public.deliveries where id=any(ids) and courier_id=multilojas_return_test.courier and batch_id=batch_id_value);
