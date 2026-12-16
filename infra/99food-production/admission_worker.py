@@ -43,16 +43,23 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time, scope
         if project(detail,oid,scope=scope)["mode"]=="platform":
             return prepare_platform_receipt(detail,oid,raw,scope=scope)
         return prepare_receipt(detail,oid,scope=scope)
-    candidate=prepare(reader.detail(oid))
+    first_detail=reader.detail(oid)
+    candidate=prepare(first_detail)
     if candidate["review"] or candidate["receipt"] is None:
         return {"status":"review","reason":"receipt_not_verified"}
     if candidate["receipt"]["provider_status"]!=100:
         return {"status":"review","reason":"not_new"}
-    fresh=prepare(reader.detail(oid))
+    second_detail=reader.detail(oid)
+    fresh=prepare(second_detail)
     if fresh!=candidate:
         return {"status":"review","reason":"provider_detail_changed"}
     if now()-ts>250:
         return {"status":"expired"}
+    if scope!=LEGACY_SCOPE and candidate["receipt"].get("logistics")=="loja":
+        from scoped_customer_contact import contact_from_detail
+        phone=contact_from_detail(first_detail)
+        if phone is not None and phone==contact_from_detail(second_detail):
+            candidate["receipt"]["customer_phone"]=phone
     result=admit(scope.store_id,candidate["request_id"],digest,ts,candidate["receipt"])
     if not isinstance(result,dict) or result.get("status") not in ("admitted","duplicate"):
         raise ValueError("admission_unconfirmed")
