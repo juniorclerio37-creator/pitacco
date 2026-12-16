@@ -821,7 +821,7 @@ begin
  assert pitacco_private.marketplace_99food_complete_native_v2(c,a,ext,req,ts,ts)='disabled';
  update pitacco_private.marketplace_99food_runtime_v2 set partner_enabled=true where connection_id=c;
  assert pitacco_private.marketplace_99food_record_partner_v2(c,a,ext,req,ts,140,400,ts)='advance';
- assert (select status='accepted' and preparation_status='ready' and receipt->'provider_external_accept_reconciled'='true'::jsonb from public.orders where id=o);
+ assert (select p.status='accepted' and p.preparation_status='ready' and p.receipt->'provider_external_accept_reconciled'='true'::jsonb from public.orders p where p.id=o);
  assert (select count(*)=1 from public.operation_audit where order_id=o and action='99food_production_external_accept_reconciled');
  assert not exists(select 1 from public.deliveries where order_id=o);
  assert pitacco_private.marketplace_99food_record_rider_v2(c,a,ext,req,ts,140,400,ts,'Synthetic rider','21000000000')='advance';
