@@ -6,9 +6,11 @@ Unknown financial amounts are left absent, never guessed. Primary is unchanged.
 import hashlib
 import math
 import time
-from project_order import field, obj, integer, item, request_id, MODES, CANCELLED
+from project_order import field, obj, integer, request_id, MODES, CANCELLED
 from verify_event import decode_event,exact_id,reject_test_marker
-from pitacco_receipt import text,receipt_item
+from pitacco_receipt import text
+from scoped_payment_evidence import operational_detail
+from scoped_customer_contact import real_customer_phone
 from shop_scope import ShopScope
 
 def operational_receipt(response,oid,scope):
@@ -27,7 +29,7 @@ def operational_receipt(response,oid,scope):
     index=str(integer(field(d,info,"order_index"),"order_index",1,999999999999))
     items=field(d,info,"order_items")
     if not isinstance(items,list) or not 1<=len(items)<=500:raise ValueError("items")
-    mapped=[receipt_item(item(x)) for x in items]
+    mapped=operational_detail(response,oid,scope)["items"]
     address=field(d,info,"receive_address",False) or {}
     if not isinstance(address,dict):raise ValueError("address")
     full=text(address.get("formatted_address") or address.get("poi_address"))
@@ -44,7 +46,25 @@ def operational_receipt(response,oid,scope):
             raise ValueError("own_destination_review")
         receipt.update(address=full,provider_dispatch=dict(latitude=lat,longitude=lng),
             customer_virtual_phone=text(address.get("virtual_phone_number"),80),customer_locator=text(address.get("locator"),80))
+        phone=real_customer_phone(address)
+        if phone is not None:receipt["customer_phone"]=phone
     return {"status":status,"receipt":receipt}
+
+def stable_items(items,original,first,second):
+    # Identity/nesting is already checked. Only explicit identical prices
+    # in all three observations are copied, never a guessed zero.
+    def stable_amount(*values):
+        v=values[0]
+        return v/100 if type(v) is int and 0<=v<=10**12 and all(type(x) is int and x==v for x in values) else None
+    rows=[]
+    for item,a,b,c in zip(items,original,first,second):
+        result=dict(item)
+        result.update(unit_price=stable_amount(a.get("sku_price"),b.get("sku_price"),c.get("sku_price")),
+                      total=stable_amount(a.get("total_price"),b.get("total_price"),c.get("total_price")),
+                      provider_customer_paid=stable_amount(a.get("real_price"),b.get("real_price"),c.get("real_price")),
+                      modifiers=stable_items(item["modifiers"],a.get("sub_item_list",[]),b.get("sub_item_list",[]),c.get("sub_item_list",[])))
+        rows.append(result)
+    return rows
 
 def process(row,reader,admit,*,scope,now=time.time):
     if not isinstance(scope,ShopScope) or scope.connection_id is None or reader.scope!=scope:raise ValueError("operational_scope")
@@ -62,14 +82,25 @@ def process(row,reader,admit,*,scope,now=time.time):
             if exact_id(shop.get("shop_id"))!=scope.shop_id or shop.get("app_shop_id")!=scope.app_shop_id:raise ValueError("event_shop_scope")
     started=now()
     if ts>started+30 or started-ts>86400:return {"status":"expired"}
-    a=operational_receipt(reader.detail(oid),oid,scope)
+    first=reader.detail(oid)
+    a=operational_receipt(first,oid,scope)
     if a["status"] not in (100,200):return {"status":"review","reason":"not_operational"}
     if a["status"]==100 and started-ts>250:return {"status":"expired"}
-    b=operational_receipt(reader.detail(oid),oid,scope)
+    second=reader.detail(oid)
+    b=operational_receipt(second,oid,scope)
     observed=now()
+    if b["receipt"] is None:return {"status":"review","reason":"provider_detail_changed"}
+    # Phone is optional and must be agreed, not an admission blocker.
+    if a["receipt"].get("customer_phone")!=b["receipt"].get("customer_phone"):
+        a["receipt"].pop("customer_phone",None);b["receipt"].pop("customer_phone",None)
     if a!=b or not 0<=observed-started<=25:return {"status":"review","reason":"provider_detail_changed"}
     if observed-ts>(86400 if a["status"]==200 else 250):return {"status":"expired"}
+    original=operational_detail({"errno":0,"data":d},oid,scope)
+    fresh=operational_detail(first,oid,scope)
+    if original["status"]!=100 or any(original[k]!=fresh[k] for k in ("order_id","order_index","mode","items")):
+        return {"status":"review","reason":"original_content_conflict"}
     receipt=b["receipt"]
+    receipt["items"]=stable_items(fresh["items"],*(field(x,x.get("order_info",{}),"order_items") for x in (d,first["data"],second["data"])))
     if a["status"]==200:receipt=dict(receipt,provider_recovery_observed_epoch=int(observed))
     result=admit(scope.store_id,request_id(oid,scope=scope),dg,ts,receipt)
     if not isinstance(result,dict) or result.get("status") not in ("admitted","duplicate"):raise ValueError("admission_unconfirmed")
