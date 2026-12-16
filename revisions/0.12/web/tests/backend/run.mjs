@@ -166,7 +166,9 @@ if(!process.env.DATABASE_URL||(process.env.GITHUB_ACTIONS==='true'&&process.env.
 // Dedicated CI rehearsal: stop at the pre-staff schema for a schema-only clone.
 // This is a test harness switch, not a migration or production entry point.
 if(process.env.PITACCO_CI_STAFF_BASELINE_ONLY==='1'){
- await db.close();
+ const fingerprint=await db.exec(await fs.readFile(new URL('../../../infra/multilojas/production_fingerprint.sql',import.meta.url),'utf8'));
+console.log('MULTILOJAS_BASELINE_FINGERPRINT '+JSON.stringify(fingerprint.rows?.[0]?.inventory??fingerprint[0]?.rows?.[0]?.inventory??null));
+await db.close();
  console.log('PASS pre-staff baseline prepared for rollback rehearsal');
  process.exit(0);
 }
@@ -472,6 +474,9 @@ if(!process.env.DATABASE_URL||(process.env.GITHUB_ACTIONS==='true'&&process.env.
  const test=await fs.readFile(new URL('schema_candidate_queue_test.sql',folder),'utf8');
  await db.exec('begin;\n'+base+'\n'+late+'\n'+gate+'\n'+test+'\nrollback;');
  console.log('PASS #409 actual cross-account grouping and pre-collection return to queue');
+ const returned=await fs.readFile(new URL('schema_candidate_physical_return_test.sql',folder),'utf8');
+ await db.exec('begin;\n'+base+'\n'+late+'\n'+gate+'\n'+returned+'\nrollback;');
+ console.log('PASS #409 cross-account collected cancellation, physical return and no duplicate debit');
 }
 
 await db.exec(await fs.readFile(new URL('../../../docs/sql/courier-ready-own-orders-count-candidate.sql',import.meta.url),'utf8'));
