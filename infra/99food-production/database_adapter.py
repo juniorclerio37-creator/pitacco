@@ -324,6 +324,24 @@ class ScopedActionDatabase(ScopedAdmissionDatabase):
     def preflight(self):
         return self.transport.query("SELECT pitacco_private.marketplace_99food_action_preflight_v2("+self._scope_args()+")")
 
+    def acknowledged_preparation_candidates(self):
+        return self.transport.query("""SELECT coalesce(jsonb_agg(row_to_json(q)),'[]'::jsonb) FROM (
+          SELECT j.id,j.action,a.provider_order_id AS oid,a.request_id AS rid,
+            o.receipt->>'logistics' AS logistics,o.receipt->>'external_order_number' AS number
+          FROM pitacco_private.food99_production_actions j
+          JOIN public.orders o ON o.id=j.order_id AND o.store_id=j.store_id
+          JOIN pitacco_private.food99_production_admissions a ON a.order_id=o.id AND a.store_id=o.store_id AND a.request_id=o.request_id
+          CROSS JOIN LATERAL pitacco_private.marketplace_99food_action_gate_v2(o.id) g
+          WHERE j.state='acknowledged' AND j.provider_errno=0 AND j.acknowledged_at IS NOT NULL
+          AND o.created_at>=g.cutover_at
+          AND pitacco_private.marketplace_99food_action_bound_v2(j.id,"""+self._scope_args()+""")
+          AND pitacco_private.marketplace_99food_persisted_scope_v2(o.id,o.store_id)
+          AND o.preparation_status='preparing'
+          AND ((j.action='confirm' AND o.status='pending' AND o.receipt->'provider_status'='100'::jsonb)
+           OR (j.action='ready' AND o.status='accepted' AND o.receipt->'provider_status'='200'::jsonb))
+          ORDER BY j.acknowledged_at,j.id LIMIT 500
+        ) q""")
+
     def next_action(self):
         return self.transport.query("SELECT coalesce(pitacco_private.marketplace_99food_next_action_v2("+self._scope_args()+"),'null'::jsonb)")
 
