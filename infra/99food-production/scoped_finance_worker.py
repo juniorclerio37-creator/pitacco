@@ -9,6 +9,7 @@ import time
 from project_order import field, integer, obj, project, request_id, MODES, OFFLINE_CHANNELS
 from verify_event import exact_id, reject_test_marker
 from shop_scope import ShopScope
+from scoped_payment_evidence import operational_payment
 
 def bound_claim(admission,scope):
     if not isinstance(scope,ShopScope) or scope.connection_id is None:
@@ -105,7 +106,7 @@ def final_projection(response,oid,scope):
                 freight_cents=freight,service_cents=service,store_freight_cents=sf,
                 customer_total_cents=total,base_cents=base,gross_cents=gross)
 
-def cycle(db,reader,lane,*,scope,now=time.time):
+def cycle(db,reader,lane,*,scope,load_original=None,now=time.time):
     if lane not in ("payment","reconciliation") or db.scope!=scope or reader.scope!=scope:
         raise ValueError("finance_lane_scope")
     claim=db.claim_finance(lane)
@@ -113,12 +114,19 @@ def cycle(db,reader,lane,*,scope,now=time.time):
     if claim.get("status") in ("empty","disabled"):return {"status":claim["status"]}
     if claim.get("status")!="claimed":raise ValueError("finance_claim_state")
     a=claim.get("admission"); oid=bound_claim(a,scope)
-    fn=payment_projection if lane=="payment" else final_projection
-    first=fn(reader.detail(oid),oid,scope)
-    second=fn(reader.detail(oid),oid,scope)
-    if first!=second:return {"status":"review"}
-    proof=dict(store_id=scope.store_id,provider_order_id=oid,request_id=a["request_id"],
-               event_digest=a["event_digest"],observed_epoch=int(now()),**second)
+    if lane=="payment":
+        # Never accept a missing, substituted or conflicting original event.
+        if load_original is None:raise ValueError("finance_original_loader_required")
+        original=load_original(oid,a["event_digest"])
+        if original is None:return {"status":"review"}
+        first=reader.detail(oid);second=reader.detail(oid)
+        proof=operational_payment(a,original,first,second,now=int(now()),scope=scope)
+    else:
+        first=final_projection(reader.detail(oid),oid,scope)
+        second=final_projection(reader.detail(oid),oid,scope)
+        if first!=second:return {"status":"review"}
+        proof=dict(store_id=scope.store_id,provider_order_id=oid,request_id=a["request_id"],
+                   event_digest=a["event_digest"],observed_epoch=int(now()),**second)
     result=db.submit_finance(lane,proof)
     if not isinstance(result,dict) or result.get("status") not in ("verified","duplicate"):
         raise ValueError("finance_submit_unconfirmed")
