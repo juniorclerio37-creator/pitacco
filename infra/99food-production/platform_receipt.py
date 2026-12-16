@@ -29,7 +29,7 @@ def prepare_platform_receipt(response, order_id, raw, *, scope=LEGACY_SCOPE):
         raise ValueError("amount_changed")
     if p["items"]!=ep["items"] or p["promotions"]!=ep["promotions"]:
         raise ValueError("items_or_promotions_changed")
-    v=native_financial_preview(response,order_id)
+    v=native_financial_preview(response,order_id,scope=scope)
     blockers=[x for x in v["review"] if x not in ("customer_total_not_provided","provider_gross_not_provided")]
     blockers.extend(x for x in ep["review"] if x!="collection_amount_missing")
     if p["provider_status"]!=100:

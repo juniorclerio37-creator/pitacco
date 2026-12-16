@@ -10,3 +10,6 @@ The 11 divergent routines were inspected from the supplied SQL export. Do not co
 - 78 triggers present; additional operational finance and suppression mechanisms must be retained. Test with exact hotfix overlays in clone. All historical uncertain/review records inspected belong to completed local orders; do not replay or delete.
 
 No production DDL or service change; no actual authorization, financial transaction or provider POST.
+
+## Native financial projection follow-up
+The previous scoped platform receipt called native_financial_preview without scope; that helper then fell back to the pilot shop. Pass the same immutable scope all the way through, with real three-account synthetic integration tests covering native orderNew admission and cross-account rejection. Keep legacy defaults for existing callers. The full SQL dependency audit (production_dependencies_audit.sql) collects function definitions and table column metadata only; no customer/payment records. Review sensitive constants locally before sharing. It is not an executable migration. The actual host worker implementation also needs to be reconciled before cutover.

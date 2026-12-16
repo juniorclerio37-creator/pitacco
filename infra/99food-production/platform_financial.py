@@ -5,9 +5,10 @@ be silently substituted with a subtotal, the store's freight or zero.
 The verified product-only values are separate from operational admission.
 """
 from project_order import project
+from shop_scope import LEGACY_SCOPE
 
-def native_financial_preview(response, order_id):
-    p=project(response,order_id)
+def native_financial_preview(response, order_id, *, scope=LEGACY_SCOPE):
+    p=project(response,order_id,scope=scope)
     if p["mode"]!="platform":
         raise ValueError("native_platform_required")
     a=p["price_cents"]

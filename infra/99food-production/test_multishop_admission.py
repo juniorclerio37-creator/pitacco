@@ -67,3 +67,57 @@ class MultiShopAdmissionTest(unittest.TestCase):
         a,b=scope(1),scope(2)
         reader=ProductionReader(lambda:"synthetic",fetch=lambda *_:{"data":{"shop_id":b.shop_id,"app_shop_id":b.app_shop_id}},scope=a)
         with self.assertRaises(ValueError):reader.store()
+
+class MultiShopNativeAdmissionTest(unittest.TestCase):
+    @staticmethod
+    def pair_for(s):
+        from test_platform_receipt import pair
+        d,e=pair()
+        binding={"shop_id":s.shop_id,"app_shop_id":s.app_shop_id}
+        d["data"]["order_info"]["shop"]=dict(binding)
+        e["data"]["order_info"]["shop"]=dict(binding)
+        e["app_id"]=int(s.app_id)
+        e["app_shop_id"]=s.app_shop_id
+        raw=json.dumps(e).encode()
+        row={"app_id":s.app_id,"app_shop_id":s.app_shop_id,"shop_id":s.shop_id,
+             "event_type":"orderNew","order_id":str(ORDER),"provider_timestamp":e["timestamp"],
+             "payload":raw,"body_sha256":hashlib.sha256(raw).hexdigest()}
+        return d,row
+
+    def test_all_three_partner_accounts_reconcile_same_financial_shape(self):
+        from platform_financial import native_financial_preview
+        calls=[]
+        for i in (1,2,3):
+            s=scope(i);d,row=self.pair_for(s)
+            preview=native_financial_preview(d,ORDER,scope=s)
+            self.assertEqual(preview["merchant_rule_basis_cents"],997)
+            self.assertIsNone(preview["customer_total_cents"])
+            reader=ProductionReader(lambda:f"token-{i}",fetch=lambda *_:copy.deepcopy(d),scope=s)
+            def admit(store,request,digest,ts,r):
+                self.assertEqual(store,s.store_id)
+                self.assertEqual(request,request_id(ORDER,scope=s))
+                self.assertEqual(r["provider_shop_id"],s.shop_id)
+                self.assertEqual(r["provider_app_shop_id"],s.app_shop_id)
+                self.assertEqual(r["provider_merchant_rule_basis"],9.97)
+                self.assertEqual(r["amount_to_collect"],0)
+                self.assertFalse(r["collect_on_delivery"])
+                self.assertNotIn("provider_dispatch",r)
+                calls.append(request)
+                return {"status":"admitted"}
+            self.assertEqual(process_new_order(row,reader,admit,enabled=True,
+                now=lambda:1797157695,scope=s),{"status":"admitted"})
+        self.assertEqual(len(set(calls)),3)
+
+    def test_native_financial_and_receipt_reject_wrong_account(self):
+        from platform_financial import native_financial_preview
+        from platform_receipt import prepare_platform_receipt
+        a,b=scope(1),scope(2)
+        d,row=self.pair_for(a)
+        with self.assertRaises(ValueError):
+            native_financial_preview(d,ORDER,scope=b)
+        with self.assertRaises(ValueError):
+            prepare_platform_receipt(d,ORDER,row["payload"],scope=b)
+        reader=ProductionReader(lambda:"synthetic",fetch=lambda *_:d,scope=b)
+        with self.assertRaises(ValueError):
+            process_new_order(row,reader,lambda *_:self.fail("cross-account admission"),
+                              enabled=True,now=lambda:1797157695,scope=b)
