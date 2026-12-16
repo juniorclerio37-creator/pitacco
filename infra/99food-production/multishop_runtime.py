@@ -24,10 +24,11 @@ from provider_writer import ProductionWriter
 from intake_worker import run_round
 from action_worker import cycle as action_cycle
 from logistics_worker import cycle as logistics_cycle
+from scoped_finance_worker import cycle as finance_cycle
 
 MANIFEST=ROOT/"multishop-runtime.json"
 INBOX=Path("/var/lib/pitacco-99food-production/inbox")
-LANES=frozenset(("intake","actions","logistics","renewal"))
+LANES=frozenset(("intake","actions","logistics","renewal","payment","reconciliation"))
 FLAGS=("actions","logistics")
 
 def validate_records(records):
@@ -108,6 +109,8 @@ def run_account(scope,record,lane,*,db_factory=ScopedOperationsDatabase,lock=lan
             if lane=="intake":
                 inbox=inbox_factory(scope) if inbox_factory else Inbox(INBOX,codec=scoped_codec(scope),scope=scope)
                 return run_round(inbox,db,reader,enabled=True,scope=scope)
+            if lane in ("payment","reconciliation"):
+                return finance_cycle(db,reader,lane,scope=scope)
             writer=ProductionWriter(lambda:auth_token,scope=scope,own_delivery_enabled=lane=="logistics")
             if lane=="actions":return action_cycle(db,reader,writer,enabled=True,scope=scope)
             return logistics_cycle(db,reader,writer,enabled=True,scope=scope)
@@ -136,6 +139,8 @@ def main():
         return
     if os.environ.get("PITACCO_99FOOD_MULTISHOP_WORKERS_ENABLED")!="true":
         print("99FOOD_MULTISHOP_WORKERS_DISABLED",flush=True);return
+    if args.lane in ("payment","reconciliation") and os.environ.get("PITACCO_99FOOD_MULTISHOP_FINANCE_ENABLED")!="true":
+        print("99FOOD_MULTISHOP_FINANCE_DISABLED",flush=True);return
     result=run_all(accounts,args.lane)
     print("99FOOD_MULTISHOP_"+args.lane.upper()+" "+json.dumps(result,sort_keys=True),flush=True)
 
