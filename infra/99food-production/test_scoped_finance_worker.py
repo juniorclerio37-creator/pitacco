@@ -1,4 +1,6 @@
 import copy
+import hashlib
+import json
 import unittest
 from test_multishop_admission import scope, detail
 from test_platform_financial import platform_live_shape
@@ -19,6 +21,19 @@ class DB:
     def submit_finance(self,lane,p):
         self.submitted.append((lane,p));return {"status":"verified"}
 
+def original_for(db,s,response):
+    data=copy.deepcopy(response["data"])
+    data["order_id"]=str(ORDER)
+    data["order_info"]["status"]=100
+    raw=json.dumps({"type":"orderNew","timestamp":1797157691,"app_id":s.app_id,
+                    "app_shop_id":s.app_shop_id,"data":data}).encode()
+    digest=hashlib.sha256(raw).hexdigest()
+    db.claim["admission"]["event_digest"]=digest
+    row=dict(app_id=s.app_id,app_shop_id=s.app_shop_id,shop_id=s.shop_id,
+             event_type="orderNew",order_id=str(ORDER),provider_timestamp=1797157691,
+             payload=raw,body_sha256=digest)
+    return lambda oid,dg: row if (oid,dg)==(str(ORDER),digest) else None
+
 class Reader:
     def __init__(self,s,*responses):self.scope=s;self.responses=list(responses);self.calls=[]
     def detail(self,oid):
@@ -32,7 +47,7 @@ class ScopedFinanceTest(unittest.TestCase):
             d["data"]["order_info"]["change_for"]=5000
             d["data"]["order_info"]["price"].pop("order_price")
             db=DB(s);reader=Reader(s,d,d)
-            self.assertEqual(cycle(db,reader,"payment",scope=s,now=lambda:1797157695),{"status":"reconciled"})
+            self.assertEqual(cycle(db,reader,"payment",scope=s,load_original=original_for(db,s,d),now=lambda:1797157695),{"status":"reconciled"})
             p=db.submitted[0][1];ids.append(p["request_id"])
             self.assertEqual(p["payment_patch"]["amount_to_collect"],34.5)
             self.assertEqual(p["payment_patch"]["change_for"],50)
@@ -54,9 +69,9 @@ class ScopedFinanceTest(unittest.TestCase):
         with self.assertRaises(ValueError):cycle(db,reader,"payment",scope=s)
         self.assertEqual(reader.calls,[])
         db=DB(s);changed=copy.deepcopy(d);changed["data"]["order_info"]["price"]["customer_need_paying_money"]=9999
-        self.assertEqual(cycle(db,Reader(s,d,changed),"payment",scope=s),{"status":"review"})
+        with self.assertRaises(ValueError):cycle(db,Reader(s,d,changed),"payment",scope=s,load_original=original_for(db,s,d),now=lambda:1797157695)
         self.assertEqual(db.submitted,[])
-        with self.assertRaises(ValueError):cycle(db,Reader(s,detail(scope(2))),"payment",scope=s)
+        with self.assertRaises(ValueError):cycle(db,Reader(s,detail(scope(2)),detail(scope(2))),"payment",scope=s,load_original=original_for(db,s,d),now=lambda:1797157695)
         self.assertEqual(db.submitted,[])
     def test_completed_partner_reconciles_coupon_and_no_estimated_total(self):
         s=scope(3);d=bind(platform_live_shape(),s);o=d["data"]["order_info"];o["status"]=600
@@ -70,6 +85,25 @@ class ScopedFinanceTest(unittest.TestCase):
         self.assertIsNone(p["customer_total_cents"]);self.assertIsNone(p["merchant_settlement_cents"])
         o["promotions"][-1]["promo_discount"]=501
         with self.assertRaises(ValueError):final_projection(d,str(ORDER),s)
+    def test_missing_original_and_original_conflict_block_payment(self):
+        s=scope(1);d=detail(s);d["data"]["order_info"]["pay_time"]=0
+        db=DB(s);reader=Reader(s,d,d)
+        self.assertEqual(cycle(db,reader,"payment",scope=s,load_original=lambda *_:None),{"status":"review"})
+        self.assertEqual(reader.calls,[]);self.assertEqual(db.submitted,[])
+        changed=copy.deepcopy(d);changed["data"]["order_info"]["price"]["customer_need_paying_money"]=9999
+        with self.assertRaises(ValueError):
+            cycle(db,Reader(s,changed,changed),"payment",scope=s,load_original=original_for(db,s,d),now=lambda:1797157695)
+        self.assertEqual(db.submitted,[])
+    def test_prepaid_own_total_never_becomes_collection(self):
+        from test_pitacco_receipt import simple
+        s=scope(2);d=bind(simple(True),s)
+        price=d["data"]["order_info"]["price"];price["customer_need_paying_money"]=price["real_pay_price"]
+        db=DB(s)
+        self.assertEqual(cycle(db,Reader(s,d,d),"payment",scope=s,load_original=original_for(db,s,d),now=lambda:1797157695),{"status":"reconciled"})
+        patch=db.submitted[0][1]["payment_patch"]
+        self.assertEqual(patch["payment_status"],"paid")
+        self.assertEqual(patch["amount_to_collect"],0)
+        self.assertFalse(patch["collect_on_delivery"])
     def test_missing_money_never_guessed(self):
         s=scope(1);d=detail(s);d["data"]["order_info"]["pay_time"]=0
         del d["data"]["order_info"]["price"]["customer_need_paying_money"]
