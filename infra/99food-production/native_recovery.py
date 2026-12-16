@@ -22,7 +22,7 @@ def candidates(db):
       JOIN pitacco_private.food99_production_pilot p ON p.store_id=a.store_id
       WHERE p.enabled AND p.partner_status_enabled
       AND a.store_id='8732707e-e0e4-47af-b930-3e7d2d9042b9'::uuid
-      AND NOT EXISTS(SELECT 1 FROM pitacco_private.marketplace_order_identity_v2 x WHERE x.order_id=o.id)
+      AND NOT (o.receipt?'marketplace_connection_id')
       AND o.created_at>=p.cutover_at AND o.source='99food'
       AND o.status IN ('pending','accepted') AND o.preparation_status IS DISTINCT FROM 'completed'
       AND o.receipt->>'environment'='production' AND o.receipt->>'logistics'='marketplace'
