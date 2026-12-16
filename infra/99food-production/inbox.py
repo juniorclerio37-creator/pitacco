@@ -288,25 +288,27 @@ class Inbox:
         finally:
             db.close()
 
-    def reserve_native_recovery(self,rows,now,interval):
+    def reserve_native_recovery(self,rows,now,interval,*,lane='native'):
+        if lane not in ('native','own_code'):raise ValueError('recovery_lane')
+        prefix='' if lane=='native' else 'own_code:'
         # Durable per-order cooldown and a global bound of one fallback GET
         # every five seconds, even when the service restarts.
         db=self._connect()
         try:
             db.execute("BEGIN IMMEDIATE")
-            last=db.execute("SELECT retry_at FROM production_native_recovery WHERE order_id='global'").fetchone()
+            last=db.execute("SELECT retry_at FROM production_native_recovery WHERE order_id=?",(prefix+'global',)).fetchone()
             if last is not None and last[0]>now:
                 db.commit();return None
             eligible=[]
             for row in rows:
                 oid=exact_native_id(row["oid"])
-                due=db.execute("SELECT retry_at FROM production_native_recovery WHERE order_id=?",(oid,)).fetchone()
+                due=db.execute("SELECT retry_at FROM production_native_recovery WHERE order_id=?",(prefix+oid,)).fetchone()
                 if due is None or due[0]<=now:
                     eligible.append((due[0] if due else 0,oid,row))
             if not eligible:
                 db.commit();return None
             _,oid,row=min(eligible,key=lambda v:(v[0],v[1]))
-            for key,when in ((oid,now+interval),("global",now+5)):
+            for key,when in ((prefix+oid,now+interval),(prefix+"global",now+5)):
                 db.execute("INSERT INTO production_native_recovery(order_id,retry_at) VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET retry_at=excluded.retry_at",(key,when))
             db.execute("DELETE FROM production_native_recovery WHERE retry_at<?",(now-86400,))
             db.commit();return row
