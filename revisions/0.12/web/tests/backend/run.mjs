@@ -458,6 +458,10 @@ if(!process.env.DATABASE_URL||(process.env.GITHUB_ACTIONS==='true'&&process.env.
  const test=await fs.readFile(new URL('schema_candidate_own_completion_test.sql',folder),'utf8');
  await db.exec('begin;\n'+base+'\n'+late+'\n'+test+'\nrollback;');
  console.log('PASS #409 scoped full-schema courier PIN completion and payment protection');
+ const operational=await fs.readFile(new URL('schema_candidate_operational_finance.sql',folder),'utf8');
+ const operationalTest=await fs.readFile(new URL('schema_candidate_operational_finance_test.sql',folder),'utf8');
+ await db.exec('begin;\n'+base+'\n'+operational+'\n'+operationalTest+'\nrollback;');
+ console.log('PASS #409 operational admission, isolated payment proof and final reconciliation');
 }
 
 // Exercise #399 only after the baseline and all existing regressions.
