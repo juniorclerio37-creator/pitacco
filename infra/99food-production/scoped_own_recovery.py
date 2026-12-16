@@ -21,6 +21,10 @@ class ReadOnlyRecovery:
             return None
         self.evidence=e
         return e
+    def lifecycle(self,response,oid):
+        from scoped_lifecycle_projection import project_admitted_lifecycle
+        return project_admitted_lifecycle(response,oid,scope=self.scope,lookup=lambda order,rid:self.db.operational_lifecycle_identity(order,rid))
+
     def detail(self,oid):
         if exact_id(oid)!=self.oid:raise ValueError("recovery_order_scope")
         result=self.reader.detail(oid)
