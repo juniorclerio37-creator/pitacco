@@ -54,7 +54,11 @@ def execute(local, action, adapter, *, enabled=False, automatic=False, reason_id
     if automatic and action!="confirm": raise ValueError("automatic_action")
     if adapter.authorize(local,action,automatic) is not True:
         return {"status":"blocked"}
-    before=project(adapter.detail(oid),oid,scope=scope)
+    def projection(response):
+        if scope!=LEGACY_SCOPE and hasattr(adapter,"lifecycle"):
+            return adapter.lifecycle(response,oid)
+        return project(response,oid,scope=scope)
+    before=projection(adapter.detail(oid))
     if before["logistics"]!=r.get("logistics") or before["provider_status"]!=r.get("provider_status"):
         return {"status":"review"}
     if action=="confirm" and local.get("status")!="pending":
@@ -78,7 +82,7 @@ def execute(local, action, adapter, *, enabled=False, automatic=False, reason_id
     if adapter.record(reservation,"acknowledged",0) is not True:
         return {"status":"review"}
     try:
-        after=project(adapter.detail(oid),oid,scope=scope)
+        after=projection(adapter.detail(oid))
     except Exception:
         return {"status":"review"}
     status=after["provider_status"]
