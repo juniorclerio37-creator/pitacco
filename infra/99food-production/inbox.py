@@ -312,6 +312,23 @@ class Inbox:
             db.commit();return row
         finally:db.close()
 
+    def original_finance_event(self,oid,digest):
+        """Read exactly the encrypted original referenced by the scoped ledger."""
+        if self.scope.connection_id is None or self.codec is None:
+            raise InboxUnavailable("scoped_encrypted_inbox_required")
+        if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
+            raise ValueError("event_digest")
+        db=self._connect()
+        try:
+            db.row_factory=sqlite3.Row
+            row=db.execute("SELECT * FROM production_inbox WHERE order_id=? AND body_sha256=? AND event_type='orderNew' AND app_id=? AND app_shop_id=? AND shop_id=? LIMIT 1",
+                (exact_native_id(oid),digest,*self.scope.provider_identity)).fetchone()
+            if row is None:return None
+            result=dict(row)
+            result["payload"]=self.codec.open(result["payload"],result["body_sha256"])
+            return result
+        finally:db.close()
+
     def original_native_event(self,oid,kind):
         if kind not in ("orderNew","deliveryStatus","orderFinish"):raise ValueError("event_kind")
         db=self._connect()
