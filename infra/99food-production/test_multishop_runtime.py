@@ -1,6 +1,6 @@
 import unittest
 from contextlib import contextmanager
-from multishop_runtime import validate_records,verified_accounts,run_all,run_account
+from multishop_runtime import validate_records,verified_accounts,run_all,run_account,parse_instance,select_account
 from test_multishop_admission import scope
 
 def row(i):
@@ -37,3 +37,12 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(run_account(s,row(1),"actions",db_factory=lambda _:Disabled(),lock=fail,token=fail),{"status":"disabled"})
     def test_duplicate_registry_rejected(self):
         with self.assertRaises(ValueError):validate_records([row(1),row(1)])
+    def test_independent_service_instance(self):
+        accounts=validate_records([row(i) for i in (1,2,3)])
+        s=scope(2)
+        lane,connection=parse_instance("payment:"+s.connection_id)
+        self.assertEqual(lane,"payment")
+        self.assertEqual(list(select_account(accounts,connection)),[s.connection_id])
+        self.assertEqual(select_account(accounts,"00000000-0000-4000-8000-000000000099"),{})
+        with self.assertRaises(ValueError):parse_instance("payment:../credentials")
+        with self.assertRaises(ValueError):parse_instance("unknown:"+s.connection_id)

@@ -465,6 +465,11 @@ if(!process.env.DATABASE_URL||(process.env.GITHUB_ACTIONS==='true'&&process.env.
  const operationalOwn=await fs.readFile(new URL('schema_candidate_operational_own_test.sql',folder),'utf8');
  await db.exec('begin;\n'+base+'\n'+late+'\n'+operational+'\n'+operationalTest+'\n'+operationalOwn+'\nrollback;');
  console.log('PASS #409 unknown-finance own-fleet cash/Pix, physical PIN and final reconciliation');
+ const primaryGuard=await fs.readFile(new URL('schema_candidate_legacy_finance_fixture.sql',folder),'utf8');
+ const coexist=await fs.readFile(new URL('schema_candidate_finance_coexistence.sql',folder),'utf8');
+ const coexistTest=await fs.readFile(new URL('schema_candidate_finance_coexistence_test.sql',folder),'utf8');
+ await db.exec('begin;\n'+base+'\n'+late+'\n'+operational+'\n'+primaryGuard+'\n'+coexist+'\n'+operationalTest+'\n'+operationalOwn+'\n'+coexistTest+'\nrollback;');
+ console.log('PASS #409 legacy and scoped operational finance guards coexist');
 }
 
 // Exercise #399 only after the baseline and all existing regressions.

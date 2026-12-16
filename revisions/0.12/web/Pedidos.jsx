@@ -1,4 +1,4 @@
-import {marketplaceOrderName} from './marketplaceOrderIdentity.mjs';
+import {marketplaceOrderName,marketplaceOrderOptions,filterMarketplaceOrders} from './marketplaceOrderIdentity.mjs';
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Bike, CheckCircle2, ChevronDown, ChefHat, Clock3, ClipboardList, FileText, Plus, Printer, ShoppingBag, TrendingUp, Truck, UserRound, UtensilsCrossed} from 'lucide-react';
 import './pedidos.css';
@@ -98,6 +98,10 @@ function DeliveryBadge({order,delivery}){
 export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers=[],badges=[],stage,onAccept,onAccept99Food,onAcceptIfood,onGetIfoodReasons,onRejectIfood,onDecision,onReady,onPickup,onConclude,onDetail,onAssign,onReprint,busy=false,actionError,merchantLayout=false,popupLayout=false,mobileLayout=false,manualPrint=false,onNewOrder,acceptMode='manual',acceptMode99Food='manual',dispatchMode='manual'}){
  const [filter,setFilter]=useState('all'),[search,setSearch]=useState(''),[selected,setSelected]=useState(null),[decision,setDecision]=useState(null);
  const [actingOrder,setActingOrder]=useState(null);
+ const [marketplaceAccount,setMarketplaceAccount]=useState('all');
+ const marketplaceAccounts=useMemo(()=>marketplaceOrderOptions(orders),[orders]);
+ const activeMarketplaceAccount=marketplaceAccounts.some(a=>a.connectionId===marketplaceAccount)?marketplaceAccount:'all';
+ useEffect(()=>setMarketplaceAccount('all'),[storeId]);
  const actionLock=useRef(null);
  async function runOrderAction(id,fn){
   if(busy||actionLock.current)return;
@@ -186,7 +190,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
   const changed=mobileNewAttentionStages(previous.entries,entries);
   if(changed.length)setMobileCollapsed(prev=>reopenMobileStages(prev,changed));
  },[mobileLayout,storeId,dailyOrders,stage,allReturns]);
- const filtered=useMemo(()=>dailyOrders.filter(o=>(mobileLayout|| (filter==='all'?(!terminal.has(stage(o))||(!popupLayout&&terminal.has(stage(o))&&['completed','cancelled'].includes(boardStage(o)))):boardStage(o)===filter))&&(!search||[number(o),marketplaceOrderName(o),o.receipt?.customer,o.receipt?.phone,...receiptItems(o.receipt).map(i=>i.name)].join(' ').toLowerCase().includes(search.toLowerCase()))),[dailyOrders,filter,search,stage,popupLayout,mobileLayout,badgeByOrder]);
+ const filtered=useMemo(()=>filterMarketplaceOrders(dailyOrders,activeMarketplaceAccount).filter(o=>(mobileLayout|| (filter==='all'?(!terminal.has(stage(o))||(!popupLayout&&terminal.has(stage(o))&&['completed','cancelled'].includes(boardStage(o)))):boardStage(o)===filter))&&(!search||[number(o),marketplaceOrderName(o),o.receipt?.customer,o.receipt?.phone,...receiptItems(o.receipt).map(i=>i.name)].join(' ').toLowerCase().includes(search.toLowerCase()))),[dailyOrders,activeMarketplaceAccount,filter,search,stage,popupLayout,mobileLayout,badgeByOrder]);
  const current=orders.find(o=>o.id===selected);
  const closeDetails=()=>{setSelected(null);setDecision(null)};
  const cancelPollId=decision?.status==='99food'&&decision.submitted?decision.id:null;
@@ -303,6 +307,7 @@ export default function Pedidos({client,storeId,orders=[],deliveries=[],couriers
    <Icon size={23} aria-hidden="true"/><span><strong>{counts[key]}</strong>{label}</span>
   </button>)}<div className="pedidos-kpi"><TrendingUp size={23} aria-hidden="true"/><span><strong>{brl(total)}</strong>Total registrado*</span></div></div>:
   <div className="pedidos-kpis">{stages.map(([key,label])=><button key={key} className={'pedidos-kpi '+(filter===key?'selected':'')} onClick={()=>setFilter(key)}><strong>{counts[key]}</strong><span>{label}</span></button>)}<div className="pedidos-kpi"><strong>{brl(total)}</strong><span>Total registrado*</span></div></div>)}
+  {marketplaceAccounts.length>0&&<label className="marketplace-order-filter"><span>Pedidos por conta</span> <select aria-label="Filtrar pedidos por conta" value={activeMarketplaceAccount} onChange={e=>setMarketplaceAccount(e.target.value)}><option value="all">Todas as contas</option>{marketplaceAccounts.map(a=><option key={a.connectionId} value={a.connectionId}>{a.provider==='ifood'?'iFood':'99Food'} — {a.name}</option>)}</select>{activeMarketplaceAccount!=='all'&&<small> Indicadores, alertas e devoluções continuam gerais.</small>}</label>}
   {mobileLayout&&<div className="mobile-order-search"><label><span>Buscar pedidos</span><input aria-label="Buscar pedido, cliente ou item" placeholder="Nome, telefone ou código" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>}
   {mobileLayout?<><nav className="pedidos-tabs mobile-stage-shortcuts" aria-label={tabletBoard?"Visualização dos pedidos":"Ir para etapa do pedido"}>{tabletBoard&&<button type="button" aria-pressed={!tabletHistory} className={!tabletHistory?'selected':''} onClick={()=>setTabletHistory(null)}>Pedidos</button>}{tabletShortcuts.map(g=><button type="button" key={g.id} aria-pressed={tabletBoard?tabletHistory===g.id:undefined} className={tabletBoard&&tabletHistory===g.id?'selected':''} onClick={()=>jumpToStage(g.id)}>{g.label} ({g.id==='analysis'&&tabletBoard?tabletPendingCount:g.items.length+g.returns.length})</button>)}</nav></>:<div className="pedidos-tabs" aria-label="Filtrar pedidos por situação"><button type="button" aria-pressed={filter==='all'} className={filter==='all'?'selected':''} onClick={()=>setFilter('all')}>{popupLayout?'Em andamento':'Pedidos'}</button>{visibleStages.map(([key,label])=><button type="button" key={key} data-order-filter={key} aria-pressed={filter===key} className={filter===key?'selected':''} onClick={()=>setFilter(key)}>{key==='completed'?'Concluídos':label} ({counts[key]})</button>)}<button type="button" aria-pressed={filter==='returned'} className={filter==='returned'?'selected':''} onClick={()=>setFilter('returned')}>Devoluções ({returns.received.length})</button>{!mobileLayout&&<input aria-label="Buscar pedido, cliente ou item" placeholder="Buscar nome, telefone ou código…" value={search} onChange={e=>setSearch(e.target.value)}/>}</div>}
   {tabletBoard&&tabletMode==='automatic'&&tabletPendingCount>0&&<button type="button" className="tablet-pending-banner" onClick={()=>{setSearch('');setTabletHistory('analysis')}}><strong>{tabletPendingCount} {tabletPendingCount===1?'pedido aguardando':'pedidos aguardando'} análise</strong><span>Conferir pedidos pendentes</span></button>}

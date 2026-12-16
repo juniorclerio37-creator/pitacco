@@ -9,6 +9,7 @@ import contextlib
 import fcntl
 import json
 import os
+import uuid
 from pathlib import Path
 from cache_current_token import ROOT,check_private,decrypt,APP_NAME
 from database_adapter import Database,ScopedOperationsDatabase
@@ -125,24 +126,36 @@ def run_all(accounts,lane,run=run_account):
         counts[status]=counts.get(status,0)+1
     return counts
 
+def parse_instance(value):
+    lane,sep,connection=value.partition(":")
+    if lane not in LANES:raise ValueError("invalid_lane")
+    if sep:
+        if str(uuid.UUID(connection))!=connection:raise ValueError("invalid_connection")
+    return lane,connection if sep else None
+
+def select_account(accounts,connection):
+    if connection is None:return accounts
+    return {connection:accounts[connection]} if connection in accounts else {}
+
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("lane",choices=sorted(LANES))
+    parser.add_argument("lane",help="lane or lane:connection-uuid")
     parser.add_argument("mode",choices=("check","once"))
     args=parser.parse_args()
+    lane,connection=parse_instance(args.lane)
     if os.geteuid()!=0:raise ValueError("root_required")
     os.umask(0o077)
     manifest=load_manifest()
-    accounts=verified_accounts(manifest,Database())
+    accounts=select_account(verified_accounts(manifest,Database()),connection)
     if args.mode=="check":
         print("99FOOD_MULTISHOP_CHECK accounts="+str(len(accounts)),flush=True)
         return
     if os.environ.get("PITACCO_99FOOD_MULTISHOP_WORKERS_ENABLED")!="true":
         print("99FOOD_MULTISHOP_WORKERS_DISABLED",flush=True);return
-    if args.lane in ("payment","reconciliation") and os.environ.get("PITACCO_99FOOD_MULTISHOP_FINANCE_ENABLED")!="true":
+    if lane in ("payment","reconciliation") and os.environ.get("PITACCO_99FOOD_MULTISHOP_FINANCE_ENABLED")!="true":
         print("99FOOD_MULTISHOP_FINANCE_DISABLED",flush=True);return
-    result=run_all(accounts,args.lane)
-    print("99FOOD_MULTISHOP_"+args.lane.upper()+" "+json.dumps(result,sort_keys=True),flush=True)
+    result=run_all(accounts,lane)
+    print("99FOOD_MULTISHOP_"+lane.upper()+" "+json.dumps(result,sort_keys=True),flush=True)
 
 if __name__=="__main__":
     try:main()
