@@ -57,13 +57,29 @@ def process_order(row,inbox,db,reader,*,scope=LEGACY_SCOPE):
             # Existing verified-receipt path remains the default. If the
             # scoped operational lane is enabled, incomplete finance must not
             # prevent a valid order from entering the shared operation.
+            attempted=False
+            def tracked_admit(*args):
+                nonlocal attempted
+                attempted=True
+                return db.admit(*args)
             try:
-                result=process_new_order(row,reader,db.admit,enabled=True,scope=scope)
+                result=process_new_order(row,reader,tracked_admit if scope!=LEGACY_SCOPE else db.admit,enabled=True,scope=scope)
             except ValueError:
                 if scope==LEGACY_SCOPE:raise
+                if attempted:raise RuntimeError("admission_write_unconfirmed") from None
                 result={"status":"review"}
             if result["status"] in ("review","expired") and scope!=LEGACY_SCOPE and db.operational_enabled() is True:
-                result=process_operational(row,reader,db.admit_operational,scope=scope)
+                if attempted:raise RuntimeError("admission_write_unconfirmed")
+                # A concurrent worker may have committed since the first check.
+                if db.admitted(oid,request_id(oid,scope=scope)) is True:
+                    result={"status":"duplicate"}
+                else:
+                    try:
+                        result=process_operational(row,reader,db.admit_operational,scope=scope)
+                    except ValueError:
+                        # An operational RPC can also have committed before its
+                        # response was lost; re-check durable admission next tick.
+                        raise RuntimeError("operational_admission_unconfirmed") from None
         except ValueError:
             # Unsupported/malformed provider detail requires review; a single
             # incompatible order must not block all later new orders.
