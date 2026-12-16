@@ -838,6 +838,25 @@ begin
 end $scoped_native_rehearsal$;
 
 
+
+do $unreconciled_finance_guard$
+declare a uuid:='d4090000-0000-4000-8000-000000000001'; c uuid; r jsonb; ts bigint:=floor(extract(epoch from clock_timestamp()))::bigint;
+begin
+ select x.connection_id,p.receipt-'marketplace_identity'-'marketplace_connection_id' into c,r
+ from public.orders p join pitacco_private.marketplace_order_identity_v2 x on x.order_id=p.id
+ where p.store_id=a and p.receipt->>'external_order_id'='9000000000000000101';
+ assert c is not null;
+ r:=r||'{"provider_finance_state":"unreconciled","external_order_id":"9000000000000000259","provider_status":100}'::jsonb;
+ assert pitacco_private.commission_product_base_by_source('99food',r) is null,'no speculative commission';
+ assert pitacco_private.commission_product_base_by_source('proprio','{"subtotal":30,"discount":5}')=2500,'own unchanged';
+ assert pitacco_private.commission_product_base_by_source('ifood','{"subtotal":30,"discount":8,"delivery_fee_discount":3,"delivery_fee_original":3}')=2500,'iFood freight discount not double-counted';
+ begin
+  perform pitacco_private.marketplace_99food_admit_v2(c,a,gen_random_uuid(),repeat('a',64),ts,r);
+  raise exception 'Unreconciled admission unexpectedly accepted';
+ exception when raise_exception then if sqlerrm<>'99FOOD_SCOPED_UNRECONCILED_NOT_ENABLED' then raise;end if;end;
+ assert not exists(select 1 from public.orders where store_id=a and receipt->>'external_order_id'='9000000000000000259');
+end $unreconciled_finance_guard$;
+
 do $owner_diag_test$
 declare a uuid:='d4090000-0000-4000-8000-000000000001';
  actor uuid:='d4090000-0000-4000-8000-000000000099';

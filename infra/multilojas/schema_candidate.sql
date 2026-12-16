@@ -981,7 +981,35 @@ end $native$;
 revoke all on function pitacco_private.food99_native_financial_basis(jsonb) from public,anon,authenticated,service_role;
 -- The source dispatcher now calls a STABLE registry lookup rather than a
 -- purely IMMUTABLE function. Review expression-index dependencies at cutover.
-alter function pitacco_private.commission_product_base_by_source(text,jsonb) stable;
+-- Preserve the production commission guard and iFood discount semantics.
+-- Source: operator-verified production function (no operational data).
+create or replace function pitacco_private.commission_product_base_by_source(p_source text,p_receipt jsonb)
+returns bigint language plpgsql stable security invoker set search_path='' as $commission$
+declare product_discount numeric; freight_discount numeric; total_discount numeric;
+begin
+ if p_source='99food' and p_receipt->>'environment'='production' and p_receipt->>'provider_finance_state'='unreconciled' then
+  return null;
+ end if;
+ if p_source='99food' and p_receipt->>'environment'='production' and p_receipt->>'logistics'='marketplace' and p_receipt?'provider_merchant_rule_basis_kind' then return pitacco_private.food99_native_financial_basis(p_receipt);end if;
+ if p_source is distinct from 'ifood' then return pitacco_private.commission_product_base(p_receipt);end if;
+ if jsonb_typeof(p_receipt) is distinct from 'object'
+ or coalesce(p_receipt->>'discount','') !~ '^[0-9]{1,10}(\.[0-9]{1,2})?$' then return null;end if;
+ total_discount:=(p_receipt->>'discount')::numeric;
+ if not (p_receipt?'delivery_fee_discount') then
+  if total_discount=0 then return pitacco_private.commission_product_base(p_receipt);end if;
+  return null;
+ end if;
+ if coalesce(p_receipt->>'delivery_fee_discount','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$' then return null;end if;
+ freight_discount:=(p_receipt->>'delivery_fee_discount')::numeric;
+ if freight_discount>total_discount then return null;end if;
+ if freight_discount>0 then
+  if coalesce(p_receipt->>'delivery_fee_original',p_receipt->>'delivery_fee','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$' then return null;end if;
+  if freight_discount>coalesce(p_receipt->>'delivery_fee_original',p_receipt->>'delivery_fee')::numeric then return null;end if;
+ end if;
+ product_discount:=total_discount-freight_discount;
+ return pitacco_private.commission_product_base(jsonb_set(p_receipt,'{discount}',to_jsonb(product_discount),false));
+end $commission$;
+revoke all on function pitacco_private.commission_product_base_by_source(text,jsonb) from public,anon,authenticated,service_role;
 
 create function pitacco_private.marketplace_99food_admit_v2(
  p_connection uuid,p_store uuid,p_request uuid,p_event_digest text,p_event_time bigint,p_receipt jsonb
