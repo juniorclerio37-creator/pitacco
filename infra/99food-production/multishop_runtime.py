@@ -110,7 +110,10 @@ def run_account(scope,record,lane,*,db_factory=ScopedOperationsDatabase,lock=lan
             if lane=="intake":
                 inbox=inbox_factory(scope) if inbox_factory else Inbox(INBOX,codec=scoped_codec(scope),scope=scope)
                 return run_round(inbox,db,reader,enabled=True,scope=scope)
-            if lane in ("payment","reconciliation"):
+            if lane=="payment":
+                inbox=inbox_factory(scope) if inbox_factory else Inbox(INBOX,codec=scoped_codec(scope),scope=scope)
+                return finance_cycle(db,reader,lane,scope=scope,load_original=inbox.original_finance_event)
+            if lane=="reconciliation":
                 return finance_cycle(db,reader,lane,scope=scope)
             writer=ProductionWriter(lambda:auth_token,scope=scope,own_delivery_enabled=lane=="logistics")
             if lane=="actions":return action_cycle(db,reader,writer,enabled=True,scope=scope)
