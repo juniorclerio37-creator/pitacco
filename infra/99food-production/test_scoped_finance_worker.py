@@ -23,7 +23,7 @@ class DB:
 
 def original_for(db,s,response):
     data=copy.deepcopy(response["data"])
-    data["order_id"]=str(ORDER)
+    data["order_id"]=ORDER
     data["order_info"]["status"]=100
     raw=json.dumps({"type":"orderNew","timestamp":1797157691,"app_id":s.app_id,
                     "app_shop_id":s.app_shop_id,"data":data}).encode()
