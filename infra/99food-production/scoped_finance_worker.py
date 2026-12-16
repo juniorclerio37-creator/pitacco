@@ -5,11 +5,12 @@ conflicting evidence never become financial updates. Never log payloads.
 This is a candidate; compare the deployed primary projection before cutover.
 """
 import re
+import hashlib
 import time
 from project_order import field, integer, obj, project, request_id, MODES, OFFLINE_CHANNELS
-from verify_event import exact_id, reject_test_marker
+from verify_event import decode_event, exact_id, reject_test_marker
 from shop_scope import ShopScope
-from scoped_payment_evidence import operational_payment
+from scoped_payment_evidence import operational_payment, operational_detail, optional_cents
 
 def bound_claim(admission,scope):
     if not isinstance(scope,ShopScope) or scope.connection_id is None:
@@ -106,6 +107,45 @@ def final_projection(response,oid,scope):
                 freight_cents=freight,service_cents=service,store_freight_cents=sf,
                 customer_total_cents=total,base_cents=base,gross_cents=gross)
 
+def final_original_evidence(admission,row,first,second,*,scope,now):
+    """Compare immutable signed order identity and explicit amounts before accounting."""
+    oid=bound_claim(admission,scope)
+    if not isinstance(row,dict) or (row.get("app_id"),row.get("app_shop_id"),row.get("shop_id"),row.get("event_type"))!=(*scope.provider_identity,"orderNew"):
+        raise ValueError("final_original_scope")
+    raw=row.get("payload")
+    if not isinstance(raw,bytes) or row.get("body_sha256")!=admission["event_digest"] or hashlib.sha256(raw).hexdigest()!=admission["event_digest"] or exact_id(row.get("order_id"))!=oid:
+        raise ValueError("final_original_digest")
+    e=decode_event(raw);reject_test_marker(e)
+    ts=e.get("timestamp")
+    if type(ts) is not int or ts!=row.get("provider_timestamp") or not 0<ts<=now+30 or e.get("type")!="orderNew" or exact_id(e.get("app_id"))!=scope.app_id or e.get("app_shop_id")!=scope.app_shop_id or exact_id(e["data"].get("order_id"))!=oid:
+        raise ValueError("final_original_event")
+    original=operational_detail({"errno":0,"data":e["data"]},oid,scope)
+    a=operational_detail(first,oid,scope);b=operational_detail(second,oid,scope)
+    if original["status"]!=100 or a["status"]!=600 or a!=b or any(original[k]!=a[k] for k in ("order_id","order_index","mode","items")):
+        raise ValueError("final_original_identity")
+    def sample(d):
+        info=obj(d.get("order_info",{}),"order_info")
+        price=field(d,info,"price",False)
+        if price is None:price={}
+        price=obj(price,"price")
+        fees=price.get("others_fees")
+        if fees is None:fees={}
+        fees=obj(fees,"fees")
+        values={k:optional_cents(price.get(k)) for k in ("order_price","items_discount","delivery_discount","delivery_price","store_charged_delivery_price","real_pay_price","refund_price","in_sale_refund_to_c_fee","meal_top_up_price")}
+        values.update({"fee_"+k:optional_cents(fees.get(k)) for k in ("service_price","coupon_discount","small_order_price","total_tip_money","meal_top_up_price")})
+        values.update({k:optional_cents(field(d,info,k,False)) for k in ("pay_method","pay_channel")})
+        return values
+    x,y,z=[sample(d) for d in (e["data"],first["data"],second["data"])]
+    for k in x:
+        if y[k]!=z[k] or (x[k] is not None and y[k] is not None and x[k]!=y[k]):
+            raise ValueError("final_original_amount_conflict")
+    if any(x[k] not in (None,0) for k in ("refund_price","in_sale_refund_to_c_fee","meal_top_up_price","fee_small_order_price","fee_total_tip_money","fee_meal_top_up_price")):
+        raise ValueError("final_original_adjustment")
+    # Keep the existing final promotion reconciliation and calculation.
+    p=final_projection(first,oid,scope)
+    if p!=final_projection(second,oid,scope):raise ValueError("final_detail_conflict")
+    return p
+
 def cycle(db,reader,lane,*,scope,load_original=None,now=time.time):
     if lane not in ("payment","reconciliation") or db.scope!=scope or reader.scope!=scope:
         raise ValueError("finance_lane_scope")
@@ -122,11 +162,14 @@ def cycle(db,reader,lane,*,scope,load_original=None,now=time.time):
         first=reader.detail(oid);second=reader.detail(oid)
         proof=operational_payment(a,original,first,second,now=int(now()),scope=scope)
     else:
-        first=final_projection(reader.detail(oid),oid,scope)
-        second=final_projection(reader.detail(oid),oid,scope)
-        if first!=second:return {"status":"review"}
+        if load_original is None:raise ValueError("finance_original_loader_required")
+        original=load_original(oid,a["event_digest"])
+        if original is None:return {"status":"review"}
+        first=reader.detail(oid);second=reader.detail(oid)
+        observed=int(now())
+        projection=final_original_evidence(a,original,first,second,scope=scope,now=observed)
         proof=dict(store_id=scope.store_id,provider_order_id=oid,request_id=a["request_id"],
-                   event_digest=a["event_digest"],observed_epoch=int(now()),**second)
+                   event_digest=a["event_digest"],observed_epoch=observed,**projection)
     result=db.submit_finance(lane,proof)
     if not isinstance(result,dict) or result.get("status") not in ("verified","duplicate"):
         raise ValueError("finance_submit_unconfirmed")
