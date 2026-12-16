@@ -354,6 +354,43 @@ class ScopedOperationsDatabase(ScopedActionDatabase):
         if request!=request_id(oid,scope=self.scope):raise ValueError("request_scope")
         return self._scope_args()+",'"+oid+"',"+uid(request)
 
+    def claim_finance(self,lane):
+        if lane not in ("payment","reconciliation"):
+            raise ValueError("invalid_finance_lane")
+        return self.transport.query("SELECT pitacco_private.marketplace_99food_claim_finance_v2("+self._scope_args()+",'"+lane+"')")
+
+    def submit_finance(self,lane,evidence):
+        """Only the independently verified provider evidence can be submitted.
+        No arbitrary SQL or provider mutation; no fallback to a legacy account.
+        """
+        import base64
+        from project_order import request_id
+        from verify_event import exact_id
+        names={"payment":"marketplace_99food_verify_operational_payment_v2",
+               "reconciliation":"marketplace_99food_finalize_completed_finance_v2"}
+        if lane not in names or not isinstance(evidence,dict):
+            raise ValueError("invalid_finance_evidence")
+        if evidence.get("store_id")!=self.scope.store_id:
+            raise ValueError("finance_store_scope")
+        oid=exact_id(evidence.get("provider_order_id"))
+        if evidence.get("request_id")!=request_id(oid,scope=self.scope):
+            raise ValueError("finance_request_scope")
+        if not isinstance(evidence.get("event_digest"),str) or not re.fullmatch("[a-f0-9]{64}",evidence["event_digest"]):
+            raise ValueError("finance_digest")
+        raw=json.dumps(evidence,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+        if not 0<len(raw)<=65536:
+            raise ValueError("finance_evidence_size")
+        payload=base64.b64encode(raw).decode("ascii")
+        script=("SELECT ("+ADMISSION_LOG_SAFE+") AS safe\n"
+                "\\gset\n\\if :safe\n"
+                "SELECT pitacco_private."+names[lane]+"($1::uuid,$2::uuid,convert_from(decode($3::text,'base64'),'UTF8')::jsonb)\n"
+                "\\bind '"+self.scope.connection_id+"' '"+self.scope.store_id+"' '"+payload+"'\n"
+                "\\g\n\\else\nSELECT jsonb_build_object('status','logging_blocked');\n\\endif\n")
+        result=self.transport._execute(script,private_admission=True)
+        if result=={"status":"logging_blocked"}:
+            raise RuntimeError("database_payload_logging_not_safe")
+        return result
+
     def partner_enabled(self):
         return self.transport.query("SELECT to_jsonb(pitacco_private.marketplace_99food_partner_enabled_v2("+self._scope_args()+"))")
 

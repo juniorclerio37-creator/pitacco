@@ -687,3 +687,43 @@ begin
  );
 end $function$
 ;
+
+-- Account-bound claim lanes. Independent leases and bounded backoff prevent
+-- one account or an unavailable provider detail from monopolizing processing.
+-- Only already-admitted orders with exact immutable identity are eligible.
+create function pitacco_private.marketplace_99food_claim_finance_v2(p_connection uuid,p_store uuid,p_lane text)
+returns jsonb language plpgsql security invoker set search_path='' as $claim_finance$
+declare f pitacco_private.marketplace_99food_operational_finance_v2%rowtype;
+begin
+ if p_lane not in ('payment','reconciliation') then raise exception 'FINANCE_LANE';end if;
+ if not pitacco_private.marketplace_99food_admission_ready_v2(p_connection,p_store) then return jsonb_build_object('status','disabled');end if;
+ select q.* into f from pitacco_private.marketplace_99food_operational_finance_v2 q
+ join public.orders o on o.id=q.order_id and o.store_id=q.store_id and o.request_id=q.request_id
+ join pitacco_private.food99_production_admissions a on a.order_id=q.order_id and a.store_id=q.store_id
+ and a.request_id=q.request_id and a.provider_order_id=q.provider_order_id and a.event_digest=q.event_digest
+ where q.connection_id=p_connection and q.store_id=p_store and q.state='unreconciled'
+ and pitacco_private.marketplace_99food_resolve_order_v2(o.id,o.store_id)->>'connection_id'=p_connection::text
+ and o.gross is null and o.fees is null and o.receipt->>'provider_finance_state'='unreconciled'
+ and (
+ (p_lane='payment' and q.operational_payment_patch is null and q.next_payment_at<=clock_timestamp()
+  and o.receipt->>'logistics' in ('loja','marketplace')
+  and ((o.status in ('pending','accepted') and o.preparation_status<>'completed'
+   and o.receipt->'provider_status' in ('100'::jsonb,'200'::jsonb,'400'::jsonb,'500'::jsonb))
+   or (o.status='accepted' and o.preparation_status='completed' and o.receipt->>'logistics'='marketplace' and o.receipt->'provider_status'='600'::jsonb)))
+ or (p_lane='reconciliation' and q.operational_payment_patch is not null and q.next_reconcile_at<=clock_timestamp()
+  and o.status='accepted' and o.preparation_status='completed' and o.receipt->'provider_status'='600'::jsonb
+  and o.receipt->'provider_operational_payment_verified'='true'::jsonb))
+ order by case when p_lane='payment' then q.next_payment_at else q.next_reconcile_at end,q.created_at,q.order_id
+ limit 1 for update of q skip locked;
+ if not found then return jsonb_build_object('status','empty');end if;
+ if p_lane='payment' then
+  update pitacco_private.marketplace_99food_operational_finance_v2 set payment_attempts=payment_attempts+1,
+   next_payment_at=clock_timestamp()+make_interval(secs=>15*power(2,least(payment_attempts,4))::integer) where order_id=f.order_id;
+ else
+  update pitacco_private.marketplace_99food_operational_finance_v2 set reconcile_attempts=reconcile_attempts+1,
+   next_reconcile_at=clock_timestamp()+make_interval(secs=>60*power(2,least(reconcile_attempts,3))::integer) where order_id=f.order_id;
+ end if;
+ return jsonb_build_object('status','claimed','admission',jsonb_build_object(
+ 'connection_id',f.connection_id,'store_id',f.store_id,'provider_order_id',f.provider_order_id,'request_id',f.request_id,'event_digest',f.event_digest));
+end $claim_finance$;
+revoke all on function pitacco_private.marketplace_99food_claim_finance_v2(uuid,uuid,text) from public,anon,authenticated,service_role;

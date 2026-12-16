@@ -37,6 +37,10 @@ begin
   assert (select gross is null and fees is null and receipt->>'marketplace_connection_id'=c::text from public.orders where id=o);
   assert pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r)->>'status'='duplicate';
   assert (select pitacco_private.commission_product_base_by_source('99food',receipt) is null from public.orders where id=o);
+  assert pitacco_private.marketplace_99food_claim_finance_v2(c,a,'reconciliation')->>'status'='empty';
+  assert pitacco_private.marketplace_99food_claim_finance_v2(gen_random_uuid(),a,'payment')->>'status'='disabled';
+  assert pitacco_private.marketplace_99food_claim_finance_v2(c,a,'payment')#>>'{admission,connection_id}'=c::text;
+  assert pitacco_private.marketplace_99food_claim_finance_v2(c,a,'payment')->>'status'='empty';
   begin
    update public.orders set gross=42 where id=o;
    raise exception 'Unknown finance became invented gross';
@@ -55,6 +59,8 @@ begin
   assert (select gross is null and fees is null and receipt->'provider_operational_payment_verified'='true'::jsonb and pitacco_private.courier_payment_details(receipt,gross)->>'state'='paid' from public.orders where id=o);
   assert pitacco_private.marketplace_99food_complete_native_v2(c,a,ext,req,ts,ts)='advance';
   assert (select preparation_status='completed' and gross is null and fees is null from public.orders where id=o);
+  assert pitacco_private.marketplace_99food_claim_finance_v2(c,a,'reconciliation')#>>'{admission,request_id}'=req::text;
+  assert pitacco_private.marketplace_99food_claim_finance_v2(c,a,'reconciliation')->>'status'='empty';
   p:=jsonb_build_object('store_id',a,'provider_order_id',ext,'request_id',req,'event_digest',repeat(i::text,64),'observed_epoch',ts,'provider_status',600,
    'database_write_allowed',false,'merchant_settlement_cents',null,'mode','marketplace','subtotal_cents',3990,'discount_cents',1995,'delivery_discount_cents',499,
    'freight_cents',0,'service_cents',110,'store_freight_cents',499,'customer_total_cents',null,'base_cents',997,'gross_cents',997);
