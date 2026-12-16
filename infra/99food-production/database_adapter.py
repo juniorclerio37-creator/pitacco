@@ -343,6 +343,29 @@ class ScopedActionDatabase(ScopedAdmissionDatabase):
           AND o.receipt->'is_test'='false'::jsonb AND o.receipt->'test'='false'::jsonb AND o.receipt->'provider_sandbox'='false'::jsonb
           AND pitacco_private.marketplace_99food_persisted_scope_v2(o.id,o.store_id)), 'null'::jsonb)""")
 
+    def external_stage_candidates(self):
+        return self.transport.query("""SELECT coalesce(jsonb_agg(row_to_json(q)),'[]'::jsonb) FROM (
+          SELECT a.provider_order_id AS oid,a.request_id AS rid,o.receipt->>'logistics' AS logistics,
+            o.receipt->>'external_order_number' AS number
+          FROM public.orders o
+          JOIN pitacco_private.food99_production_admissions a ON a.order_id=o.id AND a.store_id=o.store_id AND a.request_id=o.request_id
+          CROSS JOIN LATERAL pitacco_private.marketplace_99food_action_gate_v2(o.id) g
+          WHERE o.store_id="""+uid(self.scope.store_id)+"""
+          AND o.receipt->>'marketplace_connection_id'='"""+self.scope.connection_id+"""'
+          AND pitacco_private.marketplace_99food_resolve_order_v2(o.id,o.store_id)->>'connection_id'='"""+self.scope.connection_id+"""'
+          AND o.created_at>=g.cutover_at AND o.created_at>=now()-interval '15 minutes'
+          AND o.preparation_status='preparing'
+          AND ((o.status='pending' AND o.receipt->'provider_status'='100'::jsonb AND o.receipt->>'logistics' IN ('loja','marketplace'))
+          OR (o.status='accepted' AND o.receipt->'provider_status'='200'::jsonb AND o.receipt->>'logistics'='marketplace'
+          AND EXISTS(SELECT 1 FROM pitacco_private.food99_production_actions j WHERE j.order_id=o.id AND j.action='ready' AND j.state='queued')))
+          ORDER BY o.created_at DESC LIMIT 500
+        ) q""")
+
+    def reconcile_external_stage(self,oid,rid,status,observed):
+        if type(status) is not int or status not in (200,400,500) or type(observed) is not int or not 0<observed<=253402300799:
+            raise ValueError("external_stage_evidence")
+        return self.transport.query("SELECT to_jsonb(pitacco_private.marketplace_99food_external_stage_v2("+self._request_args(oid,rid)+","+str(status)+","+str(observed)+"))")
+
     def acknowledged_preparation_candidates(self):
         return self.transport.query("""SELECT coalesce(jsonb_agg(row_to_json(q)),'[]'::jsonb) FROM (
           SELECT j.id,j.action,a.provider_order_id AS oid,a.request_id AS rid,
