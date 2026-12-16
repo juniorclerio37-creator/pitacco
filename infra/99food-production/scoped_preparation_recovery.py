@@ -1,7 +1,7 @@
 """Recover acknowledged preparation actions with official reads only."""
 import time
 from own_delivery_plan import valid_uuid
-from project_order import request_id,project
+from project_order import request_id
 from verify_event import exact_id
 from shop_scope import LEGACY_SCOPE
 
@@ -17,8 +17,12 @@ def cycle(inbox,db,reader,*,scope,clock=time.time):
         raise ValueError("preparation_identity")
     if db.admitted(oid,row["rid"]) is not True:return {"status":"review"}
     start=clock()
-    first=project(reader.detail(oid),oid,scope=scope)
-    second=project(reader.detail(oid),oid,scope=scope)
+    from scoped_lifecycle_projection import project_admitted_lifecycle
+    def read():
+        return project_admitted_lifecycle(reader.detail(oid),oid,scope=scope,
+            lookup=lambda order,req:db.operational_lifecycle_identity(order,req))
+    first=read()
+    second=read()
     if not 0<=clock()-start<=25:return {"status":"deferred"}
     def evidence(p):
         return (p["provider_status"],p["logistics"],str(p["order_index"]))
