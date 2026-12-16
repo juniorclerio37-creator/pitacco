@@ -64,6 +64,10 @@ class CourierCodeAdapter:
             self.reservation=evidence["id"]
         return evidence
 
+    def lifecycle(self,response,oid):
+        from scoped_lifecycle_projection import project_admitted_lifecycle
+        return project_admitted_lifecycle(response,oid,scope=self.scope,lookup=lambda order,rid:self.db.operational_lifecycle_identity(order,rid))
+
     def detail(self,oid):
         if self.oid is None or str(oid)!=str(self.oid):raise ValueError("order_scope")
         response=self.reader.detail(oid)
