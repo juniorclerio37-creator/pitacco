@@ -44,3 +44,34 @@ class ScopedLifecycleTests(unittest.TestCase):
         s=scope(1)
         with self.assertRaises(ValueError):
             project_admitted_lifecycle(sparse(scope(2),200),ORDER,scope=s,lookup=lambda *_:self.fail("wrong shop"))
+
+
+    def test_sparse_own_fleet_operations_and_pin(self):
+        from test_own_delivery_executor import Adapter as OwnAdapter
+        from test_own_delivery_plan import DID,CID,NOW
+        from own_delivery_executor import execute_own_delivery
+        for i in (1,2,3):
+            s=scope(i)
+            for action,before,after in (("dispatch",200,400),("track",400,400),("verify_code",500,600)):
+                a=OwnAdapter(before,after);a.scope=s
+                o=scoped_local(s,before);o.update(id=a.state["order"]["id"],preparation_status="ready")
+                a.state["order"]=o
+                for k in ("delivery","courier"):a.state[k]["store_id"]=s.store_id
+                a.responses=[sparse(s,before),sparse(s,after)]
+                a.lifecycle=lambda response,oid:project_admitted_lifecycle(response,oid,scope=s,lookup=lambda *_:binding(s))
+                result=execute_own_delivery(DID,CID,action,a,enabled=True,scope=s,clock=lambda:NOW,code="0123" if action=="verify_code" else None)
+                self.assertEqual(result["status"],"acknowledged" if action=="track" else "confirmed")
+                self.assertEqual(a.calls.count("post"),1)
+                self.assertNotIn("0123",str(a.calls))
+    def test_sparse_pin_recovery_requires_matching_ledger(self):
+        from test_own_delivery_executor import Adapter as OwnAdapter,RID
+        from test_own_delivery_plan import DID,CID,NOW
+        from own_delivery_executor import recover_own_delivery
+        s=scope(2)
+        for valid in (False,True):
+            a=OwnAdapter(500,600);a.scope=s;a.responses=[sparse(s,600)]
+            a.recovery_context=lambda *_:dict(id=RID,action="verify_code",state="acknowledged",provider_errno=0,delivery_id=DID,actor_id=CID,external_order_id=str(ORDER),connection_id=s.connection_id,store_id=s.store_id)
+            a.lifecycle=lambda response,oid:project_admitted_lifecycle(response,oid,scope=s,lookup=lambda *_:binding(s) if valid else binding(scope(3)))
+            self.assertEqual(recover_own_delivery(DID,CID,a,enabled=True,clock=lambda:NOW,scope=s)["status"],"confirmed" if valid else "review")
+            self.assertNotIn("post",a.calls)
+            self.assertEqual("commit" in a.calls,valid)
