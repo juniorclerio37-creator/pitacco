@@ -1,0 +1,143 @@
+{
+  "source": "Operator-provided aggregate inventory, 2026-12-16; CI workflow 49809370175 / job 153462001377",
+  "ci_commit": "cd0366af618860b2d626c6f55cd32ff631425f09",
+  "production": {
+    "server": "17.6",
+    "functions": {
+      "ifood": 52,
+      "99food": 96,
+      "shared": 7
+    },
+    "triggers": 78,
+    "finance_expression_indexes": 0,
+    "multilojas_installed": false
+  },
+  "ci": {
+    "server": "17.12 (Debian 17.12-1.pgdg13+1)",
+    "functions": {
+      "ifood": {
+        "hash": "81d8beff4e01c1611babf1d6836174be",
+        "count": 47
+      },
+      "99food": {
+        "hash": "44fa0fdaa18ad2afe1f523f5d40fa42d",
+        "count": 54
+      },
+      "shared": {
+        "hash": "20a9e43c50ea9db1a046549551f8c909",
+        "count": 7
+      }
+    },
+    "triggers": {
+      "hash": "cc3c7696ea70f2d8a5a73dc1a2086b73",
+      "count": 65
+    },
+    "finance_expression_indexes": 0,
+    "multilojas_installed": false
+  },
+  "critical": [
+    {
+      "signature": "pitacco_private.food99_production_reserve(p_id uuid)",
+      "ci_hash": "8c89c29e4bf8984beda012d7bdc1cd6f",
+      "production_hash": "0904a5f8b9ee1319154a1ce845bd479b",
+      "match": false
+    },
+    {
+      "signature": "pitacco_private.food99_native_financial_basis(p_receipt jsonb)",
+      "ci_hash": "3799af87300aa8f7e6dbc82c384380ab",
+      "production_hash": "3799af87300aa8f7e6dbc82c384380ab",
+      "match": true
+    },
+    {
+      "signature": "pitacco_private.courier_queue_channel_eligible(p_delivery uuid)",
+      "ci_hash": "d54f426923b33996bac2583512b588ec",
+      "production_hash": "d54f426923b33996bac2583512b588ec",
+      "match": true
+    },
+    {
+      "signature": "public.reprint_order(p_order uuid, p_request uuid, p_reason text)",
+      "ci_hash": "3e0b30f8fa183d60ac974969f79e3dfc",
+      "production_hash": "c35c9ff4291a3fd1bafbc4e0ae3b06ac",
+      "match": false
+    },
+    {
+      "signature": "public.pitacco_ifood_central_request(p_store uuid, p_merchant uuid)",
+      "ci_hash": "36cac037728f3ee946f52c01331a39da",
+      "production_hash": "36cac037728f3ee946f52c01331a39da",
+      "match": true
+    },
+    {
+      "signature": "pitacco_private.food99_production_can_send(p_id uuid, p_reserved boolean)",
+      "ci_hash": "89ac9c1458801f9a5846e6cf05138beb",
+      "production_hash": "7542370fb68a08ada2ea7224b12cf4ce",
+      "match": false
+    },
+    {
+      "signature": "public.pitacco_ifood_complete(p_event uuid, p_lease uuid, p_order jsonb, p_test boolean)",
+      "ci_hash": "f621e9b6e00164c929aba9e9848e187b",
+      "production_hash": "ee6f0148f4aee83114134adbbd975b3b",
+      "match": false
+    },
+    {
+      "signature": "public.pitacco_ifood_central_approve(p_request uuid, p_actor uuid, p_merchant uuid, p_provider_name text)",
+      "ci_hash": "ed8dd2e556de86487c940968a414c78a",
+      "production_hash": "ed8dd2e556de86487c940968a414c78a",
+      "match": true
+    },
+    {
+      "signature": "pitacco_private.food99_prod_own_eligible(p_delivery uuid, p_actor uuid, p_action text, p_expected integer)",
+      "ci_hash": "6fd783a6ec9c31f14802d0fba4f0b592",
+      "production_hash": "f298f342e8150d2e2cd5f953fef48d6f",
+      "match": false
+    },
+    {
+      "signature": "pitacco_private.food99_production_enqueue(p_order uuid, p_actor uuid, p_action text, p_reason_id integer, p_reason text)",
+      "ci_hash": "4d055ab3a1538ff1d93ab27e283cb99e",
+      "production_hash": "edf629a96f4db259cf9d3c902dd47f5f",
+      "match": false
+    },
+    {
+      "signature": "pitacco_private.food99_production_reconcile_cancel(p_external text, p_request uuid, p_status integer, p_observed bigint)",
+      "ci_hash": "04cc9d7655cb95141e15ffdb6ef4cb9d",
+      "production_hash": "70560b2b09ca16d8aa127f42973732be",
+      "match": false
+    },
+    {
+      "signature": "pitacco_private.food99_prod_own_commit_code(p_id uuid, p_delivery uuid, p_actor uuid, p_status integer, p_observed bigint)",
+      "ci_hash": "49c2950f13c168ba6516a81201d6be89",
+      "production_hash": "5169a30acfa90ad31eda8bb9ec393a7b",
+      "match": false
+    },
+    {
+      "signature": "pitacco_private.food99_production_admit(p_store uuid, p_request uuid, p_event_digest text, p_event_time bigint, p_receipt jsonb)",
+      "ci_hash": "6c994abd7f4def4d56fc67b20e46ab76",
+      "production_hash": "4f6759c852da570fa0580c4d766ad228",
+      "match": false
+    },
+    {
+      "signature": "public.pitacco_own_return_confirm_compact(p_delivery uuid, p_inspection jsonb, p_received_name text, p_discount boolean, p_authorized boolean)",
+      "ci_hash": "d0af75e6527c86fd63f51e3b9a3a48d4",
+      "production_hash": "d0af75e6527c86fd63f51e3b9a3a48d4",
+      "match": true
+    },
+    {
+      "signature": "pitacco_private.food99_production_record_partner(p_external text, p_request uuid, p_event bigint, p_delivery integer, p_status integer, p_observed bigint)",
+      "ci_hash": "ae5930a54d1ca980402ba7cef9482a3a",
+      "production_hash": "dc606d779eb8003427b3ec64b505a3de",
+      "match": false
+    },
+    {
+      "signature": "pitacco_private.food99_prod_guard_assignment(p_delivery uuid, p_order uuid, p_store uuid, p_courier uuid, p_lat double precision, p_lng double precision, p_due timestamp with time zone)",
+      "ci_hash": "3526a9c57f41138274a23848a4d1dc94",
+      "production_hash": "b427315b80ae076cf7718add7ac3c894",
+      "match": false
+    }
+  ],
+  "pending": {
+    "own_track_uncertain_completed": 236,
+    "own_pin_ack_completed": 1,
+    "merchant_confirm_review_completed": 10,
+    "merchant_ready_review_completed": 4
+  },
+  "deployment_ready": false
+}
