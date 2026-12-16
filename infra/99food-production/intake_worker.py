@@ -74,12 +74,17 @@ def process_order(row,inbox,db,reader,*,scope=LEGACY_SCOPE):
                 if db.admitted(oid,request_id(oid,scope=scope)) is True:
                     result={"status":"duplicate"}
                 else:
+                    attempted=False
+                    def tracked_operational(*args):
+                        nonlocal attempted
+                        attempted=True
+                        return db.admit_operational(*args)
                     try:
-                        result=process_operational(row,reader,db.admit_operational,scope=scope)
+                        result=process_operational(row,reader,tracked_operational,scope=scope)
                     except ValueError:
-                        # An operational RPC can also have committed before its
-                        # response was lost; re-check durable admission next tick.
-                        raise RuntimeError("operational_admission_unconfirmed") from None
+                        # Distinguish malformed evidence from an uncertain write.
+                        if attempted:raise RuntimeError("operational_admission_unconfirmed") from None
+                        raise
         except ValueError:
             # Unsupported/malformed provider detail requires review; a single
             # incompatible order must not block all later new orders.
