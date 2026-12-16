@@ -1,10 +1,22 @@
 import copy
+import hashlib
+import json
 import unittest
-from test_multishop_admission import scope,detail,event
+from test_multishop_admission import scope,detail,event as trigger_event
 from scoped_operational_admission import process
 from project_order import request_id
 from test_project_order import ORDER
 from shop_scope import LEGACY_SCOPE
+
+def event(s):
+    row=trigger_event(s)
+    e=json.loads(row["payload"])
+    e["data"]=copy.deepcopy(detail(s)["data"])
+    e["data"]["order_id"]=ORDER
+    e["data"]["order_info"]["status"]=100
+    raw=json.dumps(e).encode()
+    row.update(payload=raw,body_sha256=hashlib.sha256(raw).hexdigest())
+    return row
 
 class Reader:
     def __init__(self,s,*rows):self.scope=s;self.rows=list(rows);self.calls=0
@@ -43,3 +55,21 @@ class OperationalAdmissionTest(unittest.TestCase):
         s=scope(2);d=detail(s);d["data"]["order_info"]["price"]={}
         result=process(event(s),Reader(s,d,d),lambda *_:{"status":"admitted"},scope=s,now=lambda:1797157695)
         self.assertEqual(result["status"],"admitted")
+
+
+    def test_original_content_conflict_never_admits(self):
+        s=scope(1);d=detail(s)
+        d["data"]["order_info"]["order_items"][0]["name"]="Changed in both reads"
+        result=process(event(s),Reader(s,d,d),lambda *_:self.fail("changed original admitted"),scope=s,now=lambda:1797157695)
+        self.assertEqual(result["reason"],"original_content_conflict")
+    def test_missing_or_changed_item_prices_do_not_invent_money(self):
+        for i in (1,2,3):
+            s=scope(i);a=detail(s);b=copy.deepcopy(a)
+            a["data"]["order_info"]["order_items"][0].pop("sku_price")
+            b["data"]["order_info"]["order_items"][0]["total_price"]=999
+            def admit(store,req,dg,ts,r):
+                self.assertIsNone(r["items"][0]["unit_price"])
+                self.assertIsNone(r["items"][0]["total"])
+                self.assertNotIn("total",r)
+                return {"status":"admitted"}
+            self.assertEqual(process(event(s),Reader(s,a,b),admit,scope=s,now=lambda:1797157695)["status"],"admitted")
