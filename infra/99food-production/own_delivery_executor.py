@@ -31,8 +31,11 @@ def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
     now=clock()
     if not 0<=now-start<=25:
         return {"status":"deferred"}
-    plan=plan_own_delivery(state,response,action,now=int(now),code=code,scope=scope)
-    before_status=project(response,oid,scope=scope)["provider_status"]
+    lifecycle=getattr(adapter,'lifecycle',None) if scope!=LEGACY_SCOPE else None
+    def projection(response):
+        return lifecycle(response,oid) if lifecycle is not None else project(response,oid,scope=scope)
+    plan=plan_own_delivery(state,response,action,now=int(now),code=code,scope=scope,lifecycle=lifecycle)
+    before_status=projection(response)["provider_status"]
     # No request parameters (especially the PIN) are passed to journal methods.
     expected=state["order"]["receipt"]["provider_status"]
     reservation=adapter.reserve(delivery_id,actor_id,action,expected)
@@ -51,7 +54,7 @@ def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
     if action=="verify_code" and isinstance(ack,dict) and type(ack.get("errno")) is int and ack["errno"]==12040:
         try:
             start=clock()
-            current=project(adapter.detail(oid),oid,scope=scope)
+            current=projection(adapter.detail(oid))
             if 0<=clock()-start<=25 and current["mode"]=="own" and current["provider_status"]==before_status and before_status in (400,500) and expected in (400,500):
                 if adapter.reject_invalid_code(reservation,before_status,12040) is True:
                     return {"status":"invalid_code"}
@@ -70,9 +73,9 @@ def execute_own_delivery(delivery_id, actor_id, action, adapter, *,
     try:
         start=clock()
         after=adapter.detail(oid)
-        if not 0<=clock()-start<=25 or confirmation(action,ack,after,oid,scope=scope)!="confirmed":
+        if not 0<=clock()-start<=25 or confirmation(action,ack,after,oid,scope=scope,lifecycle=lifecycle)!="confirmed":
             return {"status":"review"}
-        status=project(after,oid,scope=scope)["provider_status"]
+        status=projection(after)["provider_status"]
     except Exception:
         # Preserve positive acknowledgement for a later GET-only recovery.
         return {"status":"review"}
@@ -108,7 +111,9 @@ def recover_own_delivery(delivery_id, actor_id, adapter, *, enabled=False, clock
     try:
         oid=exact_id(evidence["external_order_id"])
         start=clock()
-        current=project(adapter.detail(oid),oid,scope=scope)
+        response=adapter.detail(oid)
+        lifecycle=getattr(adapter,'lifecycle',None) if scope!=LEGACY_SCOPE else None
+        current=lifecycle(response,oid) if lifecycle is not None else project(response,oid,scope=scope)
         if not 0<=clock()-start<=25 or current["mode"]!="own" or current["provider_status"]!=600:
             return {"status":"review"}
         if adapter.commit(evidence["id"],delivery_id,actor_id,"verify_code",600) is True:
