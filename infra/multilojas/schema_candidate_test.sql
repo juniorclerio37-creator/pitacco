@@ -784,9 +784,21 @@ begin
   assert public.pitacco_99food_production_capabilities(a,array[o])=jsonb_build_array(o);
   assert public.pitacco_99food_production_request(o,'confirm')->>'status'='queued';
   select id into q from pitacco_private.food99_production_actions where order_id=o and action='confirm';
+  -- External accept must preserve the unsent journal, never fabricate a POST.
+  begin
+   assert pitacco_private.marketplace_99food_external_stage_v2(other_c,a,ext,req,200,ts)='not_admitted';
+   assert pitacco_private.marketplace_99food_external_stage_v2(c,a,ext,req,400,ts)='review_stage';
+   assert pitacco_private.marketplace_99food_external_stage_v2(c,a,ext,req,200,ts)='advance_confirm';
+   assert pitacco_private.marketplace_99food_external_stage_v2(c,a,ext,req,200,ts)='duplicate';
+   assert (select status='accepted' and receipt->'provider_external_accept_reconciled'='true'::jsonb from public.orders where id=o);
+   assert (select state='review' and reserved_at is null and acknowledged_at is null from pitacco_private.food99_production_actions where id=q);
+   assert not exists(select 1 from public.deliveries where order_id=o);
+   raise sqlstate 'P4091' using message='rollback external accept rehearsal';
+  exception when sqlstate 'P4091' then null;end;
   assert not pitacco_private.marketplace_99food_action_reserve_v2(q,other_c,a);
   assert pitacco_private.marketplace_99food_action_reserve_v2(q,c,a);
   assert not pitacco_private.marketplace_99food_action_reserve_v2(q,c,a);
+  assert pitacco_private.marketplace_99food_external_stage_v2(c,a,ext,req,200,ts)='review_journal';
   assert not pitacco_private.marketplace_99food_action_record_v2(q,other_c,a,'acknowledged',0);
   assert pitacco_private.marketplace_99food_action_record_v2(q,c,a,'acknowledged',0);
   assert not pitacco_private.marketplace_99food_action_commit_v2(q,other_c,a,200);
