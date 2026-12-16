@@ -52,7 +52,7 @@ begin
   exception when raise_exception then if sqlerrm<>'OP_PAYMENT_JOURNAL' then raise;end if;end;
   assert pitacco_private.marketplace_99food_verify_operational_payment_v2(c,a,p)->>'status'='verified';
   assert pitacco_private.marketplace_99food_verify_operational_payment_v2(c,a,p)->>'status'='duplicate';
-  assert (select gross is null and fees is null and receipt->'provider_operational_payment_verified'='true'::jsonb from public.orders where id=o);
+  assert (select gross is null and fees is null and receipt->'provider_operational_payment_verified'='true'::jsonb and pitacco_private.courier_payment_details(receipt,gross)->>'state'='paid' from public.orders where id=o);
   assert pitacco_private.marketplace_99food_complete_native_v2(c,a,ext,req,ts,ts)='advance';
   assert (select preparation_status='completed' and gross is null and fees is null from public.orders where id=o);
   p:=jsonb_build_object('store_id',a,'provider_order_id',ext,'request_id',req,'event_digest',repeat(i::text,64),'observed_epoch',ts,'provider_status',600,

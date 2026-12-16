@@ -462,6 +462,9 @@ if(!process.env.DATABASE_URL||(process.env.GITHUB_ACTIONS==='true'&&process.env.
  const operationalTest=await fs.readFile(new URL('schema_candidate_operational_finance_test.sql',folder),'utf8');
  await db.exec('begin;\n'+base+'\n'+operational+'\n'+operationalTest+'\nrollback;');
  console.log('PASS #409 operational admission, isolated payment proof and final reconciliation');
+ const operationalOwn=await fs.readFile(new URL('schema_candidate_operational_own_test.sql',folder),'utf8');
+ await db.exec('begin;\n'+base+'\n'+late+'\n'+operational+'\n'+operationalTest+'\n'+operationalOwn+'\nrollback;');
+ console.log('PASS #409 unknown-finance own-fleet cash/Pix, physical PIN and final reconciliation');
 }
 
 // Exercise #399 only after the baseline and all existing regressions.

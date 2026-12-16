@@ -534,3 +534,156 @@ begin
  state=excluded.state,observed_at=clock_timestamp();
  return 'advance';
 end $partner$;
+
+-- Keep the deployed payment semantics; secondary accounts require the exact persisted evidence.
+CREATE OR REPLACE FUNCTION pitacco_private.courier_payment_details(p_receipt jsonb, p_total numeric)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO ''
+AS $function$
+declare
+ r jsonb:=coalesce(p_receipt,'{}'::jsonb);
+ m text;
+ s text;
+ timing text;
+ amount numeric:=coalesce(p_total,0);
+ changeto numeric:=null;
+ already boolean;
+ providerpaid boolean;
+ collect boolean;
+ amttext text;
+ changetext text;
+begin
+ -- 99FOOD_UNRECONCILED_PAYMENT_GUARD_V1
+ 
+ if r->>'source'='99food' and r->>'environment'='production' and r->>'provider_finance_state'='unreconciled' then
+  -- Only the independently verified operational payment may be used.
+  -- Do not use total, commission, payment aliases or estimated amounts.
+  if r->'provider_operational_payment_verified'='true'::jsonb
+   and r->'provider_payment_review'='false'::jsonb
+   and r->>'logistics' in ('loja','marketplace')
+   and r->'is_test'='false'::jsonb and r->'test'='false'::jsonb and r->'provider_sandbox'='false'::jsonb
+   and (
+    (not (r?'marketplace_connection_id')
+     and r->>'provider_app_id'='5764607618813790295'
+     and r->>'provider_shop_id'='5764608224175853542'
+     and r->>'provider_app_shop_id'='8732707e-e0e4-47af-b930-3e7d2d9042b9')
+    or exists(select 1
+     from pitacco_private.marketplace_99food_operational_finance_v2 f
+     join public.orders o on o.id=f.order_id and o.store_id=f.store_id and o.request_id=f.request_id
+     join pitacco_private.food99_production_admissions a on a.order_id=f.order_id and a.store_id=f.store_id
+      and a.request_id=f.request_id and a.provider_order_id=f.provider_order_id and a.event_digest=f.event_digest
+     where f.connection_id::text=r->>'marketplace_connection_id'
+      and f.provider_order_id=r->>'external_order_id'
+      and f.state='unreconciled' and f.operational_payment_patch is not null
+      and o.receipt is not distinct from r and o.gross is null and o.fees is null
+      and pitacco_private.marketplace_99food_persisted_scope_v2(o.id,o.store_id)))
+   and jsonb_typeof(r->'amount_to_collect')='number'
+   and coalesce(r->>'amount_to_collect','') ~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+  then
+   amount:=(r->>'amount_to_collect')::numeric;
+   if r->'payment_online'='true'::jsonb and r->>'payment' in ('PIX','ONLINE')
+    and r->>'payment_status'='paid' and amount=0
+    and r->'payment_on_delivery'='false'::jsonb and r->'collect_on_delivery'='false'::jsonb
+    and not (r ? 'courier_collection')
+   then
+    return pg_catalog.jsonb_build_object('state','paid','method',case when r->>'payment'='PIX' then 'Pix' else 'Online' end,
+     'amount',0,'change_for',null,'change_due',null,'received_by_courier',false,'received_at',null);
+   elsif r->'payment_online'='false'::jsonb and r->>'payment_status' in ('pending','paid')
+    and r->>'payment' in ('CASH','card_on_delivery')
+    and coalesce(r->>'provider_pay_channel','') in ('153','154','262','263','264')
+    and (r->>'payment'='CASH')=(r->>'provider_pay_channel'='153')
+   then
+    m:=case when r->>'payment'='CASH' then 'Dinheiro' else 'Cartão na entrega' end;
+    if r->>'logistics'='marketplace' and amount=0
+     and r->'payment_on_delivery'='false'::jsonb and r->'collect_on_delivery'='false'::jsonb
+     and r->'provider_platform_payment_on_delivery'='true'::jsonb
+     and not (r ? 'courier_collection')
+    then
+     return pg_catalog.jsonb_build_object('state','no_collect','method','Sem cobrança pelo entregador próprio',
+      'amount',null,'change_for',null,'change_due',null,'received_by_courier',false,'received_at',null);
+    elsif r->>'logistics'='loja' and amount>0
+     and r->'payment_on_delivery'='true'::jsonb and r->'collect_on_delivery'='true'::jsonb
+     and r->'provider_platform_payment_on_delivery'='false'::jsonb
+    then
+     changeto:=null;
+     if r ? 'change_for' then
+      if r->>'payment'<>'CASH' or jsonb_typeof(r->'change_for') is distinct from 'number'
+       or coalesce(r->>'change_for','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
+       or (r->>'change_for')::numeric<amount
+      then
+       return pg_catalog.jsonb_build_object('state','unknown','method','Não informada','amount',null,
+        'change_for',null,'change_due',null,'received_by_courier',false,'received_at',null);
+      end if;
+      changeto:=(r->>'change_for')::numeric;
+     end if;
+     already:=coalesce(r#>'{courier_collection,received}'='true'::jsonb,false)
+      and coalesce(r#>>'{courier_collection,courier_id}','') ~ '^[a-f0-9-]{36}$'
+      and nullif(r#>>'{courier_collection,received_at}','') is not null
+      and r#>'{courier_collection,amount}'=to_jsonb(amount)
+      and r#>>'{courier_collection,confirmation}'='declared_by_courier';
+     return pg_catalog.jsonb_build_object('state',case when already then 'paid' else 'collect' end,'method',m,
+      'amount',amount,'change_for',changeto,'change_due',case when changeto is not null then changeto-amount end,
+      'received_by_courier',already,'received_at',case when already then r#>>'{courier_collection,received_at}' end);
+    end if;
+   end if;
+  end if;
+  -- Retain the original fail-closed unknown return below.
+
+  return pg_catalog.jsonb_build_object('state','unknown','method','Não informada','amount',null,'change_for',null,'change_due',null,'received_by_courier',false,'received_at',null);
+ end if;
+
+ -- Isolamento: o entregador não recebe a modalidade fiado, limite nem saldo.
+ if lower(coalesce(r->>'payment',''))='fiado' or
+   lower(coalesce(r->>'payment_method',''))='fiado' then
+  return pg_catalog.jsonb_build_object(
+   'state','no_collect','method','Sem cobrança na entrega',
+   'amount',null,'change_for',null,'change_due',null,
+   'received_by_courier',false,'received_at',null);
+ end if;
+ m:=lower(pg_catalog.btrim(coalesce(nullif(r->>'payment_method',''),nullif(r->'payment'->>'method',''),
+   case when jsonb_typeof(r->'payment')='string' then r->>'payment' else null end,
+   nullif(r->>'payment_type',''),'')));
+ s:=lower(pg_catalog.btrim(coalesce(nullif(r->>'payment_status',''),r->'payment'->>'status','')));
+ timing:=lower(coalesce(r->>'payment_timing','')||' '||coalesce(r->>'payment_when','')||' '||
+   coalesce(r->>'payment_location','')||' '||coalesce(r->>'payment_channel',''));
+ already:=coalesce(r->'courier_collection'->>'received','false')='true';
+ providerpaid:=coalesce(r->>'payment_confirmed','false')='true' or coalesce(r->>'paid','false')='true'
+    or coalesce(r->>'is_paid','false')='true'
+    or s in ('paid','approved','captured','confirmed','settled','pago','aprovado');
+ collect:=not (already or providerpaid) and (
+    coalesce(r->>'payment_on_delivery','false')='true'
+    or coalesce(r->>'collect_on_delivery','false')='true'
+    or timing ~ '(entrega|delivery|on.arrival|na_entrega|offline)'
+    or m ~ '(^|[^a-z])(dinheiro|cash|cod|na entrega)([^a-z]|$)'
+    or m in ('cartao_entrega','cartao_na_entrega','card_on_delivery','cartao_credito','cartao_debito','pix_maquininha','voucher_alelo','voucher_pluxee','voucher_vr','voucher_ticket')
+ );
+ if coalesce(r->>'payment_on_delivery','')='false' and coalesce(r->>'collect_on_delivery','')='false'
+   then collect:=false;
+ end if;
+ amttext:=coalesce(nullif(r->>'amount_to_collect',''),nullif(r->>'amount_due',''));
+ if amttext is not null and amttext ~ '^[0-9]+(\.[0-9]{1,2})?$'
+    then amount:=amttext::numeric; end if;
+ -- Campos novos são estruturados; para pedidos anteriores, ler a
+ -- observação explícita apenas em pagamento por dinheiro.
+ changeto:=pitacco_private.cash_change_for(r,amount);
+ return pg_catalog.jsonb_build_object(
+  'state',case when already or providerpaid then 'paid'
+    when collect and amount>0 then 'collect' else 'unknown' end,
+  'method',case
+    when m in ('cartao_entrega','cartao_na_entrega','card_on_delivery') then 'Cartão na entrega'
+    when m in ('dinheiro','cash','cod') then 'Dinheiro'
+    when m in ('pix','pix_manual') then 'Pix'
+    when m in ('cartao','card') then 'Cartão'
+    when m in ('credit_card','cartao_credito','credit') or m like '%credit%' then 'Cartão de crédito'
+    when m in ('debit_card','cartao_debito','debit') or m like '%debit%' then 'Cartão de débito'
+    when m='pix_maquininha' then 'Pix na maquininha' when m='voucher_alelo' then 'Vale-refeição — Alelo' when m='voucher_pluxee' then 'Vale-refeição — Pluxee' when m='voucher_vr' then 'Vale-refeição — VR' when m='voucher_ticket' then 'Vale-refeição — Ticket' when m='online' then 'Online'
+    when m='' then 'Não informada' else left(m,70) end,
+  'amount',amount,'change_for',changeto,
+  'change_due',case when changeto is not null then greatest(changeto-amount,0) else null end,
+  'received_by_courier',already,
+  'received_at',r->'courier_collection'->>'received_at'
+ );
+end $function$
+;
