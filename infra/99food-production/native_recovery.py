@@ -6,7 +6,7 @@ physical progress. No provider POST, no admission, no courier creation.
 import time
 from plan_event import plan_event
 from partner_reconciliation import persist_rider
-from project_order import request_id, CANCELLED
+from project_order import project, request_id, CANCELLED
 from verify_event import APP_SHOP_ID, decode_event, exact_id, reject_test_marker
 from shop_scope import LEGACY_SCOPE
 
@@ -71,6 +71,18 @@ def recover(inbox,db,reader,*,clock=time.time,scope=LEGACY_SCOPE):
         result=db.reconcile_cancel(oid,rid,status,int(observed))
         return {"status":result["status"]}
     if logistics is None:
+        # Secondary marketplace orders may have been accepted in the provider
+        # portal without a delivery event. Recover only preparation, never
+        # courier pickup or custody. Two fresh scoped details must agree.
+        if scope!=LEGACY_SCOPE and status in (200,400,500):
+            fresh=project(reader.detail(oid),oid,scope=scope)
+            verified=clock()
+            if not 0<=verified-started<=25 or fresh["mode"]!="platform" or fresh["provider_status"]!=status or str(fresh["order_index"])!=row["number"]:
+                return {"status":"review"}
+            result=db.reconcile_native_accept(oid,rid,status,int(verified))
+            if result not in ("advance","duplicate","review","not_admitted","disabled"):
+                raise ValueError("native_accept_unconfirmed")
+            return {"status":result}
         return {"status":"no_delivery_evidence"}
     partner=plan["partner_logistics"]
     if partner is None:
