@@ -28,6 +28,10 @@ class Adapter:
                 and automatic is self.job["automatic"]
                 and self.db.can_send(self.job["id"],self.reserved) is True)
     def detail(self,oid):return self.reader.detail(oid)
+    def lifecycle(self,response,oid):
+        from scoped_lifecycle_projection import project_admitted_lifecycle
+        return project_admitted_lifecycle(response,oid,scope=self.scope,lookup=self.db.operational_lifecycle_identity)
+
     def reserve(self,local,action,status,automatic):
         if self.reserved or not self.authorize(local,action,automatic):return None
         if self.db.reserve(self.job["id"]) is not True:return None
