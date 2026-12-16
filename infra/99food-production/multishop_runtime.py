@@ -26,6 +26,7 @@ from intake_worker import run_round
 from action_worker import cycle as action_cycle
 from logistics_worker import cycle as logistics_cycle
 from scoped_finance_worker import cycle as finance_cycle
+from scoped_own_recovery import cycle as own_recovery_cycle
 
 MANIFEST=ROOT/"multishop-runtime.json"
 INBOX=Path("/var/lib/pitacco-99food-production/inbox")
@@ -115,7 +116,15 @@ def run_account(scope,record,lane,*,db_factory=ScopedOperationsDatabase,lock=lan
                 return finance_cycle(db,reader,lane,scope=scope,load_original=inbox.original_finance_event)
             writer=ProductionWriter(lambda:auth_token,scope=scope,own_delivery_enabled=lane=="logistics")
             if lane=="actions":return action_cycle(db,reader,writer,enabled=True,scope=scope)
-            return logistics_cycle(db,reader,writer,enabled=True,scope=scope)
+            # Recovery runs independently of regular dispatch/tracking.
+            # Never give it the provider writer.
+            try:
+                inbox=inbox_factory(scope) if inbox_factory else Inbox(INBOX,codec=scoped_codec(scope),scope=scope)
+                recovery=own_recovery_cycle(inbox,db,reader,scope=scope)["status"]
+            except Exception:
+                recovery="review"
+            result=logistics_cycle(db,reader,writer,enabled=True,scope=scope)
+            return dict(result,own_recovery=recovery)
 
 def run_all(accounts,lane,run=run_account):
     counts={}
