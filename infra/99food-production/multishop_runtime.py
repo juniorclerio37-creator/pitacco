@@ -28,6 +28,7 @@ from logistics_worker import cycle as logistics_cycle
 from scoped_finance_worker import cycle as finance_cycle
 from scoped_own_recovery import cycle as own_recovery_cycle
 from scoped_preparation_recovery import cycle as preparation_recovery_cycle
+from scoped_external_stage import cycle as external_stage_cycle
 
 MANIFEST=ROOT/"multishop-runtime.json"
 INBOX=Path("/var/lib/pitacco-99food-production/inbox")
@@ -122,8 +123,12 @@ def run_account(scope,record,lane,*,db_factory=ScopedOperationsDatabase,lock=lan
                     recovery=preparation_recovery_cycle(inbox,db,reader,scope=scope)["status"]
                 except Exception:
                     recovery="review"
+                try:
+                    external=external_stage_cycle(inbox,db,reader,scope=scope)["status"]
+                except Exception:
+                    external="review"
                 result=action_cycle(db,reader,writer,enabled=True,scope=scope)
-                return dict(result,preparation_recovery=recovery)
+                return dict(result,preparation_recovery=recovery,external_stage=external)
             # Recovery runs independently of regular dispatch/tracking.
             # Never give it the provider writer.
             try:
