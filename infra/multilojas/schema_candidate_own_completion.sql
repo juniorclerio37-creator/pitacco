@@ -58,8 +58,7 @@ begin
  or exists(select 1 from pitacco_private.own_delivery_returns r where r.delivery_id=d.id)
  then return false;end if;
  payment:=pitacco_private.courier_payment_details(o.receipt,o.gross);
- if payment->>'state' is distinct from 'paid' or payment->>'received_by_courier' is distinct from 'true'
- or o.receipt->'courier_collection'->>'courier_id' is distinct from d.courier_id::text then return false;end if;
+ if not pitacco_private.marketplace_99food_payment_ready_v2(o.receipt,o.gross,d.courier_id) then return false;end if;
  stamp:=clock_timestamp();
  update pitacco_private.food99_production_own_journal set state='committed',provider_status=600,resolved_at=stamp where id=j.id;
  update public.orders set preparation_status='completed',

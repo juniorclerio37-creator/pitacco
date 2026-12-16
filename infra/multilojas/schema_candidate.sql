@@ -1008,6 +1008,13 @@ begin
  if p_receipt?'marketplace_identity' or p_receipt?'marketplace_connection_id' then
   raise exception '99FOOD_SCOPED_IDENTITY_INPUT';
  end if;
+ -- Existing unreconciled-finance records are protected by a separate
+ -- deployed ledger. Do not permit caller assertions or invented values.
+ if p_receipt->>'provider_finance_state'='unreconciled'
+ or p_receipt->'provider_operational_payment_verified'='true'::jsonb
+ or p_receipt->'provider_operational_verified'='true'::jsonb then
+  raise exception '99FOOD_SCOPED_UNRECONCILED_NOT_ENABLED';
+ end if;
  paid_own:=coalesce(p_receipt->'provider_paid_own_verified'='true'::jsonb and p_receipt->>'logistics'='loja',false);
  verified_own:=paid_own or coalesce(p_receipt->'provider_verified_own'='true'::jsonb and p_receipt->>'logistics'='loja',false);
  recovered:=(verified_own or coalesce(p_receipt->'provider_verified_platform'='true'::jsonb and p_receipt->>'logistics'='marketplace',false)) and coalesce(p_receipt->'provider_status'='200'::jsonb,false);
@@ -1670,6 +1677,7 @@ begin
  where a.store_id=s and a.provider_order_id=p_external and a.request_id=p_request
  and p.source='99food' and p.created_at>=cutoff and p.receipt->>'external_order_id'=p_external
  and pitacco_private.marketplace_99food_resolve_order_v2(p.id,p.store_id)->>'connection_id'=p_connection::text
+ and p.receipt->>'provider_finance_state' is distinct from 'unreconciled'
  and pitacco_private.food99_native_financial_basis(p.receipt) is not null for update of p;
  if not found then return 'not_admitted';end if;
  if o.status='accepted' and o.preparation_status='completed' and o.receipt->'provider_status'='600'::jsonb
@@ -1689,6 +1697,52 @@ begin
  values(s,o.id,'99food_production_native_completed',jsonb_build_object('provider_status',600,'official_observed_epoch',p_observed));
  return 'advance';
 end $complete$;
+
+-- Reconcile an official native accept without repeating provider POST.
+-- Exact scoped binding and existing admission are mandatory.
+create function pitacco_private.marketplace_99food_reconcile_native_accept_v2(
+ p_connection uuid,p_store uuid,p_external text,p_request uuid,p_status integer,p_observed bigint
+) returns text language plpgsql security invoker set search_path='' as $native_accept$
+declare o public.orders%rowtype;
+begin
+ if p_external is null or p_external!~'^[1-9][0-9]{0,18}$' or p_request is null
+ or p_status is null or p_status not in (200,400,500)
+ or p_observed is null or p_observed not between extract(epoch from clock_timestamp())-30 and extract(epoch from clock_timestamp())+5
+ then return 'review';end if;
+ select p.* into o from public.orders p
+ join pitacco_private.food99_production_admissions a on a.order_id=p.id and a.store_id=p.store_id and a.request_id=p.request_id
+ join pitacco_private.marketplace_99food_runtime_v2 rt on rt.connection_id=p_connection and p.created_at>=rt.cutover_at
+ where p.store_id=p_store and p.source='99food' and a.provider_order_id=p_external and p.request_id=p_request
+ and p.receipt->>'external_order_id'=p_external and p.receipt->>'environment'='production'
+ and p.receipt->>'logistics'='marketplace' and p.receipt->'is_test'='false'::jsonb
+ and p.receipt->'test'='false'::jsonb and p.receipt->'provider_sandbox'='false'::jsonb
+ and pitacco_private.marketplace_99food_partner_enabled_v2(p_connection,p_store)
+ and pitacco_private.marketplace_99food_resolve_order_v2(p.id,p.store_id)->>'connection_id'=p_connection::text
+ and p.receipt->>'provider_finance_state' is distinct from 'unreconciled'
+ and pitacco_private.food99_native_financial_basis(p.receipt) is not null for update of p;
+ if not found then return 'not_admitted';end if;
+ if o.status='accepted' and o.receipt->'provider_status'=to_jsonb(p_status) then return 'duplicate';end if;
+ if o.status is distinct from 'pending' or o.preparation_status is distinct from 'preparing'
+ or o.receipt->'provider_status' is distinct from '100'::jsonb
+ or exists(select 1 from public.deliveries d where d.order_id=o.id)
+ or exists(select 1 from pitacco_private.food99_production_actions j where j.order_id=o.id
+ and (j.state in ('reserved','acknowledged','uncertain') or j.action<>'confirm'))
+ then return 'review';end if;
+ update public.orders set status='accepted',
+ preparation_status=case when p_status=200 then 'preparing' else 'ready' end,
+ accepted_at=coalesce(accepted_at,clock_timestamp()),
+ receipt=receipt||jsonb_build_object('provider_status',p_status,
+ 'provider_accept_confirmed_at',clock_timestamp(),
+ 'provider_external_accept_reconciled',true,
+ 'provider_recovered_accepted',p_status=200 and o.created_at>=clock_timestamp()-interval '5 minutes')
+ where id=o.id;
+ update pitacco_private.food99_production_actions set state='review',provider_status=p_status
+ where order_id=o.id and action='confirm' and state='queued';
+ insert into public.operation_audit(store_id,order_id,action,details)
+ values(p_store,o.id,'99food_production_external_accept_reconciled',jsonb_build_object('provider_status',p_status,'official_observed_epoch',p_observed,'provider_post_sent',false));
+ return 'advance';
+end $native_accept$;
+revoke all on function pitacco_private.marketplace_99food_reconcile_native_accept_v2(uuid,uuid,text,uuid,integer,bigint) from public,anon,authenticated,service_role;
 
 create function pitacco_private.marketplace_99food_record_partner_v2(
  p_connection uuid,p_store uuid,p_external text,p_request uuid,p_event bigint,p_delivery integer,p_status integer,p_observed bigint
@@ -1716,7 +1770,10 @@ begin
  and o.receipt->'test'='false'::jsonb and o.receipt->'provider_sandbox'='false'::jsonb
  and pitacco_private.marketplace_99food_resolve_order_v2(o.id,o.store_id)->>'connection_id'=p_connection::text for update of o;
  if not found then return 'not_admitted';end if;
- if p_status=600 and exists(select 1 from public.orders where id=oid and pitacco_private.food99_native_financial_basis(receipt) is not null) then
+ if p_status in (200,400,500) then
+  perform pitacco_private.marketplace_99food_reconcile_native_accept_v2(p_connection,s,p_external,p_request,p_status,p_observed);
+ end if;
+ if p_status=600 and exists(select 1 from public.orders where id=oid and receipt->>'provider_finance_state' is distinct from 'unreconciled' and pitacco_private.food99_native_financial_basis(receipt) is not null) then
   if pitacco_private.marketplace_99food_complete_native_v2(p_connection,s,p_external,p_request,p_event,p_observed) not in ('advance','duplicate') then
    return 'review';end if;
  end if;
@@ -1840,6 +1897,26 @@ create or replace function pitacco_private.food99_prod_ready_departed(
  and b.departed_at is not null and b.completed_at is null))))
 $compat$;
 
+-- Production-compatible payment proof (verified online never requires a
+-- fictitious collection). Unreconciled secondary receipts remain blocked
+-- until the independent operational-finance ledger is ported and tested.
+create function pitacco_private.marketplace_99food_payment_ready_v2(p_receipt jsonb,p_total numeric,p_courier uuid)
+returns boolean language sql stable security invoker set search_path='' as $pay_ready$
+ select coalesce(pitacco_private.courier_payment_details(p_receipt,p_total)->>'state'='paid'
+ and ((p_receipt->>'payment' in ('PIX','ONLINE')
+ and p_receipt->>'payment_status'='paid'
+ and p_receipt->'payment_on_delivery'='false'::jsonb
+ and p_receipt->'collect_on_delivery'='false'::jsonb
+ and p_receipt->'amount_to_collect'='0'::jsonb
+ and not (p_receipt ? 'courier_collection'))
+ or (p_receipt->>'payment' in ('CASH','card_on_delivery')
+ and p_receipt->'payment_on_delivery'='true'::jsonb
+ and p_receipt->'collect_on_delivery'='true'::jsonb
+ and pitacco_private.courier_payment_details(p_receipt,p_total)->>'received_by_courier'='true'
+ and p_receipt->'courier_collection'->>'courier_id'=p_courier::text)),false)
+$pay_ready$;
+revoke all on function pitacco_private.marketplace_99food_payment_ready_v2(jsonb,numeric,uuid) from public,anon,authenticated,service_role;
+
 create or replace function pitacco_private.food99_prod_own_eligible(
  p_delivery uuid,p_actor uuid,p_action text,p_expected integer
 ) returns boolean language plpgsql security invoker set search_path='' as $eligible$
@@ -1894,9 +1971,7 @@ begin
  if p_action='track' then return true;end if;
  -- The same canonical collection check used by the sandbox courier flow.
  return p_action='verify_code' and d.arrived_at is not null
- and pitacco_private.courier_payment_details(o.receipt,o.gross)->>'state'='paid'
- and pitacco_private.courier_payment_details(o.receipt,o.gross)->>'received_by_courier'='true'
- and o.receipt->'courier_collection'->>'courier_id'=d.courier_id::text;
+ and pitacco_private.marketplace_99food_payment_ready_v2(o.receipt,o.gross,d.courier_id);
 end $eligible$;
 revoke all on function pitacco_private.marketplace_99food_complete_native_v2(uuid,uuid,text,uuid,bigint,bigint),
  pitacco_private.marketplace_99food_record_partner_v2(uuid,uuid,text,uuid,bigint,integer,integer,bigint),

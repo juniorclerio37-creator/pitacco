@@ -30,6 +30,9 @@ begin
    'external_order_id',ext,'display_number','99','logistics','loja','provider_status',400,'payment','CASH','payment_status','pending',
    'payment_on_delivery',true,'collect_on_delivery',true,'amount_to_collect',25,'subtotal',25,'discount',0,'total',25,
    'items','[{"name":"Fixture","quantity":1,"unit_price":25,"total":25,"modifiers":[]}]'::jsonb);
+  if i=2 then
+   r:=r||'{"payment":"PIX","payment_status":"paid","payment_online":true,"payment_on_delivery":false,"collect_on_delivery":false,"amount_to_collect":0}'::jsonb;
+  end if;
   insert into public.orders(id,store_id,channel,source,status,preparation_status,gross,request_id,receipt)
   values(o,a,'99Food','99food','accepted','ready',25,q,r);
   insert into pitacco_private.food99_production_admissions(store_id,provider_order_id,request_id,order_id,event_digest)
@@ -50,8 +53,13 @@ begin
   insert into public.operation_audit(store_id,order_id,actor,action,details)
   values(a,o,actor,'courier_departed_single',jsonb_build_object('delivery',d,'courier',courier));
   assert pitacco_private.food99_prod_ready_departed(d,actor);
-  assert pitacco_private.marketplace_99food_own_reserve_v2(d,actor,c,a,'verify_code',400) is null;
-  update public.orders set receipt=receipt||jsonb_build_object('courier_collection',jsonb_build_object('received',true,'courier_id',courier,'amount',25,'method','CASH','received_at',now())) where id=o;
+  if i=1 then
+   assert pitacco_private.marketplace_99food_own_reserve_v2(d,actor,c,a,'verify_code',400) is null;
+   update public.orders set receipt=receipt||jsonb_build_object('courier_collection',jsonb_build_object('received',true,'courier_id',courier,'amount',25,'method','CASH','received_at',now())) where id=o;
+  else
+   assert not pitacco_private.marketplace_99food_payment_ready_v2(r||jsonb_build_object('courier_collection',jsonb_build_object('received',true,'courier_id',courier)),25,courier);
+   assert pitacco_private.marketplace_99food_payment_ready_v2(r,25,courier);
+  end if;
   assert pitacco_private.marketplace_99food_own_reserve_v2(d,manager,c,a,'verify_code',400) is null;
   j:=pitacco_private.marketplace_99food_own_reserve_v2(d,actor,c,a,'verify_code',400);
   assert j is not null;
