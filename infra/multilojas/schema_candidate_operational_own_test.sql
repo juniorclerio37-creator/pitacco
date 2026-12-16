@@ -1,3 +1,5 @@
+-- Admission reserves the ledger identity before inserting its order.
+set constraints pitacco_private.marketplace_99food_operational_finance_v2_order_id_fkey deferred;
 
 -- Full-schema rehearsal: physical custody and canonical payment, two
 -- marketplace accounts assigned to one shared courier. No network calls.
@@ -93,3 +95,5 @@ begin
  end loop;
  assert (select count(*)=2 from public.deliveries where store_id=a and courier_id=courier and status='entregue');
 end $own_operational_multilojas$;
+
+set constraints all immediate;
