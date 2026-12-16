@@ -52,8 +52,18 @@ begin
   assert pitacco_private.courier_payment_details(saved_receipt,null)->>'state'=case when i=1 then 'collect' else 'paid' end;
   assert pitacco_private.courier_payment_details(saved_receipt||'{"amount_to_collect":999}'::jsonb,null)->>'state'='unknown';
   assert (select gross is null and fees is null from public.orders where id=o);
-  insert into public.deliveries(id,store_id,order_id,customer_name,address,status,source,logistics_provider,requires_delivery_code,latitude,longitude,deliver_by)
-  values(d,a,o,'Fixture','Fixture','pendente','99food','loja',true,-22.74,-43.42,now()+interval '1 hour');
+  -- Missing deadline must not block shared automatic allocation; preserve
+  -- the official deadline when present, otherwise use creation +35 minutes.
+  if i=2 then
+   update public.orders set receipt=receipt||jsonb_build_object('delivery_eta',jsonb_build_object('latest_at',now()+interval '45 minutes')) where id=o;
+  end if;
+  insert into public.deliveries(id,store_id,order_id,customer_name,address,status,source,logistics_provider,requires_delivery_code,latitude,longitude)
+  values(d,a,o,'Fixture','Fixture','pendente','99food','loja',true,-22.74,-43.42);
+  assert (select dv.deliver_by=case when i=1 then ord.created_at+interval '35 minutes' else now()+interval '45 minutes' end
+    from public.deliveries dv join public.orders ord on ord.id=dv.order_id where dv.id=d);
+  update public.deliveries set updated_at=clock_timestamp() where id=d;
+  assert (select dv.deliver_by=case when i=1 then ord.created_at+interval '35 minutes' else now()+interval '45 minutes' end
+    from public.deliveries dv join public.orders ord on ord.id=dv.order_id where dv.id=d);
   begin
    update public.deliveries set courier_id=courier,status='atribuida' where id=d;
    raise exception 'Assignment without Ready unexpectedly passed';
