@@ -81,8 +81,12 @@ begin
    assert pitacco_private.marketplace_99food_own_reserve_v2(d,actor,c,a,'verify_code',400) is null;
    update public.orders set receipt=receipt||jsonb_build_object('courier_collection',jsonb_build_object('received',true,'courier_id',courier,'amount',25,'method','CASH','received_at',now(),'confirmation','declared_by_courier')) where id=o;
   else
-   assert not pitacco_private.marketplace_99food_payment_ready_v2(saved_receipt||jsonb_build_object('courier_collection',jsonb_build_object('received',true,'courier_id',courier)),null,courier);
-   assert pitacco_private.marketplace_99food_payment_ready_v2(saved_receipt,null,courier);
+   -- Adding the official deadline changed the persisted receipt. The
+   -- historical snapshot must still fail the exact-receipt payment guard.
+   assert not pitacco_private.marketplace_99food_payment_ready_v2(saved_receipt,null,courier),'stale receipt rejected after ETA update';
+   select receipt into saved_receipt from public.orders where id=o;
+   assert not pitacco_private.marketplace_99food_payment_ready_v2(saved_receipt||jsonb_build_object('courier_collection',jsonb_build_object('received',true,'courier_id',courier)),null,courier),'invented collection rejected';
+   assert pitacco_private.marketplace_99food_payment_ready_v2(saved_receipt,null,courier),'current persisted prepaid receipt accepted';
   end if;
   assert pitacco_private.marketplace_99food_own_reserve_v2(d,manager,c,a,'verify_code',400) is null;
   j:=pitacco_private.marketplace_99food_own_reserve_v2(d,actor,c,a,'verify_code',400);
