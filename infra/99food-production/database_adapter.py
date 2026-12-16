@@ -324,6 +324,25 @@ class ScopedActionDatabase(ScopedAdmissionDatabase):
     def preflight(self):
         return self.transport.query("SELECT pitacco_private.marketplace_99food_action_preflight_v2("+self._scope_args()+")")
 
+    def operational_lifecycle_identity(self,oid,rid):
+        from project_order import request_id
+        from verify_event import exact_id
+        oid=exact_id(oid)
+        if rid!=request_id(oid,scope=self.scope):raise ValueError("request_scope")
+        return self.transport.query("""SELECT coalesce((SELECT jsonb_build_object('connection_id',f.connection_id,'store_id',f.store_id,
+          'mode',o.receipt->>'logistics','number',o.receipt->>'display_number')
+          FROM pitacco_private.marketplace_99food_operational_finance_v2 f
+          JOIN pitacco_private.food99_production_admissions a ON a.order_id=f.order_id AND a.store_id=f.store_id
+            AND a.request_id=f.request_id AND a.event_digest=f.event_digest AND a.provider_order_id=f.provider_order_id
+          JOIN public.orders o ON o.id=f.order_id AND o.store_id=f.store_id AND o.request_id=f.request_id
+          WHERE f.connection_id="""+uid(self.scope.connection_id)+""" AND f.store_id="""+uid(self.scope.store_id)+"""
+          AND f.provider_order_id='"""+oid+"""' AND f.request_id="""+uid(rid)+"""
+          AND o.source='99food' AND o.receipt->>'environment'='production'
+          AND o.receipt->>'external_order_id'=f.provider_order_id
+          AND o.receipt->'provider_operational_verified'='true'::jsonb
+          AND o.receipt->'is_test'='false'::jsonb AND o.receipt->'test'='false'::jsonb AND o.receipt->'provider_sandbox'='false'::jsonb
+          AND pitacco_private.marketplace_99food_persisted_scope_v2(o.id,o.store_id)), 'null'::jsonb)""")
+
     def acknowledged_preparation_candidates(self):
         return self.transport.query("""SELECT coalesce(jsonb_agg(row_to_json(q)),'[]'::jsonb) FROM (
           SELECT j.id,j.action,a.provider_order_id AS oid,a.request_id AS rid,
