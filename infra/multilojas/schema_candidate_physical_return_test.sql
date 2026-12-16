@@ -61,6 +61,16 @@ begin
   exception when raise_exception then null;end;
   assert (select status='pendente' and courier_id is null and batch_id is null from public.deliveries where id=ids[2]);
   update public.stores set max_orders_per_trip=2 where id=a;
+  -- The repository baseline permits an idle first stop without GPS, but
+  -- automatic grouping requires a recent position. Exercise both cases.
+  begin
+   perform public.dg_assign_route(ids[2],courier,true,true);
+   raise sqlstate 'P4092' using message='GPS-less grouping unexpectedly passed';
+  exception when raise_exception then
+   if sqlerrm not like '%GPS%' then raise;end if;
+  end;
+  insert into public.courier_positions(courier_id,latitude,longitude,accuracy_m,observed_at)
+  values(courier,-22.75,-43.43,10,now());
   assert public.dg_assign_route(ids[2],courier,true,true)=batch_id_value;
   assert (select count(*)=2 from public.deliveries where id=any(ids) and courier_id=multilojas_return_test.courier and batch_id=batch_id_value);
   assert (select count(distinct x.connection_id)=2 from public.deliveries d join pitacco_private.marketplace_order_identity_v2 x on x.order_id=d.order_id where d.id=any(ids));
