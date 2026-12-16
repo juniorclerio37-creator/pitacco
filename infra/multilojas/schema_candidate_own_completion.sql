@@ -76,3 +76,37 @@ begin
  return true;
 end $code$;
 revoke all on function pitacco_private.food99_prod_guard_assignment(uuid,uuid,uuid,uuid,double precision,double precision,timestamptz),pitacco_private.food99_prod_own_commit_code(uuid,uuid,uuid,integer,bigint) from public,anon,authenticated,service_role;
+
+
+-- Secondary-only equivalent of production food99_own_delivery_deadline
+-- (operator export 2026-12-16). Do not replace the legacy trigger.
+-- Prefer a persisted provider deadline; otherwise use the same 35-minute
+-- default anchored to order creation, never extend it on retries.
+create function pitacco_private.marketplace_99food_own_deadline_v2()
+returns trigger language plpgsql security definer set search_path='' as $deadline$
+declare o public.orders%rowtype; due timestamptz;
+begin
+ if new.deliver_by is not null or new.source is distinct from '99food'
+ or new.logistics_provider is distinct from 'loja' then return new;end if;
+ select p.* into o from public.orders p
+ join pitacco_private.marketplace_order_identity_v2 x on x.order_id=p.id and x.store_id=p.store_id
+ join pitacco_private.food99_production_admissions a on a.order_id=p.id and a.store_id=p.store_id and a.request_id=p.request_id
+ and a.provider_order_id=p.receipt->>'external_order_id'
+ where p.id=new.order_id and p.store_id=new.store_id and p.source='99food'
+ and x.provider='99food' and x.environment='production'
+ and p.receipt->>'marketplace_connection_id'=x.connection_id::text
+ and p.receipt->>'environment'='production' and p.receipt->>'logistics'='loja'
+ and p.receipt->'provider_sandbox'='false'::jsonb and p.receipt->'is_test'='false'::jsonb and p.receipt->'test'='false'::jsonb
+ and pitacco_private.marketplace_99food_persisted_scope_v2(p.id,p.store_id);
+ if not found then return new;end if;
+ if nullif(o.receipt#>>'{delivery_eta,latest_at}','') is not null then
+  begin due:=(o.receipt#>>'{delivery_eta,latest_at}')::timestamptz;
+  exception when invalid_datetime_format or datetime_field_overflow then due:=null;end;
+ end if;
+ new.deliver_by:=coalesce(due,o.created_at+interval '35 minutes');
+ return new;
+end $deadline$;
+revoke all on function pitacco_private.marketplace_99food_own_deadline_v2() from public,anon,authenticated,service_role;
+create trigger aaa_marketplace_99food_own_deadline_v2
+before insert or update on public.deliveries
+for each row execute function pitacco_private.marketplace_99food_own_deadline_v2();
