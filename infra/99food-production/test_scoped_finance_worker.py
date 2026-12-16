@@ -79,7 +79,7 @@ class ScopedFinanceTest(unittest.TestCase):
         o["promotions"].append({"promo_type":11,"promo_discount":500,"shop_subside_price":0})
         o["price"]["others_fees"]["coupon_discount"]=500
         db=DB(s)
-        self.assertEqual(cycle(db,Reader(s,d,d),"reconciliation",scope=s),{"status":"reconciled"})
+        self.assertEqual(cycle(db,Reader(s,d,d),"reconciliation",scope=s,load_original=original_for(db,s,d),now=lambda:1797157695),{"status":"reconciled"})
         p=db.submitted[0][1]
         self.assertEqual(p["base_cents"],997);self.assertEqual(p["gross_cents"],997)
         self.assertIsNone(p["customer_total_cents"]);self.assertIsNone(p["merchant_settlement_cents"])
@@ -104,6 +104,26 @@ class ScopedFinanceTest(unittest.TestCase):
         self.assertEqual(patch["payment_status"],"paid")
         self.assertEqual(patch["amount_to_collect"],0)
         self.assertFalse(patch["collect_on_delivery"])
+    def test_final_original_amount_conflict_and_missing_original(self):
+        s=scope(3);d=bind(platform_live_shape(),s)
+        d["data"]["order_info"]["status"]=600
+        db=DB(s);reader=Reader(s,d,d)
+        self.assertEqual(cycle(db,reader,"reconciliation",scope=s,load_original=lambda *_:None),{"status":"review"})
+        self.assertEqual(reader.calls,[])
+        changed=copy.deepcopy(d)
+        changed["data"]["order_info"]["price"]["store_charged_delivery_price"]=599
+        with self.assertRaises(ValueError):
+            cycle(db,Reader(s,changed,changed),"reconciliation",scope=s,load_original=original_for(db,s,d),now=lambda:1797157695)
+        self.assertEqual(db.submitted,[])
+    def test_final_original_identity_and_account_conflict(self):
+        s=scope(2);d=bind(platform_live_shape(),s)
+        d["data"]["order_info"]["status"]=600
+        db=DB(s)
+        changed=copy.deepcopy(d)
+        changed["data"]["order_info"]["order_items"][0]["name"]="Different product"
+        with self.assertRaises(ValueError):
+            cycle(db,Reader(s,changed,changed),"reconciliation",scope=s,load_original=original_for(db,s,d),now=lambda:1797157695)
+        self.assertEqual(db.submitted,[])
     def test_missing_money_never_guessed(self):
         s=scope(1);d=detail(s);d["data"]["order_info"]["pay_time"]=0
         del d["data"]["order_info"]["price"]["customer_need_paying_money"]
