@@ -474,6 +474,8 @@ if(!process.env.DATABASE_URL||(process.env.GITHUB_ACTIONS==='true'&&process.env.
  const test=await fs.readFile(new URL('schema_candidate_queue_test.sql',folder),'utf8');
  await db.exec('begin;\n'+base+'\n'+late+'\n'+gate+'\n'+test+'\nrollback;');
  console.log('PASS #409 actual cross-account grouping and pre-collection return to queue');
+ const preliminary=await db.exec(await fs.readFile(new URL('production_fingerprint.sql',folder),'utf8'));
+ console.log('MULTILOJAS_BASELINE_BEFORE_RETURN '+JSON.stringify(preliminary.rows?.[0]?.inventory??preliminary[0]?.rows?.[0]?.inventory??null));
  const returned=await fs.readFile(new URL('schema_candidate_physical_return_test.sql',folder),'utf8');
  await db.exec('begin;\n'+base+'\n'+late+'\n'+gate+'\n'+returned+'\nrollback;');
  console.log('PASS #409 cross-account collected cancellation, physical return and no duplicate debit');

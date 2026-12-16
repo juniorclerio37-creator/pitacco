@@ -59,8 +59,14 @@ begin
  join pitacco_private.marketplace_order_identity_v2 x on x.order_id=p.id where d.id=ids[1];
  select d.order_id,x.connection_id into second_order,second_conn
  from public.deliveries d join pitacco_private.marketplace_order_identity_v2 x on x.order_id=d.order_id where d.id=ids[2];
- update public.deliveries set status='aceita' where id=any(ids);
- update public.deliveries set status='retirada',collected_at=now()-interval '5 minutes',arrived_at=now()-interval '1 minute' where id=any(ids);
+ perform set_config('request.jwt.claim.sub',actor::text,true);
+ perform set_config('request.jwt.claims',jsonb_build_object('sub',actor,'role','authenticated','aal','aal2')::text,true);
+ perform public.pitacco_driver_store_arrive_group(a,courier,ids);
+ perform public.pitacco_driver_collect(ids[1]);
+ perform public.pitacco_driver_collect(ids[2]);
+ perform public.pitacco_driver_depart_group(a,courier,ids);
+ assert (select departed_at is not null from public.delivery_batches where id=batch_id_value),'real batch departure proof';
+ update public.deliveries set arrived_at=now()-interval '1 minute' where id=any(ids);
  assert pitacco_private.marketplace_99food_reconcile_cancel_v2(second_conn,a,'9000000000000000401',first_req,921,ts)->>'status'='not_admitted';
  assert pitacco_private.marketplace_99food_reconcile_cancel_v2(first_conn,a,'9000000000000000401',first_req,921,ts)->>'status'='cancelled';
  assert pitacco_private.marketplace_99food_reconcile_cancel_v2(first_conn,a,'9000000000000000401',first_req,921,ts)->>'status'='duplicate';
@@ -75,11 +81,10 @@ begin
   raise exception 'Physical return allowed while another collected order is outstanding';
  exception when object_not_in_prerequisite_state then null;end;
  -- The other brand completes using the canonical positive provider ACK.
- insert into public.operation_audit(store_id,order_id,actor,action,details)
- values(a,second_order,actor,'courier_departed_single',jsonb_build_object('delivery',ids[2],'courier',courier));
+ assert pitacco_private.food99_prod_ready_departed(ids[2],actor),'surviving brand retains batch departure proof';
  update public.orders set receipt=receipt||jsonb_build_object('courier_collection',jsonb_build_object('received',true,'courier_id',courier,'amount',25,'method','CASH','received_at',now())) where id=second_order;
  j:=pitacco_private.marketplace_99food_own_reserve_v2(ids[2],actor,second_conn,a,'verify_code',400);
- assert j is not null;
+ assert j is not null,'surviving brand PIN reservation';
  assert pitacco_private.marketplace_99food_own_record_v2(j,second_conn,a,'acknowledged',0);
  assert pitacco_private.marketplace_99food_own_commit_v2(j,ids[2],actor,second_conn,a,600,ts,true);
  assert public.pitacco_own_return_action(ids[1],'arrive',null,null)->>'state'='at_store';
