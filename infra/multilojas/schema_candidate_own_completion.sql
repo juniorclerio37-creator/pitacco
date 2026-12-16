@@ -18,8 +18,9 @@ create or replace function pitacco_private.food99_prod_guard_assignment(
  and o.receipt->'provider_status'=to_jsonb(j.provider_status)
  and pitacco_private.control_store_order_gate(o.store_id)->>'orders_blocked'='false'
  and pitacco_private.control_store_order_gate(o.store_id)->>'plan_access'='ready'
- and not exists(select 1 from pitacco_private.food99_production_actions x where x.order_id=o.id and x.state<>'committed')
- and ((coalesce(pitacco_private.group_geo_valid(p_lat,p_lng),false) and p_due>now())
+ and not exists(select 1 from pitacco_private.food99_production_actions x where x.order_id=o.id and x.state<>'committed' and not (x.action='confirm' and x.state='review' and x.reserved_at is null and x.acknowledged_at is null and x.provider_status=200 and o.receipt->'provider_external_accept_reconciled'='true'::jsonb))
+ and ((coalesce(pitacco_private.group_geo_valid(p_lat,p_lng),false) and (p_due>now() or (p_due is not null and not exists(select 1 from public.deliveries late_stop
+ where late_stop.courier_id=p_courier and late_stop.id<>p_delivery and late_stop.status not in ('entregue','cancelada') and late_stop.capacity_released_at is null))))
  or exists(select 1 from pitacco_private.food99_manual_dispatch_permits m
  where m.delivery_id=p_delivery and m.courier_id=p_courier and m.store_id=p_store and m.transaction_id=pg_catalog.txid_current())))
 $assignment$;

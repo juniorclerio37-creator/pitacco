@@ -991,6 +991,7 @@ declare
  total numeric; subtotal numeric; freight numeric; service numeric; collect numeric;
  pay jsonb; new_order uuid; cutoff timestamptz; native boolean; basis bigint;
  scope_app text; scope_app_shop text; scope_shop text; native_enabled boolean; projection jsonb;
+ paid_own boolean; verified_own boolean; recovered boolean; product_discount numeric;
 begin
 
  select s.app_id,s.app_shop_id,c.external_shop_id,rt.cutover_at,rt.native_enabled
@@ -1007,9 +1008,14 @@ begin
  if p_receipt?'marketplace_identity' or p_receipt?'marketplace_connection_id' then
   raise exception '99FOOD_SCOPED_IDENTITY_INPUT';
  end if;
+ paid_own:=coalesce(p_receipt->'provider_paid_own_verified'='true'::jsonb and p_receipt->>'logistics'='loja',false);
+ verified_own:=paid_own or coalesce(p_receipt->'provider_verified_own'='true'::jsonb and p_receipt->>'logistics'='loja',false);
+ recovered:=(verified_own or coalesce(p_receipt->'provider_verified_platform'='true'::jsonb and p_receipt->>'logistics'='marketplace',false)) and coalesce(p_receipt->'provider_status'='200'::jsonb,false);
  if p_request is null or coalesce(p_event_digest,'') !~ '^[a-f0-9]{64}$'
  or p_event_time is null or p_event_time<extract(epoch from cutoff)
- or p_event_time<extract(epoch from clock_timestamp())-250
+ or p_event_time<extract(epoch from clock_timestamp())-(case when recovered then 86400 else 250 end)
+ or (recovered and (coalesce(p_receipt->>'provider_recovery_observed_epoch','')!~'^[0-9]{10}$' or
+  (p_receipt->>'provider_recovery_observed_epoch')::numeric not between extract(epoch from clock_timestamp())-30 and extract(epoch from clock_timestamp())+5))
  or p_event_time>extract(epoch from clock_timestamp())+30 then
   raise exception '99FOOD_PRODUCTION_EVENT';
  end if;
@@ -1024,7 +1030,7 @@ begin
  or p_receipt->>'provider_shop_id' is distinct from scope_shop
  or p_receipt->>'provider_app_shop_id' is distinct from scope_app_shop
  or coalesce(p_receipt->>'logistics','') not in ('loja','marketplace')
- or p_receipt->'provider_status' is distinct from '100'::jsonb
+ or (p_receipt->'provider_status' is distinct from '100'::jsonb and not recovered)
  or p_receipt->'provider_payment_review' is distinct from 'false'::jsonb
  or p_receipt->'provider_settlement_unverified' is distinct from 'true'::jsonb
  or coalesce(p_receipt->>'external_order_id','') !~ '^[1-9][0-9]{0,18}$'
@@ -1044,8 +1050,14 @@ begin
   if basis is null or pitacco_private.commission_product_base_by_source('99food',p_receipt) is distinct from basis then
    raise exception '99FOOD_PRODUCTION_FINANCIAL';end if;
   total:=basis::numeric/100;
-  if not coalesce((p_receipt->>'payment' in ('PIX','ONLINE')
-   and p_receipt->>'payment_status'='paid' and p_receipt->'payment_online'='true'::jsonb
+  if not coalesce((((p_receipt->>'payment' in ('PIX','ONLINE')
+   and p_receipt->>'payment_status'='paid' and p_receipt->'payment_online'='true'::jsonb)
+   or (p_receipt->'provider_verified_platform'='true'::jsonb
+   and p_receipt->'provider_platform_payment_on_delivery'='true'::jsonb
+   and p_receipt->>'provider_pay_channel' in ('153','154','262','263','264')
+   and p_receipt->>'payment'=case when p_receipt->>'provider_pay_channel'='153' then 'CASH' else 'card_on_delivery' end
+   and p_receipt->>'payment_status'='pending' and p_receipt->'payment_online'='false'::jsonb
+   and coalesce(p_receipt->>'provider_platform_store_collection','') ~ '^[0-9]{1,10}([.][0-9]{1,2})?$'))
    and p_receipt->'collect_on_delivery'='false'::jsonb and p_receipt->'payment_on_delivery'='false'::jsonb
    and p_receipt->'amount_to_collect'='0'::jsonb
    and p_receipt->'provider_customer_total_unknown'=to_jsonb(p_receipt->>'provider_customer_total' is null)
@@ -1053,7 +1065,7 @@ begin
    and (p_receipt->>'provider_customer_total' is null or p_receipt->>'provider_customer_total' ~ '^[0-9]{1,10}([.][0-9]{1,2})?$')
    and not (p_receipt?'provider_dispatch')),false) then raise exception '99FOOD_PRODUCTION_PAYMENT';end if;
  else
- if p_receipt->'discount' is distinct from '0'::jsonb or nullif(btrim(p_receipt->>'address'),'') is null then
+ if (not verified_own and p_receipt->'discount' is distinct from '0'::jsonb) or nullif(btrim(p_receipt->>'address'),'') is null then
   raise exception '99FOOD_PRODUCTION_RECEIPT';end if;
  if coalesce(p_receipt->>'total','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
  or coalesce(p_receipt->>'subtotal','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$'
@@ -1067,8 +1079,32 @@ begin
  service:=(p_receipt->>'provider_service_fee')::numeric;
  collect:=(p_receipt->>'amount_to_collect')::numeric;
  pay:=pitacco_private.courier_payment_details(p_receipt,total);
- if subtotal<=0 or total<>subtotal+freight+service
- or pitacco_private.commission_product_base_by_source('99food',p_receipt) is distinct from (subtotal*100)::bigint
+
+ product_discount:=0;
+ if verified_own then
+  if coalesce(p_receipt->>'discount','') !~ '^[0-9]{1,10}([.][0-9]{1,2})?$' then
+   raise exception '99FOOD_OWN_DISCOUNT_REVIEW';end if;
+  product_discount:=(p_receipt->>'discount')::numeric;
+  if not paid_own and not coalesce((
+   p_receipt->>'provider_pay_channel' in ('153','154','262','263','264')
+   and p_receipt->>'payment'=case when p_receipt->>'provider_pay_channel'='153' then 'CASH' else 'card_on_delivery' end
+   and p_receipt->'payment_online'='false'::jsonb
+   and p_receipt->>'payment_status'='pending'
+   and coalesce(p_receipt->>'provider_original_payment_time','0')='0'
+  ),false) then raise exception '99FOOD_OFFLINE_OWN_REVIEW';end if;
+ end if;
+ if paid_own then
+  if coalesce(p_receipt->>'provider_original_payment_time','') !~ '^[0-9]{10}$'
+   or coalesce(p_receipt->>'provider_pay_channel','') !~ '^[1-9][0-9]{0,11}$'
+   or p_receipt->>'payment' not in ('PIX','ONLINE')
+   or p_receipt->'payment_online' is distinct from 'true'::jsonb
+   or p_receipt->>'payment_status' is distinct from 'paid'
+   or p_receipt->'collect_on_delivery' is distinct from 'false'::jsonb
+   or p_receipt->'payment_on_delivery' is distinct from 'false'::jsonb
+   or collect<>0 then raise exception '99FOOD_PAID_OWN_REVIEW';end if;
+ end if;
+ if subtotal<=0 or product_discount<0 or product_discount>=subtotal or total<>subtotal-product_discount+freight+service
+ or pitacco_private.commission_product_base_by_source('99food',p_receipt) is distinct from ((subtotal-product_discount)*100)::bigint
  then raise exception '99FOOD_PRODUCTION_FINANCIAL';end if;
  if not coalesce((
   (p_receipt->>'payment' in ('CASH','card_on_delivery') and p_receipt->>'payment_status'='pending'
@@ -1109,6 +1145,15 @@ begin
 
  if not pitacco_private.marketplace_99food_project_new_order_v2(new_order,p_store,scope_app,scope_app_shop,
   scope_shop,oid,p_request,p_event_digest) then raise exception '99Food new order projection unavailable';end if;
+ if recovered then
+  update public.orders set status='accepted',accepted_at=clock_timestamp(),
+   receipt=receipt||jsonb_build_object('provider_accept_confirmed_at',clock_timestamp(),'provider_recovered_accepted',true)
+  where id=new_order;
+  insert into public.operation_audit(store_id,order_id,action,details)
+  values(p_store,new_order,'99food_production_recovered_accepted',jsonb_build_object('provider_status',200,'official_observed_epoch',p_receipt->'provider_recovery_observed_epoch'));
+  if not exists(select 1 from public.orders where id=new_order and status='accepted' and preparation_status='preparing') then
+   raise exception '99FOOD_RECOVERY_STATE';end if;
+ end if;
  return jsonb_build_object('status','admitted','order_id',new_order);
 end $admit$;
 revoke all on function pitacco_private.marketplace_99food_admit_v2(uuid,uuid,uuid,text,bigint,jsonb) from public,anon,authenticated,service_role;
@@ -1219,7 +1264,9 @@ begin
  or (p_action='ready' and o.status='accepted' and o.preparation_status='preparing' and o.receipt->'provider_status'='200'::jsonb)
  or (p_action='cancel' and o.status in ('pending','accepted') and o.receipt->'provider_status' in ('100'::jsonb,'200'::jsonb,'400'::jsonb,'500'::jsonb))
  ),false) then raise exception '99FOOD_ACTION_STATE';end if;
- if exists(select 1 from pitacco_private.food99_production_actions a where a.order_id=o.id and a.state<>'committed')
+ if exists(select 1 from pitacco_private.food99_production_actions a where a.order_id=o.id and a.state<>'committed'
+  and not (a.action='ready' and a.state='review' and a.reserved_at is null and a.acknowledged_at is null and o.receipt->'provider_external_ready_reconciled'='true'::jsonb)
+  and not (a.action='confirm' and a.state='review' and a.reserved_at is null and a.acknowledged_at is null and o.receipt->'provider_external_accept_reconciled'='true'::jsonb))
  then raise exception '99FOOD_ACTION_PENDING';end if;
  insert into pitacco_private.food99_production_actions(store_id,order_id,action,actor_id,reason_id,reason)
  values(o.store_id,o.id,p_action,p_actor,p_reason_id,p_reason) returning * into q;
@@ -1824,7 +1871,7 @@ begin
   and c.active and c.fleet_type='propria' and (u.banned_until is null or u.banned_until<=now()))
  or pitacco_private.control_store_order_gate(o.store_id)->>'orders_blocked' is distinct from 'false'
  or pitacco_private.control_store_order_gate(o.store_id)->>'plan_access' is distinct from 'ready'
- or exists(select 1 from pitacco_private.food99_production_actions a where a.order_id=o.id and a.state<>'committed')
+ or exists(select 1 from pitacco_private.food99_production_actions a where a.order_id=o.id and a.state<>'committed' and not (a.action='confirm' and a.state='review' and a.reserved_at is null and a.acknowledged_at is null and a.provider_status=200 and o.receipt->'provider_external_accept_reconciled'='true'::jsonb))
  then return false;end if;
  -- A deployment without the physical return workflow cannot send logistics.
  if to_regclass('pitacco_private.own_delivery_returns') is null then return false;end if;

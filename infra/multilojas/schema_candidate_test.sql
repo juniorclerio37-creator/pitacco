@@ -727,6 +727,41 @@ begin
 end $scoped_admission_rehearsal$;
 
 
+
+-- Verified receipt parity with the installed production admission hotfix.
+do $verified_own_rehearsal$
+declare a uuid:='d4090000-0000-4000-8000-000000000001'; c uuid; r jsonb; q uuid; o uuid; result jsonb; ts bigint:=floor(extract(epoch from clock_timestamp()))::bigint;
+begin
+ select x.connection_id,p.receipt-'marketplace_identity'-'marketplace_connection_id' into c,r
+ from public.orders p join pitacco_private.marketplace_order_identity_v2 x on x.order_id=p.id
+ where p.store_id=a and p.receipt->>'external_order_id'='9000000000000000101';
+ assert c is not null;
+ r:=r||'{"external_order_id":"9000000000000000251","provider_status":100,"provider_verified_own":true,"provider_pay_channel":"153","provider_original_payment_time":"0","payment_online":false,"discount":5,"total":29.5,"amount_to_collect":29.5}'::jsonb;
+ q:=gen_random_uuid();
+ result:=pitacco_private.marketplace_99food_admit_v2(c,a,q,repeat('b',64),ts,r);
+ assert result->>'status'='admitted';
+ o:=(result->>'order_id')::uuid;
+ assert (select gross=29.5 and receipt->>'marketplace_connection_id'=c::text from public.orders where id=o);
+ assert (select pitacco_private.commission_product_base_by_source('99food',receipt)=2500 from public.orders where id=o);
+ begin
+  perform pitacco_private.marketplace_99food_admit_v2(c,a,gen_random_uuid(),repeat('c',64),ts,r||'{"external_order_id":"9000000000000000252","provider_pay_channel":"1"}'::jsonb);
+  raise exception 'Unverified channel accepted';
+ exception when raise_exception then if sqlerrm<>'99FOOD_OFFLINE_OWN_REVIEW' then raise;end if;end;
+ r:=(r-'change_for')||jsonb_build_object('external_order_id','9000000000000000253','provider_paid_own_verified',true,'provider_status',200,
+ 'provider_recovery_observed_epoch',ts::text,'provider_original_payment_time',ts::text,'provider_pay_channel','212','payment','PIX','payment_status','paid',
+ 'payment_online',true,'payment_on_delivery',false,'collect_on_delivery',false,'amount_to_collect',0);
+ result:=pitacco_private.marketplace_99food_admit_v2(c,a,gen_random_uuid(),repeat('d',64),ts,r);
+ assert result->>'status'='admitted';
+ o:=(result->>'order_id')::uuid;
+ assert (select status='accepted' and preparation_status='preparing' and receipt->'provider_recovered_accepted'='true'::jsonb and receipt->'amount_to_collect'='0'::jsonb from public.orders where id=o);
+ assert not exists(select 1 from public.deliveries where order_id=o);
+ assert not exists(select 1 from public.print_jobs where order_id=o);
+ begin
+  perform pitacco_private.marketplace_99food_admit_v2(c,a,gen_random_uuid(),repeat('e',64),ts,r||jsonb_build_object('external_order_id','9000000000000000254','provider_recovery_observed_epoch',(ts-300)::text));
+  raise exception 'Stale recovery accepted';
+ exception when raise_exception then if sqlerrm<>'99FOOD_PRODUCTION_EVENT' then raise;end if;end;
+end $verified_own_rehearsal$;
+
 -- Actual journal, print fanout, readiness, and cancellation (no provider POST).
 do $scoped_actions_rehearsal$
 declare a uuid:='d4090000-0000-4000-8000-000000000001';
