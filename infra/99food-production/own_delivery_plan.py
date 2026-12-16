@@ -65,7 +65,7 @@ def coordinate(value, now):
     return dict(value)
 
 
-def plan_own_delivery(state, response, action, *, now, code=None, scope=LEGACY_SCOPE):
+def plan_own_delivery(state, response, action, *, now, code=None, scope=LEGACY_SCOPE, lifecycle=None):
     require(epoch(now), "clock")
     o, d, c = state["order"], state["delivery"], state["courier"]
     r = o["receipt"]
@@ -89,7 +89,7 @@ def plan_own_delivery(state, response, action, *, now, code=None, scope=LEGACY_S
             and d.get("collected_at") is not None
             and d.get("delivery_code_verified_at") is None
             and state.get("return_active") is False, "custody")
-    p = project(response, oid,scope=scope)
+    p = lifecycle(response,oid) if lifecycle is not None and scope!=LEGACY_SCOPE else project(response, oid,scope=scope)
     status = p["provider_status"]
     require(p["mode"] == "own" and not p["terminal"]
             and (status == r.get("provider_status") or (action in ("track","verify_code") and status in (400,500) and r.get("provider_status") in (400,500))), "provider_state")
@@ -122,7 +122,7 @@ def plan_own_delivery(state, response, action, *, now, code=None, scope=LEGACY_S
     return {"path": path, "params": params, "delivery_id": d["id"]}
 
 
-def confirmation(action, ack, after, oid, *, scope=LEGACY_SCOPE):
+def confirmation(action, ack, after, oid, *, scope=LEGACY_SCOPE, lifecycle=None):
     """Classify a fresh official read after a single reserved POST.
 
     Do not interpret a timeout as an invalid PIN or success. GPS confirms
@@ -132,7 +132,7 @@ def confirmation(action, ack, after, oid, *, scope=LEGACY_SCOPE):
         return "review"
     if action == "track":
         return "acknowledged"
-    p = project(after, oid,scope=scope)
+    p = lifecycle(after,oid) if lifecycle is not None and scope!=LEGACY_SCOPE else project(after, oid,scope=scope)
     if p["mode"] != "own":
         return "review"
     if action == "dispatch" and p["provider_status"] in (400, 500):
