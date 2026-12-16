@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-FILES = '''action_worker admission_worker cancel_reconciliation courier_api courier_code_adapter courier_service database_adapter inbox intake_worker logistics_worker multishop_courier_host multishop_inbox multishop_preflight multishop_receiver_host multishop_runtime native_recovery order_actions own_delivery_executor own_delivery_plan partner_logistics partner_reconciliation pitacco_receipt plan_event platform_financial platform_receipt project_order provider_reader provider_writer receiver receiver_service reconcile_cancel_event scoped_finance_worker scoped_operational_admission shop_scope token_reader token_renewal token_renewal_host verify_event'''.split()
+FILES = '''action_worker admission_worker cancel_reconciliation courier_api courier_code_adapter courier_service database_adapter inbox intake_worker logistics_worker multishop_courier_host multishop_inbox multishop_preflight multishop_receiver_host multishop_runtime native_recovery order_actions own_delivery_executor own_delivery_plan partner_logistics partner_reconciliation pitacco_receipt plan_event platform_financial platform_receipt project_order provider_reader provider_writer receiver receiver_service reconcile_cancel_event scoped_finance_worker scoped_operational_admission shop_scope token_reader token_renewal token_renewal_host verify_event cache_current_token lifecycle_projection direct_financial_evidence official_completion_worker operational_admission review_recovery_host external_stage_worker recover_paid_own_orders partner_snapshot customer_contact finance_reconciliation_host operational_receipt event_codec direct_intake verified_admission_retry unified_finance_host financial_omission operational_database completed_finance finance_reconciliation operational_payment recover_verified_orders'''.split()
 UNIT = re.compile(r'^pitacco-(?:99food|ifood)(?:-[a-zA-Z0-9_-]+)*(?:@[a-zA-Z0-9_:.\\-]*)?\.(?:service|timer)$')
 
 
@@ -63,7 +63,7 @@ def compare(installed, candidate):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--installed', type=Path, default=Path('/opt/pitacco-99food-production'))
+    parser.add_argument('--installed', type=Path, default=Path('/opt/pitacco-99food-production/v4'))
     parser.add_argument('--candidate', type=Path, help='Exact candidate checkout infra/99food-production directory, optional')
     args = parser.parse_args()
     installed = fingerprint(args.installed, FILES)
