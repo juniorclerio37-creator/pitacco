@@ -13,6 +13,7 @@ from database_adapter import Database
 from inbox import Inbox
 from event_codec import host_codec
 from admission_worker import process_new_order
+from scoped_operational_admission import process as process_operational
 from cancel_reconciliation import reconcile
 from partner_reconciliation import reconcile_queue
 from native_recovery import recover as recover_native
@@ -53,7 +54,16 @@ def process_order(row,inbox,db,reader,*,scope=LEGACY_SCOPE):
         result={"status":"duplicate"}
     else:
         try:
-            result=process_new_order(row,reader,db.admit,enabled=True,scope=scope)
+            # Existing verified-receipt path remains the default. If the
+            # scoped operational lane is enabled, incomplete finance must not
+            # prevent a valid order from entering the shared operation.
+            try:
+                result=process_new_order(row,reader,db.admit,enabled=True,scope=scope)
+            except ValueError:
+                if scope==LEGACY_SCOPE:raise
+                result={"status":"review"}
+            if result["status"] in ("review","expired") and scope!=LEGACY_SCOPE and db.operational_enabled() is True:
+                result=process_operational(row,reader,db.admit_operational,scope=scope)
         except ValueError:
             # Unsupported/malformed provider detail requires review; a single
             # incompatible order must not block all later new orders.
@@ -69,6 +79,19 @@ def process_order(row,inbox,db,reader,*,scope=LEGACY_SCOPE):
             raise RuntimeError("inbox_disposition_unconfirmed")
     return {"status":status}
 
+def recover_reviewed_order(inbox,db,reader,*,scope):
+    if scope==LEGACY_SCOPE or db.operational_enabled() is not True:return {"status":"disabled"}
+    row=inbox.claim_reviewed_order()
+    if row is None:return {"status":"empty"}
+    oid=exact_id(row["order_id"])
+    if db.admitted(oid,request_id(oid,scope=scope)) is True:
+        result={"status":"duplicate"}
+    else:
+        result=process_operational(row,reader,db.admit_operational,scope=scope)
+    if result["status"] in ("admitted","duplicate"):
+        if not inbox.finish_reviewed_order(row["body_sha256"]):raise RuntimeError("review_disposition_unconfirmed")
+    return result
+
 def run_round(inbox,db,reader,*,enabled=False,scope=LEGACY_SCOPE):
     if any(getattr(x,'scope',LEGACY_SCOPE)!=scope for x in (inbox,db,reader)):
         raise ValueError('adapter_scope')
@@ -83,6 +106,9 @@ def run_round(inbox,db,reader,*,enabled=False,scope=LEGACY_SCOPE):
         ("recovery",lambda:recover_native(inbox,db,reader,scope=scope))):
         try:results[lane]=work()["status"]
         except Exception:results[lane]="retry"
+    if scope!=LEGACY_SCOPE:
+        try:results["review_recovery"]=recover_reviewed_order(inbox,db,reader,scope=scope)["status"]
+        except Exception:results["review_recovery"]="retry"
     return {"status":"round","lanes":results}
 
 def main():

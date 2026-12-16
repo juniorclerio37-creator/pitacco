@@ -214,6 +214,36 @@ class Inbox:
         finally:
             db.close()
 
+    def claim_reviewed_order(self):
+        # Preserve reviewed evidence and use a bounded retry deadline; do
+        # not reset every reviewed row to pending or replay terminal orders.
+        if self.scope==LEGACY_SCOPE:raise ValueError("scoped_recovery_required")
+        db=self._connect()
+        try:
+            db.row_factory=sqlite3.Row;now=int(time.time())
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT i.* FROM production_inbox i LEFT JOIN production_order_retry r ON r.body_sha256=i.body_sha256 WHERE i.state='review' AND i.event_type='orderNew' AND i.provider_timestamp>=? AND i.provider_timestamp<=? AND coalesce(r.retry_at,0)<=? ORDER BY coalesce(r.retry_at,0),i.received_at,i.body_sha256 LIMIT 1",(now-86400,now+30,now)).fetchone()
+            if row is None:db.commit();return None
+            db.execute("INSERT INTO production_order_retry(body_sha256,retry_at) VALUES(?,?) ON CONFLICT(body_sha256) DO UPDATE SET retry_at=excluded.retry_at",(row["body_sha256"],now+60))
+            db.commit()
+            result=dict(row);result["payload"]=self.codec.open(result["payload"],result["body_sha256"])
+            return result
+        except BaseException:
+            db.rollback();raise
+        finally:db.close()
+
+    def finish_reviewed_order(self,digest):
+        import re
+        if self.scope==LEGACY_SCOPE or not isinstance(digest,str) or not re.fullmatch("[a-f0-9]{64}",digest):raise ValueError("invalid_review")
+        db=self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            count=db.execute("UPDATE production_inbox SET state='done' WHERE body_sha256=? AND event_type='orderNew' AND state='review'",(digest,)).rowcount
+            db.commit();return count==1
+        except BaseException:
+            db.rollback();raise
+        finally:db.close()
+
     def pending_cancel(self):
         db=self._connect()
         try:

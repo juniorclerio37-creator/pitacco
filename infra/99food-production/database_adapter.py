@@ -273,7 +273,17 @@ class ScopedAdmissionDatabase:
             "where a.store_id="+uid(self.scope.store_id)+" and x.connection_id="+uid(self.scope.connection_id)
             +" and a.provider_order_id='"+oid+"' and a.request_id="+uid(request_id)+"))")
 
+    def operational_enabled(self):
+        s=self.scope
+        return self.transport.query("SELECT to_jsonb(pitacco_private.marketplace_99food_admission_ready_v2("+uid(s.connection_id)+","+uid(s.store_id)+") AND EXISTS(SELECT 1 FROM pitacco_private.marketplace_99food_runtime_v2 WHERE connection_id="+uid(s.connection_id)+" AND operational_admission_enabled))")
+
     def admit(self,store,request,digest,timestamp,receipt):
+        return self._admit_scoped(store,request,digest,timestamp,receipt,operational=False)
+
+    def admit_operational(self,store,request,digest,timestamp,receipt):
+        return self._admit_scoped(store,request,digest,timestamp,receipt,operational=True)
+
+    def _admit_scoped(self,store,request,digest,timestamp,receipt,*,operational):
         import base64
         from project_order import request_id as expected_request
         s=self.scope
@@ -295,7 +305,7 @@ class ScopedAdmissionDatabase:
         script=(
             "SELECT ("+ADMISSION_LOG_SAFE+") AS safe\n"
             "\\gset\n\\if :safe\n"
-            "SELECT pitacco_private.marketplace_99food_admit_v2($1::uuid,$2::uuid,$3::uuid,$4::text,$5::bigint,convert_from(decode($6::text,'base64'),'UTF8')::jsonb)\n"
+            "SELECT pitacco_private."+("marketplace_99food_admit_operational_v2" if operational else "marketplace_99food_admit_v2")+"($1::uuid,$2::uuid,$3::uuid,$4::text,$5::bigint,convert_from(decode($6::text,'base64'),'UTF8')::jsonb)\n"
             "\\bind '"+s.connection_id+"' '"+store+"' '"+request+"' '"+digest+"' '"+str(timestamp)+"' '"+payload+"'\n"
             "\\g\n\\else\nSELECT jsonb_build_object('status','logging_blocked');\n\\endif\n"
         )
