@@ -404,6 +404,13 @@ class ScopedOperationsDatabase(ScopedActionDatabase):
     def partner_enabled(self):
         return self.transport.query("SELECT to_jsonb(pitacco_private.marketplace_99food_partner_enabled_v2("+self._scope_args()+"))")
 
+    def reconcile_native_accept(self,oid,request,status,observed):
+        if type(status) is not int or status not in (200,400,500):
+            raise ValueError("invalid_native_accept_status")
+        if type(observed) is not int or not 0<observed<=253402300799:
+            raise ValueError("invalid_native_accept_timestamp")
+        return self.transport.query("SELECT to_jsonb(pitacco_private.marketplace_99food_reconcile_native_accept_v2("+self._request_args(oid,request)+","+str(status)+","+str(observed)+"))")
+
     def complete_native(self,oid,request,event,observed):
         if any(type(x) is not int or not 0<x<=253402300799 for x in (event,observed)):
             raise ValueError("invalid_native_completion_timestamp")
