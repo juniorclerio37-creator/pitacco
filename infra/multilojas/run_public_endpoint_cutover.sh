@@ -69,7 +69,10 @@ echo TESTES_ENDPOINTS_OK
 http(){ curl --max-time 15 -sS -o /dev/null -w '%{http_code}' "$@"; }
 legacy_probe(){ test "$(http -X POST -d '{}' http://127.0.0.1:18796/99food/production)" = 403; }
 courier_probe(){ test "$(http -X POST -H 'Origin: https://app.pitacco.com.br' -H 'Content-Type: application/json' -d '{"delivery_id":"00000000-0000-4000-8000-000000000001","operation":"status"}' http://127.0.0.1:18797/99food/production/courier)" = 401; }
-public_probe(){ test "$(http -X POST -d '{}' https://app.pitacco.com.br/api/integrations/webhooks/99food/production)" = 403; }
+PUBLIC_URL=https://api.pitacco.com.br/99food/production
+public_probe(){
+ test "$(curl --max-time 15 -sS -w '%{http_code}' -X POST -d '{}' "$PUBLIC_URL")" = '{"errno":1,"errmsg":"invalid signature"}403'
+}
 legacy_probe
 courier_probe
 public_probe
@@ -103,6 +106,7 @@ public_probe
 # Valid-shaped but unknown identity must not receive HTTP 200.
 fake='{"app_id":"9000000000000080000","app_shop_id":"synthetic-idle-smoke","type":"orderNew","timestamp":1797157691,"data":{"order_id":"123456"}}'
 test "$(http -X POST -H 'didi-header-sign: 00000000000000000000000000000000' -d "$fake" http://127.0.0.1:18796/99food/production)" = 503
+test "$(curl --max-time 15 -sS -w '%{http_code}' -X POST -H 'didi-header-sign: 00000000000000000000000000000000' -d "$fake" "$PUBLIC_URL")" = '{"errno":1,"errmsg":"unavailable"}503'
 echo RECEPCAO_DINAMICA_PUBLICA_ATIVA_SEM_ACK_INDEVIDO
 FASE=COURIER
 check_db
