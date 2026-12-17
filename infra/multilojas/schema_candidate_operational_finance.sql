@@ -1,6 +1,11 @@
 -- Rehearsal only. Scope-specific ledger prevents legacy workers from
 -- claiming new accounts' orders. Never install this file directly in production.
-alter table pitacco_private.marketplace_99food_runtime_v2 add column operational_admission_enabled boolean not null default false;
+-- Operational admission is standard for every verified and released account.
+-- The existing authorization, scope, rollout, admission and commercial gates
+-- still block pending/revoked/unreleased connections. This is NOT activation
+-- of the host, and finance workers must be validated before rollout.
+-- Explicit false remains available as an emergency operator kill switch.
+alter table pitacco_private.marketplace_99food_runtime_v2 add column operational_admission_enabled boolean not null default true;
 create table pitacco_private.marketplace_99food_operational_finance_v2 (
  order_id uuid primary key references public.orders(id) deferrable initially deferred,
  connection_id uuid not null references pitacco_private.marketplace_connections_v2(id),
