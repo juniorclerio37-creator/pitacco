@@ -1,13 +1,14 @@
 import React,{useEffect,useState} from 'react';
+import './marketplace-connections.css';
 import MarketplaceBrandEditor from './MarketplaceBrandEditor.jsx';
 import {saveMarketplaceBrandFromPanel} from './marketplaceBrandUpload.mjs';
 const slotNames=['Conta principal','Conta secundária 1','Conta secundária 2'];
-const states={authorized:'Autorizada',paused:'Pausada',pending:'Aguardando autorização'};
+const states={authorized:'Autorizada',paused:'Pausada',pending:'Solicitação em andamento'};
 function Account({client,connection,onSaved}){
  const editable=Boolean(connection.revision&&['authorized','paused'].includes(connection.state));
- return <div className="panel"><strong>{connection.name||slotNames[connection.slot-1]}</strong><p>{states[connection.state]||'Indisponível'}</p>
-  <small>{connection.external_shop_id}</small>
-  {editable&&<MarketplaceBrandEditor connection={connection} canEdit onSave={async draft=>{const saved=await saveMarketplaceBrandFromPanel(client,connection,draft);onSaved();return saved;}}/>}
+ return <div className="mc-account"><div className="mc-line"><strong>{connection.name||slotNames[connection.slot-1]}</strong><span className="mc-status" data-state={connection.state}>{states[connection.state]||'Indisponível'}</span></div>
+  <small className="mc-id">{connection.external_shop_id}</small>
+  {editable&&<details><summary>Personalizar identidade da loja</summary><MarketplaceBrandEditor connection={connection} canEdit onSave={async draft=>{const saved=await saveMarketplaceBrandFromPanel(client,connection,draft);onSaved();return saved;}}/></details>}
   {connection.has_logo&&<p>Logotipo individual cadastrado.</p>}
  </div>
 }
@@ -22,14 +23,14 @@ export default function MarketplaceAccountsPanel({client,storeId,provider,manage
   setRows(r.data);
  }).catch(()=>{});return()=>{live=false}},[client,storeId,provider,manager,refresh]);
  if(!manager||!rows)return null;
- return <section aria-label="Contas do marketplace"><h4>Contas do marketplace · {rows.length}/3</h4>
-  {slotNames.map((label,i)=>{const c=rows.find(x=>x.slot===i+1);return <section key={i}><h5>{label}</h5>
-   {c?<Account key={c.id+':'+c.revision} client={client} connection={c} onSaved={()=>setRefresh(x=>x+1)}/>:<p>Vaga disponível para futura autorização.</p>}
+ return <section className="mc-shell" aria-label="Contas do marketplace"><header className="mc-header"><span className={"mc-brand "+(provider==='99food'?'mc-99':'mc-ifood')}>{provider==='99food'?'99Food':'iFood'}</span><div><h4>{provider==='99food'?'Suas lojas 99Food':'Identidade das contas iFood'}</h4><p>{rows.length} de 3 contas cadastradas</p></div></header>
+  {slotNames.map((label,i)=>{const c=rows.find(x=>x.slot===i+1);return <section key={i} className="mc-shell"><h4>{label}</h4>
+   {c?<Account key={c.id+':'+c.revision} client={client} connection={c} onSaved={()=>setRefresh(x=>x+1)}/>:<p className="mc-info">Nenhuma conta registrada neste espaço.</p>}
   </section>})}
-  {provider==='99food'&&rows.length<3&&<form onSubmit={request99}>
+  {provider==='99food'&&rows.length<3&&<form className="mc-form" onSubmit={request99}><h4>Adicionar loja 99Food</h4>
    <label>Identificador da loja na 99Food<input required inputMode="numeric" maxLength={19} value={shop} onChange={e=>setShop(e.target.value)}/></label>
-   <button disabled={requestBusy||! /^[1-9][0-9]{0,18}$/.test(shop.trim())}>{requestBusy?'Enviando…':'Solicitar vínculo 99Food'}</button>
-   <p>A solicitação reserva a vaga. A operação depende da autorização oficial e da homologação do vínculo.</p>
+   <button disabled={requestBusy||! /^[1-9][0-9]{0,18}$/.test(shop.trim())}>{requestBusy?'Enviando…':'Enviar solicitação'}</button>
+   <div className="mc-info">Análise pelo Pitacco em até 24 horas. A operação depende da autorização oficial e da homologação do vínculo.</div>
   </form>}
   {requestError&&<p role="alert">{requestError}</p>}
   <button type="button" className="secondary" onClick={()=>setRefresh(x=>x+1)}>Atualizar contas</button>
