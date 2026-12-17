@@ -2,7 +2,7 @@
 -- Isolated fixture: no production DDL. Real production already has nullable gross/fees.
 alter table public.orders alter column gross drop not null,alter column fees drop not null;
 do $operational$
-declare a uuid:=gen_random_uuid(); manager uuid:=gen_random_uuid(); c uuid; o uuid; req uuid; ext text;
+declare a uuid:=gen_random_uuid(); manager uuid:=gen_random_uuid(); c uuid; o uuid; req uuid; ext text; other_store uuid:=gen_random_uuid();
  ts bigint:=floor(extract(epoch from clock_timestamp()))::bigint; r jsonb; p jsonb; result jsonb; i integer;
 begin
  insert into auth.users(id,email) values(manager,manager::text||'@example.invalid');
@@ -13,24 +13,53 @@ begin
  from pitacco_private.plan_catalog_versions v cross join lateral jsonb_array_elements(v.plans) x
  where v.revision=(select revision from public.pitacco_plan_catalog_signal where singleton) and x->>'code'='free';
  insert into pitacco_private.marketplace_intake_rollout_v2(store_id,provider,enabled) values(a,'99food',true);
- for i in 1..2 loop
+ for i in 1..3 loop
   insert into pitacco_private.marketplace_connections_v2(store_id,provider,environment,external_shop_id,slot)
   values(a,'99food','production',(9000000000000000800+i)::text,i) returning id into c;
   perform pitacco_private.marketplace_99food_stage_verified_v2(a,c,'9000000000000000800','operational-fixture-'||i,(9000000000000000800+i)::text,'Brand '||i);
   update pitacco_private.marketplace_99food_scope_v2 set enabled=true where connection_id=c;
   insert into pitacco_private.marketplace_99food_runtime_v2(connection_id,admission_enabled,native_enabled,partner_enabled,cutover_at)
   values(c,true,true,true,now()-interval '1 minute');
+  assert (select operational_admission_enabled from pitacco_private.marketplace_99food_runtime_v2 where connection_id=c);
   ext:=(9000000000000000900+i)::text;req:=gen_random_uuid();
   r:=jsonb_build_object('source','99food','environment','production','is_test',false,'test',false,'provider_sandbox',false,
    'provider_app_id','9000000000000000800','provider_shop_id',(9000000000000000800+i)::text,'provider_app_shop_id','operational-fixture-'||i,
    'external_order_id',ext,'display_number','99','external_order_number','99','logistics','marketplace','provider_status',100,
    'provider_operational_verified',true,'provider_finance_state','unreconciled','provider_payment_review',true,'provider_settlement_unverified',true,
    'payment_status','unknown','items','[{"name":"Fixture","quantity":1,"unit_price":39.90,"total":39.90,"modifiers":[]}]'::jsonb);
+  -- Default capability is not authorization: verify each independent gate.
+  begin
+   perform pitacco_private.marketplace_99food_admit_operational_v2(c,other_store,req,repeat(i::text,64),ts,r);
+   raise exception 'Cross-store operational admission succeeded';
+  exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_DISABLED' then raise;end if;end;
+  update pitacco_private.marketplace_99food_scope_v2 set enabled=false where connection_id=c;
   begin
    perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r);
-   raise exception 'Disabled operational admission succeeded';
+   raise exception 'Disabled scope operational admission succeeded';
   exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_DISABLED' then raise;end if;end;
-  update pitacco_private.marketplace_99food_runtime_v2 set operational_admission_enabled=true where connection_id=c;
+  update pitacco_private.marketplace_99food_scope_v2 set enabled=true where connection_id=c;
+  update pitacco_private.marketplace_99food_runtime_v2 set admission_enabled=false where connection_id=c;
+  begin
+   perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r);
+   raise exception 'Unreleased runtime operational admission succeeded';
+  exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_DISABLED' then raise;end if;end;
+  update pitacco_private.marketplace_99food_runtime_v2 set admission_enabled=true where connection_id=c;
+  update pitacco_private.marketplace_intake_rollout_v2 set enabled=false where store_id=a and provider='99food';
+  begin
+   perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r);
+   raise exception 'Disabled rollout operational admission succeeded';
+  exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_DISABLED' then raise;end if;end;
+  update pitacco_private.marketplace_intake_rollout_v2 set enabled=true where store_id=a and provider='99food';
+  -- Emergency stop is tested only on the last account. The first two
+  -- succeed with the default, without any explicit operational enable.
+  if i=3 then
+   update pitacco_private.marketplace_99food_runtime_v2 set operational_admission_enabled=false where connection_id=c;
+   begin
+    perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r);
+    raise exception 'Disabled operational admission succeeded';
+   exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_DISABLED' then raise;end if;end;
+   update pitacco_private.marketplace_99food_runtime_v2 set operational_admission_enabled=true where connection_id=c;
+  end if;
   result:=pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r);
   assert result->>'status'='admitted';
   o:=(result->>'order_id')::uuid;
@@ -69,7 +98,7 @@ begin
   assert (select gross=9.97 and fees=0 and receipt->>'provider_finance_state'='verified' and pitacco_private.commission_product_base_by_source('99food',receipt)=997 from public.orders where id=o);
   assert not exists(select 1 from public.deliveries where order_id=o);
  end loop;
- assert (select count(*)=2 from pitacco_private.marketplace_99food_operational_finance_v2 where store_id=a and state='verified');
+ assert (select count(*)=3 from pitacco_private.marketplace_99food_operational_finance_v2 where store_id=a and state='verified');
  assert not has_table_privilege('authenticated','pitacco_private.marketplace_99food_operational_finance_v2','SELECT');
  assert not has_function_privilege('authenticated','pitacco_private.marketplace_99food_verify_operational_payment_v2(uuid,uuid,jsonb)','EXECUTE');
 end $operational$;
