@@ -8,11 +8,13 @@ TARGET=/opt/pitacco-99food-production/multishop
 DIR=$(mktemp -d "$BASE/endpoints-XXXXXX")
 R=pitacco-99food-production-receiver.service
 C=pitacco-99food-production-courier.service
-RP="/etc/systemd/system/$R.d/91-multishop-endpoint.conf"
-CP="/etc/systemd/system/$C.d/91-multishop-endpoint.conf"
+RP="/etc/systemd/system/$R.d/zzzz-pitacco-multishop-endpoint.conf"
+CP="/etc/systemd/system/$C.d/zzzz-pitacco-multishop-endpoint.conf"
 FASE=PRECHECK
 R_CHANGED=0
 C_CHANGED=0
+R_RESTARTED=0
+C_RESTARTED=0
 cleanup(){
  rc=$?
  trap - EXIT
@@ -22,8 +24,8 @@ cleanup(){
   if [ "$R_CHANGED" = 1 ] || [ "$C_CHANGED" = 1 ]; then
    systemctl daemon-reload || true
    restore=0
-   if [ "$R_CHANGED" = 1 ]; then systemctl restart "$R" || restore=1; fi
-   if [ "$C_CHANGED" = 1 ]; then systemctl restart "$C" || restore=1; fi
+   if [ "$R_RESTARTED" = 1 ]; then systemctl restart "$R" || restore=1; fi
+   if [ "$C_RESTARTED" = 1 ]; then systemctl restart "$C" || restore=1; fi
    if [ "$restore" = 0 ] && systemctl is-active --quiet "$R" && systemctl is-active --quiet "$C"; then
     echo ENDPOINTS_LEGADOS_RESTAURADOS
    else echo RESTAURACAO_REQUER_VERIFICACAO_IMEDIATA; fi
@@ -36,6 +38,12 @@ cleanup(){
 }
 trap cleanup EXIT
 test "$(cat "$TARGET/.source-revision")" = d87c218623c031442939834d657a81e76aa4d8ca
+test "$(git hash-object "$TARGET/receiver.py")" = dc16fca29d4c063bdaa74e7a381fd1aa25c92ae8
+test "$(git hash-object "$TARGET/receiver_service.py")" = 8b8ef9e2c89e016040f33566868744a30b1d1e38
+test "$(git hash-object "$TARGET/multishop_receiver_host.py")" = 3d92a41481e5d22d92c924c098528c91f0163699
+test "$(git hash-object "$TARGET/multishop_ingress.py")" = 633cbcad8c6b9f4592b8128da5c7deb4fba626f2
+echo CODIGO_RECEPTOR_INSTALADO_CONFIRMADO
+
 test ! -e "$RP" && test ! -L "$RP" && test ! -e "$CP" && test ! -L "$CP"
 for unit in "$R" "$C"; do
  systemctl is-active --quiet "$unit"
@@ -98,9 +106,26 @@ EOF
 R_CHANGED=1
 install -o root -g root -m0644 "$DIR/receiver.conf" "$RP"
 systemctl daemon-reload
+FASE=RECEPTOR_EXECSTART_EFETIVO
+systemctl show "$R" -p ExecStart --value | grep -Fq "$TARGET/receiver_service.py"
+echo RECEPTOR_EXECSTART_MULTILOJAS_CONFIRMADO
+R_RESTARTED=1
 systemctl restart "$R"
 for i in $(seq 1 20); do if legacy_probe 2>/dev/null; then break; fi; sleep 1; done
 systemctl is-active --quiet "$R"
+FASE=RECEPTOR_PROCESSO_E_FLAGS
+python3 - "$(systemctl show "$R" -p MainPID --value)" "$TARGET/receiver_service.py" PITACCO_99FOOD_MULTISHOP_RECEIVER_ENABLED PITACCO_99FOOD_MULTISHOP_DYNAMIC_INGRESS <<'PY_CHECK'
+from pathlib import Path
+import sys
+pid,expected,*flags=sys.argv[1:]
+p=Path("/proc")/pid
+args=(p/"cmdline").read_bytes().split(b"\0")
+env=dict(x.split(b"=",1) for x in (p/"environ").read_bytes().split(b"\0") if b"=" in x)
+print("RECEPTOR_PROCESSO_MULTILOJAS="+str(expected.encode() in args))
+for name in flags:
+    print(name+"="+str(env.get(name.encode())==b"true"))
+assert expected.encode() in args and all(env.get(k.encode())==b"true" for k in flags)
+PY_CHECK
 echo RECEPTOR_DINAMICO_INICIADO
 FASE=RECEPTOR_SMOKE_LOCAL_LEGADO
 legacy_probe
@@ -127,9 +152,22 @@ check_db
 C_CHANGED=1
 install -o root -g root -m0644 "$DIR/courier.conf" "$CP"
 systemctl daemon-reload
+FASE=COURIER_EXECSTART_EFETIVO
+systemctl show "$C" -p ExecStart --value | grep -Fq "$TARGET/courier_service.py"
+C_RESTARTED=1
 systemctl restart "$C"
 for i in $(seq 1 20); do if courier_probe 2>/dev/null; then break; fi; sleep 1; done
 systemctl is-active --quiet "$C"
+FASE=COURIER_PROCESSO_E_FLAGS
+python3 - "$(systemctl show "$C" -p MainPID --value)" "$TARGET/courier_service.py" <<'PY_CHECK'
+from pathlib import Path
+import sys
+p=Path("/proc")/sys.argv[1]
+args=(p/"cmdline").read_bytes().split(b"\0")
+env=dict(x.split(b"=",1) for x in (p/"environ").read_bytes().split(b"\0") if b"=" in x)
+assert sys.argv[2].encode() in args and env.get(b"PITACCO_99FOOD_MULTISHOP_COURIER_ENABLED")==b"true"
+print("COURIER_PROCESSO_MULTILOJAS_CONFIRMADO")
+PY_CHECK
 courier_probe
 legacy_probe
 public_probe
