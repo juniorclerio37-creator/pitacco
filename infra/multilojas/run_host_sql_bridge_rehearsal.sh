@@ -53,15 +53,22 @@ docker run -d --name "$C" --label pitacco.rehearsal=stage3c-bridge --network non
  set -eu
  D=$(mktemp -d /tmp/pitacco-db-XXXXXX)
  BIN=$(pg_config --bindir)
- "$BIN/initdb" -D "$D" -U postgres --auth=trust
+ "$BIN/initdb" -D "$D" -U ml_clone_admin --auth=trust
  exec "$BIN/postgres" -D "$D" -c listen_addresses="" -c unix_socket_directories=/tmp -c shared_preload_libraries="$PRELOAD"
 ' >/dev/null
 CREATED=1
 test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$C")" = none
 for I in $(seq 1 60); do
- docker exec "$C" pg_isready -h /tmp -U postgres >/dev/null 2>&1 && break
+ docker exec "$C" pg_isready -h /tmp -U ml_clone_admin -d postgres >/dev/null 2>&1 && break
  sleep 1
 done
+# PostgreSQL never permits demoting the bootstrap role. Bootstrap a dedicated
+# administrator and create postgres as an ordinary, temporarily privileged role.
+# All commands in this block target only the disposable networkless clone.
+docker exec -i "$C" psql -X -h /tmp -U ml_clone_admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+CREATE ROLE postgres LOGIN SUPERUSER;
+ALTER DATABASE postgres OWNER TO postgres;
+SQL
 db(){ docker exec -i "$C" psql -X -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
 db < "$BASE/roles-v3.sql" >/dev/null
 db <<'SQL'
@@ -83,7 +90,6 @@ FASE=HOST_SQL_REAL
 # Only the disposable database: synthetic accounts and exact live privacy
 # contract. The clone label and disabled network are independently checked.
 db <<'SQL'
-CREATE ROLE ml_clone_admin LOGIN SUPERUSER;
 ALTER TABLE pitacco_private.marketplace_intake_rollout_v2 DROP CONSTRAINT multilojas_stage2_hold;
 ALTER TABLE pitacco_private.marketplace_99food_scope_v2 DROP CONSTRAINT multilojas_stage2_hold;
 ALTER TABLE pitacco_private.marketplace_99food_runtime_v2 DROP CONSTRAINT multilojas_stage2_hold;
@@ -115,7 +121,16 @@ END $seed$;
 SQL
 # In live v4 postgres is intentionally not a superuser. Reproduce the
 # privilege drop, rather than weakening ADMISSION_LOG_SAFE for the test.
-docker exec -i "$C" psql -X -h /tmp -U ml_clone_admin -d postgres -v ON_ERROR_STOP=1 -c 'ALTER ROLE postgres NOSUPERUSER;'
+docker exec -i "$C" psql -X -h /tmp -U ml_clone_admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+ALTER ROLE postgres NOSUPERUSER;
+DO $verify$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ml_clone_admin' AND rolsuper)
+ OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='postgres' AND NOT rolsuper AND rolcanlogin)
+ THEN RAISE EXCEPTION 'CLONE_ROLE_ISOLATION_FAILED'; END IF;
+END $verify$;
+SQL
+echo "PRIVILEGIOS_CLONE_SEPARADOS_OK"
 if ! python3 -B stage3c_host_sql_bridge_test.py "$HOST" "$C" > bridge.log 2>&1; then
  tail -n 25 bridge.log
  exit 1
