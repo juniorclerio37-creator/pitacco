@@ -1,0 +1,12 @@
+# Candidate only. Not installed or enabled by CI.
+[Unit]
+Description=Refresh authorized 99Food account metadata
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=30s
+AccuracySec=1s
+Unit=pitacco-99food-multishop-manifest-sync.service
+
+[Install]
+WantedBy=timers.target
