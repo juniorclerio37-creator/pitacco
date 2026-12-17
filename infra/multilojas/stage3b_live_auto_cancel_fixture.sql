@@ -109,16 +109,6 @@ begin
   assert pitacco_private.marketplace_99food_admit_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r)->>'status'='duplicate';
   assert not exists(select 1 from public.deliveries where order_id=o);
   assert not exists(select 1 from public.print_jobs where order_id=o);
-  -- The newest pending order in this account is selected, never the other account's.
-  assert pitacco_private.marketplace_99food_enqueue_auto_v2(c,a)->>'status'='queued';
-  select id into strict q from pitacco_private.food99_production_actions where order_id=o and action='confirm';
-  assert (select actor_id is null from pitacco_private.food99_production_actions where id=q);
-  assert not pitacco_private.marketplace_99food_action_reserve_v2(q,gen_random_uuid(),a);
-  assert pitacco_private.marketplace_99food_action_reserve_v2(q,c,a);
-  assert pitacco_private.marketplace_99food_action_can_send_v2(q,c,a,true);
-  assert pitacco_private.marketplace_99food_action_record_v2(q,c,a,'acknowledged',0);
-  assert pitacco_private.marketplace_99food_action_commit_v2(q,c,a,200);
-  assert (select status='accepted' and preparation_status='preparing' from public.orders where id=o);
   -- Native, unknown-finance admission can be cancelled by official evidence;
   -- same reconciliation body as the principal, no invented refund.
   select id,request_id,receipt->>'external_order_id' into strict pending_partner,cancel_req,cancel_ext
@@ -128,6 +118,16 @@ begin
   assert pitacco_private.marketplace_99food_reconcile_cancel_v2(c,a,cancel_ext,cancel_req,921,ts)->>'status'='duplicate';
   assert (select status='cancelled' and gross is null and fees is null and receipt->'provider_refund_review_required'='true'::jsonb from public.orders where id=pending_partner);
   assert not exists(select 1 from public.deliveries where order_id=pending_partner);
+  -- The remaining pending order in this account is selected, never another account's.
+  assert pitacco_private.marketplace_99food_enqueue_auto_v2(c,a)->>'status'='queued';
+  select id into strict q from pitacco_private.food99_production_actions where order_id=o and action='confirm';
+  assert (select actor_id is null from pitacco_private.food99_production_actions where id=q);
+  assert not pitacco_private.marketplace_99food_action_reserve_v2(q,gen_random_uuid(),a);
+  assert pitacco_private.marketplace_99food_action_reserve_v2(q,c,a);
+  assert pitacco_private.marketplace_99food_action_can_send_v2(q,c,a,true);
+  assert pitacco_private.marketplace_99food_action_record_v2(q,c,a,'acknowledged',0);
+  assert pitacco_private.marketplace_99food_action_commit_v2(q,c,a,200);
+  assert (select status='accepted' and preparation_status='preparing' from public.orders where id=o);
   raise notice 'CONTA_%_ACEITE_AUTOMATICO_CANCELAMENTO_OK',i;
  end loop;
  assert (select count(*)=9 from public.orders where store_id=a);
