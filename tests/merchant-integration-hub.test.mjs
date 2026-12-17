@@ -35,3 +35,29 @@ test('merchant partner configuration and recovery preferences open in modal dial
  assert.ok(modern.includes('export function ModernModal'));
  assert.ok(modern.includes('el.showModal()'));
 });
+
+
+import {ifoodConnectionCapacity} from '../revisions/0.12/web/integrationAvailability.mjs';
+test('iFood counts linked and pending identities once, excludes tests and rejects fourth account',()=>{
+ const ids=Array.from({length:5},(_,i)=>'00000000-0000-4000-8000-00000000000'+(i+1));
+ const rows=[{merchant_id:ids[0],enabled:true,test_only:false},{merchant_id:ids[1],enabled:false,test_only:false},{merchant_id:ids[4],enabled:true,test_only:true}];
+ const requests=[{merchant_id:ids[1],state:'awaiting'},{merchant_id:ids[2],state:'pending'},{merchant_id:ids[3],state:'rejected'}];
+ const c=ifoodConnectionCapacity(rows,requests);
+ assert.equal(c.linked,2);assert.equal(c.pending,1);assert.equal(c.available,0);
+ assert.equal(c.canRequest(ids[3]),false);assert.equal(c.canRequest(ids[0]),false);
+ assert.equal(c.canRequest(ids[1]),true);assert.equal(c.canRequest(ids[2]),true);
+ const free=ifoodConnectionCapacity(rows,[]);
+ assert.equal(free.available,1);assert.equal(free.canRequest(ids[3]),true);
+ assert.equal(ifoodConnectionCapacity([...rows,rows[0]],[]),null);
+ assert.equal(ifoodConnectionCapacity([{merchant_id:ids[0],enabled:true}],[]),null);
+ assert.equal(ifoodConnectionCapacity(rows,[{merchant_id:ids[0],state:'unknown'}]),null);
+ assert.equal(ifoodConnectionCapacity(null,[]),null);
+});
+test('iFood management shows capacity only from verified data and guards submission',()=>{
+ const ui=read('web/IfoodConnections.jsx');
+ assert.ok(ui.includes('ifoodConnectionCapacity(rows,requests)'));
+ assert.ok(ui.includes('!capacity?.canRequest(merchant.trim())'));
+ assert.ok(ui.includes('!capacity.canRequest(merchant.trim())'));
+ assert.ok(ui.includes('setReady(false);setError('));
+ assert.ok(ui.includes('capacity.linked} de 3 contas vinculadas'));
+});
