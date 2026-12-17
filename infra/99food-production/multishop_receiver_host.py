@@ -19,7 +19,7 @@ def build_inbox(legacy,credentials,directory,*,lookup=None):
     raw=(credentials/"pitacco-99food-multishop-registry").read_bytes()
     if len(raw)>1048576:raise ValueError("registry_size")
     rows=json.loads(raw,object_pairs_hook=unique_object,parse_constant=invalid_constant)
-    if not isinstance(rows,list) or not rows or len(rows)>3000:raise ValueError("registry_format")
+    if not isinstance(rows,list) or len(rows)>3000:raise ValueError("registry_format")
     ProductionShopRegistry(rows)
     queues={};secrets={}
     for r in rows:
@@ -37,3 +37,4 @@ def build_inbox(legacy,credentials,directory,*,lookup=None):
         socket_path=Path("/run/pitacco-99food-multishop/registry.sock")
         lookup=lambda:registry(socket_path)
     return CurrentRegistryInbox(legacy,MultiShopInboxRouter(rows,queues,secrets.__getitem__),rows,lookup)
+
