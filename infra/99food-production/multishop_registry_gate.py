@@ -17,7 +17,9 @@ class GateServer(socketserver.UnixStreamServer):
         if p.exists() or p.is_symlink():raise ValueError("socket_already_exists")
         self.query=query;self.allowed_uid=allowed_uid
         super().__init__(str(p),Handler)
-        try:os.chmod(p,0o660)
+        try:
+            os.chown(p,-1,s.st_gid)
+            os.chmod(p,0o660)
         except BaseException:self.server_close();p.unlink();raise
         self.path=p
     def server_close(self):
