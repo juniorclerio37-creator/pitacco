@@ -29,10 +29,11 @@ from scoped_finance_worker import cycle as finance_cycle
 from scoped_own_recovery import cycle as own_recovery_cycle
 from scoped_preparation_recovery import cycle as preparation_recovery_cycle
 from scoped_external_stage import cycle as external_stage_cycle
+from scoped_external_completion import cycle as external_completion_cycle
 
 MANIFEST=ROOT/"multishop-runtime.json"
 INBOX=Path("/var/lib/pitacco-99food-production/inbox")
-LANES=frozenset(("intake","actions","logistics","renewal","payment","reconciliation"))
+LANES=frozenset(("intake","actions","logistics","renewal","payment","reconciliation","completion"))
 FLAGS=("actions","logistics")
 
 def validate_records(records):
@@ -113,6 +114,9 @@ def run_account(scope,record,lane,*,db_factory=ScopedOperationsDatabase,lock=lan
             if lane=="intake":
                 inbox=inbox_factory(scope) if inbox_factory else Inbox(INBOX,codec=scoped_codec(scope),scope=scope)
                 return run_round(inbox,db,reader,enabled=True,scope=scope)
+            if lane=="completion":
+                inbox=inbox_factory(scope) if inbox_factory else Inbox(INBOX,codec=scoped_codec(scope),scope=scope)
+                return external_completion_cycle(inbox,db,reader,scope=scope)
             if lane in ("payment","reconciliation"):
                 inbox=inbox_factory(scope) if inbox_factory else Inbox(INBOX,codec=scoped_codec(scope),scope=scope)
                 return finance_cycle(db,reader,lane,scope=scope,load_original=inbox.original_finance_event)
@@ -144,7 +148,7 @@ def run_all(accounts,lane,run=run_account):
     for scope,record in accounts.values():
         try:status=run(scope,record,lane).get("status","review")
         except Exception:status="review"
-        if status not in {"disabled","busy","review","round","checked","empty","idle","confirmed","acknowledged","invalid_code","renewed","current","cooldown","deferred","unchanged","valid","reconciled"}:
+        if status not in {"disabled","busy","review","round","checked","empty","idle","confirmed","acknowledged","invalid_code","renewed","current","cooldown","deferred","unchanged","valid","reconciled","completed","already_completed","active"}:
             status="review"
         counts[status]=counts.get(status,0)+1
     return counts
