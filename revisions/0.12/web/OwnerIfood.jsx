@@ -3,7 +3,7 @@ import IfoodConnections from './IfoodConnections.jsx';
 import IfoodShippingTest from './IfoodShippingTest.jsx';
 import OwnerIfoodCentralRequests from './OwnerIfoodCentralRequests.jsx';
 
-export default function OwnerIfood({client,stores,initialStore=''}){
+export default function OwnerIfood({client,stores,initialStore='',showRequests=true}){
  const [storeId,setStoreId]=useState(initialStore),[enabled,setEnabled]=useState(null);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  useEffect(()=>{
@@ -41,7 +41,7 @@ export default function OwnerIfood({client,stores,initialStore=''}){
    {enabled?'Pausar integração dos lojistas':'Liberar após homologação'}
   </button>
   {error&&<p role="alert">{error}</p>}
-  <OwnerIfoodCentralRequests client={client}/>
+  {showRequests&&<OwnerIfoodCentralRequests client={client}/>}
  </section>;
 }
 

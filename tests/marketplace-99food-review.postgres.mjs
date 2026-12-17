@@ -1,0 +1,76 @@
+import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+const require=createRequire(new URL('../web/tests/backend/package.json',import.meta.url));
+const {Client}=require('pg');
+const source=process.env.DATABASE_URL;
+if(!source)throw Error('DATABASE_URL required for isolated test');
+const name='pitacco_99review_'+process.pid;
+const admin=new Client({connectionString:source});
+await admin.connect();
+let db,created=false;
+try{
+ await admin.query('CREATE DATABASE '+name);created=true;
+ const url=new URL(source);url.pathname='/'+name;
+ db=new Client({connectionString:url.href});await db.connect();
+ await db.query(`
+ DO $$ BEGIN
+  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+ END $$;
+ CREATE SCHEMA auth; CREATE SCHEMA pitacco_private;
+ CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+ CREATE FUNCTION public.pitacco_is_platform_owner() RETURNS boolean LANGUAGE sql STABLE AS $$SELECT auth.uid()='10000000-0000-4000-8000-000000000001'::uuid$$;
+ CREATE FUNCTION public.is_store_manager(p_store uuid) RETURNS boolean LANGUAGE sql STABLE AS $$SELECT auth.uid()='10000000-0000-4000-8000-000000000002'::uuid AND p_store='20000000-0000-4000-8000-000000000001'::uuid$$;
+ CREATE TABLE pitacco_private.marketplace_connections_v2(id uuid PRIMARY KEY,store_id uuid,provider text,environment text,external_shop_id text,slot integer,state text,created_at timestamptz DEFAULT now());
+ CREATE TABLE pitacco_private.marketplace_99food_scope_v2(connection_id uuid PRIMARY KEY,enabled boolean);
+ CREATE TABLE pitacco_private.marketplace_99food_verified_activation_v2(connection_id uuid PRIMARY KEY);
+ INSERT INTO pitacco_private.marketplace_connections_v2(id,store_id,provider,environment,external_shop_id,slot,state) VALUES
+ ('30000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','99food','production','101',1,'pending'),
+ ('30000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000002','99food','production','102',1,'pending'),
+ ('30000000-0000-4000-8000-000000000003','20000000-0000-4000-8000-000000000001','ifood','production','103',1,'pending'),
+ ('30000000-0000-4000-8000-000000000004','20000000-0000-4000-8000-000000000001','99food','production','104',2,'authorized');
+ `);
+ const sql=readFileSync(new URL('../infra/multilojas/owner_99food_requests.sql',import.meta.url),'utf8');
+ await db.query(sql);await db.query(sql); // deployment is repeatable
+ const setUser=id=>db.query("SELECT set_config('request.jwt.claim.sub',$1,false)",[id]);
+ const call=async(q,args=[])=>Object.values((await db.query(q,args)).rows[0])[0];
+ const owner='10000000-0000-4000-8000-000000000001',manager='10000000-0000-4000-8000-000000000002',store='20000000-0000-4000-8000-000000000001',otherStore='20000000-0000-4000-8000-000000000002',id='30000000-0000-4000-8000-000000000001';
+ const invite='https://merchant.99app.com/pt-BR/authorize?invite=fixture';
+ const list='SELECT public.pitacco_owner_99food_requests_v2()';
+ const review='SELECT public.pitacco_owner_99food_review_v2($1,$2,$3)';
+ const merchant='SELECT public.pitacco_merchant_99food_review_v2($1)';
+ await assert.rejects(()=>call(list),{code:'42501'});
+ await db.query('SET ROLE authenticated');
+ await setUser(manager);
+ await assert.rejects(()=>call(list),{code:'42501'});
+ await assert.rejects(()=>call(review,[id,'awaiting',invite]),{code:'42501'});
+ await assert.rejects(()=>call(merchant,[otherStore]),{code:'42501'});
+ assert.equal((await call(merchant,[store])).length,2);
+ await assert.rejects(()=>db.query('SELECT * FROM pitacco_private.marketplace_99food_review_v2'),{code:'42501'});
+ await setUser(owner);
+ assert.equal((await call(list)).length,3);
+ await assert.rejects(()=>call(review,[id,'awaiting','https://merchant.99app.com.evil.test/x']));
+ await assert.rejects(()=>call(review,['30000000-0000-4000-8000-000000000003','awaiting',invite]));
+ await assert.rejects(()=>call(review,['30000000-0000-4000-8000-000000000004','awaiting',invite]));
+ assert.equal(await call(review,[id,'awaiting',invite]),true);
+ await setUser(manager);
+ let row=(await call(merchant,[store])).find(r=>r.id===id);
+ assert.equal(row.authorization_url,invite);
+ assert.equal(row.verified,false);
+ await setUser(owner);
+ assert.equal(await call(review,[id,'rejected',null]),true);
+ await setUser(manager);
+ row=(await call(merchant,[store])).find(r=>r.id===id);
+ assert.equal(row.authorization_url,null);assert.equal(row.review_state,'rejected');
+ await db.query('RESET ROLE');
+ assert.equal(await call('SELECT state FROM pitacco_private.marketplace_connections_v2 WHERE id=$1',[id]),'pending');
+ assert.equal(await call('SELECT count(*)::int FROM pitacco_private.marketplace_99food_verified_activation_v2'),0);
+ assert.equal(await call('SELECT count(*)::int FROM pitacco_private.marketplace_99food_scope_v2'),0);
+ console.log('99FOOD_REVIEW_OWNER_TENANT_LINK_REJECTION_NO_ACTIVATION_OK');
+}finally{
+ if(db)await db.end();
+ if(created)await admin.query('DROP DATABASE '+name);
+ await admin.end();
+}
