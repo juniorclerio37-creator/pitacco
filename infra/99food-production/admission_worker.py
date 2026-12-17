@@ -10,12 +10,12 @@ import time
 
 from verify_event import exact_id, decode_event
 from shop_scope import LEGACY_SCOPE
-from pitacco_receipt import prepare_receipt
-from platform_receipt import prepare_platform_receipt
+from pitacco_receipt import prepare_receipt,prepare_verified_own
+from platform_receipt import prepare_platform_receipt,prepare_verified_platform
 from project_order import project
 
 
-def process_new_order(row, reader, admit, *, enabled=False, now=time.time, scope=LEGACY_SCOPE):
+def process_new_order(row, reader, admit, *, enabled=False, now=time.time, scope=LEGACY_SCOPE, recover_accepted=False):
     if enabled is not True:
         return {"status":"disabled"}
     if getattr(reader,"scope",LEGACY_SCOPE)!=scope:
@@ -32,7 +32,7 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time, scope
     ts=e.get("timestamp")
     if type(ts) is not int or ts!=row.get("provider_timestamp"):
         raise ValueError("event_timestamp")
-    if ts>now()+30 or now()-ts>250:
+    if ts>now()+30 or now()-ts>(86400 if scope!=LEGACY_SCOPE and recover_accepted else 250):
         return {"status":"expired"}
     oid=exact_id(row.get("order_id"))
     if (exact_id(e.get("app_id"))!=scope.app_id or e.get("app_shop_id")!=scope.app_shop_id
@@ -40,21 +40,35 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time, scope
         raise ValueError("event_scope")
     # A signed event is only a trigger. Fresh detail is authoritative.
     def prepare(detail):
-        if project(detail,oid,scope=scope)["mode"]=="platform":
+        p=project(detail,oid,scope=scope)
+        if p["mode"]=="platform":
+            if scope!=LEGACY_SCOPE:return prepare_verified_platform(detail,oid,raw,scope=scope)
             return prepare_platform_receipt(detail,oid,raw,scope=scope)
+        if p["mode"]=="own" and scope!=LEGACY_SCOPE:
+            if p["provider_status"]==100:
+                simple=prepare_receipt(detail,oid,scope=scope)
+                if simple["receipt"] is not None and not simple["review"]:return simple
+            return prepare_verified_own(detail,oid,raw,scope=scope)
         return prepare_receipt(detail,oid,scope=scope)
     first_detail=reader.detail(oid)
     candidate=prepare(first_detail)
     if candidate["review"] or candidate["receipt"] is None:
         return {"status":"review","reason":"receipt_not_verified"}
-    if candidate["receipt"]["provider_status"]!=100:
+    status=candidate["receipt"]["provider_status"]
+    recovered=(scope!=LEGACY_SCOPE and recover_accepted and status==200 and
+        (candidate["receipt"].get("provider_verified_own") is True or candidate["receipt"].get("provider_verified_platform") is True))
+    if status!=100 and not recovered:
         return {"status":"review","reason":"not_new"}
+    if status==100 and now()-ts>250:return {"status":"expired"}
     second_detail=reader.detail(oid)
     fresh=prepare(second_detail)
     if fresh!=candidate:
         return {"status":"review","reason":"provider_detail_changed"}
-    if now()-ts>250:
+    observed=int(now())
+    if observed-ts>(86400 if recovered else 250):
         return {"status":"expired"}
+    if recovered:
+        candidate["receipt"]["provider_recovery_observed_epoch"]=observed
     if scope!=LEGACY_SCOPE and candidate["receipt"].get("logistics")=="loja":
         from scoped_customer_contact import contact_from_detail
         phone=contact_from_detail(first_detail)

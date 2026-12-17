@@ -70,7 +70,7 @@ def process_order(row,inbox,db,reader,*,scope=LEGACY_SCOPE):
                 attempted=True
                 return db.admit(*args)
             try:
-                result=process_new_order(row,reader,tracked_admit if scope!=LEGACY_SCOPE else db.admit,enabled=True,scope=scope)
+                result=process_new_order(row,reader,tracked_admit if scope!=LEGACY_SCOPE else db.admit,enabled=True,scope=scope, recover_accepted=scope!=LEGACY_SCOPE)
             except ValueError:
                 if scope==LEGACY_SCOPE:raise
                 if attempted:raise RuntimeError("admission_write_unconfirmed") from None

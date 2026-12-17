@@ -25,8 +25,20 @@ def native_financial_preview(response, order_id, *, scope=LEGACY_SCOPE):
     item_subsidy=None
     freight_subsidy=None
     if promos is not None:
-        item_promos=[x for x in promos if x["promo_type"]==2]
-        freight_promos=[x for x in promos if x["promo_type"]==3]
+        if scope==LEGACY_SCOPE:
+            item_promos=[x for x in promos if x["promo_type"]==2]
+            freight_promos=[x for x in promos if x["promo_type"]==3]
+        else:
+            item_promos=[x for x in promos if
+                x["promo_type"]==2 or
+                (x["promo_type"]==11
+                 and p["payment_method"]==1
+                 and x["shop_subside_price"]==0)]
+            freight_promos=[x for x in promos if
+                x["promo_type"]==3 or
+                (x["promo_type"]==12
+                 and p["payment_method"]==1
+                 and x["shop_subside_price"]==0)]
         if len(item_promos)+len(freight_promos)!=len(promos):
             blockers.append("promotion_type_review")
         elif (sum(x["promo_discount"] for x in item_promos)!=discount

@@ -121,3 +121,53 @@ class MultiShopNativeAdmissionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             process_new_order(row,reader,lambda *_:self.fail("cross-account admission"),
                               enabled=True,now=lambda:1797157695,scope=b)
+
+class LiveFinancialParityTests(unittest.TestCase):
+    def original(self,s,d):
+        row=event(s);e=json.loads(row["payload"])
+        e["data"]=copy.deepcopy(d["data"])
+        e["data"]["order_info"]["status"]=100
+        e["data"]["order_id"]=ORDER
+        raw=json.dumps(e).encode()
+        row.update(payload=raw,body_sha256=hashlib.sha256(raw).hexdigest())
+        return row
+
+    def test_own_promotion_and_recovery_all_accounts(self):
+        for i in (1,2,3):
+            s=scope(i);d=detail(s);o=d["data"]["order_info"]
+            o["promotions"]=[{"promo_type":2,"promo_discount":500,"shop_subside_price":200}]
+            o["price"].update(items_discount=500,real_price=2950,real_pay_price=2950,customer_need_paying_money=2950)
+            o["price"]["others_fees"]["coupon_discount"]=500
+            row=self.original(s,d)
+            reader=ProductionReader(lambda:"synthetic",fetch=lambda *_:copy.deepcopy(d),scope=s)
+            def admit(store,req,digest,ts,r):
+                self.assertEqual(req,request_id(ORDER,scope=s))
+                self.assertTrue(r["provider_verified_own"])
+                self.assertEqual(r["discount"],5)
+                self.assertEqual(r["amount_to_collect"],29.5)
+                self.assertEqual(r["provider_status"],200)
+                self.assertEqual(r["provider_recovery_observed_epoch"],1797158500)
+                return {"status":"admitted"}
+            o["status"]=200
+            self.assertEqual(process_new_order(row,reader,admit,enabled=True,scope=s,recover_accepted=True,now=lambda:1797158500)["status"],"admitted")
+            self.assertEqual(process_new_order(row,reader,lambda *_:self.fail("stale accepted without recovery"),enabled=True,scope=s,now=lambda:1797158500)["status"],"expired")
+            o["status"]=100
+            self.assertEqual(process_new_order(row,reader,lambda *_:self.fail("stale new imported"),enabled=True,scope=s,recover_accepted=True,now=lambda:1797158500)["status"],"expired")
+
+    def test_partner_offline_never_charges_own_courier(self):
+        for i in (1,2,3):
+            s=scope(i);d,row=MultiShopNativeAdmissionTest.pair_for(s)
+            e=json.loads(row["payload"])
+            for data in (d["data"],e["data"]):
+                o=data["order_info"];o.update(pay_method=2,pay_channel=153,pay_time=0)
+                o["price"]["shop_paid_money"]=2000
+            raw=json.dumps(e).encode();row.update(payload=raw,body_sha256=hashlib.sha256(raw).hexdigest())
+            reader=ProductionReader(lambda:"synthetic",fetch=lambda *_:copy.deepcopy(d),scope=s)
+            def admit(store,req,digest,ts,r):
+                self.assertEqual(r["provider_platform_store_collection"],20)
+                self.assertTrue(r["provider_platform_payment_on_delivery"])
+                self.assertEqual(r["amount_to_collect"],0)
+                self.assertFalse(r["collect_on_delivery"])
+                self.assertTrue(r["provider_verified_platform"])
+                return {"status":"admitted"}
+            self.assertEqual(process_new_order(row,reader,admit,enabled=True,scope=s,now=lambda:1797157695)["status"],"admitted")
