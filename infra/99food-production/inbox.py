@@ -289,7 +289,7 @@ class Inbox:
             db.close()
 
     def reserve_native_recovery(self,rows,now,interval,*,lane='native'):
-        if lane not in ('native','own_code','preparation','external_stage'):raise ValueError('recovery_lane')
+        if lane not in ('native','own_code','preparation','external_stage','external_completion'):raise ValueError('recovery_lane')
         prefix='' if lane=='native' else lane+':'
         # Durable per-order cooldown and a global bound of one fallback GET
         # every five seconds, even when the service restarts.
