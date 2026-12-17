@@ -1,0 +1,477 @@
+-- #409 phase 1: dormant additive foundation. Derived from exact candidate a09747a614a603456a8a9d3263486b1f0300279a.
+-- Run ONLY with psql -X -1 -v ON_ERROR_STOP=1. No rollout, accounts, credentials,
+-- provider calls, shared routine replacements, historical orders or service changes.
+-- Future migration must skip this already installed prefix after verifying it.
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '60s';
+SET LOCAL plpgsql.check_asserts = on;
+SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pitacco-multilojas-stage1',0));
+DO $preflight$
+BEGIN
+ IF to_regclass('pitacco_private.marketplace_connections_v2') IS NOT NULL
+ OR EXISTS (SELECT 1 FROM storage.buckets WHERE id='pitacco-marketplace-logos')
+ OR EXISTS (SELECT 1 FROM pg_catalog.pg_policies WHERE schemaname='storage' AND policyname='marketplace_logos_no_direct_client_access_v2')
+ THEN RAISE EXCEPTION 'MULTILOJAS_EXISTING_OBJECTS_INSPECT_BEFORE_CONTINUING'; END IF;
+END $preflight$;
+
+CREATE TEMP TABLE ml_stage1_functions_before ON COMMIT DROP AS
+SELECT p.oid,md5(pg_get_functiondef(p.oid)) AS body, p.proowner, p.proacl
+FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+WHERE n.nspname IN ('public','pitacco_private','storage') AND p.prokind IN ('f','p');
+
+CREATE TEMP TABLE ml_stage1_triggers_before ON COMMIT DROP AS
+SELECT t.oid,md5(pg_get_triggerdef(t.oid)) AS body,t.tgenabled
+FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+JOIN pg_namespace n ON n.oid=c.relnamespace
+WHERE n.nspname IN ('public','pitacco_private','storage') AND NOT t.tgisinternal;
+
+create table pitacco_private.marketplace_connections_v2 (
+ id uuid primary key default gen_random_uuid(),
+ store_id uuid not null references public.stores(id),
+ provider text not null check (provider in ('ifood','99food')),
+ environment text not null check (environment in ('production','sandbox')),
+ external_shop_id text not null check (length(external_shop_id) between 1 and 200 and external_shop_id=btrim(external_shop_id)),
+ slot smallint not null check (slot between 1 and 3),
+ state text not null default 'pending' check (state in ('pending','authorized','paused','retired')),
+ created_at timestamptz not null default now(),
+ unique (provider, environment, external_shop_id),
+ unique (id, store_id, provider, environment),
+ check (provider<>'ifood' or external_shop_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'),
+ check (provider<>'99food' or external_shop_id ~ '^[1-9][0-9]{0,18}$')
+);
+-- A paused or pending account occupies its slot. Retired records keep their
+-- identity for historical orders; a new binding may reuse the vacated slot.
+create unique index marketplace_connections_v2_slot
+ on pitacco_private.marketplace_connections_v2(store_id,provider,environment,slot)
+ where state<>'retired';
+
+create table pitacco_private.marketplace_brand_revisions_v2 (
+ revision uuid primary key default gen_random_uuid(),
+ connection_id uuid not null,
+ store_id uuid not null,
+ provider text not null,
+ environment text not null,
+ name text not null check (length(btrim(name)) between 1 and 200 and name=btrim(name)),
+ -- A content-addressed immutable object; never use arbitrary external URLs.
+ logo_sha256 text check (logo_sha256 ~ '^[a-f0-9]{64}$'),
+ created_at timestamptz not null default now(),
+ foreign key (connection_id,store_id,provider,environment)
+  references pitacco_private.marketplace_connections_v2(id,store_id,provider,environment),
+ unique (revision,connection_id,store_id,provider,environment)
+);
+-- Immutable references for new orders only; populated by a future authorized
+-- ingest adapter after verifying the provider's merchant identity.
+create table pitacco_private.marketplace_order_identity_v2 (
+ order_id uuid primary key references public.orders(id),
+ connection_id uuid not null,
+ store_id uuid not null,
+ provider text not null,
+ environment text not null,
+ brand_revision uuid not null,
+ external_order_id text not null check(length(external_order_id) between 1 and 200),
+ created_at timestamptz not null default now(),
+ foreign key (brand_revision,connection_id,store_id,provider,environment)
+  references pitacco_private.marketplace_brand_revisions_v2(revision,connection_id,store_id,provider,environment),
+ unique (connection_id, external_order_id)
+);
+
+-- Defense in depth: no API roles can read or write these tables directly.
+alter table pitacco_private.marketplace_connections_v2 enable row level security;
+alter table pitacco_private.marketplace_brand_revisions_v2 enable row level security;
+alter table pitacco_private.marketplace_order_identity_v2 enable row level security;
+revoke all on pitacco_private.marketplace_connections_v2,
+ pitacco_private.marketplace_brand_revisions_v2,
+ pitacco_private.marketplace_order_identity_v2 from public,anon,authenticated,service_role;
+-- Future reviewed server-only functions must authorize tenant and provider,
+-- lock the store during allocation, verify legacy authorization and order
+-- ownership, and prohibit updates to historical brand snapshots. No RPC here.
+
+-- Protect against attaching a verified connection to an unrelated order.
+-- This guard also protects privileged internal callers against accidental cross-tenant writes.
+create function pitacco_private.marketplace_order_identity_v2_guard()
+ returns trigger language plpgsql security invoker set search_path='' as $$
+begin
+ if tg_op<>'INSERT' then raise exception 'Historical marketplace identity is immutable'; end if;
+ if not exists(select 1 from public.orders o where o.id=new.order_id
+   and o.store_id=new.store_id and o.source::text=new.provider) then
+  raise exception 'Marketplace order scope mismatch';
+ end if;
+ return new;
+end $$;
+revoke all on function pitacco_private.marketplace_order_identity_v2_guard() from public,anon,authenticated,service_role;
+create trigger marketplace_order_identity_v2_guard
+ before insert or update or delete on pitacco_private.marketplace_order_identity_v2
+ for each row execute function pitacco_private.marketplace_order_identity_v2_guard();
+
+create function pitacco_private.marketplace_brand_revision_v2_guard()
+ returns trigger language plpgsql security invoker set search_path='' as $$
+begin
+ raise exception 'Historical marketplace brand revision is immutable';
+end $$;
+revoke all on function pitacco_private.marketplace_brand_revision_v2_guard() from public,anon,authenticated,service_role;
+create trigger marketplace_brand_revision_v2_guard
+ before update or delete on pitacco_private.marketplace_brand_revisions_v2
+ for each row execute function pitacco_private.marketplace_brand_revision_v2_guard();
+
+-- Private metadata for a raster object independently validated and written by
+-- the future trusted storage adapter. This is NOT an upload endpoint.
+create table pitacco_private.marketplace_logo_assets_v2 (
+ connection_id uuid not null,
+ store_id uuid not null,
+ provider text not null,
+ environment text not null,
+ sha256 text not null check (sha256 ~ '^[a-f0-9]{64}$'),
+ mime text not null check (mime in ('image/png','image/jpeg','image/webp')),
+ size_bytes integer not null check (size_bytes between 1 and 5242880),
+ created_at timestamptz not null default now(),
+ primary key (connection_id,sha256),
+ foreign key (connection_id,store_id,provider,environment)
+ references pitacco_private.marketplace_connections_v2(id,store_id,provider,environment)
+);
+alter table pitacco_private.marketplace_logo_assets_v2 enable row level security;
+revoke all on pitacco_private.marketplace_logo_assets_v2 from public,anon,authenticated,service_role;
+create trigger marketplace_logo_asset_v2_guard
+ before update or delete on pitacco_private.marketplace_logo_assets_v2
+ for each row execute function pitacco_private.marketplace_brand_revision_v2_guard();
+
+create table pitacco_private.marketplace_brand_current_v2 (
+ connection_id uuid primary key,
+ store_id uuid not null,
+ provider text not null,
+ environment text not null,
+ revision uuid not null,
+ foreign key (revision,connection_id,store_id,provider,environment)
+ references pitacco_private.marketplace_brand_revisions_v2(revision,connection_id,store_id,provider,environment)
+);
+alter table pitacco_private.marketplace_brand_current_v2 enable row level security;
+revoke all on pitacco_private.marketplace_brand_current_v2 from public,anon,authenticated,service_role;
+
+-- Transactional compare-and-swap for the current revision. No public RPC, no
+-- SECURITY DEFINER, and no grants to API roles. The eventual adapter must
+-- verify the authenticated manager separately, and bind p_store to that scope.
+create function pitacco_private.marketplace_brand_save_v2(
+ p_store uuid,p_connection uuid,p_expected uuid,p_name text,p_logo_action text,p_logo_sha text
+) returns uuid language plpgsql security invoker set search_path='' as $$
+declare
+ c pitacco_private.marketplace_connections_v2%rowtype;
+ current_revision uuid;
+ old_sha text;
+ next_sha text;
+ next_revision uuid;
+begin
+ select * into c from pitacco_private.marketplace_connections_v2
+  where id=p_connection and store_id=p_store and state in ('authorized','paused')
+  for update;
+ if not found then raise exception 'Marketplace connection unavailable'; end if;
+ if p_name is null or length(btrim(p_name)) not between 1 and 200
+  or p_name<>btrim(p_name) or p_name ~ '[[:cntrl:]]' then
+  raise exception 'Invalid brand name';
+ end if;
+ select cur.revision,r.logo_sha256 into current_revision,old_sha
+  from pitacco_private.marketplace_brand_current_v2 cur
+  join pitacco_private.marketplace_brand_revisions_v2 r on r.revision=cur.revision
+  where cur.connection_id=c.id;
+ if current_revision is distinct from p_expected then raise exception 'Brand revision conflict'; end if;
+ case p_logo_action
+ when 'keep' then
+  if p_logo_sha is not null then raise exception 'Unexpected logo digest'; end if;
+  next_sha:=old_sha;
+ when 'remove' then
+  if p_logo_sha is not null then raise exception 'Unexpected logo digest'; end if;
+  next_sha:=null;
+ when 'replace' then
+  if p_logo_sha is null or not exists(
+   select 1 from pitacco_private.marketplace_logo_assets_v2 a
+    where a.connection_id=c.id and a.store_id=c.store_id and a.provider=c.provider
+     and a.environment=c.environment and a.sha256=p_logo_sha
+  ) then raise exception 'Verified logo unavailable'; end if;
+  next_sha:=p_logo_sha;
+ else raise exception 'Invalid logo action';
+ end case;
+ insert into pitacco_private.marketplace_brand_revisions_v2
+  (connection_id,store_id,provider,environment,name,logo_sha256)
+ values(c.id,c.store_id,c.provider,c.environment,p_name,next_sha)
+ returning revision into next_revision;
+ insert into pitacco_private.marketplace_brand_current_v2
+  (connection_id,store_id,provider,environment,revision)
+ values(c.id,c.store_id,c.provider,c.environment,next_revision)
+ on conflict(connection_id) do update set revision=excluded.revision;
+ return next_revision;
+end $$;
+revoke all on function pitacco_private.marketplace_brand_save_v2(uuid,uuid,uuid,text,text,text)
+ from public,anon,authenticated,service_role;
+
+-- Dedicated private bucket for canonical PNG objects. This remains part of
+-- the rollback-only candidate, not a production migration.
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+ values('pitacco-marketplace-logos','pitacco-marketplace-logos',false,5242880,array['image/png']::text[]);
+-- Restrictive even if an existing permissive media policy matches the path.
+-- The backend's service-role Storage client must be separately authorized.
+create policy marketplace_logos_no_direct_client_access_v2 on storage.objects
+ as restrictive for all to anon,authenticated
+ using (bucket_id <> 'pitacco-marketplace-logos')
+ with check (bucket_id <> 'pitacco-marketplace-logos');
+
+-- Staged ingestion helper. Caller must verify the official event and persist
+-- the order in the same transaction before calling. No client grants.
+create function pitacco_private.marketplace_bind_order_v2(
+ p_order uuid,p_store uuid,p_provider text,p_environment text,
+ p_external_shop text,p_external_order text
+) returns jsonb language plpgsql security invoker set search_path='' as $bind_marketplace$
+declare
+ c pitacco_private.marketplace_connections_v2%rowtype;
+ o public.orders%rowtype;
+ old_identity pitacco_private.marketplace_order_identity_v2%rowtype;
+ chosen uuid;
+ result jsonb;
+begin
+ if p_provider is null or p_provider not in ('ifood','99food')
+  or p_environment is distinct from 'production'
+  or p_external_order is null or length(p_external_order) not between 1 and 200
+  or p_external_shop is null then
+  raise exception 'Invalid marketplace scope';
+ end if;
+ -- Brand saves and identity assignment use the same connection row lock.
+ select * into c from pitacco_private.marketplace_connections_v2
+ where store_id=p_store and provider=p_provider and environment=p_environment
+  and external_shop_id=p_external_shop for update;
+ if not found then raise exception 'Marketplace connection unavailable'; end if;
+ select * into o from public.orders where id=p_order and store_id=p_store
+  and source::text=p_provider for update;
+ if not found then raise exception 'Marketplace order scope mismatch'; end if;
+ if (o.receipt->>'external_order_id') is distinct from p_external_order
+  or (p_provider='ifood' and (
+    (o.receipt ? 'merchant_id' and o.receipt->>'merchant_id' is distinct from p_external_shop)
+    or (not (o.receipt ? 'merchant_id') and not exists(
+      select 1 from pitacco_private.ifood_order_links l
+      where l.order_id=p_order and l.external_id::text=p_external_order
+       and l.merchant_id::text=p_external_shop))
+    or coalesce(o.receipt->>'ifood_test','false') not in ('false','0')))
+  or (p_provider='99food' and o.receipt->>'provider_shop_id' is distinct from p_external_shop)
+  or (p_provider='99food' and (o.receipt->>'environment') is distinct from p_environment)
+  or (p_provider='ifood' and coalesce(o.receipt->>'environment','production')<>'production')
+  or coalesce(o.receipt->>'is_test','false') not in ('false','0')
+  or coalesce(o.receipt->>'test','false') not in ('false','0')
+  or coalesce(o.receipt->>'test_only','false') not in ('false','0')
+  or coalesce(o.receipt->>'provider_sandbox','false') not in ('false','0') then
+  raise exception 'Marketplace receipt scope mismatch';
+ end if;
+ select * into old_identity from pitacco_private.marketplace_order_identity_v2 where order_id=p_order;
+ if found then
+  if old_identity.connection_id<>c.id or old_identity.external_order_id<>p_external_order then
+   raise exception 'Marketplace historical identity conflict';
+  end if;
+  chosen:=old_identity.brand_revision;
+ else
+  if c.state<>'authorized' then raise exception 'Marketplace connection not active'; end if;
+  select revision into chosen from pitacco_private.marketplace_brand_current_v2 where connection_id=c.id;
+  if chosen is null then raise exception 'Marketplace brand unavailable'; end if;
+  insert into pitacco_private.marketplace_order_identity_v2
+   (order_id,connection_id,store_id,provider,environment,brand_revision,external_order_id)
+  values(p_order,c.id,c.store_id,c.provider,c.environment,chosen,p_external_order);
+ end if;
+ select jsonb_build_object('marketplace_connection_id',c.id,'marketplace_identity',
+   jsonb_build_object('connection_id',c.id,'provider',c.provider,'name',r.name,
+    'logo_revision',case when r.logo_sha256 is not null then r.revision else null end))
+ into result from pitacco_private.marketplace_brand_revisions_v2 r
+ where r.revision=chosen and r.connection_id=c.id;
+ return result;
+end $bind_marketplace$;
+revoke all on function pitacco_private.marketplace_bind_order_v2(uuid,uuid,text,text,text,text)
+ from public,anon,authenticated,service_role;
+
+-- Staged iFood adapter. Disabled by default, including for stores with legacy
+-- production connections. Do not enable until the event/print pipeline audit.
+create table pitacco_private.marketplace_intake_rollout_v2 (
+ store_id uuid not null references public.stores(id),
+ provider text not null check(provider in ('ifood','99food')),
+ enabled boolean not null default false,
+ primary key(store_id,provider)
+);
+alter table pitacco_private.marketplace_intake_rollout_v2 enable row level security;
+revoke all on pitacco_private.marketplace_intake_rollout_v2 from public,anon,authenticated,service_role;
+
+-- Called only by the trusted iFood completion transaction, AFTER the existing
+-- event lease and merchant authorization checks. Never a browser endpoint.
+-- Returns the receipt projection; does not enqueue printing or alter finances.
+create function pitacco_private.marketplace_ifood_intake_v2(
+ p_order uuid,p_store uuid,p_merchant uuid,p_external_order uuid
+) returns jsonb language plpgsql security invoker set search_path='' as $ifood_intake$
+declare
+ result jsonb;
+begin
+ if not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+    where store_id=p_store and provider='ifood' and enabled) then
+  return null;
+ end if;
+ if not exists(select 1 from pitacco_private.ifood_merchants m
+    where m.store_id=p_store and m.merchant_id=p_merchant
+     and m.enabled and not m.test_only) then
+  raise exception 'iFood merchant authorization unavailable';
+ end if;
+ result:=pitacco_private.marketplace_bind_order_v2(p_order,p_store,'ifood','production',
+  p_merchant::text,p_external_order::text);
+ return result;
+end $ifood_intake$;
+revoke all on function pitacco_private.marketplace_ifood_intake_v2(uuid,uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;
+
+-- Exact 99Food production authorization scope. No credentials are stored here.
+-- Populate only from an officially verified provider binding, never from an event.
+create table pitacco_private.marketplace_99food_scope_v2 (
+ connection_id uuid primary key,
+ store_id uuid not null,
+ provider text not null default '99food' check(provider='99food'),
+ environment text not null default 'production' check(environment='production'),
+ app_id text not null check(app_id ~ '^[1-9][0-9]{0,18}$'),
+ app_shop_id text not null check(length(app_shop_id) between 1 and 200 and app_shop_id=btrim(app_shop_id)),
+ enabled boolean not null default false,
+ foreign key(connection_id,store_id,provider,environment)
+  references pitacco_private.marketplace_connections_v2(id,store_id,provider,environment),
+ unique(app_id,app_shop_id)
+);
+alter table pitacco_private.marketplace_99food_scope_v2 enable row level security;
+revoke all on pitacco_private.marketplace_99food_scope_v2 from public,anon,authenticated,service_role;
+
+-- Staged bridge; not a replacement for signed webhook verification,
+-- official detail retrieval, financial admission, or delivery rules.
+-- Only the trusted admission transaction may invoke this after its checks.
+create function pitacco_private.marketplace_99food_intake_v2(
+ p_order uuid,p_store uuid,p_app text,p_app_shop text,p_shop text,p_external_order text
+) returns jsonb language plpgsql security invoker set search_path='' as $food99_intake$
+declare
+ c uuid;
+ receipt jsonb;
+begin
+ if not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+    where store_id=p_store and provider='99food' and enabled) then
+  return null;
+ end if;
+ if p_external_order is null or p_external_order !~ '^[1-9][0-9]{0,18}$'
+  or p_external_order::numeric>9223372036854775807 then
+  raise exception '99Food invalid order identity';
+ end if;
+ select s.connection_id into c
+ from pitacco_private.marketplace_99food_scope_v2 s
+ join pitacco_private.marketplace_connections_v2 m on m.id=s.connection_id
+ where s.store_id=p_store and s.app_id=p_app and s.app_shop_id=p_app_shop
+  and m.external_shop_id=p_shop and m.state='authorized' and s.enabled
+ for share of s;
+ if not found then raise exception '99Food merchant authorization unavailable'; end if;
+ select o.receipt into receipt from public.orders o where o.id=p_order
+  and o.store_id=p_store and o.source='99food';
+ if not found or receipt->>'provider_app_id' is distinct from p_app
+  or receipt->>'provider_app_shop_id' is distinct from p_app_shop
+  or receipt->'is_test' is distinct from 'false'::jsonb
+  or receipt->'test' is distinct from 'false'::jsonb
+  or receipt->'provider_sandbox' is distinct from 'false'::jsonb then
+  raise exception '99Food receipt authorization scope mismatch';
+ end if;
+ return pitacco_private.marketplace_bind_order_v2(p_order,p_store,'99food','production',p_shop,p_external_order);
+end $food99_intake$;
+revoke all on function pitacco_private.marketplace_99food_intake_v2(uuid,uuid,text,text,text,text)
+ from public,anon,authenticated,service_role;
+
+-- Trusted completion adapter: call after the existing iFood completion RPC
+-- in the same transaction and before publishing a new print job. Do not use
+-- this as a backfill: the caller must prove the order was newly admitted.
+create function pitacco_private.marketplace_ifood_project_new_order_v2(
+ p_event uuid,p_order uuid,p_store uuid,p_merchant uuid,p_external_order uuid
+) returns boolean language plpgsql security invoker set search_path='' as $ifood_project$
+declare
+ projection jsonb;
+begin
+ if not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+   where store_id=p_store and provider='ifood' and enabled) then return false; end if;
+ if not exists(select 1 from pitacco_private.ifood_events e
+  join pitacco_private.ifood_order_links l on l.external_id=e.order_id and l.merchant_id=e.merchant_id
+  join pitacco_private.ifood_merchants m on m.merchant_id=l.merchant_id
+  where e.id=p_event and e.done_at is not null and l.order_id=p_order
+   and e.order_id=p_external_order and e.merchant_id=p_merchant
+   and m.store_id=p_store and m.enabled and not m.test_only) then
+  raise exception 'iFood durable order link unavailable';
+ end if;
+ projection:=pitacco_private.marketplace_ifood_intake_v2(p_order,p_store,p_merchant,p_external_order);
+ if projection is null then raise exception 'iFood identity projection unavailable'; end if;
+ update public.orders set receipt=receipt||projection
+ where id=p_order and store_id=p_store and source='ifood'
+  and coalesce(receipt->>'ifood_test','false')='false';
+ if not found then raise exception 'iFood order projection scope mismatch'; end if;
+ return true;
+end $ifood_project$;
+revoke all on function pitacco_private.marketplace_ifood_project_new_order_v2(uuid,uuid,uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;
+
+-- Staged bridge after a new 99Food admission. The caller must have validated
+-- the event signature and the official order detail in the existing pipeline.
+-- The admission record and immutable identity must commit together.
+create function pitacco_private.marketplace_99food_project_new_order_v2(
+ p_order uuid,p_store uuid,p_app text,p_app_shop text,p_shop text,
+ p_external_order text,p_request uuid,p_digest text
+) returns boolean language plpgsql security invoker set search_path='' as $food99_project$
+declare
+ projection jsonb;
+begin
+ if not exists(select 1 from pitacco_private.marketplace_intake_rollout_v2
+   where store_id=p_store and provider='99food' and enabled) then return false; end if;
+ if not exists(select 1 from pitacco_private.food99_production_admissions a
+  where a.store_id=p_store and a.order_id=p_order and a.provider_order_id=p_external_order
+   and a.request_id=p_request and a.event_digest=p_digest) then
+  raise exception '99Food durable admission unavailable';
+ end if;
+ projection:=pitacco_private.marketplace_99food_intake_v2(
+  p_order,p_store,p_app,p_app_shop,p_shop,p_external_order);
+ if projection is null then raise exception '99Food identity projection unavailable'; end if;
+ update public.orders set receipt=receipt||projection
+ where id=p_order and store_id=p_store and source='99food'
+  and receipt->>'environment'='production';
+ if not found then raise exception '99Food order projection scope mismatch'; end if;
+ return true;
+end $food99_project$;
+revoke all on function pitacco_private.marketplace_99food_project_new_order_v2(uuid,uuid,text,text,text,text,uuid,text)
+ from public,anon,authenticated,service_role;
+
+
+-- Fail closed before commit if the legacy execution paths or permissions changed.
+DO $postflight$
+DECLARE tbl text; role_name text; fn record;
+BEGIN
+ IF EXISTS (
+  SELECT 1 FROM pg_temp.ml_stage1_functions_before b
+  LEFT JOIN pg_proc p ON p.oid=b.oid
+  WHERE p.oid IS NULL OR md5(pg_get_functiondef(p.oid)) IS DISTINCT FROM b.body
+   OR p.proowner IS DISTINCT FROM b.proowner OR p.proacl IS DISTINCT FROM b.proacl
+ ) THEN RAISE EXCEPTION 'LEGACY_FUNCTION_CHANGED'; END IF;
+ IF EXISTS (
+  SELECT 1 FROM pg_temp.ml_stage1_triggers_before b
+  LEFT JOIN pg_trigger t ON t.oid=b.oid
+  WHERE t.oid IS NULL OR md5(pg_get_triggerdef(t.oid)) IS DISTINCT FROM b.body
+   OR t.tgenabled IS DISTINCT FROM b.tgenabled
+ ) THEN RAISE EXCEPTION 'LEGACY_TRIGGER_CHANGED'; END IF;
+ FOREACH tbl IN ARRAY ARRAY['marketplace_connections_v2','marketplace_brand_revisions_v2',
+  'marketplace_order_identity_v2','marketplace_logo_assets_v2','marketplace_brand_current_v2',
+  'marketplace_intake_rollout_v2','marketplace_99food_scope_v2'] LOOP
+  IF NOT EXISTS (SELECT 1 FROM pg_class WHERE oid=to_regclass('pitacco_private.'||tbl)
+   AND relrowsecurity) THEN RAISE EXCEPTION 'RLS_MISSING: %',tbl; END IF;
+  FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+   IF has_table_privilege(role_name,'pitacco_private.'||tbl,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+   THEN RAISE EXCEPTION 'UNEXPECTED_TABLE_PRIVILEGE: % %',role_name,tbl; END IF;
+  END LOOP;
+ END LOOP;
+ FOR fn IN SELECT p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+   WHERE n.nspname='pitacco_private' AND p.proname LIKE 'marketplace_%_v2%'
+     AND NOT EXISTS(SELECT 1 FROM pg_temp.ml_stage1_functions_before b WHERE b.oid=p.oid)
+ LOOP
+  FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+   IF has_function_privilege(role_name,fn.oid,'EXECUTE') THEN RAISE EXCEPTION 'UNEXPECTED_FUNCTION_PRIVILEGE'; END IF;
+  END LOOP;
+ END LOOP;
+ IF EXISTS (SELECT 1 FROM pitacco_private.marketplace_connections_v2)
+ OR EXISTS (SELECT 1 FROM pitacco_private.marketplace_intake_rollout_v2)
+ OR EXISTS (SELECT 1 FROM pitacco_private.marketplace_99food_scope_v2)
+ OR EXISTS (SELECT 1 FROM pitacco_private.marketplace_order_identity_v2)
+ THEN RAISE EXCEPTION 'UNEXPECTED_ACTIVATION'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM storage.buckets WHERE id='pitacco-marketplace-logos' AND public=false)
+ THEN RAISE EXCEPTION 'PRIVATE_BUCKET_MISSING'; END IF;
+END $postflight$;
+SELECT 'MULTILOJAS_STAGE1_VALIDATED_NOT_ACTIVATED' AS result;
