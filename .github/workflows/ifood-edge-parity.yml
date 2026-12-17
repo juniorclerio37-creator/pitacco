@@ -1,0 +1,20 @@
+name: iFood Edge production parity
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/ifood-orders/**'
+      - 'supabase/functions/ifood-shipping/**'
+      - 'supabase/functions/_shared/**'
+      - '.github/workflows/ifood-edge-parity.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test supabase/functions/ifood-orders/live-parity.test.mjs
