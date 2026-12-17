@@ -39,24 +39,24 @@ begin
    'payment_status','unknown','items','[{"name":"Fixture","quantity":1,"unit_price":39.90,"total":39.90,"modifiers":[]}]'::jsonb);
   -- Default capability is not authorization: verify each independent gate.
   begin
-   perform pitacco_private.marketplace_99food_admit_operational_v2(c,other_store,req,repeat(i::text,64),ts,r);
+   perform pitacco_private.marketplace_99food_admit_operational_v2(c,other_store,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r);
    raise exception 'Cross-store operational admission succeeded';
   exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_DISABLED' then raise;end if;end;
   update pitacco_private.marketplace_99food_scope_v2 set enabled=false where connection_id=c;
   begin
-   perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r);
+   perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r);
    raise exception 'Disabled scope operational admission succeeded';
   exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_DISABLED' then raise;end if;end;
   update pitacco_private.marketplace_99food_scope_v2 set enabled=true where connection_id=c;
   update pitacco_private.marketplace_99food_runtime_v2 set admission_enabled=false where connection_id=c;
   begin
-   perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r);
+   perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r);
    raise exception 'Unreleased runtime operational admission succeeded';
   exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_DISABLED' then raise;end if;end;
   update pitacco_private.marketplace_99food_runtime_v2 set admission_enabled=true where connection_id=c;
   update pitacco_private.marketplace_intake_rollout_v2 set enabled=false where store_id=a and provider='99food';
   begin
-   perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r);
+   perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r);
    raise exception 'Disabled rollout operational admission succeeded';
   exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_DISABLED' then raise;end if;end;
   update pitacco_private.marketplace_intake_rollout_v2 set enabled=true where store_id=a and provider='99food';
@@ -65,16 +65,16 @@ begin
   if i=3 then
    update pitacco_private.marketplace_99food_runtime_v2 set operational_admission_enabled=false where connection_id=c;
    begin
-    perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r);
+    perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r);
     raise exception 'Disabled operational admission succeeded';
    exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_DISABLED' then raise;end if;end;
    update pitacco_private.marketplace_99food_runtime_v2 set operational_admission_enabled=true where connection_id=c;
   end if;
-  result:=pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r);
+  result:=pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r);
   assert result->>'status'='admitted';
   o:=(result->>'order_id')::uuid;
   assert (select gross is null and fees is null and receipt->>'marketplace_connection_id'=c::text from public.orders where id=o);
-  assert pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r)->>'status'='duplicate';
+  assert pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r)->>'status'='duplicate';
   assert (select pitacco_private.commission_product_base_by_source('99food',receipt) is null from public.orders where id=o);
 
   assert not exists(select 1 from public.deliveries where order_id=o);
@@ -88,7 +88,7 @@ begin
   req:=gen_random_uuid();
   r:=r||jsonb_build_object('external_order_id',(9000000000000001000+i)::text,
    'provider_status',200,'provider_recovery_observed_epoch',ts);
-  result:=pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,repeat(i::text,64),ts,r);
+  result:=pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r);
   assert result->>'status'='admitted';
   o:=(result->>'order_id')::uuid;
   assert (select status='accepted' and preparation_status='preparing' and gross is null and fees is null from public.orders where id=o);
@@ -97,19 +97,20 @@ begin
    'provider_app_shop_id','operational-fixture-'||i,'external_order_id',(9000000000000001100+i)::text);
   req:=gen_random_uuid();
   begin
-   perform pitacco_private.marketplace_99food_admit_v2(c,a,req,repeat(i::text,64),ts,r||'{"provider_shop_id":"1"}'::jsonb);
+   perform pitacco_private.marketplace_99food_admit_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r||'{"provider_shop_id":"1"}'::jsonb);
    raise exception 'Wrong shop accepted';
   exception when raise_exception then if sqlerrm<>'99FOOD_PRODUCTION_RECEIPT' then raise;end if;end;
-  result:=pitacco_private.marketplace_99food_admit_v2(c,a,req,repeat(i::text,64),ts,r);
+  result:=pitacco_private.marketplace_99food_admit_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r);
   assert result->>'status'='admitted';
   o:=(result->>'order_id')::uuid;
   assert (select gross=34.5 and status='pending' and receipt->>'marketplace_connection_id'=c::text from public.orders where id=o);
-  assert pitacco_private.marketplace_99food_admit_v2(c,a,req,repeat(i::text,64),ts,r)->>'status'='duplicate';
+  assert pitacco_private.marketplace_99food_admit_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r)->>'status'='duplicate';
   assert not exists(select 1 from public.deliveries where order_id=o);
   assert not exists(select 1 from public.print_jobs where order_id=o);
   raise notice 'CONTA_%_ADMISSAO_NORMAL_OPERACIONAL_RECUPERADA_OK',i;
  end loop;
  assert (select count(*)=9 from public.orders where store_id=a);
+ assert (select count(distinct event_digest)=9 from pitacco_private.food99_production_admissions where store_id=a);
  assert (select count(*)=6 from pitacco_private.marketplace_99food_operational_finance_v2 where store_id=a and state='unreconciled');
  assert (select count(*)=9 from pitacco_private.marketplace_order_identity_v2 where store_id=a);
  assert not exists(select 1 from public.deliveries where store_id=a);
