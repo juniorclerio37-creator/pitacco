@@ -297,6 +297,15 @@ class ScopedAdmissionDatabase:
             raise ValueError("receipt_scope")
         if request!=expected_request(receipt.get("external_order_id"),scope=s):
             raise ValueError("request_scope")
+        if operational:
+            # Preserve approved live-v4 transport behavior: never silently
+            # remove a real amount or a verified-payment assertion.
+            receipt=dict(receipt)
+            for key in ("subtotal","discount","total","provider_merchant_rule_basis","delivery_fee_customer","courier_collection","provider_operational_payment_verified"):
+                if key in receipt:
+                    if receipt[key] is not None:
+                        raise ValueError("unexpected_financial_assertion")
+                    del receipt[key]
         raw=json.dumps(receipt,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
         if not 0<len(raw)<=1048576:raise ValueError("invalid_receipt")
         payload=base64.b64encode(raw).decode("ascii")
