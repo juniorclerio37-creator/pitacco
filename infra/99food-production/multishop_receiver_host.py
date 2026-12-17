@@ -13,9 +13,14 @@ from inbox import Inbox
 from multishop_inbox import MultiShopInboxRouter
 from multishop_registry_gate import CurrentRegistryInbox,registry
 
-def build_inbox(legacy,credentials,directory,*,lookup=None):
+def build_inbox(legacy,credentials,directory,*,lookup=None,ingress=None):
     if os.environ.get("PITACCO_99FOOD_MULTISHOP_RECEIVER_ENABLED")!="true":
         return legacy
+    if os.environ.get("PITACCO_99FOOD_MULTISHOP_DYNAMIC_INGRESS")=="true":
+        # The primary path never touches the broker, even if it is down.
+        from multishop_inbox import HybridInbox
+        from multishop_ingress import IngressClient
+        return HybridInbox(legacy,ingress if ingress is not None else IngressClient())
     raw=(credentials/"pitacco-99food-multishop-registry").read_bytes()
     if len(raw)>1048576:raise ValueError("registry_size")
     rows=json.loads(raw,object_pairs_hook=unique_object,parse_constant=invalid_constant)

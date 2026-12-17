@@ -1,0 +1,24 @@
+# Candidate. Requires deliberate opt-in and real receiver UID.
+[Unit]
+Description=Pitacco 99Food dynamic private webhook ingress
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/pitacco-99food-production/multishop
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PITACCO_99FOOD_MULTISHOP_INGRESS_ENABLED=false
+Environment=PITACCO_RECEIVER_UID=-1
+ExecStart=/usr/bin/python3 /opt/pitacco-99food-production/multishop/multishop_ingress.py --receiver-uid ${PITACCO_RECEIVER_UID}
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/run/pitacco-99food-multishop /var/lib/pitacco-99food-production/inbox
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

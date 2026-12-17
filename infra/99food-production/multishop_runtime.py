@@ -42,7 +42,7 @@ def validate_records(records):
     result={}
     for r in records:
         scope=ShopScope(r["store_id"],r["app_id"],r["app_shop_id"],r["shop_id"],r["connection_id"])
-        if scope.provider_identity==LEGACY_SCOPE.provider_identity:
+        if scope.provider_identity[:2]==LEGACY_SCOPE.provider_identity[:2]:
             # The primary legacy queue cannot be moved while it has outstanding
             # obligations. A separate, audited cutover is required.
             raise ValueError("legacy_scope_cutover_required")
@@ -187,3 +187,4 @@ def main():
 if __name__=="__main__":
     try:main()
     except Exception:raise SystemExit("99FOOD_MULTISHOP_WORKER_BLOCKED") from None
+
