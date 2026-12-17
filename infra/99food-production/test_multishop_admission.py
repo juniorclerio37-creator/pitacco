@@ -171,3 +171,29 @@ class LiveFinancialParityTests(unittest.TestCase):
                 self.assertTrue(r["provider_verified_platform"])
                 return {"status":"admitted"}
             self.assertEqual(process_new_order(row,reader,admit,enabled=True,scope=s,now=lambda:1797157695)["status"],"admitted")
+
+    def test_signed_financial_omission_recovery_all_accounts(self):
+        from scoped_financial_omission import complete_missing_finance
+        for i in (1,2,3):
+            s=scope(i);d=detail(s);o=d["data"]["order_info"]
+            o["promotions"]=[{"promo_type":2,"promo_discount":500,"shop_subside_price":200}]
+            o["price"].update(items_discount=500,real_price=2950,real_pay_price=2950,customer_need_paying_money=2950)
+            o["price"]["others_fees"]["coupon_discount"]=500
+            row=self.original(s,d)
+            o["price"].pop("real_pay_price")
+            before=copy.deepcopy(d)
+            restored=complete_missing_finance(row,d,now=1797157695,scope=s)
+            self.assertEqual(restored["data"]["order_info"]["price"]["real_pay_price"],2950)
+            self.assertEqual(d,before)
+            reader=ProductionReader(lambda:"synthetic",fetch=lambda *_:copy.deepcopy(d),scope=s)
+            def admit(store,req,digest,ts,r):
+                self.assertTrue(r["provider_verified_own"])
+                self.assertEqual(r["amount_to_collect"],29.5)
+                return {"status":"admitted"}
+            self.assertEqual(process_new_order(row,reader,admit,enabled=True,scope=s,now=lambda:1797157695)["status"],"admitted")
+            o["price"]["real_pay_price"]=2951
+            restored=complete_missing_finance(row,d,now=1797157695,scope=s)
+            self.assertEqual(restored["data"]["order_info"]["price"]["real_pay_price"],2951)
+            self.assertEqual(process_new_order(row,reader,lambda *_:self.fail("conflicting amount admitted"),enabled=True,scope=s,now=lambda:1797157695)["status"],"review")
+            with self.assertRaises(ValueError):
+                complete_missing_finance(row,d,now=1797157695,scope=scope(i+1))

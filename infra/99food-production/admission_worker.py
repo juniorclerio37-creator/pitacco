@@ -13,6 +13,7 @@ from shop_scope import LEGACY_SCOPE
 from pitacco_receipt import prepare_receipt,prepare_verified_own
 from platform_receipt import prepare_platform_receipt,prepare_verified_platform
 from project_order import project
+from scoped_financial_omission import complete_missing_finance
 
 
 def process_new_order(row, reader, admit, *, enabled=False, now=time.time, scope=LEGACY_SCOPE, recover_accepted=False):
@@ -52,6 +53,18 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time, scope
         return prepare_receipt(detail,oid,scope=scope)
     first_detail=reader.detail(oid)
     candidate=prepare(first_detail)
+    # As in the deployed v4, restore only allowlisted omitted amounts from
+    # the authenticated original. Both observations must still pass the
+    # existing strict receipt validator; never replace explicit amounts.
+    enriched=False
+    if scope!=LEGACY_SCOPE and (candidate["review"] or candidate["receipt"] is None):
+        try:
+            restored=complete_missing_finance(row,first_detail,now=int(now()),scope=scope)
+        except ValueError:
+            pass
+        else:
+            candidate=prepare(restored)
+            enriched=True
     if candidate["review"] or candidate["receipt"] is None:
         return {"status":"review","reason":"receipt_not_verified"}
     status=candidate["receipt"]["provider_status"]
@@ -61,7 +74,7 @@ def process_new_order(row, reader, admit, *, enabled=False, now=time.time, scope
         return {"status":"review","reason":"not_new"}
     if status==100 and now()-ts>250:return {"status":"expired"}
     second_detail=reader.detail(oid)
-    fresh=prepare(second_detail)
+    fresh=prepare(complete_missing_finance(row,second_detail,now=int(now()),scope=scope) if enriched else second_detail)
     if fresh!=candidate:
         return {"status":"review","reason":"provider_detail_changed"}
     observed=int(now())
