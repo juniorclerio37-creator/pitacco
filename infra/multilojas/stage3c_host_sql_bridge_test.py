@@ -34,6 +34,14 @@ assert db.admitted(oid,request_id(oid))
 assert process_direct_order(row,Reader(data),db,process_new_order,enabled=True,now=lambda:now)["status"]=="duplicate"
 other=ScopedDatabase(Scope(other_connection,store,APP_ID,SHOP_ID,APP_SHOP_ID),transport)
 assert not other.registry_matches() and not other.admitted(oid,request_id(oid))
+assert db.enqueue_auto()["status"]=="queued"
+q=db.next_action()
+assert q["action"]=="confirm" and q["local"]["receipt"]["marketplace_connection_id"]==connection
+assert db.next_action([q["id"]]) is None and other.next_action() is None
+assert not other.reserve(q["id"])
+assert db.reserve(q["id"]) and db.can_send(q["id"],True)
+assert db.record(q["id"],"acknowledged",0) and db.commit(q["id"],200)
+assert db.next_action() is None
 # Second signed original, recovered from official status 200, unknown money.
 oid=str(int(oid)+100)
 missing=copy.deepcopy(data);missing["order_id"]=oid;missing.pop("price");missing["status"]=100
