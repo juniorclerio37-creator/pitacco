@@ -11,7 +11,8 @@ test -s "$BASE/roles-v3.sql"
 test -s "$BASE/catalogo.sql"
 DIR=$(mktemp -d "$BASE/bridge-XXXXXX")
 cd "$DIR"
-C="pitacco-multilojas-bridge-$"
+C="pitacco-multilojas-bridge-${BASHPID}"
+[[ "$C" =~ ^pitacco-multilojas-bridge-[0-9]+$ ]] || { echo "NOME_CLONE_INVALIDO"; exit 1; }
 CREATED=0
 FALHAS=0
 FASE=PREPARACAO
