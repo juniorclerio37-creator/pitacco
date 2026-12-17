@@ -144,9 +144,15 @@ SQL
 echo POLITICA_ATUAL_FUTURA_E_TRES_CONTAS_IFOOD_APROVADA
 # Smoke only OPTIONS (no credentials, no requests to a marketplace).
 probe_edge(){
- for name in ifood-orders ifood-shipping; do
-  test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X OPTIONS -H 'Origin: https://app.pitacco.com.br' "https://api.pitacco.com.br/functions/v1/$name")" = 204 || return 1
- done
+ local code
+ # The root iFood order endpoint deliberately returns 405 for OPTIONS.
+ # Test its real courier preflight and the shipping preflight separately.
+ code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X OPTIONS -H 'Origin: https://entregador.pitacco.com.br' https://api.pitacco.com.br/functions/v1/ifood-orders/driver-action) || return 1
+ echo "HTTP_IFOOD_DRIVER_ACTION=$code"
+ test "$code" = 204 || return 1
+ code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X OPTIONS -H 'Origin: https://app.pitacco.com.br' https://api.pitacco.com.br/functions/v1/ifood-shipping) || return 1
+ echo "HTTP_IFOOD_SHIPPING=$code"
+ test "$code" = 204 || return 1
 }
 wait_edge(){
  for i in $(seq 1 60); do
@@ -155,6 +161,7 @@ wait_edge(){
  done
  return 1
 }
+FASE=EDGE_SMOKE_PRECHECK
 probe_edge
 FASE=PRODUCAO_PRECHECK
 docker exec -i supabase-db psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
