@@ -101,12 +101,26 @@ systemctl daemon-reload
 systemctl restart "$R"
 for i in $(seq 1 20); do if legacy_probe 2>/dev/null; then break; fi; sleep 1; done
 systemctl is-active --quiet "$R"
+echo RECEPTOR_DINAMICO_INICIADO
+FASE=RECEPTOR_SMOKE_LOCAL_LEGADO
 legacy_probe
+echo RECEPTOR_LOCAL_ASSINATURA_OK
+FASE=RECEPTOR_SMOKE_PUBLICO_LEGADO
 public_probe
+echo RECEPTOR_PUBLICO_ASSINATURA_OK
 # Valid-shaped but unknown identity must not receive HTTP 200.
 fake='{"app_id":"9000000000000080000","app_shop_id":"synthetic-idle-smoke","type":"orderNew","timestamp":1797157691,"data":{"order_id":"123456"}}'
-test "$(http -X POST -H 'didi-header-sign: 00000000000000000000000000000000' -d "$fake" http://127.0.0.1:18796/99food/production)" = 503
-test "$(curl --max-time 15 -sS -w '%{http_code}' -X POST -H 'didi-header-sign: 00000000000000000000000000000000' -d "$fake" "$PUBLIC_URL")" = '{"errno":1,"errmsg":"unavailable"}503'
+FASE=RECEPTOR_SMOKE_LOCAL_DINAMICO
+CODE=$(http -X POST -H 'didi-header-sign: 00000000000000000000000000000000' -d "$fake" http://127.0.0.1:18796/99food/production)
+echo "HTTP_DINAMICO_LOCAL=$CODE"
+test "$CODE" = 503
+FASE=RECEPTOR_SMOKE_PUBLICO_DINAMICO
+CODE=$(http -X POST -H 'didi-header-sign: 00000000000000000000000000000000' -d "$fake" "$PUBLIC_URL")
+echo "HTTP_DINAMICO_PUBLICO=$CODE"
+# Cloudflare can replace an upstream 503 body. Require the status and
+# prove the unchanged public legacy route returns the application JSON.
+test "$CODE" = 503
+public_probe
 echo RECEPCAO_DINAMICA_PUBLICA_ATIVA_SEM_ACK_INDEVIDO
 FASE=COURIER
 check_db
