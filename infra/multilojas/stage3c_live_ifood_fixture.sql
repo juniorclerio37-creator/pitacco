@@ -24,7 +24,24 @@ BEGIN
  SELECT a,v.revision,'free',(now() at time zone 'America/Sao_Paulo')::date-7,x,manager
  FROM pitacco_private.plan_catalog_versions v CROSS JOIN LATERAL jsonb_array_elements(v.plans) x
  WHERE v.revision=(SELECT revision FROM public.pitacco_plan_catalog_signal WHERE singleton) AND x->>'code'='free';
- UPDATE pitacco_private.ifood_control SET merchant_linking=true;
+ -- A schema-only restore has no singleton seed row. Recreate it only
+ -- inside this rollback fixture, and prove the existing release guard
+ -- rejects a real request before enabling the synthetic integration.
+ INSERT INTO pitacco_private.ifood_control(singleton,merchant_linking)
+ VALUES(true,false) ON CONFLICT(singleton) DO UPDATE SET merchant_linking=false;
+ PERFORM set_config('request.jwt.claim.sub',manager::text,true);
+ BEGIN
+  PERFORM public.pitacco_ifood_central_request(a,merchants[2]);
+  RAISE EXCEPTION 'Disabled integration accepted a request';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM<>'Integração ainda não liberada' THEN RAISE; END IF;
+ END;
+ ASSERT public.pitacco_ifood_linking_status() IS FALSE;
+ UPDATE pitacco_private.ifood_control SET merchant_linking=true WHERE singleton;
+ ASSERT public.pitacco_ifood_linking_status() IS TRUE;
+ ASSERT (SELECT count(*)=1 FROM pitacco_private.ifood_control WHERE singleton AND merchant_linking);
+ PERFORM set_config('request.jwt.claim.sub','',true);
+ RAISE NOTICE 'IFOOD_CONTROLE_LIBERACAO_CLONE_OK';
  INSERT INTO pitacco_private.ifood_merchants(merchant_id,store_id,test_only,enabled,credential)
  VALUES(merchants[1],a,false,true,NULL);
  connections:=pitacco_private.marketplace_import_ifood_v2(a);
