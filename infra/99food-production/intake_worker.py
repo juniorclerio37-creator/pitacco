@@ -8,6 +8,7 @@ import argparse
 import fcntl
 import hashlib
 import os
+import time
 from pathlib import Path
 from database_adapter import Database
 from inbox import Inbox
@@ -50,7 +51,13 @@ def process_order(row,inbox,db,reader,*,scope=LEGACY_SCOPE):
     if (row["app_id"],row["app_shop_id"],row["shop_id"])!=scope.provider_identity or row["event_type"]!="orderNew" or event["type"]!="orderNew" or exact_id(event["app_id"])!=scope.app_id or event["app_shop_id"]!=scope.app_shop_id or exact_id(event["data"]["order_id"])!=oid or event["timestamp"]!=row["provider_timestamp"]:
         raise ValueError("event_scope")
     # Recover safely after a crash between the database commit and inbox update.
-    if db.admitted(oid,request_id(oid,scope=scope)) is True:
+    try:
+        already=db.admitted(oid,request_id(oid,scope=scope))
+    except RuntimeError:
+        if scope==LEGACY_SCOPE:raise
+        inbox.defer_order(digest)
+        return {"status":"deferred"}
+    if already is True:
         result={"status":"duplicate"}
     else:
         try:
@@ -84,7 +91,15 @@ def process_order(row,inbox,db,reader,*,scope=LEGACY_SCOPE):
                     except ValueError:
                         # Distinguish malformed evidence from an uncertain write.
                         if attempted:raise RuntimeError("operational_admission_unconfirmed") from None
-                        raise
+                        # Optional or temporarily incomplete official detail
+                        # may be corrected on the next read. The signed event
+                        # is still bounded by the original recovery window.
+                        if row["provider_timestamp"]>=time.time()-86400:
+                            result={"status":"retry"}
+                        else:
+                            result={"status":"expired"}
+                    if result.get("reason")=="provider_detail_changed":
+                        result={"status":"retry"} if row["provider_timestamp"]>=time.time()-86400 else {"status":"expired"}
         except ValueError:
             # Unsupported/malformed provider detail requires review; a single
             # incompatible order must not block all later new orders.
@@ -95,6 +110,9 @@ def process_order(row,inbox,db,reader,*,scope=LEGACY_SCOPE):
             inbox.defer_order(digest)
             return {"status":"deferred"}
     status=result["status"]
+    if status=="retry":
+        inbox.defer_order(digest)
+        return {"status":"deferred"}
     if status in ("admitted","duplicate","review","expired"):
         if inbox.finish_order(digest,"done" if status in ("admitted","duplicate") else "review") is not True:
             raise RuntimeError("inbox_disposition_unconfirmed")
@@ -120,11 +138,14 @@ def run_round(inbox,db,reader,*,enabled=False,scope=LEGACY_SCOPE):
     if not enabled or db.admission_enabled() is not True:
         return {"status":"disabled"}
     results={}
-    for lane,work in (
+    lanes=(
         ("partner",lambda:reconcile_queue(inbox,db,reader,scope=scope)),
         ("cancel",lambda:reconcile(inbox,db,reader,scope=scope)),
         ("order",lambda:process_order(inbox.pending_order(),inbox,db,reader,scope=scope)),
-        ("recovery",lambda:recover_native(inbox,db,reader,scope=scope))):
+        ("recovery",lambda:recover_native(inbox,db,reader,scope=scope)))
+    if scope!=LEGACY_SCOPE:
+        lanes=(lanes[2],lanes[1],lanes[0],lanes[3])
+    for lane,work in lanes:
         try:results[lane]=work()["status"]
         except Exception:results[lane]="retry"
     if scope!=LEGACY_SCOPE:

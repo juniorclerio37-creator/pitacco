@@ -72,5 +72,62 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(self.inbox.counts()["pending"],1)
         self.assertEqual(cycle(self.inbox,db,Reader(),enabled=True)["status"],"empty")
 
+class ScopedIntakeRetryTests(unittest.TestCase):
+    def fixtures(self):
+        import json,hashlib
+        from test_multishop_admission import scope
+        from test_scoped_operational_admission import event
+        sc=scope(1);row=event(sc);e=json.loads(row["payload"])
+        e["timestamp"]=int(time.time());raw=json.dumps(e).encode()
+        row.update(payload=raw,provider_timestamp=e["timestamp"],body_sha256=hashlib.sha256(raw).hexdigest())
+        class Queue:
+            scope=sc
+            def __init__(self):self.deferred=[];self.finished=[]
+            def defer_order(self,d):self.deferred.append(d)
+            def finish_order(self,d,state):self.finished.append((d,state));return True
+        class Database:
+            scope=sc
+            def __init__(self):self.saved=False;self.writes=0
+            def admitted(self,*args):return self.saved
+            def operational_enabled(self):return True
+            def admit(self,*args):self.writes+=1
+            def admit_operational(self,*args):self.writes+=1
+        class ScopedReader:
+            scope=sc
+        return sc,row,Queue(),Database(),ScopedReader()
+
+    def test_temporary_operational_evidence_defers_without_commit(self):
+        from unittest.mock import patch
+        from intake_worker import process_order
+        sc,row,q,db,r=self.fixtures()
+        with patch("intake_worker.process_new_order",return_value={"status":"review"}), patch("intake_worker.process_operational",side_effect=ValueError("incomplete_detail")):
+            self.assertEqual(process_order(row,q,db,r,scope=sc),{"status":"deferred"})
+        self.assertEqual(q.deferred,[row["body_sha256"]])
+        self.assertEqual(q.finished,[])
+        self.assertEqual(db.writes,0)
+
+    def test_uncertain_commit_checks_dedup_before_retry(self):
+        from unittest.mock import patch
+        from intake_worker import process_order
+        sc,row,q,db,r=self.fixtures()
+        def unconfirmed(*args,**kwargs):
+            args[2]("synthetic");db.saved=True
+            raise RuntimeError("commit_response_lost")
+        with patch("intake_worker.process_new_order",return_value={"status":"review"}), patch("intake_worker.process_operational",side_effect=unconfirmed) as op:
+            self.assertEqual(process_order(row,q,db,r,scope=sc),{"status":"deferred"})
+            self.assertEqual(process_order(row,q,db,r,scope=sc),{"status":"duplicate"})
+        self.assertEqual(op.call_count,1)
+        self.assertEqual(db.writes,1)
+        self.assertEqual(q.finished,[(row["body_sha256"],"done")])
+
+    def test_original_content_conflict_stays_review(self):
+        from unittest.mock import patch
+        from intake_worker import process_order
+        sc,row,q,db,r=self.fixtures()
+        with patch("intake_worker.process_new_order",return_value={"status":"review"}), patch("intake_worker.process_operational",return_value={"status":"review","reason":"original_content_conflict"}):
+            self.assertEqual(process_order(row,q,db,r,scope=sc),{"status":"review"})
+        self.assertEqual(q.finished,[(row["body_sha256"],"review")])
+        self.assertEqual(q.deferred,[])
+
 if __name__=="__main__":
     unittest.main()

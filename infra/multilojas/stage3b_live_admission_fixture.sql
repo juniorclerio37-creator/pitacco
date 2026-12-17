@@ -70,10 +70,20 @@ begin
    exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_DISABLED' then raise;end if;end;
    update pitacco_private.marketplace_99food_runtime_v2 set operational_admission_enabled=true where connection_id=c;
   end if;
+  -- Stable finance is display evidence only, not collection authority.
+  r:=r||'{"subtotal":39.90,"discount":0,"total":null,"delivery_fee_customer":null,"payment":null,"amount_to_collect":null}'::jsonb;
+  begin
+   perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r||'{"subtotal":-1}'::jsonb);
+   raise exception 'Negative descriptive amount accepted';
+  exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_RECEIPT' then raise;end if;end;
+  begin
+   perform pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r||'{"amount_to_collect":39.90}'::jsonb);
+   raise exception 'Unverified collection accepted';
+  exception when raise_exception then if sqlerrm<>'99FOOD_OPERATIONAL_RECEIPT' then raise;end if;end;
   result:=pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r);
   assert result->>'status'='admitted';
   o:=(result->>'order_id')::uuid;
-  assert (select gross is null and fees is null and receipt->>'marketplace_connection_id'=c::text from public.orders where id=o);
+  assert (select gross is null and fees is null and receipt->>'marketplace_connection_id'=c::text and (receipt->>'subtotal')::numeric=39.90 and receipt->>'amount_to_collect' is null from public.orders where id=o);
   assert pitacco_private.marketplace_99food_admit_operational_v2(c,a,req,(md5('fixture-event:'||req::text)||md5('fixture-proof:'||req::text)),ts,r)->>'status'='duplicate';
   assert (select pitacco_private.commission_product_base_by_source('99food',receipt) is null from public.orders where id=o);
 

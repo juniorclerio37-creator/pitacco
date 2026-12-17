@@ -298,14 +298,25 @@ class ScopedAdmissionDatabase:
         if request!=expected_request(receipt.get("external_order_id"),scope=s):
             raise ValueError("request_scope")
         if operational:
-            # Preserve approved live-v4 transport behavior: never silently
-            # remove a real amount or a verified-payment assertion.
+            # Stable descriptive amounts are not collection or settlement
+            # authorization. The live-body overlay accepts the same bounded
+            # amounts, keeps gross/fees NULL and blocks commission.
+            import math
             receipt=dict(receipt)
-            for key in ("subtotal","discount","total","provider_merchant_rule_basis","delivery_fee_customer","courier_collection","provider_operational_payment_verified"):
+            for key in ("subtotal","discount","total","delivery_fee_customer","delivery_fee_discount","provider_service_fee"):
+                v=receipt.get(key)
+                if v is not None and (type(v) not in (int,float) or not 0<=v<=10**10
+                        or not math.isfinite(v) or not re.fullmatch(r"[0-9]{1,11}(?:\.[0-9]{1,2})?",str(v))):
+                    raise ValueError("invalid_descriptive_amount")
+            for key in ("provider_merchant_rule_basis","courier_collection","provider_operational_payment_verified"):
                 if key in receipt:
                     if receipt[key] is not None:
                         raise ValueError("unexpected_financial_assertion")
                     del receipt[key]
+            for key in ("payment","payment_online","payment_on_delivery","collect_on_delivery","amount_to_collect",
+                        "provider_platform_payment_on_delivery","provider_platform_store_collection","change_for"):
+                if receipt.get(key) is not None:
+                    raise ValueError("unexpected_payment_assertion")
         raw=json.dumps(receipt,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
         if not 0<len(raw)<=1048576:raise ValueError("invalid_receipt")
         payload=base64.b64encode(raw).decode("ascii")

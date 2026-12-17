@@ -45,3 +45,24 @@ class ScopedDatabaseTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             db.admit(s.store_id,request_id(ORDER,scope=s),"c"*64,1797157691,prepare_receipt(detail(s),ORDER,scope=s)["receipt"])
         self.assertEqual(len(t.calls),1)
+
+    def test_operational_receipt_descriptive_values_survive_transport(self):
+        import base64,json,re
+        from test_scoped_operational_admission import event,Reader
+        from scoped_operational_admission import process
+        for i in (1,2,3):
+            s=scope(i);t=Transport();db=ScopedAdmissionDatabase(s,t)
+            d=detail(s)
+            result=process(event(s),Reader(s,d,d),db.admit_operational,scope=s,now=lambda:1797157695)
+            self.assertEqual(result,{"status":"admitted"})
+            statement,private=t.calls[-1]
+            self.assertTrue(private)
+            encoded=re.search(r"\\bind .* '([A-Za-z0-9+/=]+)'",statement).group(1)
+            r=json.loads(base64.b64decode(encoded))
+            self.assertEqual(r["total"],34.5)
+            self.assertIsNone(r["amount_to_collect"])
+            for bad in ({"subtotal":-1},{"total":"34.50"},{"payment":"CASH"},{"amount_to_collect":34.5},{"provider_merchant_rule_basis":1}):
+                n=len(t.calls)
+                with self.assertRaises(ValueError):
+                    db.admit_operational(s.store_id,request_id(ORDER,scope=s),"a"*64,1797157691,dict(r,**bad))
+                self.assertEqual(len(t.calls),n)

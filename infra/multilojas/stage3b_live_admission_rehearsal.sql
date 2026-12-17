@@ -375,7 +375,19 @@ begin
   insert into pitacco_private.food99_operational_finance(order_id,store_id,provider_order_id,request_id,event_digest)
   values(new_order,p_store,oid,p_request,p_event_digest);
  else
-  if p_receipt ?| array['subtotal','discount','total','provider_merchant_rule_basis','delivery_fee_customer','courier_collection','provider_operational_payment_verified'] then raise exception '99FOOD_OPERATIONAL_RECEIPT';end if;
+  -- As in live v4, descriptive values may be present without authorizing
+  -- settlement; guard gross/fees and commission independently.
+  if p_receipt ?| array['provider_merchant_rule_basis','courier_collection','provider_operational_payment_verified']
+   or exists(select 1 from jsonb_each(p_receipt) x(k,v)
+      where k in ('subtotal','discount','total','delivery_fee_customer','delivery_fee_discount','provider_service_fee')
+      and case when v='null'::jsonb then false
+               when jsonb_typeof(v)='number' and v::text ~ '^[0-9]{1,11}([.][0-9]{1,2})?$'
+               then (v::text)::numeric>10000000000 else true end)
+   or exists(select 1 from jsonb_each(p_receipt) x(k,v)
+      where k in ('payment','payment_online','payment_on_delivery','collect_on_delivery','amount_to_collect',
+                  'provider_platform_payment_on_delivery','provider_platform_store_collection','change_for')
+      and v<>'null'::jsonb)
+  then raise exception '99FOOD_OPERATIONAL_RECEIPT';end if;
   insert into pitacco_private.marketplace_99food_operational_finance_v2(order_id,connection_id,store_id,provider_order_id,request_id,event_digest)
   values(new_order,p_connection,p_store,oid,p_request,p_event_digest);
   p_receipt:=p_receipt||jsonb_build_object('marketplace_connection_id',p_connection);
