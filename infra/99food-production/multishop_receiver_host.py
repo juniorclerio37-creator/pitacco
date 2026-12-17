@@ -10,9 +10,10 @@ from verify_event import ProductionShopRegistry,unique_object,invalid_constant
 from shop_scope import ShopScope,LEGACY_SCOPE
 from event_codec import EventCodec
 from inbox import Inbox
-from multishop_inbox import HybridInbox,MultiShopInboxRouter
+from multishop_inbox import MultiShopInboxRouter
+from multishop_registry_gate import CurrentRegistryInbox,registry
 
-def build_inbox(legacy,credentials,directory):
+def build_inbox(legacy,credentials,directory,*,lookup=None):
     if os.environ.get("PITACCO_99FOOD_MULTISHOP_RECEIVER_ENABLED")!="true":
         return legacy
     raw=(credentials/"pitacco-99food-multishop-registry").read_bytes()
@@ -30,4 +31,9 @@ def build_inbox(legacy,credentials,directory):
         if not 16<=len(secret)<=512:raise ValueError("secret_required")
         secrets[s.connection_id]=secret
         queues[s.connection_id]=Inbox(directory,codec=EventCodec(key),scope=s)
-    return HybridInbox(legacy,MultiShopInboxRouter(rows,queues,secrets.__getitem__))
+    # The static systemd credential controls which encrypted queues exist;
+    # the live local gate separately controls which may receive new events.
+    if lookup is None:
+        socket_path=Path("/run/pitacco-99food-multishop/registry.sock")
+        lookup=lambda:registry(socket_path)
+    return CurrentRegistryInbox(legacy,MultiShopInboxRouter(rows,queues,secrets.__getitem__),rows,lookup)
