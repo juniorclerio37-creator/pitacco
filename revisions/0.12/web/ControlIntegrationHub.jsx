@@ -8,6 +8,7 @@ import ControlMercadoPagoVault from './ControlMercadoPagoVault.jsx';
 import ControlPartnerInbox from './ControlPartnerInbox.jsx';
 import Control99EntregaVault from './Control99EntregaVault.jsx';
 import Control99FoodSandbox from './Control99FoodSandbox.jsx';
+import ControlMarketplaceDiagnostics from './ControlMarketplaceDiagnostics.jsx';
 import Control99EntregaInbox from './Control99EntregaInbox.jsx';
 import ControlIntegrationRelease from './ControlIntegrationRelease.jsx';
 import ControlIntegrationVisibility from './ControlIntegrationVisibility.jsx';
@@ -96,6 +97,7 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
     <div className="ih-model-note"><strong>{current.label}</strong><p>{current.detail}</p><span className={'ih-status ih-status-pill ih-'+current.tone}><i/>{current.status}</span></div>
     {step==='connect'&&<>
       <h3>Credenciais e conexão</h3>
+      {['ifood','99food'].includes(provider.id)&&<ControlMarketplaceDiagnostics key={provider.id} client={client} stores={stores} provider={provider.id}/>} 
       {current.type==='merchant'&&provider.id!=='mercado-pago'&&<p>As credenciais comerciais pertencem a cada lojista e são cadastradas na conta dele. Abaixo, utilize somente as ferramentas de homologação da plataforma.</p>}
       {provider.id==='mercado-pago'&&<ControlMercadoPagoVault client={client} onChanged={reloadSetup}/>}
       {provider.id==='99entrega'&&<Control99EntregaVault client={client} onChanged={reloadSetup}/>}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Reconcile independent account timers
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+Unit=pitacco-99food-multishop-scheduler.service
+
+[Install]
+WantedBy=timers.target

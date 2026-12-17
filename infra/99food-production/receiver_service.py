@@ -5,6 +5,7 @@ from pathlib import Path
 from event_codec import EventCodec
 from inbox import Inbox
 from receiver import Receiver
+from multishop_receiver_host import build_inbox
 
 def main():
     os.umask(0o077)
@@ -13,6 +14,7 @@ def main():
     relay=(credentials/"pitacco-99food-production-relay-key").read_text(encoding="ascii")
     codec=EventCodec((credentials/"pitacco-99food-production-inbox-key").read_bytes())
     inbox=Inbox(Path("/var/lib/pitacco-99food-production/inbox"),codec=codec)
+    inbox=build_inbox(inbox,credentials,Path("/var/lib/pitacco-99food-production/inbox"))
     enabled=os.environ.get("PITACCO_99FOOD_PRODUCTION_RECEIVER_ENABLED")=="true"
     cutover=int(os.environ["PITACCO_99FOOD_PRODUCTION_CUTOVER"]) if enabled else None
     if enabled and cutover<=0:raise ValueError("cutover_required")

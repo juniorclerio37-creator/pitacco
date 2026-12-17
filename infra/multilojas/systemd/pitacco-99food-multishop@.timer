@@ -1,0 +1,12 @@
+# Proposed, not installed or enabled by CI.
+[Unit]
+Description=Pitacco 99Food scoped worker (%i) timer
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=3s
+AccuracySec=1s
+Unit=pitacco-99food-multishop@%i.service
+
+[Install]
+WantedBy=timers.target

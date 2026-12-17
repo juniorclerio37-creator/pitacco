@@ -8,11 +8,14 @@ import time
 from plan_event import plan_event
 from project_order import CANCELLED, request_id
 from verify_event import decode_event, exact_id, reject_test_marker
+from shop_scope import LEGACY_SCOPE
 
 
-def reconcile(row, db, reader, *, enabled=False, clock=time.time):
+def reconcile(row, db, reader, *, enabled=False, clock=time.time, scope=LEGACY_SCOPE):
     if enabled is not True or db.admission_enabled() is not True:
         return {"status": "disabled"}
+    if any(getattr(x,"scope",LEGACY_SCOPE)!=scope for x in (db,reader)):
+        raise ValueError("adapter_scope")
     if row.get("event_type") != "orderCancel":
         return {"status": "unsupported"}
     event = decode_event(row["payload"])
@@ -25,7 +28,7 @@ def reconcile(row, db, reader, *, enabled=False, clock=time.time):
     # Validate integrity/scope and obtain fresh official detail. The callback
     # itself is never proof of cancellation, even when its signature is valid.
     started = clock()
-    plan = plan_event(row, reader)
+    plan = plan_event(row, reader,scope=scope)
     observed = clock()
     if not 0 <= observed - started <= 25:
         return {"status": "deferred"}
@@ -34,7 +37,7 @@ def reconcile(row, db, reader, *, enabled=False, clock=time.time):
         return {"status": "review"}
     if p["provider_status"] not in CANCELLED:
         return {"status": "deferred"}
-    rid = request_id(oid)
+    rid = request_id(oid,scope=scope)
     if db.admitted(oid, rid) is not True:
         return {"status": "deferred"}
     result = db.reconcile_cancel(oid, rid, p["provider_status"], int(observed))

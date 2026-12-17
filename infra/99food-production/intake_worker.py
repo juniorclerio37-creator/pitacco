@@ -8,11 +8,13 @@ import argparse
 import fcntl
 import hashlib
 import os
+import time
 from pathlib import Path
 from database_adapter import Database
 from inbox import Inbox
 from event_codec import host_codec
 from admission_worker import process_new_order
+from scoped_operational_admission import process as process_operational
 from cancel_reconciliation import reconcile
 from partner_reconciliation import reconcile_queue
 from native_recovery import recover as recover_native
@@ -21,19 +23,24 @@ from provider_reader import ProductionReader
 from token_reader import read_token
 from token_renewal_host import mutation_token
 from verify_event import APP_ID,APP_SHOP_ID,SHOP_ID,decode_event,exact_id
+from shop_scope import LEGACY_SCOPE
 
-def cycle(inbox,db,reader,*,enabled=False):
+def cycle(inbox,db,reader,*,enabled=False,scope=LEGACY_SCOPE):
+    if any(getattr(x,'scope',LEGACY_SCOPE)!=scope for x in (inbox,db,reader)):
+        raise ValueError('adapter_scope')
     if not enabled or db.admission_enabled() is not True:
         return {"status":"disabled"}
     row=inbox.pending_order()
     if row is None:
-        cancellation=reconcile(inbox,db,reader)
+        cancellation=reconcile(inbox,db,reader,scope=scope)
         if cancellation["status"]!="empty":
             return cancellation
-        return reconcile_queue(inbox,db,reader)
-    return process_order(row,inbox,db,reader)
+        return reconcile_queue(inbox,db,reader,scope=scope)
+    return process_order(row,inbox,db,reader,scope=scope)
 
-def process_order(row,inbox,db,reader):
+def process_order(row,inbox,db,reader,*,scope=LEGACY_SCOPE):
+    if any(getattr(x,'scope',LEGACY_SCOPE)!=scope for x in (inbox,db,reader)):
+        raise ValueError('adapter_scope')
     if row is None:return {"status":"empty"}
     raw=row["payload"]
     digest=row["body_sha256"]
@@ -41,14 +48,55 @@ def process_order(row,inbox,db,reader):
         raise ValueError("event_integrity")
     event=decode_event(raw)
     oid=exact_id(row["order_id"])
-    if (row["app_id"],row["app_shop_id"],row["shop_id"])!=(APP_ID,APP_SHOP_ID,SHOP_ID) or row["event_type"]!="orderNew" or event["type"]!="orderNew" or exact_id(event["app_id"])!=APP_ID or event["app_shop_id"]!=APP_SHOP_ID or exact_id(event["data"]["order_id"])!=oid or event["timestamp"]!=row["provider_timestamp"]:
+    if (row["app_id"],row["app_shop_id"],row["shop_id"])!=scope.provider_identity or row["event_type"]!="orderNew" or event["type"]!="orderNew" or exact_id(event["app_id"])!=scope.app_id or event["app_shop_id"]!=scope.app_shop_id or exact_id(event["data"]["order_id"])!=oid or event["timestamp"]!=row["provider_timestamp"]:
         raise ValueError("event_scope")
     # Recover safely after a crash between the database commit and inbox update.
-    if db.admitted(oid,request_id(oid)) is True:
+    try:
+        already=db.admitted(oid,request_id(oid,scope=scope))
+    except RuntimeError:
+        if scope==LEGACY_SCOPE:raise
+        inbox.defer_order(digest)
+        return {"status":"deferred"}
+    if already is True:
         result={"status":"duplicate"}
     else:
         try:
-            result=process_new_order(row,reader,db.admit,enabled=True)
+            # Existing verified-receipt path remains the default. If the
+            # scoped operational lane is enabled, incomplete finance must not
+            # prevent a valid order from entering the shared operation.
+            attempted=False
+            def tracked_admit(*args):
+                nonlocal attempted
+                attempted=True
+                return db.admit(*args)
+            try:
+                result=process_new_order(row,reader,tracked_admit if scope!=LEGACY_SCOPE else db.admit,enabled=True,scope=scope, recover_accepted=scope!=LEGACY_SCOPE)
+            except ValueError:
+                if scope==LEGACY_SCOPE:raise
+                if attempted:raise RuntimeError("admission_write_unconfirmed") from None
+                result={"status":"review"}
+            if result["status"] in ("review","expired") and scope!=LEGACY_SCOPE and db.operational_enabled() is True:
+                if attempted:raise RuntimeError("admission_write_unconfirmed")
+                # A concurrent worker may have committed since the first check.
+                if db.admitted(oid,request_id(oid,scope=scope)) is True:
+                    result={"status":"duplicate"}
+                else:
+                    attempted=False
+                    def tracked_operational(*args):
+                        nonlocal attempted
+                        attempted=True
+                        return db.admit_operational(*args)
+                    try:
+                        result=process_operational(row,reader,tracked_operational,scope=scope)
+                    except ValueError:
+                        # Distinguish malformed evidence from an uncertain write.
+                        if attempted:raise RuntimeError("operational_admission_unconfirmed") from None
+                        # Malformed or conflicting evidence must remain
+                        # reviewable. The bounded recovery lane, not a fresh
+                        # admission attempt, may revisit it later.
+                        raise
+                    if result.get("reason")=="provider_detail_changed":
+                        result={"status":"retry"} if row["provider_timestamp"]>=time.time()-86400 else {"status":"expired"}
         except ValueError:
             # Unsupported/malformed provider detail requires review; a single
             # incompatible order must not block all later new orders.
@@ -59,23 +107,47 @@ def process_order(row,inbox,db,reader):
             inbox.defer_order(digest)
             return {"status":"deferred"}
     status=result["status"]
+    if status=="retry":
+        inbox.defer_order(digest)
+        return {"status":"deferred"}
     if status in ("admitted","duplicate","review","expired"):
         if inbox.finish_order(digest,"done" if status in ("admitted","duplicate") else "review") is not True:
             raise RuntimeError("inbox_disposition_unconfirmed")
     return {"status":status}
 
-def run_round(inbox,db,reader,*,enabled=False):
+def recover_reviewed_order(inbox,db,reader,*,scope):
+    if scope==LEGACY_SCOPE or db.operational_enabled() is not True:return {"status":"disabled"}
+    row=inbox.claim_reviewed_order()
+    if row is None:return {"status":"empty"}
+    oid=exact_id(row["order_id"])
+    if db.admitted(oid,request_id(oid,scope=scope)) is True:
+        result={"status":"duplicate"}
+    else:
+        result=process_operational(row,reader,db.admit_operational,scope=scope)
+    if result["status"] in ("admitted","duplicate"):
+        if not inbox.finish_reviewed_order(row["body_sha256"]):raise RuntimeError("review_disposition_unconfirmed")
+    return result
+
+def run_round(inbox,db,reader,*,enabled=False,scope=LEGACY_SCOPE):
+    if any(getattr(x,'scope',LEGACY_SCOPE)!=scope for x in (inbox,db,reader)):
+        raise ValueError('adapter_scope')
     # Each lane gets a turn, even if new orders or cancellation events pile up.
     if not enabled or db.admission_enabled() is not True:
         return {"status":"disabled"}
     results={}
-    for lane,work in (
-        ("partner",lambda:reconcile_queue(inbox,db,reader)),
-        ("cancel",lambda:reconcile(inbox,db,reader)),
-        ("order",lambda:process_order(inbox.pending_order(),inbox,db,reader)),
-        ("recovery",lambda:recover_native(inbox,db,reader))):
+    lanes=(
+        ("partner",lambda:reconcile_queue(inbox,db,reader,scope=scope)),
+        ("cancel",lambda:reconcile(inbox,db,reader,scope=scope)),
+        ("order",lambda:process_order(inbox.pending_order(),inbox,db,reader,scope=scope)),
+        ("recovery",lambda:recover_native(inbox,db,reader,scope=scope)))
+    if scope!=LEGACY_SCOPE:
+        lanes=(lanes[2],lanes[1],lanes[0],lanes[3])
+    for lane,work in lanes:
         try:results[lane]=work()["status"]
         except Exception:results[lane]="retry"
+    if scope!=LEGACY_SCOPE:
+        try:results["review_recovery"]=recover_reviewed_order(inbox,db,reader,scope=scope)["status"]
+        except Exception:results["review_recovery"]="retry"
     return {"status":"round","lanes":results}
 
 def main():

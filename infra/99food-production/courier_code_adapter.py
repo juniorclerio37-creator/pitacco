@@ -5,9 +5,13 @@ import time
 import re
 from own_delivery_plan import VERIFY,DISPATCH,TRACK,valid_uuid
 from own_delivery_executor import execute_own_delivery,recover_own_delivery
+from shop_scope import LEGACY_SCOPE
 
 class CourierCodeAdapter:
-    def __init__(self,db,reader,writer,delivery,actor,clock=time.time,*,action="verify_code"):
+    def __init__(self,db,reader,writer,delivery,actor,clock=time.time,*,action="verify_code",scope=LEGACY_SCOPE):
+        self.scope=scope
+        if any(getattr(x,"scope",LEGACY_SCOPE)!=scope for x in (db,reader,writer)):
+            raise ValueError("adapter_scope")
         if action not in ("verify_code","dispatch","track"):raise ValueError("action")
         self.action=action
         if not valid_uuid(delivery) or not valid_uuid(actor):
@@ -21,11 +25,11 @@ class CourierCodeAdapter:
         self.oid=None
         self.observed=None
 
-    def scope(self,delivery,actor,action="verify_code"):
+    def matches_delivery(self,delivery,actor,action="verify_code"):
         return (delivery,actor,action)==(self.delivery,self.actor,self.action)
 
     def load(self,delivery,actor,action):
-        if not self.scope(delivery,actor,action):return None
+        if not self.matches_delivery(delivery,actor,action):return None
         if action=="verify_code":
             state=self.db.load_own_code(delivery,actor)
         else:
@@ -43,16 +47,26 @@ class CourierCodeAdapter:
                 c["provider_info"]={"courier_name":name,"courier_first_name":parts[0],
                     "courier_last_name":" ".join(parts[1:]),"courier_phone_code":"+55","courier_phone":phone}
         if isinstance(state,dict):
+            if self.scope!=LEGACY_SCOPE:
+                o=state.get("order",{})
+                if o.get("store_id")!=self.scope.store_id or o.get("receipt",{}).get("marketplace_connection_id")!=self.scope.connection_id:
+                    return None
             self.oid=state["order"]["receipt"]["external_order_id"]
         return state
 
     def recovery_context(self,delivery,actor):
-        if not self.scope(delivery,actor):return None
+        if not self.matches_delivery(delivery,actor):return None
         evidence=self.db.recover_own_code(delivery,actor)
         if isinstance(evidence,dict):
+            if self.scope!=LEGACY_SCOPE and (evidence.get("store_id")!=self.scope.store_id or evidence.get("connection_id")!=self.scope.connection_id):
+                raise ValueError("recovery_scope")
             self.oid=evidence["external_order_id"]
             self.reservation=evidence["id"]
         return evidence
+
+    def lifecycle(self,response,oid):
+        from scoped_lifecycle_projection import project_admitted_lifecycle
+        return project_admitted_lifecycle(response,oid,scope=self.scope,lookup=lambda order,rid:self.db.operational_lifecycle_identity(order,rid))
 
     def detail(self,oid):
         if self.oid is None or str(oid)!=str(self.oid):raise ValueError("order_scope")
@@ -61,14 +75,14 @@ class CourierCodeAdapter:
         return response
 
     def reserve(self,delivery,actor,action,expected):
-        if self.reservation is not None or not self.scope(delivery,actor,action):return None
+        if self.reservation is not None or not self.matches_delivery(delivery,actor,action):return None
         self.reservation=self.db.reserve_own(delivery,actor,action,expected)
         self.expected=expected
         return self.reservation
 
     def can_send(self,reservation,delivery,actor,action,expected):
         self.authorized_send=(valid_uuid(reservation) and reservation==self.reservation
-            and self.scope(delivery,actor,action) and expected==self.expected
+            and self.matches_delivery(delivery,actor,action) and expected==self.expected
             and not self.sent and self.db.can_send_own(reservation,delivery,actor,action,expected) is True)
         return self.authorized_send
 
@@ -88,7 +102,7 @@ class CourierCodeAdapter:
         return self.db.reject_own_code(reservation,expected,errno)
 
     def commit(self,reservation,delivery,actor,action,status):
-        if reservation!=self.reservation or not self.scope(delivery,actor,action) or self.observed is None:return False
+        if reservation!=self.reservation or not self.matches_delivery(delivery,actor,action) or self.observed is None:return False
         if action=="verify_code" and status==600:
             return self.db.commit_own_code(reservation,delivery,actor,status,self.observed)
         if action=="dispatch" and status in (400,500):
@@ -99,14 +113,14 @@ class CourierCodeAdapter:
         if self.action!="track" or reservation!=self.reservation or not self.sent:return False
         return self.db.commit_own_track(reservation)
 
-def courier_code(delivery,actor,db,reader,writer,*,enabled=False,code=None,clock=time.time):
+def courier_code(delivery,actor,db,reader,writer,*,enabled=False,code=None,clock=time.time,scope=LEGACY_SCOPE):
     if enabled is not True:return {"status":"disabled"}
-    adapter=CourierCodeAdapter(db,reader,writer,delivery,actor,clock)
+    adapter=CourierCodeAdapter(db,reader,writer,delivery,actor,clock,scope=scope)
     # Recovery comes before any new attempt. A pending or uncertain send
     # never becomes a second POST, even if the user enters another PIN.
     evidence=adapter.recovery_context(delivery,actor)
     if evidence is not None:
-        return recover_own_delivery(delivery,actor,adapter,enabled=True,clock=clock)
+        return recover_own_delivery(delivery,actor,adapter,enabled=True,clock=clock,scope=scope)
     if code is None:
         return {"status":"ready" if adapter.load(delivery,actor,"verify_code") else "blocked"}
-    return execute_own_delivery(delivery,actor,"verify_code",adapter,enabled=True,code=code,clock=clock)
+    return execute_own_delivery(delivery,actor,"verify_code",adapter,enabled=True,code=code,clock=clock,scope=scope)

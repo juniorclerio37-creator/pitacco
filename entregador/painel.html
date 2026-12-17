@@ -1692,6 +1692,7 @@ function card(d){
  }
  identity.append(top);const priority=deliveryPriorityLabel(d);if(priority)identity.append(element("small","compact-priority",priority));
  identity.append(element("span","compact-customer",d.customer_name||"Cliente"));
+ if(d.marketplace_brand)identity.append(element("small","compact-store","MARCA • "+d.marketplace_brand));
  if(permittedStores.size>1)identity.append(element("small","compact-store","LOJA • "+(d.store_name||"Loja de origem")));
  if(d.notes)identity.append(element("small","compact-note-flag","• Observações no detalhe"));
  const detailArrow=element("span","compact-detail-arrow","›");detailArrow.setAttribute("aria-hidden","true");
@@ -1946,7 +1947,7 @@ async function refreshSnapshot(){
  void refreshControlNotices();
  void reportControlNativeVersion();
  // Independent, RLS-protected reads run concurrently to shorten launch time.
- const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult,queueEligibleResult]=await Promise.all([
+ const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult,queueEligibleResult,marketplaceBrandResult]=await Promise.all([
   driver.myAllowedStores(),
   driver.myDeliveries([courier.id]),
   sb.rpc("pitacco_driver_card_badges"),
@@ -1958,6 +1959,7 @@ async function refreshSnapshot(){
   Promise.resolve(sb.rpc("pitacco_incident_whatsapp_contacts")).catch(()=>({error:true})),
   Promise.resolve(sb.rpc("pitacco_driver_store_arrival_snapshot")).catch(()=>({error:true})),
   Promise.resolve(sb.rpc("pitacco_driver_queue_return_eligible")).catch(()=>({error:true})),
+  Promise.resolve(sb.rpc("pitacco_driver_marketplace_brands_v2")).catch(()=>({error:true})),
   refreshOwnReturns()
  ]);
  incidentContacts.clear();if(!incidentContactResult?.error)for(const c of incidentContactResult?.data||[])incidentContacts.set(c.incident_id,c);
@@ -2004,8 +2006,9 @@ async function refreshSnapshot(){
  else if(pickupBackendMode!=="group")pickupBackendMode="unknown";
  queueReturnEligible=new Set(pickupBackendReady?queueEligibleResult.data.map(row=>row.delivery_id):[]);
  const storeArrivals=new Map(storeArrivalReady?storeArrivalResult.data.map(a=>[a.delivery_id,a.arrived_at]):[]);
+ const marketplaceBrands=new Map(!marketplaceBrandResult?.error&&Array.isArray(marketplaceBrandResult?.data)?marketplaceBrandResult.data.filter(x=>typeof x.brand_name==="string"&&["ifood","99food"].includes(x.provider)).map(x=>[x.delivery_id,x]):[]);
  const current=list.filter(d=>!["entregue","cancelada"].includes(d.status)&&!isNotificationDiagnostic(d))
-  .map(d=>({...d,store_arrived_at:storeArrivals.get(d.id)||null,store_name:permittedStores.get(d.store_id)||"Loja de origem"}));
+  .map(d=>({...d,store_arrived_at:storeArrivals.get(d.id)||null,store_name:permittedStores.get(d.store_id)||"Loja de origem",marketplace_brand:marketplaceBrands.get(d.id)?.provider===d.source?marketplaceBrands.get(d.id).brand_name:null}));
  $("active").textContent=String(splitCourierReturns(current,ownReturnRows).ordinary.length+splitCourierReturns(current,ownReturnRows).active.length);
  // Finished deliveries are never included in the raw private order list.
  announceAssignments(current,courier);

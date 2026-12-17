@@ -1,0 +1,15 @@
+[Unit]
+Description=Pitacco 99Food independent account timer coordinator
+After=docker.service pitacco-99food-multishop-manifest-sync.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/pitacco-99food-production/multishop
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PITACCO_99FOOD_MULTISHOP_SCHEDULER_ENABLED=false
+ExecStart=/usr/bin/python3 /opt/pitacco-99food-production/multishop/multishop_scheduler.py
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=90

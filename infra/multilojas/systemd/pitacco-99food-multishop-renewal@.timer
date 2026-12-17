@@ -1,0 +1,8 @@
+[Unit]
+Description=Pitacco 99Food account token renewal (%i)
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=35s
+AccuracySec=1s
+Unit=pitacco-99food-multishop@renewal:%i.service

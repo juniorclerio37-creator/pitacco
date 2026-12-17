@@ -150,10 +150,25 @@ console.log('PASS 99Food production admission disabled-by-default, exact payment
 console.log('PASS establishment directory metrics');
 console.log('PASS administrative plan change');
 console.log('PASS deployed Flex baseline before staff overlays');
+// #409 candidate rehearsal: do not install in any production or non-disposable
+// external database. The SQL fixture contains BEGIN/ROLLBACK and the exact schema.
+if(!process.env.DATABASE_URL||(process.env.GITHUB_ACTIONS==='true'&&process.env.DATABASE_URL==='postgres://postgres:isolated-ci-password@localhost:5432/postgres')){
+ const candidateDir=new URL('../../../infra/multilojas/',import.meta.url);
+ const schema=await fs.readFile(new URL('schema_candidate.sql',candidateDir),'utf8');
+ const fixture=await fs.readFile(new URL('schema_candidate_test.sql',candidateDir),'utf8');
+ const include=String.fromCharCode(92)+'ir schema_candidate.sql';
+ if(fixture.split(include).length!==2||!fixture.trimEnd().endsWith('rollback;'))throw Error('Invalid multilojas rehearsal wrapper');
+ await db.exec(fixture.replace(include,()=>schema));
+ await db.exec("do $multilojas_rollback$ begin assert to_regclass('pitacco_private.marketplace_99food_runtime_v2') is null; assert to_regclass('pitacco_private.marketplace_connections_v2') is null; assert to_regclass('pitacco_private.marketplace_brand_current_v2') is null; assert to_regclass('pitacco_private.marketplace_logo_assets_v2') is null; assert to_regclass('pitacco_private.marketplace_order_identity_v2') is null; assert to_regclass('pitacco_private.marketplace_brand_revisions_v2') is null; assert not exists(select 1 from storage.buckets where id='pitacco-marketplace-logos'); assert not exists(select 1 from pg_catalog.pg_policies where schemaname='storage' and policyname='marketplace_logos_no_direct_client_access_v2'); end $multilojas_rollback$;");
+ console.log('PASS #409 six slots, immutable brand revisions, logo scope and full rollback');
+}
+
 // Dedicated CI rehearsal: stop at the pre-staff schema for a schema-only clone.
 // This is a test harness switch, not a migration or production entry point.
 if(process.env.PITACCO_CI_STAFF_BASELINE_ONLY==='1'){
- await db.close();
+ const fingerprint=await db.exec(await fs.readFile(new URL('../../../infra/multilojas/production_fingerprint.sql',import.meta.url),'utf8'));
+console.log('MULTILOJAS_BASELINE_FINGERPRINT '+JSON.stringify(fingerprint.rows?.[0]?.inventory??fingerprint[0]?.rows?.[0]?.inventory??null));
+await db.close();
  console.log('PASS pre-staff baseline prepared for rollback rehearsal');
  process.exit(0);
 }
@@ -436,12 +451,48 @@ console.log('PASS 99Food legacy and verified-code completion, route closure and 
  await db.exec(await fs.readFile(new URL('../../../docs/sql/99food-production-own-completion.sql',import.meta.url),'utf8'));
  await db.exec(await fs.readFile(new URL('99food-production-own-completion.test.sql',fixtureDirectory),'utf8'));
  console.log('PASS 99Food production official PIN completion and route isolation');
+if(!process.env.DATABASE_URL||(process.env.GITHUB_ACTIONS==='true'&&process.env.DATABASE_URL==='postgres://postgres:isolated-ci-password@localhost:5432/postgres')){
+ const folder=new URL('../../../infra/multilojas/',import.meta.url);
+ const base=await fs.readFile(new URL('schema_candidate.sql',folder),'utf8');
+ const late=await fs.readFile(new URL('schema_candidate_own_completion.sql',folder),'utf8');
+ const test=await fs.readFile(new URL('schema_candidate_own_completion_test.sql',folder),'utf8');
+ await db.exec('begin;\n'+base+'\n'+late+'\n'+test+'\nrollback;');
+ console.log('PASS #409 scoped full-schema courier PIN completion and payment protection');
+ const operational=await fs.readFile(new URL('schema_candidate_operational_finance.sql',folder),'utf8');
+ const operationalTest=await fs.readFile(new URL('schema_candidate_operational_finance_test.sql',folder),'utf8');
+ await db.exec('begin;\n'+base+'\n'+operational+'\n'+operationalTest+'\nrollback;');
+ console.log('PASS #409 operational admission, isolated payment proof and final reconciliation');
+ const operationalOwn=await fs.readFile(new URL('schema_candidate_operational_own_test.sql',folder),'utf8');
+ await db.exec('begin;\n'+base+'\n'+late+'\n'+operational+'\n'+operationalTest+'\n'+operationalOwn+'\nrollback;');
+ console.log('PASS #409 unknown-finance own-fleet cash/Pix, physical PIN and final reconciliation');
+ const primaryGuard=await fs.readFile(new URL('schema_candidate_legacy_finance_fixture.sql',folder),'utf8');
+ const coexist=await fs.readFile(new URL('schema_candidate_finance_coexistence.sql',folder),'utf8');
+ const coexistTest=await fs.readFile(new URL('schema_candidate_finance_coexistence_test.sql',folder),'utf8');
+ await db.exec('begin;\n'+base+'\n'+late+'\n'+operational+'\n'+primaryGuard+'\n'+coexist+'\n'+operationalTest+'\n'+operationalOwn+'\n'+coexistTest+'\nrollback;');
+ console.log('PASS #409 legacy and scoped operational finance guards coexist');
+}
+
 // Exercise #399 only after the baseline and all existing regressions.
 // This runner provisions a disposable database; do not run against a live DB.
 await db.exec(await fs.readFile(new URL('courier-live-custody-baseline.sql',fixtureDirectory),'utf8'));
 await db.exec(await fs.readFile(new URL('../../../docs/sql/courier-pickup-group-and-queue-return-candidate.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('courier-pickup-group-full-schema.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS #399 full repository schema: real assignment, queue return, collection and batch departure');
+if(!process.env.DATABASE_URL||(process.env.GITHUB_ACTIONS==='true'&&process.env.DATABASE_URL==='postgres://postgres:isolated-ci-password@localhost:5432/postgres')){
+ const folder=new URL('../../../infra/multilojas/',import.meta.url);
+ const base=await fs.readFile(new URL('schema_candidate.sql',folder),'utf8');
+ const late=await fs.readFile(new URL('schema_candidate_own_completion.sql',folder),'utf8');
+ const gate=await fs.readFile(new URL('schema_candidate_queue.sql',folder),'utf8');
+ const test=await fs.readFile(new URL('schema_candidate_queue_test.sql',folder),'utf8');
+ await db.exec('begin;\n'+base+'\n'+late+'\n'+gate+'\n'+test+'\nrollback;');
+ console.log('PASS #409 actual cross-account grouping and pre-collection return to queue');
+ const preliminary=await db.exec(await fs.readFile(new URL('production_fingerprint.sql',folder),'utf8'));
+ console.log('MULTILOJAS_BASELINE_BEFORE_RETURN '+JSON.stringify(preliminary.rows?.[0]?.inventory??preliminary[0]?.rows?.[0]?.inventory??null));
+ const returned=await fs.readFile(new URL('schema_candidate_physical_return_test.sql',folder),'utf8');
+ await db.exec('begin;\n'+base+'\n'+late+'\n'+gate+'\n'+returned+'\nrollback;');
+ console.log('PASS #409 cross-account collected cancellation, physical return and no duplicate debit');
+}
+
 await db.exec(await fs.readFile(new URL('../../../docs/sql/courier-ready-own-orders-count-candidate.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('courier-ready-own-count-full-schema.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS #405 full-schema own-ready count, grouped orders and store authorization');

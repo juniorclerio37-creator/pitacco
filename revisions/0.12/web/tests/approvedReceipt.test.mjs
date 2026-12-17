@@ -147,3 +147,23 @@ test('native 99Food prints calculated basis without fabricating unknown customer
  assert.match(s,/NAO COBRAR NA ENTREGA/);
  assert.doesNotMatch(s,/^TOTAL:\s+R\$\s?0,00/m);
 });
+
+import {marketplaceReceiptIdentity} from '../approvedReceipt.mjs';
+test('multi-shop header uses saved brand, never current primary brand or contact',()=>{
+ const opts={storeName:'Marca Principal',whatsapp:'000000000',showWhatsapp:true,logoImage:{primary:true}};
+ for(const width of [58,80])for(const provider of ['ifood','99food']){
+  const receipt={source:provider,store_name:'Marca Principal',marketplace_connection_id:'secondary',marketplace_identity:{connection_id:'secondary',provider,name:'Marca Secundaria',logo_revision:'v1'},items:[]};
+  const job={receipt};
+  assert.match(approvedReceipt(job,width,opts),/Marca Secundaria/);
+  assert.doesNotMatch(approvedReceipt(job,width,opts),/Marca Principal|000000000/);
+  assert.equal(marketplaceReceiptIdentity(job,opts).logoImage,null);
+  const historical={...opts,marketplaceLogo:{connectionId:'secondary',revision:'v1',image:{historical:true}}};
+  assert.deepEqual(marketplaceReceiptIdentity(job,historical).logoImage,{historical:true});
+  for(const wrong of [{connectionId:'primary',revision:'v1',image:{}},{connectionId:'secondary',revision:'v2',image:{}}]){
+   assert.equal(marketplaceReceiptIdentity(job,{...opts,marketplaceLogo:wrong}).logoImage,null);
+  }
+  const wrongJob={receipt:{...receipt,marketplace_identity:{...receipt.marketplace_identity,connection_id:'other'}}};
+  assert.doesNotMatch(approvedReceipt(wrongJob,width,opts),/Marca Principal|Marca Secundaria|000000000/);
+  assert.match(approvedReceipt({receipt:{source:provider,items:[]}},width,opts),/Marca Principal/);
+ }
+});

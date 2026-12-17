@@ -49,6 +49,22 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(run(a)["status"],"review")
         self.assertEqual(a.calls.count("post"),1)
         self.assertNotIn("commit",a.calls)
+    def test_unreserved_pin_never_sent_on_all_accounts(self):
+        from test_multishop_admission import scope
+        from project_order import request_id
+        from test_project_order import ORDER
+        for i in (1,2,3):
+            s=scope(i);a=Adapter(500,600);a.scope=s
+            for node in ("order","delivery","courier"):a.state[node]["store_id"]=s.store_id
+            o=a.state["order"];o["request_id"]=request_id(ORDER,scope=s)
+            o["receipt"].update(marketplace_connection_id=s.connection_id, provider_app_id=s.app_id,
+                                provider_app_shop_id=s.app_shop_id,provider_shop_id=s.shop_id)
+            for response in a.responses:
+                response["data"]["order_info"]["shop"]={"shop_id":s.shop_id,"app_shop_id":s.app_shop_id}
+            a.reserved=True
+            self.assertEqual(run(a,"verify_code",code="0123",scope=s),{"status":"not_sent"})
+            self.assertNotIn("post",a.calls)
+            self.assertNotIn("0123",str(a.calls))
     def test_gate_revoked(self):
         a=Adapter();a.allowed=False
         self.assertEqual(run(a)["status"],"review")
@@ -93,3 +109,4 @@ class ExecutorTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+

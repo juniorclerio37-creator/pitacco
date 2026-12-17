@@ -11,6 +11,13 @@ export function kitchenReceiptRows(job){
  if(!r||typeof r!=='object')throw Error('Dados da cozinha indisponíveis');
  const number=first(r.external_order_number,r.marketplace_order_number,r.original_order_number,r.display_number,r.order_number,r.number,r.display_id,job.order_id?.slice(0,8));
  const rows=[{text:'COZINHA',kind:'title'},{text:'PEDIDO '+(number||'Sem número'),kind:'title'},{kind:'rule'}];
+ // Marketplace order numbers may repeat across accounts. Use only the
+ // immutable account identity captured with this order, never today's brand.
+ const identity=r.marketplace_identity,connection=r.marketplace_connection_id;
+ const provider=first(r.source,job.source,r.platform,r.marketplace,job.platform).toLowerCase();
+ if(['ifood','99food'].includes(provider)&&typeof connection==='string'&&connection&&identity?.connection_id===connection&&identity.provider===provider&&typeof identity.name==='string'&&clean(identity.name)){
+  rows.splice(1,0,{text:clean(identity.name),kind:'title'},{text:provider==='ifood'?'iFood':'99Food',kind:'title'});
+ }
  if(r.merchant_sale_mode==='mesa'&&clean(r.local_service_label))rows.splice(2,0,{text:(r.local_service_kind==='comanda'?'COMANDA: ':'MESA: ')+clean(r.local_service_label),kind:'title'});
  if(job.test===true)rows.unshift({text:'TESTE DE IMPRESSÃO',kind:'title'});
  function note(v,depth=0){const value=clean(v);if(value)rows.push({text:'Obs.: '+value,kind:'note',depth})}

@@ -5,25 +5,27 @@ The host adapter must implement shared locking, signed auth and atomic cache.
 """
 import time
 from provider_reader import token_value
-from verify_event import APP_ID,APP_SHOP_ID,SHOP_ID,exact_id
+from verify_event import exact_id
+from shop_scope import LEGACY_SCOPE
 
 MARGIN=600
 SETTLE=125
 GET_INTERVAL=31
 
-def validated(response,now):
+def validated(response,now,*,scope=LEGACY_SCOPE):
     if not isinstance(response,dict) or type(response.get("errno")) is not int or response["errno"]!=0:
         raise ValueError("token_response")
     d=response["data"]
-    if exact_id(d["app_id"])!=APP_ID or d["app_shop_id"]!=APP_SHOP_ID:
+    if exact_id(d["app_id"])!=scope.app_id or d["app_shop_id"]!=scope.app_shop_id:
         raise ValueError("token_scope")
     exp=d["token_expiration_time"]
     if type(exp) is not int or not now+30<exp<=253402300799:
         raise ValueError("token_expiry")
     return token_value(d["auth_token"]),exp
 
-def renew(adapter,*,enabled=False,clock=time.time):
+def renew(adapter,*,enabled=False,clock=time.time,scope=LEGACY_SCOPE):
     if enabled is not True:return {"status":"disabled"}
+    if getattr(adapter,"scope",LEGACY_SCOPE)!=scope:return {"status":"review"}
     # All calls, including cache inspection and commit, must be under the
     # same exclusive auth lease. No order action is issued by this module.
     with adapter.lease() as acquired:
@@ -47,11 +49,11 @@ def renew(adapter,*,enabled=False,clock=time.time):
             if response.get("errno")==10102:
                 candidate=None
             else:
-                candidate=validated(response,now)
+                candidate=validated(response,now,scope=scope)
             floor=max(expiry,intent["expiry"] if intent is not None else 0)
             if candidate is not None and (candidate[1]>floor or (intent is not None and expiry>intent['expiry'] and candidate[1]==expiry)):
                 token,exp=candidate
-                if adapter.verify_shop(token)!=SHOP_ID or adapter.commit(token,exp,intent) is not True:
+                if adapter.verify_shop(token)!=scope.shop_id or adapter.commit(token,exp,intent) is not True:
                     return {"status":"review"}
                 return {"status":"renewed","expiry":exp}
             if intent is not None:

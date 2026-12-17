@@ -1,0 +1,52 @@
+{
+  "source": "Operator-supplied VPS sha256sum inventory, 2026-12-16 12:59:51 -03; v4 directory, active execution path not yet verified because systemctl output was truncated",
+  "candidate_commit": "73522bdf4916a79224628296923e01b48ae5ba35",
+  "v4_path": "/opt/pitacco-99food-production/v4",
+  "loaded_units": 20,
+  "timers": 9,
+  "compared": {
+    "action_worker": [
+      "53a7fe090defc6983cbbbcadaf0a400f70a9b91899781cec4efddedecd1b23b9",
+      "fc780ad113b4edbc9fec95446a34613b887187e4be34b83b3574075689e37842"
+    ],
+    "intake_worker": [
+      "94b171e1d3e6510736db300616293d89fa89525ef9e6ed6c0c57fdc924671745",
+      "039efb4ee4df568b5110209a34953f741f1501e97301459adb4176485363074f"
+    ],
+    "admission_worker": [
+      "e202579dc87f653a11773dcddc47a3e99e1b0a72137641c92f4fc0e3610c9df5",
+      "67935b7c6c4582191849aa00b2ee417f2b909b7534eb43bdc4798cdc89ba044e"
+    ],
+    "own_delivery_executor": [
+      "0444137101f7ff570a2c78af55eee7ecd3280daffc715061633d77105d1f6314",
+      "76e0b9950fbce545d29e2f99660bb603198bb738fdb08ba9984c9655c2156a0c"
+    ],
+    "courier_api": [
+      "2dc4fcc3ba0cfd57e4a8b38f9607c518715ad73b392035538dd6ec6d233e02c3",
+      "90b909e820a3b20cf28a61ae5d22f91d0415dd7cd02185b8a7a2ba48763b6021"
+    ],
+    "provider_writer": [
+      "c0c1ede7220f28a9e2ab3b4505d73a3b8d4764337849831b6ae389154697c507",
+      "7ed3ae611f7d6756124f449181dfb8cbad4372e713801345acad3fb72c46d9d3"
+    ],
+    "project_order": [
+      "5f5f7a2f20237f5b1fcd0a1bcd462b7a34a99fe412bc766c48959accc18a7de7",
+      "a5c63fe2d115d403ea77cc7952dce7bc9c0e6cf6e3ca53f62e69fcbd84753f89"
+    ]
+  },
+  "comparison_format": [
+    "v4_sha256",
+    "candidate_utf8_sha256"
+  ],
+  "missing_at_candidate_path": [
+    "operational_admission",
+    "operational_receipt",
+    "direct_intake",
+    "direct_financial_evidence",
+    "official_completion_worker",
+    "external_stage_worker",
+    "unified_finance_host"
+  ],
+  "qualification": "Hash mismatch is not proof of functional regression; candidate text encoded UTF-8, source bytes/line endings and active service paths need confirmation. Missing same-name modules may have equivalents. No code export, provider calls or production changes. Require exact source review, isolated clone, six-account parity and rollback before publication.",
+  "publication_ready": false
+}

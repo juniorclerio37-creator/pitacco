@@ -1,0 +1,16 @@
+# Candidate only. Installation and the global opt-in are separate.
+[Unit]
+Description=Pitacco 99Food authorized account manifest synchronization
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/pitacco-99food-production/multishop
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PITACCO_99FOOD_MULTISHOP_MANIFEST_SYNC_ENABLED=false
+ExecStart=/usr/bin/python3 /opt/pitacco-99food-production/multishop/multishop_manifest_sync.py once
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=300

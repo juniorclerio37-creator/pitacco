@@ -1,0 +1,23 @@
+# Candidate only. Requires explicit operator configuration of the real
+# unprivileged receiver UID and root-owned group directory (0750).
+# Do not start or enable during release preparation.
+[Unit]
+Description=Pitacco 99Food private live registry gate
+After=docker.service
+Requires=docker.service
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/pitacco-99food-production/multishop
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PITACCO_99FOOD_MULTISHOP_GATE_ENABLED=false
+Environment=PITACCO_RECEIVER_UID=0
+ExecStart=/usr/bin/python3 /opt/pitacco-99food-production/multishop/multishop_registry_gate.py --socket /run/pitacco-99food-multishop/registry.sock --receiver-uid ${PITACCO_RECEIVER_UID}
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/run/pitacco-99food-multishop
+Restart=no
+[Install]
+WantedBy=multi-user.target

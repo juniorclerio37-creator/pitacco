@@ -13,3 +13,19 @@ test('kitchen receipt includes preparation only at either paper width',()=>{
   assert.match(approvedReceipt({...job,sector:'balcao'},width),/Voucher\s+Alelo/);
  }
 });
+
+
+test('shared kitchen distinguishes same-number orders by immutable account brand',()=>{
+ for(const width of [58,80]){
+  for(const provider of ['ifood','99food']){
+   const make=(id,name)=>({...job,receipt:{...job.receipt,source:provider,marketplace_connection_id:id,marketplace_identity:{connection_id:id,provider,name},store_name:'MARCA_PRINCIPAL'}});
+   const a=make('a','Marca Alfa'),b=make('b','Marca Beta');
+   const at=approvedReceipt(a,width,{storeName:'MARCA_ATUAL'}),bt=approvedReceipt(b,width);
+   assert.match(at,/Marca Alfa/);assert.match(bt,/Marca Beta/);
+   assert.match(at,/4587/);assert.match(bt,/4587/);
+   assert.doesNotMatch(at,/Marca Beta|MARCA_PRINCIPAL|MARCA_ATUAL|CLIENTE_PRIVADO|ENDERECO_PRIVADO|R\$/);
+   const wrong={...a,receipt:{...a.receipt,marketplace_identity:b.receipt.marketplace_identity}};
+   assert.doesNotMatch(approvedReceipt(wrong,width),/Marca Alfa|Marca Beta|MARCA_PRINCIPAL/);
+  }
+ }
+});

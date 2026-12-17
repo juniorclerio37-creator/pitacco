@@ -7,7 +7,8 @@ import hashlib
 import json
 import uuid
 
-from verify_event import APP_ID, APP_SHOP_ID, SHOP_ID, exact_id, reject_test_marker
+from verify_event import exact_id, reject_test_marker
+from shop_scope import LEGACY_SCOPE
 
 CANCELLED = frozenset((901,902,903,921,922,923,941,942,943,944,945,946,961,971,981))
 MODES = {(2,0):"own",(1,0):"platform",(0,1):"pickup"}
@@ -36,10 +37,10 @@ def field(data, info, key, required=True):
     return v
 
 
-def request_id(order_id):
+def request_id(order_id, *, scope=LEGACY_SCOPE):
     # Same deterministic UUID format as sandbox, with distinct environment.
-    payload=json.dumps(["pitacco","99food","production",APP_SHOP_ID,
-                        APP_ID,SHOP_ID,APP_SHOP_ID,exact_id(order_id)],
+    payload=json.dumps(["pitacco","99food","production",scope.store_id,
+                        scope.app_id,scope.shop_id,scope.app_shop_id,exact_id(order_id)],
                        separators=(",",":")).encode()
     bits=bytearray(hashlib.sha256(payload).digest()[:16])
     bits[6]=(bits[6]&15)|128
@@ -68,7 +69,7 @@ def item(value, depth=0):
             "modifiers":[item(x,depth+1) for x in subs]}
 
 
-def project(response, expected_order_id):
+def project(response, expected_order_id, *, scope=LEGACY_SCOPE):
     r=obj(response,"response")
     if type(r.get("errno")) is not int or r["errno"]!=0:
         raise ValueError("provider_error")
@@ -79,7 +80,7 @@ def project(response, expected_order_id):
     if order!=exact_id(expected_order_id):
         raise ValueError("order_scope")
     shop=obj(field(d,info,"shop"),"shop")
-    if exact_id(shop.get("shop_id"))!=SHOP_ID or shop.get("app_shop_id")!=APP_SHOP_ID:
+    if exact_id(shop.get("shop_id"))!=scope.shop_id or shop.get("app_shop_id")!=scope.app_shop_id:
         raise ValueError("shop_scope")
     if field(d,info,"country")!="BR":
         raise ValueError("country_scope")
@@ -147,7 +148,7 @@ def project(response, expected_order_id):
                 integer(p.get(k),k)
     return {"environment":"production","order_id":order,
             "order_index":integer(field(d,info,"order_index"),"order_index",1),
-            "request_id":request_id(order),"provider_status":status,
+            "request_id":request_id(order,scope=scope),"provider_status":status,
             "terminal":status==600 or status in CANCELLED,"mode":mode,
             "logistics":"loja" if mode=="own" else "marketplace" if mode=="platform" else "retirada",
             "logistics_provider":"99food" if mode=="platform" else None,
