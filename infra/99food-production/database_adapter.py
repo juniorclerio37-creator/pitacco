@@ -393,8 +393,17 @@ class ScopedActionDatabase(ScopedAdmissionDatabase):
           ORDER BY j.acknowledged_at,j.id LIMIT 500
         ) q""")
 
-    def next_action(self):
-        return self.transport.query("SELECT coalesce(pitacco_private.marketplace_99food_next_action_v2("+self._scope_args()+"),'null'::jsonb)")
+    def _query_scoped_expression(self,expression):
+        return self.transport.query("SELECT coalesce(to_jsonb("+expression+"),'null'::jsonb)")
+
+    def next_action(self,exclude=()):
+        if not isinstance(exclude,(tuple,list)) or len(exclude)>4:raise ValueError("invalid_exclusions")
+        excluded=" AND q.id NOT IN ("+",".join(uid(x) for x in exclude)+")" if exclude else ""
+        # Retain v4's retry ordering, retry timestamp and action filters.
+        return self._query_scoped_expression("(SELECT jsonb_build_object('id',q.id,'action',q.action,'automatic',q.actor_id IS NULL,'reason_id',q.reason_id,'reason',q.reason,'local',jsonb_build_object('id',o.id,'store_id',o.store_id,'source',o.source,'request_id',o.request_id,'status',o.status,'preparation_status',o.preparation_status,'receipt',jsonb_build_object('external_order_id',o.receipt->'external_order_id','environment',o.receipt->'environment','provider_app_id',o.receipt->'provider_app_id','provider_shop_id',o.receipt->'provider_shop_id','provider_app_shop_id',o.receipt->'provider_app_shop_id','is_test',o.receipt->'is_test','test',o.receipt->'test','provider_sandbox',o.receipt->'provider_sandbox','logistics',o.receipt->'logistics','provider_status',o.receipt->'provider_status','marketplace_connection_id',o.receipt->'marketplace_connection_id'))) FROM pitacco_private.food99_production_actions q JOIN public.orders o ON o.id=q.order_id AND o.store_id=q.store_id WHERE q.store_id='"+self.scope.store_id+"'::uuid AND q.state='queued' AND q.action IN ('confirm','ready','cancel') AND (q.preflight_retry_at IS NULL OR q.preflight_retry_at<=clock_timestamp()) AND pitacco_private.marketplace_99food_action_can_send_v2(q.id,"+self._scope_args()+",false)"+excluded+" ORDER BY CASE WHEN q.action='confirm' THEN 0 ELSE 1 END,CASE WHEN q.preflight_retry_at IS NULL THEN 0 ELSE 1 END,q.created_at,q.id LIMIT 1)")
+    def defer_preflight(self,id):
+        uid(id)
+        return self._query_scoped_expression("CASE WHEN pitacco_private.marketplace_99food_action_bound_v2('"+id+"'::uuid,"+self._scope_args()+") THEN pitacco_private.food99_defer_preflight('"+id+"'::uuid) ELSE false END") is True
 
     def enqueue_auto(self):
         return self.transport.query("SELECT coalesce(pitacco_private.marketplace_99food_enqueue_auto_v2("+self._scope_args()+"),'null'::jsonb)")
