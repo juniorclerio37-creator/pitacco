@@ -16,6 +16,7 @@ import MerchantUberSetup from './MerchantUberSetup.jsx';
 import ControlDeliveryHomologation from './ControlDeliveryHomologation.jsx';
 import IfoodShippingTest from './IfoodShippingTest.jsx';
 import IfoodConnections from './IfoodConnections.jsx';
+import Owner99FoodRequests from './Owner99FoodRequests.jsx';
 import './integration-hub.css';
 
 export default function ControlIntegrationHub({client,children,stores=[]}){
@@ -49,8 +50,8 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
  const visible=filterIntegrations(query,group).filter(p=>statusFilter==='all'||(statusFilter==='released'?card(p).released:statusFilter==='pending'?card(p).tone==='warning':card(p).tone==='neutral'));
  const provider=integrationCatalog.find(p=>p.id===selected),current=provider?card(provider):null;
  const hasRelease=provider&&['99food','keeta','ifood-shipping','99entrega','uber-direct','lalamove','pagbank','mercado-pago','infinitepay','whatsapp'].includes(provider.id);
- const steps=[['connect','Credenciais'],['webhook','Webhook'],['validate','Testes'],...(hasRelease?[['release','Liberação']]:[])];
- function openProvider(p){setSandboxStore('');setStep('connect');setSelected(p.id)}
+ const steps=[...(provider?.id==='99food'?[['requests','Solicitações']]:[]),['connect','Credenciais'],['webhook','Webhook'],['validate','Testes'],...(hasRelease?[['release','Liberação']]:[])];
+ function openProvider(p){setSandboxStore('');setStep(p.id==='99food'?'requests':'connect');setSelected(p.id)}
  function changeStep(next){setStep(next);dialogBodyRef.current?.scrollTo({top:0})}
  const reloadSetup=()=>setRefresh(n=>n+1);
  const tools=React.Children.toArray(children);
@@ -94,6 +95,7 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
    <div className="ih-step-nav" aria-label="Etapas da integração">{steps.map(([id,label])=><button key={id} type="button" aria-pressed={step===id} onClick={()=>changeStep(id)}>{label}</button>)}</div>
    <div className="ih-dialog-body" ref={dialogBodyRef}>
     <div className="ih-model-note"><strong>{current.label}</strong><p>{current.detail}</p><span className={'ih-status ih-status-pill ih-'+current.tone}><i/>{current.status}</span></div>
+    {step==='requests'&&provider.id==='99food'&&<Owner99FoodRequests client={client} stores={stores}/>}
     {step==='connect'&&<>
       <h3>Credenciais e conexão</h3>
       {current.type==='merchant'&&provider.id!=='mercado-pago'&&<p>As credenciais comerciais pertencem a cada lojista e são cadastradas na conta dele. Abaixo, utilize somente as ferramentas de homologação da plataforma.</p>}
