@@ -588,6 +588,42 @@ class ScopedOperationsDatabase(ScopedActionDatabase):
         return self.transport.query("SELECT coalesce((SELECT jsonb_build_object('authorized',true,'admitted',true,'custody_confirmed',true,'return_active',false,'dispatch_confirmed',EXISTS(SELECT 1 FROM pitacco_private.food99_production_own_journal j WHERE j.order_id=o.id AND j.delivery_id=d.id AND j.courier_id=d.courier_id AND j.action='dispatch' AND j.state='committed'), 'ready_after_departure',pitacco_private.food99_prod_ready_departed(d.id,c.user_id),'arrival_confirmed',true,'order',jsonb_build_object('id',o.id,'store_id',o.store_id,'source',o.source,'status',o.status,'preparation_status',o.preparation_status,'request_id',o.request_id,'receipt',jsonb_build_object('external_order_id',o.receipt->'external_order_id','marketplace_connection_id',o.receipt->'marketplace_connection_id','provider_status',o.receipt->'provider_status','environment',o.receipt->'environment','provider_app_id',o.receipt->'provider_app_id','provider_shop_id',o.receipt->'provider_shop_id','provider_app_shop_id',o.receipt->'provider_app_shop_id','is_test',o.receipt->'is_test','test',o.receipt->'test','provider_sandbox',o.receipt->'provider_sandbox','logistics',o.receipt->'logistics')),'delivery',jsonb_build_object('id',d.id,'store_id',d.store_id,'order_id',d.order_id,'courier_id',d.courier_id,'source',d.source,'logistics_provider',d.logistics_provider,'status',d.status,'collected_at',d.collected_at,'arrived_at',d.arrived_at,'requires_delivery_code',d.requires_delivery_code,'delivery_code_verified_at',d.delivery_code_verified_at),'courier',jsonb_build_object('id',c.id,'store_id',c.store_id,'active',c.active,'fleet_type',c.fleet_type)) FROM public.deliveries d JOIN public.orders o ON o.id=d.order_id AND o.store_id=d.store_id JOIN public.couriers c ON c.id=d.courier_id WHERE d.id="+uid(delivery)+" AND c.user_id="+uid(actor)+" AND d.store_id="+uid(self.scope.store_id)+" AND o.receipt->>'marketplace_connection_id'="+uid(self.scope.connection_id)+"::text AND pitacco_private.marketplace_99food_persisted_scope_v2(o.id,o.store_id) AND pitacco_private.food99_prod_own_eligible(d.id,c.user_id,'verify_code',CASE WHEN o.receipt->'provider_status'='400'::jsonb THEN 400 WHEN o.receipt->'provider_status'='500'::jsonb THEN 500 ELSE NULL END) IS TRUE),'null'::jsonb)")
 
 
+    def external_completion_candidates(self):
+        # Official evidence can close a locally active delivery without
+        # inventing a PIN or recording a payment. Match v4's own-fleet
+        # eligibility and leave any physical return to its own workflow.
+        return self.transport.query("""SELECT coalesce(jsonb_agg(row_to_json(q)),'[]'::jsonb) FROM (
+          SELECT a.provider_order_id AS oid,a.request_id AS rid,d.id AS delivery_id,
+            o.receipt->>'external_order_number' AS number
+          FROM public.deliveries d
+          JOIN public.orders o ON o.id=d.order_id AND o.store_id=d.store_id
+          JOIN pitacco_private.food99_production_admissions a ON a.order_id=o.id AND a.store_id=o.store_id
+            AND a.request_id=o.request_id AND a.provider_order_id=o.receipt->>'external_order_id'
+          WHERE o.store_id="""+uid(self.scope.store_id)+"""
+          AND o.receipt->>'marketplace_connection_id'="""+uid(self.scope.connection_id)+"""::text
+          AND pitacco_private.marketplace_99food_persisted_scope_v2(o.id,o.store_id)
+          AND pitacco_private.marketplace_99food_resolve_order_v2(o.id,o.store_id)->>'connection_id'="""+uid(self.scope.connection_id)+"""::text
+          AND o.source='99food' AND o.status='accepted' AND o.preparation_status IN ('ready','completed')
+          AND o.receipt->>'environment'='production' AND o.receipt->>'logistics'='loja'
+          AND o.receipt->'is_test'='false'::jsonb AND o.receipt->'test'='false'::jsonb AND o.receipt->'provider_sandbox'='false'::jsonb
+          AND d.source='99food' AND d.logistics_provider='loja'
+          AND ((d.status='retirada' AND d.collected_at IS NOT NULL AND d.courier_id IS NOT NULL
+            AND EXISTS(SELECT 1 FROM public.couriers c WHERE c.id=d.courier_id AND c.store_id=o.store_id AND c.fleet_type='propria'))
+            OR (d.status='pendente' AND d.courier_id IS NULL AND d.collected_at IS NULL AND d.batch_id IS NULL
+            AND d.created_at<now()-interval '2 minutes'))
+          AND NOT EXISTS(SELECT 1 FROM pitacco_private.own_delivery_returns r WHERE r.delivery_id=d.id)
+          ORDER BY d.created_at,d.id LIMIT 500
+        ) q""")
+
+    def reconcile_external_completion(self,delivery,oid,rid,status,observed):
+        from verify_event import exact_id
+        from project_order import request_id
+        oid=exact_id(oid)
+        if rid!=request_id(oid,scope=self.scope) or type(status) is not int or status!=600 or type(observed) is not int or not 0<observed<=253402300799:
+            raise ValueError("external_completion_evidence")
+        return self.transport.query("SELECT to_jsonb(pitacco_private.marketplace_99food_reconcile_external_completion_v2("
+            +self._scope_args()+","+uid(delivery)+",'"+oid+"',600,"+str(observed)+"))")
+
     def acknowledged_own_candidates(self):
         # Only already acknowledged PINs; no uncertain send or external
         # completion may bypass local custody/payment checks.
