@@ -96,11 +96,11 @@ class ScopedIntakeRetryTests(unittest.TestCase):
             scope=sc
         return sc,row,Queue(),Database(),ScopedReader()
 
-    def test_temporary_operational_evidence_defers_without_commit(self):
+    def test_temporarily_changed_official_detail_defers_without_commit(self):
         from unittest.mock import patch
         from intake_worker import process_order
         sc,row,q,db,r=self.fixtures()
-        with patch("intake_worker.process_new_order",return_value={"status":"review"}), patch("intake_worker.process_operational",side_effect=ValueError("incomplete_detail")):
+        with patch("intake_worker.process_new_order",return_value={"status":"review"}), patch("intake_worker.process_operational",return_value={"status":"review","reason":"provider_detail_changed"}):
             self.assertEqual(process_order(row,q,db,r,scope=sc),{"status":"deferred"})
         self.assertEqual(q.deferred,[row["body_sha256"]])
         self.assertEqual(q.finished,[])

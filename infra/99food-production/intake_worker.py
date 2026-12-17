@@ -91,13 +91,10 @@ def process_order(row,inbox,db,reader,*,scope=LEGACY_SCOPE):
                     except ValueError:
                         # Distinguish malformed evidence from an uncertain write.
                         if attempted:raise RuntimeError("operational_admission_unconfirmed") from None
-                        # Optional or temporarily incomplete official detail
-                        # may be corrected on the next read. The signed event
-                        # is still bounded by the original recovery window.
-                        if row["provider_timestamp"]>=time.time()-86400:
-                            result={"status":"retry"}
-                        else:
-                            result={"status":"expired"}
+                        # Malformed or conflicting evidence must remain
+                        # reviewable. The bounded recovery lane, not a fresh
+                        # admission attempt, may revisit it later.
+                        raise
                     if result.get("reason")=="provider_detail_changed":
                         result={"status":"retry"} if row["provider_timestamp"]>=time.time()-86400 else {"status":"expired"}
         except ValueError:
