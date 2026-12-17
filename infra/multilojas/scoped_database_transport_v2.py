@@ -123,6 +123,15 @@ class ScopedDatabase:
         uid(id)
         if type(status) is not int or status not in (200,400,500):raise ValueError("invalid_status")
         return self._query("pitacco_private.marketplace_99food_action_commit_v2('"+id+"'::uuid,"+self._args()+","+str(status)+")") is True
+    def next_action(self,exclude=()):
+        if not isinstance(exclude,(tuple,list)) or len(exclude)>4:raise ValueError("invalid_exclusions")
+        if not self.registry_matches():return None
+        excluded=" AND q.id NOT IN ("+",".join("'"+uid(x)+"'::uuid" for x in exclude)+")" if exclude else ""
+        # Retain v4's retry ordering, retry timestamp and action filters.
+        return self._query("(SELECT jsonb_build_object('id',q.id,'action',q.action,'automatic',q.actor_id IS NULL,'reason_id',q.reason_id,'reason',q.reason,'local',jsonb_build_object('id',o.id,'store_id',o.store_id,'source',o.source,'request_id',o.request_id,'status',o.status,'preparation_status',o.preparation_status,'receipt',jsonb_build_object('external_order_id',o.receipt->'external_order_id','environment',o.receipt->'environment','provider_app_id',o.receipt->'provider_app_id','provider_shop_id',o.receipt->'provider_shop_id','provider_app_shop_id',o.receipt->'provider_app_shop_id','is_test',o.receipt->'is_test','test',o.receipt->'test','provider_sandbox',o.receipt->'provider_sandbox','logistics',o.receipt->'logistics','provider_status',o.receipt->'provider_status','marketplace_connection_id',o.receipt->'marketplace_connection_id'))) FROM pitacco_private.food99_production_actions q JOIN public.orders o ON o.id=q.order_id AND o.store_id=q.store_id WHERE q.store_id='"+self.scope.store_id+"'::uuid AND q.state='queued' AND q.action IN ('confirm','ready','cancel') AND (q.preflight_retry_at IS NULL OR q.preflight_retry_at<=clock_timestamp()) AND pitacco_private.marketplace_99food_action_can_send_v2(q.id,"+self._args()+",false)"+excluded+" ORDER BY CASE WHEN q.action='confirm' THEN 0 ELSE 1 END,CASE WHEN q.preflight_retry_at IS NULL THEN 0 ELSE 1 END,q.created_at,q.id LIMIT 1)")
+    def defer_preflight(self,id):
+        uid(id)
+        return self._query("CASE WHEN pitacco_private.marketplace_99food_action_bound_v2('"+id+"'::uuid,"+self._args()+") THEN pitacco_private.food99_defer_preflight('"+id+"'::uuid) ELSE false END") is True
     def reconcile_cancel(self,oid,request,status,observed):
         provider_id(oid);uid(request)
         if type(status) is not int or status not in (901,902,903,921,922,923,941,942,943,944,945,946,961,971,981) or type(observed) is not int or not 0<observed<=253402300799:
