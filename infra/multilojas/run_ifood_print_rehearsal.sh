@@ -5,7 +5,7 @@ set -Eeuo pipefail
 umask 077
 BASE=/root/pitacco-multilojas-qbF6C8
 REPO=juniorclerio37-creator/pitacco
-REV=dff597a1634ea5cda3a46392ae7318b5bcc2bfbc
+REV=cdd6837042bd53df847ac90f93295f90bae4ab19
 HOST=/opt/pitacco-99food-production/v4
 test -s "$BASE/roles-v3.sql"
 test -s "$BASE/catalogo.sql"
@@ -39,7 +39,7 @@ fetch stage3b_live_admission_rehearsal.sql f4f59fb3d6fca89ef43c0f76bdcccf8237637
 fetch stage3b_live_finance_rehearsal.sql 77e6c8f5820a81e7421ac574efd6ad690a9423c4
 fetch stage3b_live_cancel_auto_rehearsal.sql 49fcf7cfd56a7dceda2b12b077b38cbe372b2b8f
 fetch stage3c_live_ifood_print_rehearsal.sql 960759cc9b2213c10981f65567454378efb0b986
-fetch stage3c_live_ifood_fixture.sql b8ae50fa7c01df64770b18b94bf75032ea96d27e
+fetch stage3c_live_ifood_fixture.sql 80359d5777dc772698499cad29c52bfa4b25614f
 fetch stage3c_live_print_fixture.sql 005f8f686df432624ee58ac8b2e9f089ebd91a2f
 echo "PACOTES_IFOOD_IMPRESSAO_VERIFICADOS"
 FASE=CLONE
@@ -84,7 +84,7 @@ run_sql(){
  local log="$label.log"
  echo "=== $label ==="
  if { echo "BEGIN;"; echo "SET LOCAL pitacco.multilojas_rehearsal='isolated';"; cat "$file"; echo "ROLLBACK;"; } | db > "$log" 2>&1; then
-  grep -E 'CONTA_|ADMISSIONS_OK|SCENARIOS_OK|ROLLBACK' "$log" || true
+  grep -E 'CONTA_|IFOOD_CONTROLE_LIBERACAO_CLONE_OK|ADMISSIONS_OK|SCENARIOS_OK|ROLLBACK' "$log" || true
   echo "$label: APROVADO"
  else
   grep -E 'NOTICE:|ERROR:|CONTEXT:|DETAIL:' "$log" | tail -n 20 || true
