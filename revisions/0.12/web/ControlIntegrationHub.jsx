@@ -16,10 +16,13 @@ import MerchantUberSetup from './MerchantUberSetup.jsx';
 import ControlDeliveryHomologation from './ControlDeliveryHomologation.jsx';
 import IfoodShippingTest from './IfoodShippingTest.jsx';
 import IfoodConnections from './IfoodConnections.jsx';
+import OwnerIfoodCentralRequests from './OwnerIfoodCentralRequests.jsx';
+import Owner99FoodRequests from './Owner99FoodRequests.jsx';
 import './integration-hub.css';
 
 export default function ControlIntegrationHub({client,children,stores=[]}){
  const [sandboxStore,setSandboxStore]=useState('');
+ const [pendingRequests,setPendingRequests]=useState({ifood:null,'99food':null});
  const [step,setStep]=useState('connect'),[statusFilter,setStatusFilter]=useState('all');
  const dialogRef=useRef(null),dialogBodyRef=useRef(null);
  const closeProvider=()=>{setSelected(null);setSandboxStore('')};
@@ -45,12 +48,23 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
   };
   void run();return()=>{alive=false};
  },[client,refresh]);
+ useEffect(()=>{
+  let live=true,running=false;
+  async function load(){if(running)return;running=true;
+   const count=async(name,predicate)=>{try{const r=await client.rpc(name);return !r.error&&Array.isArray(r.data)?r.data.filter(predicate).length:null}catch{return null}};
+   try{const [ifood,food99]=await Promise.all([
+    count('pitacco_owner_ifood_central_requests',r=>r.state==='pending'),
+    count('pitacco_owner_99food_requests_v2',r=>r.state==='pending'&&(!r.review_state||r.review_state==='pending'))
+   ]);if(live)setPendingRequests({ifood,'99food':food99})}finally{running=false}
+  }
+  void load();const timer=setInterval(load,15000);return()=>{live=false;clearInterval(timer)};
+ },[client,refresh,selected]);
  const card=p=>integrationCardState(p,releaseRows.find(r=>r.provider===p.id),vaultRows[p.id],linking);
  const visible=filterIntegrations(query,group).filter(p=>statusFilter==='all'||(statusFilter==='released'?card(p).released:statusFilter==='pending'?card(p).tone==='warning':card(p).tone==='neutral'));
  const provider=integrationCatalog.find(p=>p.id===selected),current=provider?card(provider):null;
  const hasRelease=provider&&['99food','keeta','ifood-shipping','99entrega','uber-direct','lalamove','pagbank','mercado-pago','infinitepay','whatsapp'].includes(provider.id);
- const steps=[['connect','Credenciais'],['webhook','Webhook'],['validate','Testes'],...(hasRelease?[['release','Liberação']]:[])];
- function openProvider(p){setSandboxStore('');setStep('connect');setSelected(p.id)}
+ const steps=[...(['ifood','99food'].includes(provider?.id)?[['requests','Solicitações']]:[]),['connect','Credenciais'],['webhook','Webhook'],['validate','Testes'],...(hasRelease?[['release','Liberação']]:[])];
+ function openProvider(p){setSandboxStore('');setStep(['ifood','99food'].includes(p.id)?'requests':'connect');setSelected(p.id)}
  function changeStep(next){setStep(next);dialogBodyRef.current?.scrollTo({top:0})}
  const reloadSetup=()=>setRefresh(n=>n+1);
  const tools=React.Children.toArray(children);
@@ -74,6 +88,9 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
    <article><ShieldCheck size={19}/><div><small>Liberações confirmadas</small><strong>{integrationCatalog.filter(p=>card(p).released).length}</strong></div></article>
    <article><FlaskConical size={19}/><div><small>Pendências verificadas</small><strong>{integrationCatalog.filter(p=>card(p).tone==='warning').length}</strong></div></article>
   </div>
+  <section className="ih-request-shortcuts" aria-label="Solicitações de lojas">
+   {['ifood','99food'].map(id=><button type="button" key={id} className="secondary ih-request-shortcut" onClick={()=>openProvider(integrationCatalog.find(p=>p.id===id))}><span>{id==='ifood'?'iFood':'99Food'} · Solicitações</span><strong>{pendingRequests[id]===null?'Não consultado':pendingRequests[id]+' em análise'}</strong><ArrowRight size={16}/></button>)}
+  </section>
   {error&&<p role="status" className="ih-info"><Info size={16}/> Não foi possível consultar a liberação do iFood. Nenhuma configuração foi alterada.</p>}
   <div className="ih-toolbar">
    <label className="ih-search"><Search size={18}/><input type="search" placeholder="Buscar integração..." aria-label="Buscar integração" value={query} onChange={e=>setQuery(e.target.value)}/></label>
@@ -94,6 +111,8 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
    <div className="ih-step-nav" aria-label="Etapas da integração">{steps.map(([id,label])=><button key={id} type="button" aria-pressed={step===id} onClick={()=>changeStep(id)}>{label}</button>)}</div>
    <div className="ih-dialog-body" ref={dialogBodyRef}>
     <div className="ih-model-note"><strong>{current.label}</strong><p>{current.detail}</p><span className={'ih-status ih-status-pill ih-'+current.tone}><i/>{current.status}</span></div>
+    {step==='requests'&&provider.id==='ifood'&&<OwnerIfoodCentralRequests client={client}/>}
+    {step==='requests'&&provider.id==='99food'&&<Owner99FoodRequests client={client} stores={stores}/>}
     {step==='connect'&&<>
       <h3>Credenciais e conexão</h3>
       {current.type==='merchant'&&provider.id!=='mercado-pago'&&<p>As credenciais comerciais pertencem a cada lojista e são cadastradas na conta dele. Abaixo, utilize somente as ferramentas de homologação da plataforma.</p>}

@@ -63,6 +63,7 @@ jobs:
       - run: npm install --prefix web/tests/backend --no-save --package-lock=false pg@8.16.3
       - run: node web/tests/backend/run.mjs
       - run: node web/tests/backend/concurrency.mjs
+      - run: node tests/marketplace-99food-review.postgres.mjs
 
   build:
     runs-on: ubuntu-24.04

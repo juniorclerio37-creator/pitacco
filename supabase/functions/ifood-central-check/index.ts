@@ -21,11 +21,10 @@ Deno.serve(async(req:Request)=>{
   if(typeof token!=='string'||!token)return reply(502,{error:'Token inválido'});
   const results=await Promise.allSettled(rows.map(async(row:any)=>{
    if(!uuid.test(row.id)||!uuid.test(row.merchant_id)||!uuid.test(row.reviewed_by))return false;
-   const identity=await api(root+'/merchant/v1.0/merchants/'+row.merchant_id,{headers:{authorization:'Bearer '+token}});
-   if(!identity.ok)return false;
-   const merchant=await identity.json();
-   if(merchant.id!==row.merchant_id)return false;
-   const saved=await rpc('pitacco_ifood_central_approve',{p_request:row.id,p_actor:row.reviewed_by,p_merchant:row.merchant_id,p_provider_name:typeof merchant.name==='string'?merchant.name.slice(0,200):''});
+   const permission=await api(root+'/events/v1.0/events:polling',{headers:{authorization:'Bearer '+token,'x-polling-merchants':row.merchant_id,excludeHeartbeat:'true'}});
+   await permission.body?.cancel();
+   if(permission.status!==200&&permission.status!==204)return false;
+   const saved=await rpc('pitacco_ifood_central_approve',{p_request:row.id,p_actor:row.reviewed_by,p_merchant:row.merchant_id,p_provider_name:''});
    return saved.ok&&await saved.json()===true;
   }));
   return reply(200,{checked:rows.length,activated:results.filter(r=>r.status==='fulfilled'&&r.value===true).length});

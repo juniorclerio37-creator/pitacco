@@ -32,13 +32,12 @@ Deno.serve(async(req:Request)=>{
   if(!tokenResponse.ok)return reply(502,{error:'O iFood não autorizou o token de produção.'});
   const token=(await tokenResponse.json()).accessToken;
   if(typeof token!=='string'||!token)return reply(502,{error:'Token de produção inválido.'});
-  const identity=await api(root+'/merchant/v1.0/merchants/'+row.merchant_id,{headers:{authorization:'Bearer '+token}});
-  if([401,403,404].includes(identity.status))return reply(409,{error:'Permissão ainda não confirmada pelo iFood. Confira o módulo Merchant e aguarde até 10 minutos após a autorização.'});
-  if(!identity.ok)return reply(502,{error:'Consulta ao iFood indisponível.'});
-  const merchant=await identity.json();
-  if(merchant.id!==row.merchant_id)return reply(409,{error:'Identidade do estabelecimento não confirmada.'});
-  const providerName=typeof merchant.name==='string'?merchant.name.slice(0,200):'';
-  const saved=await rpc('pitacco_ifood_central_approve',{p_request:row.id,p_actor:actor,p_merchant:row.merchant_id,p_provider_name:providerName},true);
+  const permission=await api(root+'/events/v1.0/events:polling',{headers:{authorization:'Bearer '+token,'x-polling-merchants':row.merchant_id,excludeHeartbeat:'true'}});
+   await permission.body?.cancel();
+   if([403,404].includes(permission.status))return reply(409,{error:'Permissão ainda não confirmada pelo iFood. Autorize no portal e aguarde a atualização.'});
+   if(permission.status!==200&&permission.status!==204)return reply(502,{error:'Verificação Events indisponível. Tente novamente.'});
+   const providerName='';
+   const saved=await rpc('pitacco_ifood_central_approve',{p_request:row.id,p_actor:actor,p_merchant:row.merchant_id,p_provider_name:providerName},true);
   if(!saved.ok||await saved.json()!==true)return reply(409,{error:'Vínculo não gravado. Confira o estabelecimento e as solicitações.'});
   return reply(200,{linked:true,provider_name:providerName});
  }catch{return reply(503,{error:'Não foi possível verificar o vínculo. Tente novamente.'})}
