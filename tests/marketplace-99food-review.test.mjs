@@ -30,3 +30,7 @@ test('review SQL is restricted to owners and store managers, never mutates opera
  assert.match(merchant,/pitacco_merchant_99food_review_v2/);
  assert.match(merchant,/state==='awaiting'/);
 });
+test('generating, failure and expiry never show authorization',()=>{
+ for(const state of ['generating','invite_failed','expired'])assert.equal(review99State({state:'pending'},{review_state:state,authorization_url:url}),state);
+ assert.equal(review99State({state:'pending'},{review_state:'awaiting',authorization_url:url,expires_at:'2000-01-01T00:00:00Z'}),'expired');
+});

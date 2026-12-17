@@ -29,12 +29,32 @@ O lojista precisa selecionar a loja correta e autorizar no portal.
 A liberação operacional continua condicionada à verificação oficial
 da identidade, do token individual e do escopo do estabelecimento.
 
-## Próxima etapa, condicionada à prova real
+## Arquitetura inicialmente condicionada à prova real
 
 Conectar a aprovação do Control Center a uma fila privada de convites
 por solicitação. Um trabalhador de VPS lê o cofre, gera o URL oficial,
 persiste o convite apenas para a solicitação selecionada e libera o botão
 do lojista. Controlar expiração, tentativa concorrente, revisão/rejeição
 e separação de lojas; jamais interpretar a emissão do convite como
-autorização ou ativação. Preservar a opção manual. Esta etapa não é
-implantada pelo presente ensaio.
+autorização ou ativação. Preservar a opção manual. Esta etapa não foi
+implantada pelo ensaio inicial.
+
+## Resultado do ensaio e integração
+
+Em 17/12/2026 o operador confirmou `99FOOD_CONVITE_GERADO_OK` com a credencial
+de produção, sem divulgar a URL. O fluxo automático agora utiliza a fila
+privada criada por `infra/multilojas/owner_99food_requests.sql`, e
+`authorization_invite_worker.py` mais os arquivos systemd deste diretório.
+A instalação é separada do runtime de pedidos. O timer só trabalha em
+solicitações explicitamente aprovadas pelo proprietário. O worker faz uma
+tentativa; falhas ou claims abandonados pedem nova ação do proprietário.
+A opção manual permanece disponível e invalida uma geração anterior.
+A expiração da URL automática oculta o botão e permite emitir outro convite.
+A etapa de cadastro das credenciais individuais e verificação oficial da loja
+permanece intacta.
+
+Para implantação, aplique o SQL revisado na VPS, instale os dois módulos Python
+em /opt/pitacco-99food-production/invites (root, 0700; arquivos 0600), e instale
+o service/timer sob /etc/systemd/system. Ative somente o timer de convites
+após conferir o estado e os testes do PR; não reinicie serviços existentes.
+O worker exige acesso local ao contêiner supabase-db e ao cofre.

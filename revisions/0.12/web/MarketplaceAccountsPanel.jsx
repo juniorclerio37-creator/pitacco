@@ -11,6 +11,8 @@ function Account({client,connection,review,onSaved}){
  return <div className="mc-account"><div className="mc-line"><strong>{connection.name||slotNames[connection.slot-1]}</strong><span className="mc-status" data-state={state}>{(is99?review99Labels[state]:states[state])||'Indisponível'}</span></div>
   <small className="mc-id">{connection.external_shop_id}</small>
   {is99&&state==='pending'&&<p className="mc-info">Análise pelo Pitacco em até 24 horas.</p>}
+  {is99&&['generating','invite_failed'].includes(state)&&<p className="mc-info">O Pitacco está preparando sua autorização. Atualizamos esta tela automaticamente.</p>}
+  {is99&&state==='expired'&&<p className="mc-info">Seu convite expirou. Solicite ao suporte a emissão de um novo convite.</p>}
   {is99&&state==='awaiting'&&<><p>Seu convite está disponível. Entre na 99Food, escolha este estabelecimento e confirme a permissão.</p><a className="mc-link mc-link-99" href={review.authorization_url} target="_blank" rel="noopener noreferrer">Autorizar no 99Food ↗</a><small>Após autorizar, aguarde a verificação e vinculação final pelo Pitacco.</small></>}
   {is99&&state==='rejected'&&<p className="mc-info">Entre em contato com o suporte para revisar a solicitação. Esta vaga continua reservada.</p>}
   {editable&&<details><summary>Personalizar identidade da loja</summary><MarketplaceBrandEditor connection={connection} canEdit onSave={async draft=>{const saved=await saveMarketplaceBrandFromPanel(client,connection,draft);onSaved();return saved;}}/></details>}
