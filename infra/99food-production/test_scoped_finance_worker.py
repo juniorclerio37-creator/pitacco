@@ -74,7 +74,7 @@ class ScopedFinanceTest(unittest.TestCase):
         with self.assertRaises(ValueError):cycle(db,Reader(s,detail(scope(2)),detail(scope(2))),"payment",scope=s,load_original=original_for(db,s,d),now=lambda:1797157695)
         self.assertEqual(db.submitted,[])
     def test_completed_partner_reconciles_coupon_and_no_estimated_total(self):
-        s=scope(3);d=bind(platform_live_shape(),s);o=d["data"]["order_info"];o["status"]=600
+        s=scope(3);d=bind(platform_live_shape(),s);o=d["data"]["order_info"];o["status"]=600;o["pay_time"]=1797157691
         o["promotions"][0]["promo_discount"]=1495;o["promotions"][0]["shop_subside_price"]=1000
         o["promotions"].append({"promo_type":11,"promo_discount":500,"shop_subside_price":0})
         o["price"]["others_fees"]["coupon_discount"]=500
@@ -131,3 +131,40 @@ class ScopedFinanceTest(unittest.TestCase):
         d=bind(platform_live_shape(),s);d["data"]["order_info"]["status"]=600
         del d["data"]["order_info"]["price"]["store_charged_delivery_price"]
         with self.assertRaises(ValueError):final_projection(d,str(ORDER),s)
+
+
+
+    def test_own_completed_promotions_and_sparse_financial_data_all_accounts(self):
+        for i in (1,2,3):
+            s=scope(i);d=detail(s);o=d["data"]["order_info"]
+            o.update(status=600,pay_time=0)
+            o["promotions"]=[{"promo_type":2,"promo_discount":500,"shop_subside_price":200}]
+            o["price"].update(items_discount=500,real_price=2950,real_pay_price=2950,customer_need_paying_money=2950)
+            o["price"]["others_fees"]["coupon_discount"]=500
+            db=DB(s)
+            self.assertEqual(cycle(db,Reader(s,d,d),"reconciliation",scope=s,load_original=original_for(db,s,d),now=lambda:1797157695),{"status":"reconciled"})
+            p=db.submitted[0][1]
+            self.assertEqual(p["gross_cents"],2950)
+            self.assertEqual(p["base_cents"],2500)
+            # Primary final accounting does not require promotion metadata.
+            del o["promotions"]
+            db=DB(s)
+            self.assertEqual(cycle(db,Reader(s,d,d),"reconciliation",scope=s,load_original=original_for(db,s,d),now=lambda:1797157695),{"status":"reconciled"})
+
+    def test_final_original_item_price_conflict(self):
+        s=scope(1);d=detail(s);o=d["data"]["order_info"];o.update(status=600,pay_time=0)
+        db=DB(s);original=original_for(db,s,d)
+        changed=copy.deepcopy(d);changed["data"]["order_info"]["order_items"][0]["sku_price"]+=1
+        with self.assertRaisesRegex(ValueError,"final_original_item_amount_conflict"):
+            cycle(db,Reader(s,changed,changed),"reconciliation",scope=s,load_original=original,now=lambda:1797157695)
+        self.assertEqual(db.submitted,[])
+
+    def test_final_partner_online_requires_original_payment_timestamp(self):
+        s=scope(2);d=bind(platform_live_shape(),s);o=d["data"]["order_info"];o["status"]=600
+        db=DB(s);o.pop("pay_time",None)
+        with self.assertRaisesRegex(ValueError,"final_payment_time"):
+            cycle(db,Reader(s,d,d),"reconciliation",scope=s,load_original=original_for(db,s,d),now=lambda:1797157695)
+        self.assertEqual(db.submitted,[])
+        o["pay_time"]=1797157691;db=DB(s);original=original_for(db,s,d)
+        del o["pay_time"]
+        self.assertEqual(cycle(db,Reader(s,d,d),"reconciliation",scope=s,load_original=original,now=lambda:1797157695),{"status":"reconciled"})

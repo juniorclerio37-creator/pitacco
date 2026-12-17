@@ -7,10 +7,11 @@ This is a candidate; compare the deployed primary projection before cutover.
 import re
 import hashlib
 import time
-from project_order import field, integer, obj, project, request_id, MODES, OFFLINE_CHANNELS
+from project_order import field, integer, obj, project, item, request_id, MODES, OFFLINE_CHANNELS
 from verify_event import decode_event, exact_id, reject_test_marker
 from shop_scope import ShopScope
 from scoped_payment_evidence import operational_payment, operational_detail, optional_cents
+from scoped_operational_admission import PRICE_FIELDS,FEE_FIELDS
 
 def bound_claim(admission,scope):
     if not isinstance(scope,ShopScope) or scope.connection_id is None:
@@ -73,7 +74,13 @@ def final_projection(response,oid,scope):
     a=p["price_cents"]; f=p["other_fees_cents"]; promos=p["promotions"]
     if p["provider_status"]!=600 or p["mode"] not in ("own","platform"):
         raise ValueError("finance_not_completed")
-    if set(p["review"])-{"collection_amount_missing"} or promos is None:
+    # Accounting is independent of collection and sparse promotion metadata,
+    # as in the deployed primary. The SQL commit still requires verified
+    # operational payment and (own fleet) confirmed courier collection.
+    allowed={"collection_amount_missing","promotion_data_missing"}
+    if p["mode"]=="own" and p["payment_method"]==1 and p["collection_cents"]==a["real_pay_price"]:
+        allowed.add("online_with_collection_review")
+    if set(p["review"])-allowed:
         raise ValueError("finance_projection_review")
     if a["refund_price"]!=0 or a["in_sale_refund_to_c_fee"] not in (None,0):
         raise ValueError("finance_refund_review")
@@ -85,15 +92,24 @@ def final_projection(response,oid,scope):
     sub=integer(a["order_price"],"subtotal",1)
     disc=integer(a["items_discount"],"discount",0,sub)
     dd=integer(a["delivery_discount"],"delivery_discount")
-    if any(x["promo_type"] not in (2,3,11) or x["shop_subside_price"]>x["promo_discount"] for x in promos):
-        raise ValueError("finance_promotion_review")
-    # Never subtract a coupon twice: the official item discount must already
-    # reconcile to the item and coupon promotion components.
-    if sum(x["promo_discount"] for x in promos if x["promo_type"] in (2,11))!=disc or sum(x["promo_discount"] for x in promos if x["promo_type"]==3)!=dd:
-        raise ValueError("finance_promotion_mismatch")
-    coupon=f["coupon_discount"]
-    if coupon is not None and coupon!=sum(x["promo_discount"] for x in promos if x["promo_type"]==11):
-        raise ValueError("finance_coupon_mismatch")
+    # Explicit promotions must reconcile; their absence is not a fabricated
+    # zero. Match the production admission formulas for each logistics mode.
+    if promos is not None:
+        paid=p["payment_method"]==1
+        item_types={2,11} if paid else {2}
+        freight_types={3,12} if paid and p["mode"]=="platform" else {3}
+        if any(x["promo_type"] not in item_types|freight_types
+            or x["shop_subside_price"]>x["promo_discount"]
+            or (x["promo_type"] in (11,12) and x["shop_subside_price"]!=0) for x in promos):
+            raise ValueError("finance_promotion_review")
+        if sum(x["promo_discount"] for x in promos if x["promo_type"] in item_types)!=disc or sum(x["promo_discount"] for x in promos if x["promo_type"] in freight_types)!=dd:
+            raise ValueError("finance_promotion_mismatch")
+        extra=sum(x["promo_discount"] for x in promos if x["promo_type"]==11)
+        coupon=f["coupon_discount"]
+        if p["mode"]=="own" and coupon is not None and coupon!=disc+dd-extra:
+            raise ValueError("finance_coupon_mismatch")
+        # Partner coupons are already included in the official discounts;
+        # don't subtract the provider metadata a second time.
     freight=a["delivery_price"]; service=f["service_price"]; sf=a["store_charged_delivery_price"]; total=a["real_pay_price"]
     if p["mode"]=="own":
         if None in (total,freight,service) or total!=sub-disc+freight+service:
@@ -123,6 +139,12 @@ def final_original_evidence(admission,row,first,second,*,scope,now):
     a=operational_detail(first,oid,scope);b=operational_detail(second,oid,scope)
     if original["status"]!=100 or a["status"]!=600 or a!=b or any(original[k]!=a[k] for k in ("order_id","order_index","mode","items")):
         raise ValueError("final_original_identity")
+    # Financial item evidence includes prices, quantities and modifiers, not
+    # just the operational name/quantity identity. Keep the primary rule.
+    item_sets=[[item(x) for x in field(d,d.get("order_info",{}),"order_items")]
+               for d in (e["data"],first["data"],second["data"])]
+    if item_sets[0]!=item_sets[1] or item_sets[1]!=item_sets[2]:
+        raise ValueError("final_original_item_amount_conflict")
     def sample(d):
         info=obj(d.get("order_info",{}),"order_info")
         price=field(d,info,"price",False)
@@ -131,16 +153,26 @@ def final_original_evidence(admission,row,first,second,*,scope,now):
         fees=price.get("others_fees")
         if fees is None:fees={}
         fees=obj(fees,"fees")
+        # Match primary checked_snapshot: malformed explicit values are never
+        # treated as absent, even when a mutable settlement field is not used.
+        for group,keys in ((price,PRICE_FIELDS),(fees,FEE_FIELDS)):
+            for key in keys:optional_cents(group.get(key))
+        optional_cents(field(d,info,"change_for",False))
         values={k:optional_cents(price.get(k)) for k in ("order_price","items_discount","delivery_discount","delivery_price","store_charged_delivery_price","real_pay_price","refund_price","in_sale_refund_to_c_fee","meal_top_up_price")}
         values.update({"fee_"+k:optional_cents(fees.get(k)) for k in ("service_price","coupon_discount","small_order_price","total_tip_money","meal_top_up_price")})
-        values.update({k:optional_cents(field(d,info,k,False)) for k in ("pay_method","pay_channel")})
+        values.update({k:optional_cents(field(d,info,k,False)) for k in ("pay_method","pay_channel","pay_time")})
         return values
     x,y,z=[sample(d) for d in (e["data"],first["data"],second["data"])]
     for k in x:
+        if k=="pay_time":continue
         if y[k]!=z[k] or (x[k] is not None and y[k] is not None and x[k]!=y[k]):
             raise ValueError("final_original_amount_conflict")
     if any(x[k] not in (None,0) for k in ("refund_price","in_sale_refund_to_c_fee","meal_top_up_price","fee_small_order_price","fee_total_tip_money","fee_meal_top_up_price")):
         raise ValueError("final_original_adjustment")
+    if y["pay_method"]==1:
+        pay=x["pay_time"]
+        if type(pay) is not int or not 1000000000<=pay<=now+30 or any(t not in (None,pay) for t in (y["pay_time"],z["pay_time"])):
+            raise ValueError("final_payment_time")
     # Keep the existing final promotion reconciliation and calculation.
     p=final_projection(first,oid,scope)
     if p!=final_projection(second,oid,scope):raise ValueError("final_detail_conflict")
@@ -174,3 +206,4 @@ def cycle(db,reader,lane,*,scope,load_original=None,now=time.time):
     if not isinstance(result,dict) or result.get("status") not in ("verified","duplicate"):
         raise ValueError("finance_submit_unconfirmed")
     return {"status":"reconciled"}
+
