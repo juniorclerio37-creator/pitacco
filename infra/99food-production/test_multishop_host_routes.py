@@ -24,7 +24,7 @@ class HostRoutesTest(unittest.TestCase):
             (p/("pitacco-99food-production-inbox-key-"+s.connection_id)).write_bytes(b's'*32)
             (p/("pitacco-99food-production-app-secret-"+s.connection_id)).write_bytes(secret)
             with patch.dict("os.environ",{"PITACCO_99FOOD_MULTISHOP_RECEIVER_ENABLED":"true"}):
-                inbox=build_inbox(legacy,p,p)
+                inbox=build_inbox(legacy,p,p,lookup=lambda:[record])
             raw=event(s)["payload"];sig=hashlib.md5(raw+secret).hexdigest()
             self.assertTrue(inbox.record(raw,sig,b'legacy-secret')['recorded'])
             self.assertEqual(legacy.counts()["pending"],0)
