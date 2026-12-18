@@ -30,6 +30,17 @@ export async function readHistoryPage(client,storeId,filter,offset=0,limit=50,{a
  return {rows:data.rows.slice(0,limit),more:data.rows.length>limit,total:data.total,accounts,hasUnidentified:data.has_unidentified,legacy:false};
 }
 
+// A historical account label is not the original brand revision or a print identity.
+export function historyBrand(row){
+ const o=row.order_data,a=row.history_account;
+ const snapshot=marketplaceOrderName(o);
+ if(snapshot)return snapshot;
+ if(a?.evidence==='legacy_provider_link'&&a.provider===o.source&&['ifood','99food'].includes(a.provider)&&
+    uuid.test(a.connectionId)&&typeof a.name==='string'&&a.name.trim())
+   return a.name+' (nome atual da conta)';
+ return '';
+}
+
 export const MAX_EXPORT=5000;
 export async function collectHistoryExport(client,storeId,filter){
  const rows=[],seen=new Set();let expected=null;
@@ -52,7 +63,7 @@ export function historyReportRows(rows){
   const mode=({retirada:'Retirada',loja:'Entrega própria',marketplace:'Entrega parceira'}[o.receipt?.logistics]||'Não informada');
   const n=Number(o.gross);
   return [String(publicOrderNumber(o)),fmt.format(new Date(o.created_at)),historyOrigin(o),
-    marketplaceOrderName(o)||(['ifood','99food'].includes(o.source)?'Não identificada':'—'),
+    historyBrand(r)||(['ifood','99food'].includes(o.source)?'Não identificada':'—'),
     mode,r.delivery_data?.completion_without_code_at?'Concluído sem código':historyLabels[r.order_stage],
     o.gross!==null&&o.gross!==undefined&&Number.isFinite(n)?money.format(n):'Não informado'];
  });
