@@ -96,9 +96,9 @@ try{
  CREATE TABLE public.stores(id uuid PRIMARY KEY);
  INSERT INTO public.stores VALUES ('20000000-0000-4000-8000-000000000001'),('20000000-0000-4000-8000-000000000002');
  CREATE FUNCTION pitacco_private.marketplace_99food_prepare_held_v2(p_store uuid,p_connection uuid,p_app text,p_app_shop text,p_shop text,p_name text)
- RETURNS uuid LANGUAGE plpgsql AS $BEGIN
+ RETURNS uuid LANGUAGE plpgsql AS $held_fixture$ BEGIN
  UPDATE pitacco_private.marketplace_connections_v2 SET state='authorized' WHERE id=p_connection AND store_id=p_store;
- RETURN gen_random_uuid(); END$;
+ RETURN gen_random_uuid(); END; $held_fixture$;
  `);
  const enrollSql=readFileSync(new URL('../infra/multilojas/99food_auto_enrollment.sql',import.meta.url),'utf8');
  await db.query(enrollSql);await db.query(enrollSql);
