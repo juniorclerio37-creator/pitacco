@@ -1,4 +1,9 @@
+import fcntl
+import os
 import pathlib
+import stat
+import threading
+import time
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -17,6 +22,8 @@ class DB:
         return self.ready
     def query(self, sql):
         self.calls.append(sql)
+        if sql == m.ELIGIBLE:
+            return self.row is not None
         if sql == m.CLAIM:
             return self.row
         if sql.startswith("SELECT jsonb_build_object('state',c.state,"):
@@ -90,5 +97,126 @@ class TestEnrollment(unittest.TestCase):
         db=DB()
         self.assertEqual(m.run_once(db,get_secret=lambda:SECRET,root=None,enroll=BadCoordinator),"unconfirmed")
         self.assertFalse(any("prepare_reviewed_v2" in s for s in db.calls))
+class TestHostConcurrency(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name)
+        self.legacy = self.root / ".enrollment.lock"
+        self.auto = self.root / ".auto-enrollment.lock"
+        self.legacy.touch(mode=0o600)
+        # Test with genuine kernel flock on a local private directory. The
+        # production check requires root; adapt only the owner for CI.
+        def private(path, mode, directory=False):
+            info = path.lstat()
+            self.assertEqual(info.st_uid, os.geteuid())
+            self.assertEqual(stat.S_IMODE(info.st_mode), mode)
+            self.assertTrue(stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode))
+        p = patch.object(m, "check_private", side_effect=private)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def cycle(self, db, fetch=None, wait=0):
+        def forbidden(*args):
+            self.fail("unexpected provider access")
+        return m.host_cycle(db, root=self.root, get_secret=lambda: SECRET,
+                            fetch=fetch or forbidden, wait_seconds=wait)
+
+    def assert_available(self, path, mode=fcntl.LOCK_EX):
+        with path.open("rb") as lock:
+            fcntl.flock(lock, mode | fcntl.LOCK_NB)
+
+    def assert_busy(self, path, mode=fcntl.LOCK_EX):
+        with path.open("rb") as lock:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(lock, mode | fcntl.LOCK_NB)
+
+    def test_idle_even_with_legacy_reader(self):
+        with self.legacy.open("rb") as reader:
+            fcntl.flock(reader, fcntl.LOCK_SH)
+            db = DB(None)
+            self.assertEqual(self.cycle(db), "idle")
+            self.assertEqual(db.calls, [m.ELIGIBLE])
+            self.assertEqual(self.cycle(DB(ready=False)), "privacy_blocked")
+        self.assert_available(self.legacy)
+        self.assert_available(self.auto)
+
+    def test_pending_reader_contention_does_not_claim(self):
+        with self.legacy.open("rb") as reader:
+            fcntl.flock(reader, fcntl.LOCK_SH)
+            db = DB()
+            self.assertEqual(self.cycle(db), "busy")
+            self.assertEqual(db.calls, [m.ELIGIBLE])
+            self.assertFalse((self.root / "last-auth-get").exists())
+
+    def test_auto_lock_serializes_without_legacy_lock(self):
+        self.auto.touch(mode=0o600)
+        with self.auto.open("rb") as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            db = DB()
+            self.assertEqual(self.cycle(db), "busy")
+            self.assertEqual(db.calls, [])
+            self.assert_available(self.legacy)
+
+    def test_cooldown_does_not_claim(self):
+        gate = self.root / "last-auth-get"
+        gate.write_text(str(time.time()))
+        gate.chmod(0o600)
+        db = DB()
+        self.assertEqual(self.cycle(db), "cooldown")
+        self.assertEqual(db.calls, [m.ELIGIBLE])
+        self.assert_available(self.legacy)
+        self.assert_available(self.auto)
+
+    def test_actual_auth_only_retains_legacy_lock_until_token_response(self):
+        original = TestEnrollment().provider()
+        seen = []
+        db = DB()
+        def provider(path, args):
+            seen.append(path)
+            self.assert_busy(self.auto)
+            if path == m.GET_TOKEN:
+                self.assert_busy(self.legacy, fcntl.LOCK_SH)
+                self.assertTrue((self.root / "last-auth-get").is_file())
+            else:
+                self.assert_available(self.legacy)
+            return original(path, args)
+        def stage(root, account, secret, token, expiry, verify_shop, **kwargs):
+            self.assert_available(self.legacy)
+            self.assert_busy(self.auto)
+            self.assertEqual(verify_shop(token)["shop_id"], ROW["shop_id"])
+        with patch("stage3e_account_coordinator.stage", side_effect=stage):
+            self.assertEqual(self.cycle(db, provider), "prepared")
+        self.assertEqual(seen, [m.GET_TOKEN, m.GET_STORE])
+        self.assert_available(self.legacy)
+        self.assert_available(self.auto)
+
+    def test_failed_auth_releases_locks_and_keeps_throttle(self):
+        def failure(path, args):
+            self.assert_busy(self.legacy, fcntl.LOCK_SH)
+            raise RuntimeError("synthetic provider failure")
+        db = DB()
+        self.assertEqual(self.cycle(db, failure), "unconfirmed")
+        self.assertTrue((self.root / "last-auth-get").is_file())
+        self.assertTrue(any("enrollment_unconfirmed_v2" in sql for sql in db.calls))
+        self.assert_available(self.legacy)
+        self.assert_available(self.auto)
+
+    def test_bounded_retry_waits_for_reader_without_claiming_early(self):
+        db = DB()
+        with self.legacy.open("rb") as reader:
+            fcntl.flock(reader, fcntl.LOCK_SH)
+            timer = threading.Timer(0.15, lambda: fcntl.flock(reader, fcntl.LOCK_UN))
+            timer.start()
+            try:
+                # Provider fails safely: reaching it proves retry got the lock.
+                self.assertEqual(self.cycle(db, lambda *_: (_ for _ in ()).throw(ValueError("synthetic")), wait=1), "unconfirmed")
+            finally:
+                timer.cancel()
+                timer.join()
+        self.assertIn(m.CLAIM, db.calls)
+        self.assert_available(self.legacy)
+
 if __name__ == "__main__":
     unittest.main()
+

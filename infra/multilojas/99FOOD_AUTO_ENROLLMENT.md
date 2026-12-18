@@ -24,3 +24,6 @@ existing provider, credential or activation code. No Edge restart is required.
 To stop new enrollment attempts, disable and stop only
 pitacco-99food-auto-enrollment.timer; already linked accounts keep their current
 operational state.
+
+## Lock coordination
+The automatic worker holds its own `.auto-enrollment.lock`. A read-only eligibility hint skips the shared credential lock while the queue is empty. Pending work retries the existing exclusive lock for up to two seconds without claiming until the lock and 30-second gate are available. The lock is released after the official token request (or before shop verification on recovery); the existing coordinator and SQL claim remain authoritative. This does not modify legacy workers or SQL. Real authentication still briefly holds the shared lock, and a persistently busy lock defers the attempt to the next timer tick.
