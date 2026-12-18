@@ -90,8 +90,55 @@ try{
  assert.equal(await call('SELECT count(*)::int FROM pitacco_private.marketplace_99food_verified_activation_v2'),0);
  assert.equal(await call('SELECT count(*)::int FROM pitacco_private.marketplace_99food_scope_v2'),0);
  console.log('99FOOD_REVIEW_OWNER_TENANT_LINK_REJECTION_NO_ACTIVATION_OK');
+ // Real PostgreSQL queue and review-lock contract. Stub ONLY the already
+ // independently tested held preparation function, never a provider response.
+ await db.query(`
+ CREATE TABLE public.stores(id uuid PRIMARY KEY);
+ INSERT INTO public.stores VALUES ('20000000-0000-4000-8000-000000000001'),('20000000-0000-4000-8000-000000000002');
+ CREATE FUNCTION pitacco_private.marketplace_99food_prepare_held_v2(p_store uuid,p_connection uuid,p_app text,p_app_shop text,p_shop text,p_name text)
+ RETURNS uuid LANGUAGE plpgsql AS $BEGIN
+ UPDATE pitacco_private.marketplace_connections_v2 SET state='authorized' WHERE id=p_connection AND store_id=p_store;
+ RETURN gen_random_uuid(); END$;
+ `);
+ const enrollSql=readFileSync(new URL('../infra/multilojas/99food_auto_enrollment.sql',import.meta.url),'utf8');
+ await db.query(enrollSql);await db.query(enrollSql);
+ const enrollClaim='SELECT pitacco_private.marketplace_99food_enrollment_claim_v2()';
+ const enrollPrepare='SELECT pitacco_private.marketplace_99food_prepare_reviewed_v2($1,$2,$3,$4,$5,$6,$7)';
+ const enrollStatus='SELECT public.pitacco_owner_99food_enrollment_status_v2()';
+ const app='5764607618813790295';
+ await db.query('SET ROLE authenticated');await setUser(manager);
+ await assert.rejects(()=>call(enrollStatus),{code:'42501'});
+ await assert.rejects(()=>call(enrollClaim),{code:'42501'});
+ await setUser(owner);assert.deepEqual(await call(enrollStatus),[]);
+ await db.query('RESET ROLE');
+ assert.equal(await call(enrollClaim),null); // rejected
+ await db.query('SET ROLE authenticated');await setUser(owner);await call(review,[id,'awaiting',invite]);await db.query('RESET ROLE');
+ const enrollment=await call(enrollClaim);assert.equal(enrollment.connection_id,id);
+ assert.equal(enrollment.shop_id,'101');assert.equal(await call(enrollClaim),null);
+ const args=[store,id,app,id,'101','Brand',enrollment.claim];
+ await assert.rejects(()=>call(enrollPrepare,[store,id,app,'wrong','101','Brand',enrollment.claim]));
+ await assert.rejects(()=>call(enrollPrepare,[otherStore,id,app,id,'101','Brand',enrollment.claim]));
+ await db.query('SET ROLE authenticated');await setUser(owner);await call(review,[id,'rejected',null]);await db.query('RESET ROLE');
+ await assert.rejects(()=>call(enrollPrepare,args));
+ assert.equal(await call('SELECT state FROM pitacco_private.marketplace_connections_v2 WHERE id=$1',[id]),'pending');
+ await db.query('SET ROLE authenticated');await setUser(owner);await call(review,[id,'awaiting',invite]);await db.query('RESET ROLE');
+ const retry=await call(enrollClaim);assert.notEqual(retry.claim,enrollment.claim);
+ await assert.rejects(()=>call(enrollPrepare,args));
+ await db.query("UPDATE pitacco_private.marketplace_99food_enrollment_attempt_v2 SET checked_at=now()-interval '5 minutes' WHERE connection_id=$1",[id]);
+ await assert.rejects(()=>call(enrollPrepare,[...args.slice(0,6),retry.claim]));
+ await db.query("UPDATE pitacco_private.marketplace_99food_enrollment_attempt_v2 SET next_attempt_at=now()-interval '1 second' WHERE connection_id=$1",[id]);
+ const fresh=await call(enrollClaim);assert.ok(fresh.claim);
+ assert.ok(await call(enrollPrepare,[...args.slice(0,6),fresh.claim]));
+ assert.equal(await call('SELECT state FROM pitacco_private.marketplace_connections_v2 WHERE id=$1',[id]),'authorized');
+ assert.equal(await call(enrollClaim),null);
+ assert.equal(await call('SELECT count(*)::int FROM pitacco_private.marketplace_99food_verified_activation_v2'),0);
+ await db.query('SET ROLE authenticated');await setUser(owner);
+ assert.equal((await call(enrollStatus))[0].result,'prepared');await db.query('RESET ROLE');
+ console.log('99FOOD_ENROLLMENT_REVIEW_COOLDOWN_GUARD_NO_ACTIVATION_OK');
+
 }finally{
  if(db)await db.end();
  if(created)await admin.query('DROP DATABASE '+name);
  await admin.end();
 }
+

@@ -1,0 +1,28 @@
+name: 99Food automatic enrollment verification
+on:
+  pull_request:
+    paths:
+      - 'infra/multilojas/*auto*enrollment*'
+      - '.github/workflows/99food-auto-enrollment.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: bea250c89cd7cf49e1e20c8385fb9568d89eed0e
+          path: installed-runtime
+          persist-credentials: false
+      - run: python3 -m pip install "cryptography>=44"
+      - name: Test against pinned production coordinator and activation worker
+        run: |
+          set -eu
+          tmp=$(mktemp -d)
+          cp installed-runtime/infra/99food-production/*.py "$tmp/"
+          cp installed-runtime/infra/multilojas/*.py "$tmp/"
+          cp infra/multilojas/*auto_enrollment.py "$tmp/"
+          cd "$tmp"
+          python3 -B -m unittest -v test_multishop_auto_enrollment test_multishop_auto_activation

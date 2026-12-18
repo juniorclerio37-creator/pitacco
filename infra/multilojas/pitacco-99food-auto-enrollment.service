@@ -1,0 +1,13 @@
+[Unit]
+Description=Pitacco 99Food approved account verification and preparation
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/pitacco-99food-production/multishop
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PITACCO_99FOOD_AUTO_ENROLLMENT_ENABLED=true
+ExecStart=/usr/bin/python3 -B /opt/pitacco-99food-production/multishop/multishop_auto_enrollment.py
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=150
