@@ -1,4 +1,4 @@
-"""Native 99Food online orders: operational receipt with separate product value.
+"""Native 99Food orders: operational receipt with separate product value.
 
 The authenticated orderNew event can supply payment evidence missing from a
 fresh detail. It cannot override a contradictory fresh value, status or scope.
@@ -29,17 +29,26 @@ def prepare_platform_receipt(response, order_id, raw):
     if p["items"]!=ep["items"] or p["promotions"]!=ep["promotions"]:
         raise ValueError("items_or_promotions_changed")
     v=native_financial_preview(response,order_id)
-    blockers=[x for x in v["review"] if x not in ("customer_total_not_provided","provider_gross_not_provided")]
+    paid=p["payment_method"]==1
+    channel=p["payment_channel"]
+    allowed_missing=("customer_total_not_provided","provider_gross_not_provided")
+    if not paid and ep["collection_cents"] is not None:
+        allowed_missing+=("platform_payment_amount_not_provided",)
+    blockers=[x for x in v["review"] if x not in allowed_missing]
     blockers.extend(x for x in ep["review"] if x!="collection_amount_missing")
-    if p["provider_status"]!=100:
+    if p["provider_status"] not in (100,200) or p["order_index"]!=ep["order_index"]:
         blockers.append("not_new")
-    if p["payment_method"]!=1 or ep["collection_cents"]!=0 or p["collection_cents"] not in (None,0):
+    if paid and (ep["collection_cents"]!=0 or p["collection_cents"] not in (None,0)):
         blockers.append("platform_online_payment_required")
+    if not paid and (channel not in (153,154,262,263,264) or ep["collection_cents"] is None or p["collection_cents"] not in (None,ep["collection_cents"])):
+        blockers.append("platform_collection_review")
     event_pay=field(e["data"],e["data"].get("order_info",{}),"pay_time",False)
     d=response["data"]; info=d.get("order_info",{})
     pay=field(d,info,"pay_time",False)
-    if type(event_pay) is not int or event_pay<=0 or pay not in (None,event_pay):
+    if paid and (type(event_pay) is not int or event_pay<=0 or pay not in (None,event_pay)):
         blockers.append("online_payment_evidence_missing")
+    if not paid and (pay not in (None,0) or event_pay not in (None,0)):
+        blockers.append("offline_payment_evidence_conflict")
     if a["refund_price"]!=0 or a["in_sale_refund_to_c_fee"] not in (None,0):
         blockers.append("refund_review")
     if v["product_net_cents"] is None or v["product_net_cents"]<=0:
@@ -64,7 +73,7 @@ def prepare_platform_receipt(response, order_id, raw):
        "provider_sandbox":False,"provider_app_id":APP_ID,"provider_shop_id":SHOP_ID,
        "provider_app_shop_id":APP_SHOP_ID,"external_order_id":p["order_id"],
        "external_order_number":str(p["order_index"]),"display_number":str(p["order_index"]),
-       "provider_status":100,"logistics":"marketplace","customer":customer,
+       "provider_status":p["provider_status"],"logistics":"marketplace","customer":customer,
        "address":text(address.get("formatted_address") or address.get("poi_address")),
        "items":[receipt_item(x) for x in p["items"]],
        "subtotal":brl(a["order_price"]),"discount":brl(a["items_discount"]),
@@ -82,10 +91,12 @@ def prepare_platform_receipt(response, order_id, raw):
        "provider_service_fee":money(v["service_fee_cents"]),
        "provider_item_shop_subsidy":money(v["item_shop_subsidy_cents"]),
        "provider_freight_shop_subsidy":money(v["freight_shop_subsidy_cents"]),
-       "payment":"PIX" if p["payment_channel"] in (212,280) else "ONLINE",
-       "payment_status":"paid","payment_online":True,"payment_on_delivery":False,
+       "payment":("PIX" if channel in (212,280) else "ONLINE") if paid else ("CASH" if channel==153 else "card_on_delivery"),
+       "payment_status":"paid" if paid else "pending","payment_online":paid,"payment_on_delivery":False,
        "collect_on_delivery":False,"amount_to_collect":0,
        "provider_pay_channel":p["payment_channel"],"provider_payment_review":False,
-       "provider_settlement_unverified":True}
+       "provider_settlement_unverified":True,"provider_verified_platform":True,
+       "provider_platform_payment_on_delivery":not paid,
+       "provider_platform_store_collection":None if paid else money(ep["collection_cents"])}
     result["receipt"]=r
     return result

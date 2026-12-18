@@ -35,10 +35,25 @@ class NativeReceiptTests(unittest.TestCase):
         self.assertEqual(r["amount_to_collect"],0)
         self.assertFalse(r["collect_on_delivery"])
         self.assertNotIn("provider_dispatch",r)
-    def test_already_accepted_is_not_imported(self):
+    def test_already_accepted_reconciled(self):
         d,e=pair()
         d["data"]["order_info"]["status"]=200
-        self.assertIn("not_new",prepare(d,e)["review"])
+        self.assertEqual(prepare(d,e)["receipt"]["provider_status"],200)
+    def test_offline_platform_never_collects_with_store_courier(self):
+        for channel in (153,154,262,263,264):
+            d,e=pair()
+            for x in (d,e):
+                o=x["data"]["order_info"]
+                o.update(pay_method=2,pay_channel=channel,pay_time=0)
+                o["price"]["shop_paid_money"]=2000
+            r=prepare(d,e)
+            self.assertEqual(r["review"],[])
+            self.assertEqual(r["receipt"]["payment_status"],"pending")
+            self.assertEqual(r["receipt"]["amount_to_collect"],0)
+            self.assertEqual(r["receipt"]["provider_platform_store_collection"],20)
+            self.assertFalse(r["receipt"]["collect_on_delivery"])
+            d["data"]["order_info"]["price"]["shop_paid_money"]=1000
+            self.assertIn("platform_collection_review",prepare(d,e)["review"])
     def test_conflicting_scope(self):
         d,e=pair();e["app_shop_id"]="other"
         with self.assertRaises(ValueError):prepare(d,e)

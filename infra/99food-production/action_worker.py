@@ -47,14 +47,31 @@ def cycle(db,reader,writer,*,enabled=False):
     if not enabled:return {"status":"checked","preflight":p}
     if p.get("enabled") is not True or p.get("orders_blocked")!="false" or p.get("plan_access")!="ready":
         return {"status":"disabled"}
-    job=db.next_action()
-    if job is None:
-        db.enqueue_auto()
-        job=db.next_action()
-    if job is None:return {"status":"empty"}
-    if job.get("action") not in ("confirm","ready","cancel"):return {"status":"review"}
-    return execute(job["local"],job["action"],Adapter(db,reader,writer,job),
-                   enabled=True,automatic=job["automatic"],reason_id=job.get("reason_id"),reason=job.get("reason"))
+    # Always admit fresh automatic intents even when older actions need review.
+    db.enqueue_auto()
+    skipped=[]
+    last=None
+    for _ in range(4):
+        job=db.next_action(exclude=skipped)
+        if job is None:return last or {"status":"empty"}
+        if job.get("action") not in ("confirm","ready","cancel"):
+            return {"status":"review"}
+        adapter=Adapter(db,reader,writer,job)
+        try:
+            result=execute(job["local"],job["action"],adapter,
+                           enabled=True,automatic=job["automatic"],reason_id=job.get("reason_id"),reason=job.get("reason"))
+        except Exception:
+            if adapter.reserved:
+                raise
+            result={"status":"review"}
+        if not adapter.reserved and result["status"] in ("review","blocked"):
+            db.defer_preflight(job["id"])
+        # Once a provider write is reserved, never retry or bypass the journal.
+        if adapter.reserved or result["status"] not in ("review","blocked"):
+            return result
+        skipped.append(job["id"])
+        last=result
+    return last or {"status":"empty"}
 
 def main():
     parser=argparse.ArgumentParser()

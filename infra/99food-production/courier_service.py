@@ -43,8 +43,10 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(405,{"status":"invalid_request"})
     def do_POST(self):
         if not self.valid_route():
+            print("99FOOD_COURIER_HTTP ROUTE_DENIED",flush=True)
             self.reply(403,{"status":"denied"});return
         if not self.server.enabled:
+            print("99FOOD_COURIER_HTTP DISABLED",flush=True)
             self.reply(503,{"status":"disabled"});return
         if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Encoding"):
             self.reply(400,{"status":"invalid_request"});return
@@ -63,7 +65,9 @@ class Handler(BaseHTTPRequestHandler):
                     Database(),ProductionReader(lambda:token),
                     ProductionWriter(lambda:token,own_delivery_enabled=True),enabled=True)
         except Exception:
+            print("99FOOD_COURIER_HTTP TOKEN_OR_SERVICE_UNAVAILABLE",flush=True)
             status,result=503,{"status":"unavailable"}
+        print("99FOOD_COURIER_HTTP",status,result.get("status","unknown"),flush=True)
         self.reply(status,result)
 
 class CourierServer(HTTPServer):
