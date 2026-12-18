@@ -58,3 +58,12 @@ test('smart cards distinguish global, linked and merchant-owned accounts without
  const delivery=integrationCatalog.find(x=>x.id==='99entrega');
  assert.equal(integrationCardState(delivery,null,{configured:false},null).tab,'connect');
 });
+test('99Food uses actual production configuration instead of generic release flags',()=>{
+ const p=integrationCatalog.find(x=>x.id==='99food');
+ const legacy={provider:'99food',connector_ready:false,production_approved:false,platform_enabled:false};
+ const production={legacy_enabled:1,scoped_enabled:0,eligible_stores:1,last_legacy_admission:'2026-12-17T20:00:00Z'};
+ assert.equal(integrationCardState(p,legacy,null,null,production).status,'Em produção por loja');
+ assert.equal(integrationCardState(p,legacy,null,null,null).status,'Produção não consultada');
+ assert.equal(integrationCardState(p,legacy,null,null,{...production,legacy_enabled:0}).released,false);
+ assert.equal(integrationCardState(p,{...legacy,connector_ready:true,production_approved:true,platform_enabled:true},null,null,null).released,false);
+});

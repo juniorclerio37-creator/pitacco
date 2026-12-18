@@ -64,6 +64,7 @@ jobs:
       - run: node web/tests/backend/run.mjs
       - run: node web/tests/backend/concurrency.mjs
       - run: node tests/marketplace-99food-review.postgres.mjs
+      - run: node tests/99food-control-production-status.postgres.mjs
 
   build:
     runs-on: ubuntu-24.04
