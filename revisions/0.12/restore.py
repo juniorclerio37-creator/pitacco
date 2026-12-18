@@ -437,3 +437,13 @@ p=pathlib.Path('web/orderBoard.mjs')
 s=p.read_text(encoding='utf-8')
 replace_prod99(" // The kitchen finishing preparation MUST NOT mark a delivery as completed."," // Native 99Food partner completion has an official, durable receipt marker.\n if(order.source==='99food'&&order.status==='accepted'&&order.preparation_status==='completed'&&order.receipt?.environment==='production'&&order.receipt?.provider_sandbox===false&&order.receipt?.is_test===false&&order.receipt?.test===false&&order.receipt?.logistics==='marketplace'&&order.receipt?.provider_status===600&&order.receipt?.provider_native_completion_confirmed_at&&!delivery)return 'completed';\n // The kitchen finishing preparation MUST NOT mark a delivery as completed.")
 p.write_text(s,encoding='utf-8')
+
+
+# #409: load an immutable marketplace logo only after every legacy printer
+# overlay has run. Preserve the independent kitchen job and all prior anchors.
+p=pathlib.Path('web/printBridge.mjs')
+s=p.read_text(encoding='utf-8')
+marker="logoImage,highlightStoreDelivery}):"
+assert s.count(marker)==1, 'Marketplace receipt rendering anchor changed'
+s=s.replace(marker,"logoImage,marketplaceLogo:preferences.printLogo===true?await loadMarketplaceReceiptLogo(client,job):null,highlightStoreDelivery}):",1)
+p.write_text("import {loadMarketplaceReceiptLogo} from './marketplaceReceiptLogo.mjs';\n"+s,encoding='utf-8')

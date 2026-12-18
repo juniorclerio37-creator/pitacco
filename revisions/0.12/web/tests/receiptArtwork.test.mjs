@@ -98,3 +98,15 @@ test('receipt artwork emphasizes store delivery only when enabled, including iFo
   assert.doesNotMatch(text(r,opts,'pitacco_cozinha'),/ENTREGA PELA LOJA/);
  }
 });
+
+test('multishop raster header preserves origin and suppresses unrelated primary contact and menu QR',()=>{
+ for(const width of [58,80])for(const provider of ['ifood','99food']){
+  const job={receipt:{source:provider,marketplace_connection_id:'secondary',marketplace_identity:{connection_id:'secondary',provider,name:'Marca Secundaria',logo_revision:'v1'},store_tagline:'Slogan Principal',store_phone:'000000000',items:[]}};
+  const opts={storeName:'Marca Principal',whatsapp:'000000000',printLogo:true,logoImage:{width:100,height:100},menuQr:true,menuUrl:'https://pitacco.com.br/loja'};
+  const text=renderReceiptCanvas(job,width,opts,fake).log.map(x=>x.s).join(' ');
+  assert.match(text,/MARCA SECUNDARIA/);assert.doesNotMatch(text,/MARCA PRINCIPAL|Slogan Principal|000000000/);
+  const invalid={receipt:{...job.receipt,marketplace_identity:{...job.receipt.marketplace_identity,provider:'wrong'}}};
+  const noBrand=renderReceiptCanvas(invalid,width,opts,fake).log.map(x=>x.s).join(' ');
+  assert.doesNotMatch(noBrand,/MARCA PRINCIPAL|MARCA SECUNDARIA|000000000/);
+ }
+});

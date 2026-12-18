@@ -5,6 +5,7 @@ import {rasterReceipt} from './receiptArtwork.mjs';
 import {readPrintPreferences} from './printPreferences.mjs';
 import {readStoreDeliveryPrintForJob} from './storeDeliveryPrintPreference.mjs';
 import {loadReceiptLogo} from './receiptBranding.mjs';
+import {loadMarketplaceReceiptLogo} from './marketplaceReceiptLogo.mjs';
 import {loadReceiptMenuUrl} from './receiptMenuQr.mjs';
 const sectorLabels={balcao:'Impressão principal',pitacco_cozinha:'Impressão de cozinha'};
 export function androidRoutesReady(sectors,routes){
@@ -51,7 +52,8 @@ export default function MobileAutoPrintPanel({client,storeId,storeName,storeLogo
       if(j.sector==='pitacco_cozinha')return rasterReceipt(j,j.width,{});
       const [logoImage,menuUrl]=await Promise.all([pref.printLogo!==false?loadReceiptLogo(client,storeId,storeLogoPath):null,loadReceiptMenuUrl(client,storeId)]);
       const highlightStoreDelivery=await readStoreDeliveryPrintForJob(client,storeId);
-      return rasterReceipt(j,j.width,{...pref,storeName,logoImage,menuUrl,highlightStoreDelivery});
+      const marketplaceLogo=pref.printLogo===true?await loadMarketplaceReceiptLogo(client,j):null;
+      return rasterReceipt(j,j.width,{...pref,storeName,logoImage,marketplaceLogo,menuUrl,highlightStoreDelivery});
      }});
      if(result==='uncertain'){if(valid())setError('Impressão incerta. Confira o papel antes de solicitar outra via.');break}
     }
