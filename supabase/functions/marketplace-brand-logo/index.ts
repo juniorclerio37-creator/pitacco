@@ -43,13 +43,16 @@ Deno.serve(async(req:Request)=>{
   const actor=(await user.json()).id;if(!isId(actor))return reply(401);
   const body=JSON.parse(new TextDecoder().decode(await bounded(req.body,MAX_WIRE)));
   if(!body||!isId(body.store_id)||!isId(body.connection_id)||!isId(body.revision))return reply(400);
-  if(body.action==='read'){
-   if(!isId(body.job_id))return reply(400);
-   const args={p_store:body.store_id,p_job:body.job_id,p_connection:body.connection_id,p_revision:body.revision};
-   const meta=await rpc('pitacco_marketplace_print_logo_v2',args);
+  if(body.action==='read'||body.action==='read-order'){
+   const manual=body.action==='read-order';
+   if(!isId(manual?body.order_id:body.job_id))return reply(400);
+   const common={p_store:body.store_id,p_connection:body.connection_id,p_revision:body.revision};
+   const args=manual?{...common,p_order:body.order_id}:{...common,p_job:body.job_id};
+   const name=manual?'pitacco_marketplace_order_logo_v2':'pitacco_marketplace_print_logo_v2';
+   const meta=await rpc(name,args);
    if(!meta||!hex.test(meta.sha256)||!['image/png','image/jpeg'].includes(meta.mime)||!Number.isSafeInteger(meta.size_bytes)||meta.size_bytes<4||meta.size_bytes>MAX_READ)return reply(404);
    const bytes=await download(path(body.store_id,body.connection_id,meta.sha256),meta.sha256,meta.size_bytes);
-   const again=await rpc('pitacco_marketplace_print_logo_v2',args);if(!again||again.sha256!==meta.sha256||again.mime!==meta.mime)return reply(404);
+   const again=await rpc(name,args);if(!again||again.sha256!==meta.sha256||again.mime!==meta.mime)return reply(404);
    return reply(200,{connectionId:body.connection_id,revision:body.revision,mime:meta.mime,image:b64(bytes)});
   }
   if(body.action!=='replace'||!['ifood','99food'].includes(body.provider)||typeof body.name!=='string'||typeof body.image!=='string'||body.image.length>Math.ceil(MAX_LOGO/3)*4)return reply(400);
