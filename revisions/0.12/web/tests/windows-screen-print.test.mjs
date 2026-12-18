@@ -324,11 +324,14 @@ test('Windows exposes iFood cancellation after acceptance using the shared offic
  assert.ok(detail.includes('historicalChange'));
  });
 
- test('merchant history offers only terminal statuses and keeps rejected with cancelled',()=>{
+ test('merchant history offers only terminal statuses and keeps rejected with cancelled',async()=>{
  const history=readFileSync(new URL('../OrderHistory.jsx',import.meta.url),'utf8');
  assert.ok(history.includes('<option value="all">Todos os encerrados</option><option value="completed">Concluídos</option><option value="cancelled">Cancelados e recusados</option>'));
- assert.ok(history.includes("const labels={completed:'Concluído',cancelled:'Cancelado',rejected:'Recusado'}"));
- assert.ok(history.includes('Object.hasOwn(labels,row.order_stage)'));
+ const {historyLabels,readHistoryPage}=await import('../merchantHistoryV2.mjs');
+ assert.deepEqual(historyLabels,{completed:'Concluído',cancelled:'Cancelado',rejected:'Recusado'});
+ assert.ok(history.includes('historyLabels as labels'));
+ const invalid={total:1,accounts:[],has_unidentified:false,rows:[{order_data:{id:'x'},order_stage:'ready'}]};
+ await assert.rejects(readHistoryPage({rpc:async()=>({data:invalid})},'store',{account:'all'}),/Resposta do histórico/);
  });
 
  test('scheduled iFood orders expose manual acceptance even under automatic mode',()=>{
