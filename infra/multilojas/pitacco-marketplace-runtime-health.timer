@@ -1,0 +1,9 @@
+[Unit]
+Description=Pitacco marketplace runtime health observation
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=60s
+RandomizedDelaySec=5s
+Unit=pitacco-marketplace-runtime-health.service
+[Install]
+WantedBy=timers.target

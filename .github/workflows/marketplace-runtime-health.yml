@@ -1,0 +1,41 @@
+name: Marketplace runtime health
+on:
+  pull_request:
+    paths:
+      - 'infra/multilojas/*runtime_health*'
+      - 'infra/multilojas/pitacco-marketplace-runtime-health.*'
+      - 'docs/sql/marketplace-runtime-health-v2.sql'
+      - 'tests/marketplace-runtime-health*'
+      - 'revisions/0.12/web/ControlMarketplaceMonitor.jsx'
+      - 'revisions/0.12/web/marketplaceRuntimeHealth.mjs'
+      - '.github/workflows/marketplace-runtime-health.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ephemeral-monitor-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate owner access, aggregate counts and stale snapshot
+        env:
+          PGPASSWORD: ephemeral-monitor-ci
+        run: psql -X -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/marketplace-runtime-health.postgres.sql
+      - name: Validate passive systemd inspector
+        run: cd infra/multilojas && python3 -B -m unittest -v test_marketplace_runtime_health
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate monitor state interpretation
+        run: node --test tests/marketplace-runtime-health.test.mjs
