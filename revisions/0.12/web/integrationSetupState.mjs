@@ -13,7 +13,7 @@ export function connectorSetupState(provider,release,vault){
  if(credentialTool&&vault?.configured===false)return {label:'Credenciais de teste pendentes',tone:'warning',next:'Testar e salvar credenciais',credentialTool};
  if(credentialTool&&vault?.configured===true)return {label:'Credencial de teste cadastrada',tone:'warning',next:'Validar homologação e produção',credentialTool};
  if(credentialTool)return {label:'Configuração de teste',tone:'neutral',next:'Consultar cofre de credenciais',credentialTool};
- if(id==='99food')return {label:'Cadastro e webhook pendentes',tone:'warning',next:'Preparar webhook e seguir portal oficial',credentialTool};
+ if(id==='99food')return {label:'Consultar produção por loja',tone:'neutral',next:'Consultar situação operacional',credentialTool};
  if(id==='ifood-shipping')return {label:'Homologação Shipping',tone:'warning',next:'Conferir autorização e ferramentas existentes',credentialTool};
  return {label:'Validação pendente',tone:'warning',next:'Conferir requisitos do fornecedor',credentialTool};
 }
@@ -28,8 +28,15 @@ export function integrationAccountModel(id){
  if(['asaas','firebase','sendpulse','google-maps','geoapify','sms'].includes(id))return {type:'central',label:'Central do Pitacco',detail:'Configuração da plataforma, independente das contas dos estabelecimentos.'};
  return {type:'pending',label:'Modelo a confirmar',detail:'Confirme os requisitos e o modelo de autorização antes de liberar.'};
 }
-export function integrationCardState(provider,release,vault,linking){
+export function food99ProductionState(row){
+ const known=row&&['legacy_enabled','scoped_enabled','eligible_stores'].every(k=>Number.isSafeInteger(row[k])&&row[k]>=0);
+ if(!known)return {status:'Produção não consultada',tone:'neutral',action:'Consultar situação',tab:'release',released:false};
+ if(row.legacy_enabled+row.scoped_enabled>0)return {status:'Em produção por loja',tone:'success',action:'Gerenciar vínculos',tab:'requests',released:true};
+ return {status:'Nenhuma conta habilitada',tone:'warning',action:'Gerenciar vínculos',tab:'requests',released:false};
+}
+export function integrationCardState(provider,release,vault,linking,food99Status){
  const model=integrationAccountModel(provider.id);
+ if(provider.id==='99food')return {...model,...food99ProductionState(food99Status)};
  const setup=connectorSetupState(provider,release,vault);
  const known=release?.provider===provider.id&&['connector_ready','production_approved','platform_enabled'].every(k=>typeof release[k]==='boolean');
  if(provider.id==='ifood')return {...model,status:linking===true?'Vínculos liberados':linking===false?'Vínculos pausados':'Não verificado',tone:linking===true?'success':linking===false?'warning':'neutral',action:'Gerenciar vínculos',tab:'connect',released:linking===true};
