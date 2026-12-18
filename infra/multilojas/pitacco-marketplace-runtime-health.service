@@ -1,0 +1,10 @@
+[Unit]
+Description=Pitacco passive 99Food runtime health snapshot
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -B /opt/pitacco-99food-production/multishop/marketplace_runtime_health.py
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=75
