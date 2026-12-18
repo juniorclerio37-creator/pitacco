@@ -1,0 +1,38 @@
+name: Merchant history v2
+on:
+  pull_request:
+    paths:
+      - 'docs/sql/merchant-history-accounts-v2.sql'
+      - 'tests/merchant-history-accounts-v2.postgres.sql'
+      - 'revisions/0.12/web/merchantHistoryV2.mjs'
+      - 'revisions/0.12/web/OrderHistory.jsx'
+      - 'revisions/0.12/web/tests/merchantHistoryV2.test.mjs'
+      - '.github/workflows/merchant-history-v2.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ephemeral-history-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify read-only classification, counts, pagination and account isolation
+        env:
+          PGPASSWORD: ephemeral-history-ci
+        run: psql -X -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/merchant-history-accounts-v2.postgres.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify client RPC, fallback and report behavior
+        run: node --test revisions/0.12/web/tests/merchantHistoryV2.test.mjs
