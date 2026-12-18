@@ -18,7 +18,7 @@ from multishop_auto_activation import healthy
 from verify_event import APP_ID
 
 LEGACY_SHOP = "5764608224175853542"
-CLAIM = "SELECT pitacco_private.marketplace_99food_enrollment_claim_v2()"
+CLAIM = "SELECT coalesce(pitacco_private.marketplace_99food_enrollment_claim_v2(),'null'::jsonb)"
 PREPARE_PREFIX = "SELECT to_jsonb(pitacco_private.marketplace_99food_prepare_held_v2("
 
 def prepare_one(db, row, *, secret, root, fetch=fetch_json, enroll=Enrollment):

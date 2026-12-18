@@ -72,6 +72,14 @@ class TestEnrollment(unittest.TestCase):
         def forbidden(*args): raise AssertionError("unexpected access")
         for db,expected in [(DB(None),"idle"),(DB(ready=False),"privacy_blocked")]:
             self.assertEqual(m.run_once(db,get_secret=forbidden,root=None,fetch=forbidden),expected)
+    def test_empty_sql_queue_is_json_null_for_host_adapter(self):
+        # psql prints a blank line for SQL NULL. Database.query requires JSON.
+        from types import SimpleNamespace
+        def run(args, **kwargs):
+            self.assertIn("coalesce(pitacco_private.marketplace_99food_enrollment_claim_v2(),'null'::jsonb)", kwargs["input"])
+            return SimpleNamespace(stdout="null\n")
+        db=m.Database(run=run)
+        self.assertIsNone(db.query(m.CLAIM))
     def test_no_legacy_enrollment(self):
         db=DB({**ROW,"shop_id":m.LEGACY_SHOP})
         self.assertEqual(self.run_case(db,lambda *_:self.fail("legacy requested")),"unconfirmed")
