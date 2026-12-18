@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'docs/sql/merchant-history-accounts-v2.sql'
+      - 'docs/sql/merchant-history-legacy-attribution-v2.sql'
+      - 'tests/merchant-history-legacy-attribution-v2.postgres.sql'
       - 'tests/merchant-history-accounts-v2.postgres.sql'
       - 'revisions/0.12/web/merchantHistoryV2.mjs'
       - 'revisions/0.12/web/OrderHistory.jsx'
@@ -30,7 +32,7 @@ jobs:
       - name: Verify read-only classification, counts, pagination and account isolation
         env:
           PGPASSWORD: ephemeral-history-ci
-        run: psql -X -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/merchant-history-accounts-v2.postgres.sql
+        run: psql -X -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/merchant-history-legacy-attribution-v2.postgres.sql
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
