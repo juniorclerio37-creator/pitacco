@@ -11,6 +11,7 @@ import Control99FoodSandbox from './Control99FoodSandbox.jsx';
 import Control99EntregaInbox from './Control99EntregaInbox.jsx';
 import ControlIntegrationRelease from './ControlIntegrationRelease.jsx';
 import Control99FoodProductionStatus from './Control99FoodProductionStatus.jsx';
+import ControlMarketplaceMonitor from './ControlMarketplaceMonitor.jsx';
 import ControlIntegrationVisibility from './ControlIntegrationVisibility.jsx';
 import MerchantLalamoveSetup from './MerchantLalamoveSetup.jsx';
 import MerchantUberSetup from './MerchantUberSetup.jsx';
@@ -89,6 +90,7 @@ export default function ControlIntegrationHub({client,children,stores=[]}){
    <article><ShieldCheck size={19}/><div><small>Liberações confirmadas</small><strong>{integrationCatalog.filter(p=>card(p).released).length}</strong></div></article>
    <article><FlaskConical size={19}/><div><small>Pendências verificadas</small><strong>{integrationCatalog.filter(p=>card(p).tone==='warning').length}</strong></div></article>
   </div>
+  <ControlMarketplaceMonitor client={client}/>
   <section className="ih-request-shortcuts" aria-label="Solicitações de lojas">
    {['ifood','99food'].map(id=><button type="button" key={id} className="secondary ih-request-shortcut" onClick={()=>openProvider(integrationCatalog.find(p=>p.id===id))}><span>{id==='ifood'?'iFood':'99Food'} · Solicitações</span><strong>{pendingRequests[id]===null?'Não consultado':pendingRequests[id]+' em análise'}</strong><ArrowRight size={16}/></button>)}
   </section>
