@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readHistoryPage,collectHistoryExport,csvCell,historyCsv,historyReportRows} from '../merchantHistoryV2.mjs';
+import {readHistoryPage,collectHistoryExport,csvCell,historyCsv,historyReportRows,historyBrand} from '../merchantHistoryV2.mjs';
 
 const filter={from:'2026-12-04',to:'2026-12-18',status:'all',origin:'all',query:'',account:'all'};
 const id='40000000-0000-4000-8000-000000000001';
@@ -34,4 +34,17 @@ test('report uses immutable brand, no phone, address, internal order ID or formu
  const csv=historyCsv([r]);assert.ok(csv.startsWith('\uFEFF'));assert.ok(!csv.includes('PRIVATE_PHONE')&&!csv.includes('PRIVATE_ADDRESS')&&!csv.includes('order-1'));
  r.order_data.receipt.marketplace_identity.connection_id='other';
  assert.equal(historyReportRows([r])[0][3],'Não identificada');
+});
+
+test('verified legacy account is explicitly current name, never replaces immutable brand',()=>{
+ const r=row(1);
+ r.history_account={connectionId:id,provider:'99food',name:'Conta atual',evidence:'legacy_provider_link'};
+ assert.equal(historyBrand(r),'Marca A');
+ delete r.order_data.receipt.marketplace_identity;
+ delete r.order_data.receipt.marketplace_connection_id;
+ assert.equal(historyBrand(r),'Conta atual (nome atual da conta)');
+ assert.equal(historyReportRows([r])[0][3],'Conta atual (nome atual da conta)');
+ assert.ok(historyCsv([r]).includes('nome atual da conta'));
+ r.history_account.provider='ifood';assert.equal(historyBrand(r),'');
+ r.history_account.provider='99food';r.history_account.evidence='guess';assert.equal(historyBrand(r),'');
 });
