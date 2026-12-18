@@ -1,7 +1,7 @@
 // No reprint_order, queue claim or ownership change: read the authorized order and send once locally.
 export function manualCopyJob(order,storeId,displayNumber,storeName){
  if(!order||order.store_id!==storeId||order.status!=='accepted'||!order.id||!Array.isArray(order.receipt?.items)||!order.receipt.items.length)throw Error('Pedido não disponível para segunda via.');
- return {order_id:order.id,sector:'balcao',manualCopy:true,receipt:{...order.receipt,
+ return {order_id:order.id,store_id:storeId,sector:'balcao',manualCopy:true,receipt:{...order.receipt,
  scheduled_for:order.scheduled_for||order.receipt.scheduled_for,
  scheduled_release_at:order.scheduled_release_at||order.receipt.scheduled_release_at,
  display_number:displayNumber||order.receipt.display_number,
@@ -19,7 +19,7 @@ export async function sendManualCopy({client,storeId,orderId,displayNumber,store
  const routes=await call('routes',{storeId});
  if(!routes?.balcao?.address)throw Error('Configure e teste a impressora principal antes de emitir a segunda via.');
  const width=routes.balcao.width===58?58:80;
- const artwork=await prepareOptions();
+ const artwork=await prepareOptions(job);
  if(!isActive())throw Error('Operação cancelada.');
  const raster=render(job,width,artwork);
  if(!isActive())throw Error('Operação cancelada.');

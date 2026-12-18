@@ -1,0 +1,43 @@
+name: Marketplace manual copy logo
+on:
+  pull_request:
+    paths:
+      - 'docs/sql/marketplace-manual-copy-logo-v2.sql'
+      - 'tests/marketplace-manual-copy-logo.postgres.sql'
+      - 'revisions/0.12/web/MobileManualCopy.jsx'
+      - 'revisions/0.12/web/mobileManualCopy.mjs'
+      - 'revisions/0.12/web/marketplaceReceiptLogo.mjs'
+      - 'revisions/0.12/web/tests/marketplaceManualCopyLogo.test.mjs'
+      - 'supabase/functions/marketplace-brand-logo/**'
+      - '.github/workflows/marketplace-manual-copy-logo.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ephemeral-logo-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify order-bound access with original immutable revision
+        env:
+          PGPASSWORD: ephemeral-logo-ci
+        run: psql -X -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/marketplace-manual-copy-logo.postgres.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test revisions/0.12/web/tests/marketplaceManualCopyLogo.test.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno check supabase/functions/marketplace-brand-logo/index.ts
