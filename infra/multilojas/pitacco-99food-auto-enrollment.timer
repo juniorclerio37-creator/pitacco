@@ -1,0 +1,8 @@
+[Unit]
+Description=Read approved 99Food shop bindings without manual VPS steps
+[Timer]
+OnActiveSec=10s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
