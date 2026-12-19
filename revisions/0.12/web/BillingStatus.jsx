@@ -37,7 +37,7 @@ function useBilling(client,name,args){
 
 const dayLabel=v=>v?String(v).slice(0,10).split('-').reverse().join('/'):'—';
 const invoicePeriod=r=>{if(r.activation_pending)return 'A partir da confirmação do pagamento';if(!r.period_start||!r.period_end)return 'Período cadastrado na fatura';const end=new Date(r.period_end+'T00:00:00Z');end.setUTCDate(end.getUTCDate()-1);return dayLabel(r.period_start)+' a '+dayLabel(end.toISOString());};
-const invoicePlan=r=>r.plan_code==='free'||r.kind==='commission'?'Completo Flex':r.plan_code==='complete'?'Completo Fixo':'Mensalidade';
+const invoicePlan=r=>r.plan_code==='free'||r.kind==='commission'?'Completo Flex':r.plan_code==='complete'?'Pitacco Livre':'Mensalidade';
 function CommercialPayments({client,storeId,onPaid}){
  const [manual,setManual]=useState(null),[proof,setProof]=useState(null),[pix,setPix]=useState(null),[notice,setNotice]=useState('');
  const [rows,setRows]=useState([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[method,setMethod]=useState('PIX'),[selected,setSelected]=useState(null),[result,setResult]=useState(null),[revision,reload]=useState(0);
@@ -75,7 +75,7 @@ export default function BillingStatus({client,storeId}){
   {busy&&!result&&<p role="status">Consultando assinatura…</p>}
   {error&&<p role="alert">{error}</p>}
   {result&&<>
-   <div className="sub-hero"><span className="sub-icon sub-hero-icon"><Crown size={32}/></span><div><h3>Assinatura</h3><p>{({free:'Completo Flex',complete:'Completo Fixo'})[result.plan_code]||(needsPayment?'Completo Fixo · aguardando ativação':'Nenhum plano contratado')}</p><span className={'sub-status '+(result.status==='active'?'is-ok':'is-wait')}>{needsPlan?'Escolha obrigatória':needsPayment?'Aguardando pagamento':stage==='grace'?'Aguardando primeiro pagamento · tolerância de 48h':result.plan_code==='free'&&result.status==='active'?'Ativa · comissão semanal':labels[result.status]||result.status}</span></div><Crown className="sub-hero-decoration" aria-hidden="true"/></div><div className="sub-details">
+   <div className="sub-hero"><span className="sub-icon sub-hero-icon"><Crown size={32}/></span><div><h3>Assinatura</h3><p>{({free:'Completo Flex',complete:'Pitacco Livre'})[result.plan_code]||(needsPayment?'Pitacco Livre · aguardando ativação':'Nenhum plano contratado')}</p><span className={'sub-status '+(result.status==='active'?'is-ok':'is-wait')}>{needsPlan?'Escolha obrigatória':needsPayment?'Aguardando pagamento':stage==='grace'?'Aguardando primeiro pagamento · tolerância de 48h':result.plan_code==='free'&&result.status==='active'?'Ativa · comissão semanal':labels[result.status]||result.status}</span></div><Crown className="sub-hero-decoration" aria-hidden="true"/></div><div className="sub-details">
    {!needsPlan&&(result.registered_monthly_amount??result.amount)!=null&&<div className="line"><b>Valor informado pela cobrança</b><span>{money.format(Number(result.registered_monthly_amount??result.amount))}</span></div>}
    {result.due_date&&<div className="line"><b>Vencimento cadastrado</b><span>{result.due_date.split('-').reverse().join('/')}</span></div>}
    {result.status==='trial'&&result.trial_ends_at&&<div className="line"><b>Dias restantes de teste</b><span>{Math.max(0,Math.ceil((new Date(result.trial_ends_at)-Date.now())/86400000))}</span></div>}

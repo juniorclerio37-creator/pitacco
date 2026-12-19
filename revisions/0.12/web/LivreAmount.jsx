@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 export function isLivreOffer(p){return p?.code==='complete'&&p.available!==false&&p.pricing_model==='merchant_chosen'&&p.minimum_monthly_cents===2990&&p.suggested_monthly_cents===5990&&p.commission_basis_points===0}
-export function livreAmountCents(value){const m=String(value??'').trim().match(/^(\d+)(?:[,.](\d{1,2}))?$/);if(!m)return null;const n=Number(m[1])*100+Number((m[2]||'').padEnd(2,'0'));return Number.isSafeInteger(n)&&n>=2990?n:null}
+export function livreAmountCents(value){const m=String(value??'').trim().match(/^(\d+)(?:[,.](\d{1,2}))?$/);if(!m)return null;const n=Number(m[1])*100+Number((m[2]||'').padEnd(2,'0'));return Number.isSafeInteger(n)&&n>=2990&&n<=999999999999?n:null}
 export const livreMoney=cents=>(Number(cents)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 export function LivreAmount({value,onChange,disabled=false}){
  const [choice,setChoice]=useState(['29,90','39,90','49,90','59,90'].includes(value)?value:'custom');

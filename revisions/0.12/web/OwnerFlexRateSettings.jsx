@@ -24,7 +24,7 @@ export default function OwnerFlexRateSettings({client,storeId=null,onSaved}){
  <form onSubmit={save}>{storeId&&<label><input type="checkbox" checked={inherit} onChange={e=>setInherit(e.target.checked)} disabled={busy}/> Usar taxa padrão</label>}
  {!inherit&&<label>Nova taxa (%) <input inputMode="decimal" value={rate} onChange={e=>setRate(e.target.value)} required disabled={busy}/></label>}
  <label>Justificativa <textarea value={reason} onChange={e=>setReason(e.target.value)} minLength={3} maxLength={500} required disabled={busy}/></label>
- <p>Vigência no próximo ciclo semanal. As faturas anteriores e o plano Fixo não são alterados.</p>
+ <p>Vigência no próximo ciclo semanal. As faturas anteriores e o plano Livre não são alterados.</p>
  <button disabled={busy||reason.trim().length<3||(!inherit&&!validRate)}>{busy?'Salvando…':'Agendar taxa'}</button></form></>}
  </section>;
 }

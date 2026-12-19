@@ -1,7 +1,7 @@
 import {isLivreOffer,LivreAmount,LivreRenewal,livreAmountCents} from './LivreAmount.jsx';
 import React,{useEffect,useState} from 'react';
 import {Crown,Zap,Check,Clock,History,RefreshCw,Wallet} from 'lucide-react';
-const labels={free:'Completo Flex',complete:'Completo Fixo'};
+const labels={free:'Completo Flex',complete:'Pitacco Livre'};
 const status={pending:'Solicitada',in_review:'Em análise',cancelled:'Cancelada',declined:'Recusada',approved:'Aprovada'};
 const money=cents=>(Number(cents)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const date=value=>new Date(value).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
