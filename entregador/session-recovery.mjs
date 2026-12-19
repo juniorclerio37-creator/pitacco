@@ -30,3 +30,28 @@ export async function renewCourierSession(auth,error,alreadyAttempted){
  if(renewError)throw renewError;
  return true;
 }
+
+// Keep retrying while the authenticated panel is visible, without flooding the
+// backend. The maximum interval is a cap, not a maximum number of attempts.
+export function courierRetryDelay(attempt){
+ const steps=[1500,3000,6000,12000,30000];
+ return steps[Math.min(steps.length-1,Math.max(0,Math.trunc(attempt)||0))];
+}
+// Only read-only snapshots may be retried after a successful renewal. Never
+// replay a payment, pickup, completion or other mutation automatically.
+export function createCourierReadRecovery(auth){
+ let attempted=false;
+ return async function readWithRecovery(read){
+  try{const value=await read();attempted=false;return value;}
+  catch(error){
+   if(attempted||sessionFailureKind(error)!=="renew")throw error;
+   attempted=true;
+   await renewCourierSession(auth,error,false);
+   const value=await read();attempted=false;return value;
+  }
+ };
+}
+export function canRecoverNativeGps({available,visible,online,permission,running,inFlight,ending,now,notBefore}){
+ return available===true&&visible===true&&online===true&&permission==="granted"&&
+  !running&&!inFlight&&!ending&&now>=notBefore;
+}

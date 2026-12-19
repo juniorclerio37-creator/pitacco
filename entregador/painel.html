@@ -312,7 +312,7 @@ import {mountCourierSharedMap,freshGps} from "./dispatch-map.mjs";
 import {courierActionStage} from "./delivery-flow.mjs";
 import {pickupStage,pickupGroups,canReturnToQueue,pickupPlanStillCurrent} from "./pickup-group-actions.mjs";
 import {PHOTO_BUCKET,photoPath,prepareCourierPhoto,photoControls,photoObjectMissing} from "./profile-photo.mjs";
-import {sessionFailureKind,statusError,renewCourierSession} from "./session-recovery.mjs";
+import {sessionFailureKind,statusError,renewCourierSession,courierRetryDelay,createCourierReadRecovery,canRecoverNativeGps} from "./session-recovery.mjs";
 import {ownReturnReasons,returnNavigation,splitCourierReturns,returnRouteReady,outstandingCollectedStops} from "./own-return-flow.mjs";
 import {arrivalProximity} from "./arrival-proximity.mjs";
 import {paymentSummaryPanel,courierCollectStep} from "./payment-ui.mjs";
@@ -409,6 +409,7 @@ let nearbyArrival=null;
 let gpsWatchId=null, gpsCourierId=null, gpsLastAttemptAt=0, gpsInFlight=false;
 let nativeGpsRunning=false, nativeGpsPermission='unknown', nativeGpsFallback=false;
 let gpsStartRequested=false,gpsStartTask=null,gpsStartGeneration=0,gpsAutoChecked=false;
+let sessionEnding=false,gpsRecoveryNotBefore=0;
 let browserGpsDenied=false,nativeSitePermission='unknown';
 function renderGpsPermissionDiagnostic(){
  const node=$("courierGpsPermissionDiagnostic");
@@ -430,7 +431,14 @@ function gpsStatus(text){
  const output=$("courierGpsStatus");
  if(output)output.textContent=text;
 }
+function maybeRecoverNativeGps(){
+ if(!canRecoverNativeGps({available:courier?.available,visible:!document.hidden,
+  online:navigator.onLine!==false,permission:nativeGpsPermission,running:nativeGpsRunning,
+  inFlight:!!gpsStartTask,ending:sessionEnding,now:Date.now(),notBefore:gpsRecoveryNotBefore}))return;
+ void startNativeGpsTracking();
+}
 function handleAndroidGpsReply(status){
+ if(sessionEnding)return;
  if(status.startsWith("motion:")){
   const movement=status.slice(7);
   const node=$("courierMotionStatus");
@@ -472,15 +480,15 @@ function handleAndroidGpsReply(status){
 
   }else if(state==="invalid_session"){
    gpsStatus("GPS nativo não autorizado. Tentando localização em primeiro plano.");
-   syncGpsSharing();
+   syncGpsSharing();maybeRecoverNativeGps();
   }else if(state==="error"){
    gpsStatus("GPS nativo indisponível. Tentando localização em primeiro plano.");
-   syncGpsSharing();
+   syncGpsSharing();maybeRecoverNativeGps();
   }else if(state==="off"){
-   if(nativeGpsFallback){syncGpsSharing();return;}
-   gpsStatus(courier?.available?
-     "GPS do plantão parado. Se necessário, fique offline e volte a ficar online para retomar.":
-     "GPS do plantão parado. Fique online para iniciar o rastreamento.");
+   if(courier?.available){
+    gpsStatus("GPS do plantão parado. Tentando retomar automaticamente…");
+    nativeGpsFallback=true;syncGpsSharing();maybeRecoverNativeGps();
+   }else gpsStatus("GPS do plantão parado. Fique online para iniciar o rastreamento.");
   }
   return;
  }
@@ -493,7 +501,7 @@ function handleAndroidGpsReply(status){
  if(status==="granted"){
   browserGpsDenied=false;
 
-  if(nativeGpsFallback){syncGpsSharing();return;}
+  if(nativeGpsFallback){syncGpsSharing();maybeRecoverNativeGps();return;}
   if(nativeGpsRunning)return;
   if(gpsStartRequested&&courier?.available){
    void startNativeGpsTracking();
@@ -560,6 +568,7 @@ async function verifyGpsUploadOnServer(){
  }
 }
 function startNativeGpsTracking(){
+ if(sessionEnding)return;
  if(!courier?.available){gpsStatus("Fique online antes de ativar o rastreamento contínuo.");return;}
  const bridge=window.PitaccoGps;
  if(!bridge?.postMessage){gpsStatus("Atualize o aplicativo Android para ativar GPS em segundo plano.");return;}
@@ -574,6 +583,7 @@ function startNativeGpsTracking(){
   return;
  }
  gpsStartRequested=false;
+ gpsRecoveryNotBefore=Date.now()+30000;
  const courierId=courier.id,generation=gpsStartGeneration;
  gpsStartTask=(async()=>{
   try{
@@ -581,14 +591,15 @@ function startNativeGpsTracking(){
    const {data:token,error}=await sb.rpc("pitacco_courier_background_gps_start");
    if(error||typeof token!=="string"||!(/^[a-f0-9]{64}$/).test(token))
     throw new Error("GPS não autorizado");
-   if(generation!==gpsStartGeneration||!courier?.available||courier.id!==courierId)return;
+   if(sessionEnding||generation!==gpsStartGeneration||!courier?.available||courier.id!==courierId)return;
    if(document.hidden||navigator.onLine===false){gpsStartRequested=true;return;}
    // 256-bit shift-only capability: never sends login/refresh credentials native.
    bridge.postMessage("start:"+JSON.stringify({
     backend:SUPABASE_URL,apiKey:SUPABASE_PUBLISHABLE_KEY,token
    }));
   }catch{
-   gpsStatus("Não foi possível iniciar o GPS do plantão. Confira a conexão e tente novamente.");
+   gpsStatus("Não foi possível iniciar o GPS do plantão. Nova tentativa automática quando houver conexão.");
+   nativeGpsFallback=true;syncGpsSharing();
   }
  })().finally(()=>{gpsStartTask=null;});
  return gpsStartTask;
@@ -610,6 +621,7 @@ function stopGpsSharing(){
  gpsWatchId=null;gpsCourierId=null;
 }
 function syncGpsSharing(){
+ if(sessionEnding){stopGpsSharing();return;}
  if(nativeGpsRunning&&!nativeGpsFallback){stopGpsSharing();return;}
  if(!courier?.available||navigator.onLine===false){
   stopGpsSharing();
@@ -701,7 +713,7 @@ function updateConnectionBanner(){
 window.addEventListener("offline",updateConnectionBanner);
 window.addEventListener("online",()=>{
  updateConnectionBanner();
- if(courier)refresh().catch(error=>message("A conexão voltou, mas não foi possível sincronizar: "+String(error.message)));
+ if(courier&&!sessionEnding){refresh().catch(handleSessionRefreshError);window.PitaccoGps?.postMessage?.("tracking_status");}
 });
 updateConnectionBanner();
 let orderCardBadges=new Map(),paymentCards=new Map(),ownCodeLengths=new Map();
@@ -1008,7 +1020,7 @@ async function api(action,payload={}){
  const response=await fetch(SUPABASE_URL+"/functions/v1/pitacco-courier-access",{
    method:"POST",headers:{"Content-Type":"application/json","apikey":SUPABASE_PUBLISHABLE_KEY,
    "Authorization":"Bearer "+session.access_token},
-   body:JSON.stringify({action,...payload}),cache:"no-store"
+   body:JSON.stringify({action,...payload}),cache:"no-store",signal:AbortSignal.timeout(20000)
  });
  const out=await response.json().catch(()=>({}));
  if(!response.ok)throw statusError(response.status,out);
@@ -1898,7 +1910,9 @@ function mountCourierMapIfNeeded(){
 }
 
 let refreshTask=null,refreshRequested=false;
+const recoverSnapshotRead=createCourierReadRecovery(sb.auth);
 function refresh(afterMutation=false){
+ if(sessionEnding)return Promise.resolve();
  if(refreshTask){
   if(afterMutation)refreshRequested=true;
   return refreshTask;
@@ -1906,8 +1920,8 @@ function refresh(afterMutation=false){
  refreshTask=(async()=>{
   do{
    refreshRequested=false;
-   await refreshSnapshot();
-  }while(refreshRequested);
+   await recoverSnapshotRead(refreshSnapshot);
+  }while(refreshRequested&&!sessionEnding);
  })().catch(error=>{
   readyCountRequest++;$("readyOwnCount").textContent=readyOwnCountLabel(null);
   pickupBackendReady=false;queueReturnEligible.clear();
@@ -1934,13 +1948,19 @@ async function refreshControlNotices(){
 }
 async function refreshSnapshot(){
  const records=await driver.myCourierRecords();
+ if(sessionEnding)return;
  if(records.length!==1){
   // A missing or ambiguous read is not proof that Auth has revoked the session.
   const status=await api("status");
   if(status.mustChangePassword){location.replace("./acesso.html");return;}
   throw new Error("Não foi possível confirmar o vínculo do entregador. Tentando sincronizar novamente.");
  }
+ const priorCourier=courier;
  courier=records[0];
+ if(priorCourier?.available&&(!courier.available||priorCourier.id!==courier.id)){
+  await stopNativeGpsTracking();stopGpsSharing();
+ }
+ if(sessionEnding)return;
  void loadProfilePhoto().catch(()=>{});
  if(ownReturnCourierId!==courier.id){ownReturnRows=[];ownReturnsReady=false;cancelledReturnSeen.clear();ownReturnCourierId=courier.id;if(returnWatch)void sb.removeChannel(returnWatch);try{returnWatch=sb.channel('courier-return:'+courier.id).on('postgres_changes',{event:'UPDATE',schema:'public',table:'deliveries',filter:'courier_id=eq.'+courier.id},()=>{void refresh(true).catch(()=>{})}).subscribe()}catch{}}
  void refreshControlNotices();
@@ -2290,7 +2310,7 @@ function initializeNativePush(){
 }
 let bootRunning=false,bootInitialized=false,bootRetryTimer=null,bootRetryCount=0,bootRenewAttempted=false;
 async function boot(){
- if(bootRunning||bootInitialized)return;
+ if(bootRunning||bootInitialized||sessionEnding||document.hidden||navigator.onLine===false)return;
  clearTimeout(bootRetryTimer);bootRunning=true;
  try{
   const {data:local,error:sessionError}=await sb.auth.getSession();
@@ -2329,9 +2349,11 @@ async function boot(){
   void checkNativePushStatus();
   switchView(location.hash.slice(1));
   bootInitialized=true;
-  setInterval(()=>{if(!document.hidden&&!busy)refresh().catch(handleSessionRefreshError)},15000);
-  setInterval(()=>{if(!document.hidden&&courier?.available)
-   window.PitaccoGps?.postMessage?.("motion_status")},15000);
+  setInterval(()=>{if(!document.hidden&&!busy&&navigator.onLine!==false&&!sessionEnding)refresh().catch(handleSessionRefreshError)},15000);
+  setInterval(()=>{if(!sessionEnding&&!document.hidden&&courier?.available){
+   window.PitaccoGps?.postMessage?.("motion_status");
+   window.PitaccoGps?.postMessage?.("tracking_status");
+  }},15000);
   document.addEventListener("visibilitychange",()=>{
    if(!document.hidden&&!busy)refresh().catch(handleSessionRefreshError);
   });
@@ -2342,15 +2364,24 @@ async function boot(){
    try{await renewCourierSession(sb.auth,err,false);}catch(renewError){err=renewError;}
   }
   const kind=sessionFailureKind(err);
-  if(kind==="ended"||kind==="denied"){await driver.signOut().catch(()=>{});location.replace("./acesso.html");return;}
+  if(kind==="ended"||kind==="denied"){await endCourierSession();return;}
   message("Não foi possível confirmar sua sessão. O acesso foi preservado; reconectando…","warning");
-  if(bootRetryCount<5)bootRetryTimer=setTimeout(()=>void boot(),[1500,3000,6000,12000,30000][bootRetryCount++]);
+  if(!document.hidden&&navigator.onLine!==false&&!sessionEnding)
+   bootRetryTimer=setTimeout(()=>void boot(),courierRetryDelay(bootRetryCount++));
  }finally{bootRunning=false;}
 }
+async function endCourierSession(){
+ if(sessionEnding)return;sessionEnding=true;
+ clearTimeout(bootRetryTimer);clearTimeout(nativePushRetryTimer);nativePushRetryAttempts=5;
+ stopGpsSharing();try{window.PitaccoGps?.postMessage?.("stop");}catch{}
+ try{window.PitaccoPush?.postMessage?.("disable");}catch{}
+ await driver.signOut().catch(()=>{});location.replace("./acesso.html");
+}
 function handleSessionRefreshError(err){
+ if(sessionEnding)return;
  const kind=sessionFailureKind(err);
  if(kind==="ended"||kind==="denied"){
-  void driver.signOut().catch(()=>{}).finally(()=>location.replace("./acesso.html"));return;
+  void endCourierSession();return;
  }
  message("Não foi possível sincronizar agora. Sua sessão foi preservada; tente novamente.","warning");
 }
@@ -2451,6 +2482,7 @@ document.querySelectorAll("[data-map-mode]").forEach(b=>b.addEventListener("clic
  updateRouteLinks();
 }));
 async function logout(){
+ if(sessionEnding)return;sessionEnding=true;clearTimeout(bootRetryTimer);
  clearProfilePhoto();
  window.clearTimeout(nativePushRetryTimer);
  nativePushRetryAttempts=5;
