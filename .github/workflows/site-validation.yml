@@ -110,6 +110,7 @@ jobs:
           npm test --prefix web
           npm ci --prefix web/tests/backend
           npm test --prefix web/tests/backend
+          node web/tests/backend/livre-rehearsal.mjs
           node tests/driver-arrival-postgres.mjs
       - name: Testar checkout e acompanhamento no Chromium
         run: |
