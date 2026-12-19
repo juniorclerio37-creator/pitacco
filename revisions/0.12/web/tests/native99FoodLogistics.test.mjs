@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {native99FoodLogistics,native99FoodBadge,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots,native99FoodBoardStage,native99FoodRider} from '../native99FoodLogistics.mjs';
+import {native99FoodLogistics,native99FoodBadge,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots,native99FoodBoardStage,native99FoodRider,canMarkOrderReady,fetchProduction99Capabilities} from '../native99FoodLogistics.mjs';
 const order=logistics=>({source:'99food',receipt:{environment:'production',provider_sandbox:false,is_test:false,test:false,logistics}});
 test('native partner stays partner even with conflicting own delivery row',()=>{
  const o=order('marketplace');
@@ -69,4 +69,29 @@ test('active 99Food rider is visible only for the same native active order',()=>
  assert.equal(native99FoodRider({...o,preparation_status:'completed'},s),null);
  assert.equal(native99FoodRider({...o,receipt:{...o.receipt,logistics:'loja'}},s),null);
  assert.deepEqual(native99FoodRider(o,{...s,rider_phone:'javascript:bad'}),{name:'Test Rider',phone:''});
+});
+
+
+test('preparation stays actionable in delivery without rolling back partner stage',()=>{
+ const o={...order('marketplace'),id:'today-542033',status:'accepted',preparation_status:'preparing'};
+ o.receipt.provider_status=200;
+ const snapshot={order_id:o.id,state:'in_delivery',provider_delivery_status:140,provider_order_status:200};
+ const stage=native99FoodBoardStage(o,'preparing',snapshot);
+ assert.equal(stage,'delivery');
+ assert.equal(canMarkOrderReady(o,stage,true),true);
+ assert.equal(canMarkOrderReady(o,stage,false),false);
+ assert.equal(canMarkOrderReady({...o,preparation_status:'ready'},stage,true),false);
+ assert.equal(canMarkOrderReady({...o,receipt:{...o.receipt,provider_status:600}},stage,true),false);
+ assert.equal(canMarkOrderReady(o,'completed',true),false);
+ assert.equal(canMarkOrderReady({...o,receipt:{...o.receipt,logistics:'loja'}},stage,true),true);
+ assert.equal(canMarkOrderReady({...o,source:'ifood'},stage,true),false);
+ assert.equal(canMarkOrderReady({...o,source:'ifood'},'preparing',false),true);
+});
+test('capability lookup covers all 140 orders in authorized batches, rejects foreign IDs',async()=>{
+ const ids=Array.from({length:140},(_,i)=>`order-${i}`),batches=[];
+ const client={rpc:async(name,args)=>{assert.equal(name,'pitacco_99food_production_capabilities');assert.equal(args.p_store,'store');batches.push(args.p_orders);return {data:[...args.p_orders,'other-store']}}};
+ assert.deepEqual(await fetchProduction99Capabilities(client,'store',ids),ids);
+ assert.deepEqual(batches.map(b=>b.length),[100,40]);
+ const failed={rpc:async(_name,args)=>args.p_orders.length===100?{error:new Error('unavailable')}:{data:args.p_orders}};
+ assert.deepEqual(await fetchProduction99Capabilities(failed,'store',ids),ids.slice(100));
 });

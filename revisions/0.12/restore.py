@@ -343,9 +343,9 @@ def replace_prod99(old,new):
  global s
  assert s.count(old)==1, f'99Food production action anchor changed: {old[:100]}'
  s=s.replace(old,new,1)
-s="import {native99FoodLogistics} from './native99FoodLogistics.mjs';\n"+s
+s="import {native99FoodLogistics,canMarkOrderReady,fetchProduction99Capabilities} from './native99FoodLogistics.mjs';\n"+s
 replace_prod99(" const rpc=async(name,args)=>",""" const [production99Caps,setProduction99Caps]=useState({store:null,ids:[]});
- const production99Key=orders.filter(o=>o.store_id===storeId&&native99FoodLogistics(o)&&['pending','accepted'].includes(o.status)).map(o=>o.id).sort().slice(0,100).join(',');
+ const production99Key=orders.filter(o=>o.store_id===storeId&&native99FoodLogistics(o)&&['pending','accepted'].includes(o.status)&&o.preparation_status==='preparing'&&[100,200].includes(o.receipt?.provider_status)).map(o=>o.id).sort().join(',');
  useEffect(()=>{
   let live=true,busy=false;
   setProduction99Caps({store:storeId,ids:[]});
@@ -353,8 +353,8 @@ replace_prod99(" const rpc=async(name,args)=>",""" const [production99Caps,setPr
   async function refreshCaps(){
    if(!live||busy)return;busy=true;
    try{
-    const {data,error}=await client.rpc('pitacco_99food_production_capabilities',{p_store:storeId,p_orders:production99Key.split(',')});
-    if(live)setProduction99Caps({store:storeId,ids:!error&&Array.isArray(data)?data.filter(id=>production99Key.split(',').includes(id)):[]});
+    const ids=await fetchProduction99Capabilities(client,storeId,production99Key.split(','));
+    if(live)setProduction99Caps({store:storeId,ids});
    }catch{if(live)setProduction99Caps({store:storeId,ids:[]})}finally{busy=false}
   }
   void refreshCaps();const timer=setInterval(refreshCaps,5000);
@@ -372,6 +372,8 @@ replace_prod99(" const rpc=async(name,args)=>",""" const [production99Caps,setPr
  const rpc=async(name,args)=>""")
 replace_prod99("await rpc('pitacco_99food_request_preparation',{p_order:id,p_action:'confirm'})","await request99Preparation(orders.find(o=>o.id===id&&o.store_id===storeId),'confirm')")
 replace_prod99("await rpc('pitacco_99food_request_preparation',{p_order:order.id,p_action:'ready'})","await request99Preparation(order,'ready')")
+replace_prod99("if(!order||order.status!=='accepted'||stage(order)!=='preparing')throw Error('Pedido não está mais em preparo.');","if(!order||!canMarkOrderReady(order,stage(order),production99Allowed(order.id)))throw Error('Pedido não está mais apto à confirmação de preparo.');")
+replace_prod99("if(!order||order.status!=='accepted'||stage(order)!=='preparing'){setReadyCheck(null);setError('Pedido não está mais em preparo.');return;}","if(!order||!canMarkOrderReady(order,stage(order),production99Allowed(order.id))){setReadyCheck(null);setError('Pedido não está mais apto à confirmação de preparo.');return;}")
 replace_prod99("onAccept99Food={id=>act(async()=>{","production99Allowed={production99Allowed} onAccept99Food={id=>act(async()=>{")
 p.write_text(s,encoding='utf-8')
 p=pathlib.Path('web/Pedidos.jsx')
@@ -382,15 +384,15 @@ for name in ('o','current'):
  new=f"{name}.source==='99food'&&{name}.status==='pending'&&(({name}.receipt?.provider_sandbox===true&&{name}.receipt?.is_test===true)||production99Allowed({name}.id))"
  replace_prod99(old,new)
 # Do not offer Ready for a production order before explicit server capability.
-replace_prod99("stage(o)==='preparing'&&<button type=\"button\" className=\"primary pedidos-step-button\"","stage(o)==='preparing'&&(o.receipt?.environment!=='production'||o.source!=='99food'||production99Allowed(o.id))&&<button type=\"button\" className=\"primary pedidos-step-button\"")
-replace_prod99("stage(current)==='preparing'&&current.status==='accepted'&&<button className=\"primary\"","stage(current)==='preparing'&&current.status==='accepted'&&(current.receipt?.environment!=='production'||current.source!=='99food'||production99Allowed(current.id))&&<button className=\"primary\"")
+replace_prod99("stage(o)==='preparing'&&<button type=\"button\" className=\"primary pedidos-step-button\"","canMarkOrderReady(o,stage(o),production99Allowed(o.id))&&<button type=\"button\" className=\"primary pedidos-step-button\"")
+replace_prod99("stage(current)==='preparing'&&current.status==='accepted'&&<button className=\"primary\"","canMarkOrderReady(current,stage(current),production99Allowed(current.id))&&<button className=\"primary\"")
 p.write_text(s,encoding='utf-8')
 
 
 # Read-only native partner status, scoped to the current merchant board.
 p=pathlib.Path('web/Pedidos.jsx')
 s=p.read_text(encoding='utf-8')
-replace_prod99("import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment}","import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots,native99FoodBoardStage,native99FoodRider}")
+replace_prod99("import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment}","import {native99FoodBadge,native99FoodLogistics,allowOwnAssignment,partnerStatusLabel,scopedPartnerSnapshots,native99FoodBoardStage,native99FoodRider,canMarkOrderReady}")
 replace_prod99("function DeliveryBadge({order,delivery}){","function DeliveryBadge({order,delivery,partnerSnapshot}){\n const partnerLabel=partnerStatusLabel(order,partnerSnapshot);\n if(partnerLabel)return <span className=\"pedidos-delivery-badge\" data-delivery=\"partner\"><Bike size={15} aria-hidden=\"true\"/>{partnerLabel}</span>;")
 replace_prod99(" const [actingOrder,setActingOrder]=useState(null);",""" const [partnerView,setPartnerView]=useState({store:null,key:'',rows:{}});
  const partnerKey=[...new Set(orders.filter(o=>o.store_id===storeId&&o.status==='accepted'&&o.preparation_status!=='completed'&&native99FoodLogistics(o)==='marketplace').map(o=>o.id))].sort().join(',');
