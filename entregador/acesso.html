@@ -100,7 +100,7 @@ if(document.documentElement.classList.contains('pitacco-native')){
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config.mjs";
 import { createDriverAuth } from "./supabase-client.mjs";
-import {sessionFailureKind,statusError,renewCourierSession} from "./session-recovery.mjs";
+import {sessionFailureKind,statusError,renewCourierSession,courierRetryDelay} from "./session-recovery.mjs";
 import {discoverCourierReleaseWithFallback,compareCourierVersions,courierReleaseLabel} from "./app-update.mjs";
 const $ = id => document.getElementById(id);
 const sections = ["loading","login","change","setupError"];
@@ -139,6 +139,7 @@ async function call(action,payload={}){
    headers:{"Content-Type":"application/json","Authorization":"Bearer "+session.access_token,"apikey":SUPABASE_PUBLISHABLE_KEY},
    body:JSON.stringify({action,...payload}),
    cache:"no-store",
+   ...(action==="status"?{signal:AbortSignal.timeout(20000)}:{}),
  });
  const result=await response.json().catch(()=>({}));
  if(!response.ok)throw statusError(response.status,result);
@@ -176,10 +177,8 @@ async function routeSession(){
    }else{
     show("setupError");
     $("setupMessage").textContent="Conexão temporariamente indisponível. Sua sessão foi preservada. Tentando reconectar…";
-    if(sessionRetryCount<4){
-     const delay=[1500,3000,6000,12000][sessionRetryCount++];
-     sessionRetryTimer=setTimeout(()=>void routeSession(),delay);
-    }else $("setupMessage").textContent="Não foi possível confirmar sua sessão. Tente novamente quando a conexão voltar.";
+    if(!document.hidden&&navigator.onLine!==false)
+     sessionRetryTimer=setTimeout(()=>void routeSession(),courierRetryDelay(sessionRetryCount++));
    }
  }finally{sessionCheckRunning=false;}
 }
@@ -210,8 +209,9 @@ $("changeForm").addEventListener("submit",async event=>{
  }catch(err){alertError("changeError",String(err?.message??"Não foi possível alterar a senha"));}
  finally{$("changeButton").disabled=false;}
 });
-$("switchAccount").addEventListener("click",async()=>{await auth.signOut().catch(()=>{});show("login");});
+$("switchAccount").addEventListener("click",async()=>{clearTimeout(sessionRetryTimer);sessionRetryCount=0;sessionRenewAttempted=false;await auth.signOut().catch(()=>{});show("login");});
 $("tryAgain").addEventListener("click",()=>{sessionRetryCount=0;sessionRenewAttempted=false;void routeSession();});
 window.addEventListener("online",()=>{if(!$("setupError").classList.contains("hidden")){sessionRetryCount=0;void routeSession();}});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&navigator.onLine!==false&&!$("setupError").classList.contains("hidden")){sessionRetryCount=0;void routeSession();}});
 if(document.documentElement.classList.contains('pitacco-native'))routeSession();
 </script></body></html>

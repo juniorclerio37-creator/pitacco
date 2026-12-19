@@ -160,7 +160,7 @@ test("courier continues to show opened deliveries offline without unsafe queued 
  assert.match(page,/id="connectionBanner"/);
  assert.match(page,/window.addEventListener\("offline",updateConnectionBanner\)/);
  assert.match(page,/window.addEventListener\("online"/);
- assert.match(page,/if\(courier\)refresh\(\)/);
+ assert.match(page,/if\(courier&&!sessionEnding\)\{refresh\(\)\.catch\(handleSessionRefreshError\)/);
  assert.match(page,/\$\("online"\)\.disabled=navigator\.onLine===false/);
  assert.match(page,/confirmações precisam de internet/);
  // No customer/address snapshots in unencrypted browser persistence.
@@ -621,8 +621,8 @@ test("native shift waits for precise GPS authorization and stops without a late 
     requested(){return gpsStartRequested}})`,{
   courier:{id:"courier",available:true},window:{PitaccoGps:{postMessage:value=>messages.push(value)}},
   document:{hidden:false},navigator:{onLine:true},nativeGpsPermission:"denied",nativeGpsRunning:false,nativeGpsFallback:false,
-  gpsStartRequested:false,gpsStartTask:null,gpsStartGeneration:0,
-  gpsStatus(){},showAndroidGpsSettings(){},SUPABASE_URL:"https://demo.invalid",
+  gpsStartRequested:false,gpsStartTask:null,gpsStartGeneration:0,sessionEnding:false,gpsRecoveryNotBefore:0,
+  gpsStatus(){},syncGpsSharing(){},showAndroidGpsSettings(){},SUPABASE_URL:"https://demo.invalid",
   SUPABASE_PUBLISHABLE_KEY:"test",
   sb:{rpc(name){
    requests.push(name);
