@@ -5,7 +5,7 @@ const date=v=>v?new Date(v).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'
 const labels={paid:'Pago',open:'Em aberto',grace:'Em tolerância',overdue:'Vencido',review_required:'Em conciliação',recovery_due:'Saldo de estorno a regularizar',recovery_paid:'Saldo recuperado',waived:'Saldo dispensado',pending:'Em análise',approved:'Aprovado',rejected:'Recusado'};
 const dayLabel=v=>v?String(v).slice(0,10).split('-').reverse().join('/'):'—';
 const invoicePeriod=r=>{if(r.activation_pending)return 'A partir da confirmação do pagamento';if(!r.period_start||!r.period_end)return 'Período cadastrado na fatura';const end=new Date(r.period_end+'T00:00:00Z');end.setUTCDate(end.getUTCDate()-1);return dayLabel(r.period_start)+' a '+dayLabel(end.toISOString());};
-const invoicePlan=r=>r.plan_code==='free'||r.kind==='commission'?'Completo Flex':r.plan_code==='complete'?'Completo Fixo':'Mensalidade';
+const invoicePlan=r=>r.plan_code==='free'||r.kind==='commission'?'Completo Flex':r.plan_code==='complete'?'Pitacco Livre':'Mensalidade';
 function FlexReversalIndicators({client,storeId,onSelectStore}){
  const [days,setDays]=useState(30),[page,setPage]=useState(0),[revision,reload]=useState(0),[data,setData]=useState(null),[error,setError]=useState('');
  useEffect(()=>{let live=true;setData(null);setError('');client.rpc('pitacco_owner_flex_reversal_indicators',{p_store:storeId||null,p_days:days,p_page:page}).then(({data,error})=>{if(!live)return;if(error||!Array.isArray(data?.rows)){setError(error?.message||'Indicadores indisponíveis.');return}setData(data)}).catch(()=>{if(live)setError('Não foi possível consultar os indicadores.')});return()=>{live=false}},[client,storeId,days,page,revision]);

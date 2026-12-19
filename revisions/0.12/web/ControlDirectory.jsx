@@ -25,7 +25,7 @@ export default function ControlDirectory({client,stores=[],onOpen,onSection,onCo
   </form>
   {filters&&<div className="cc-directory-filter-grid cc-card">
    <label>Situação<select value={status} onChange={e=>{setStatus(e.target.value);setPage(0)}}>{statusOptions.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
-   <label>Plano<select value={plan} onChange={e=>{setPlan(e.target.value);setPage(0)}}><option value="all">Todos os planos</option><option value="free">Completo Flex</option><option value="complete">Completo Fixo</option></select></label>
+   <label>Plano<select value={plan} onChange={e=>{setPlan(e.target.value);setPage(0)}}><option value="all">Todos os planos</option><option value="free">Completo Flex</option><option value="complete">Pitacco Livre</option></select></label>
    <label>Ordenação<select value={sort} onChange={e=>{setSort(e.target.value);setPage(0)}}><option value="name">Nome A–Z</option><option value="newest">Mais recentes</option><option value="oldest">Mais antigos</option></select></label>
   </div>}
   <div className="cc-directory-toolbar"><div className="cc-directory-pills" aria-label="Filtros rápidos">{[['all','Todos'],['active','Ativas'],['trial','Em teste'],['overdue','Inadimplentes'],['suspended','Suspensas']].map(([id,label])=><button key={id} type="button" className="secondary" aria-pressed={status===id} onClick={()=>{setStatus(id);setPage(0)}}>{label}</button>)}</div><label>Ordenar por<select aria-label="Ordenar estabelecimentos" value={sort} onChange={e=>{setSort(e.target.value);setPage(0)}}><option value="name">Nome A–Z</option><option value="newest">Mais recentes</option><option value="oldest">Mais antigos</option></select></label></div>
