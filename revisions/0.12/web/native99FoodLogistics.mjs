@@ -64,3 +64,26 @@ export function native99FoodRider(order,snapshot){
  const phone=typeof snapshot.rider_phone==='string'&&/^\+?[0-9]{8,15}$/.test(snapshot.rider_phone)?snapshot.rider_phone:'';
  return name||phone?{name:name.slice(0,160),phone}:null;
 }
+
+// Preparation and physical delivery are independent. The provider action still
+// requires server authorization and a fresh official status read by the worker.
+export function canMarkOrderReady(order,stage,productionAllowed=false){
+ if(order?.status!=='accepted')return false;
+ if(order.source!=='99food'||order.receipt?.environment!=='production')return stage==='preparing';
+ return Boolean(productionAllowed&&native99FoodLogistics(order)&&
+  order.preparation_status==='preparing'&&order.receipt.provider_status===200&&
+  ['preparing','delivery'].includes(stage));
+}
+
+export async function fetchProduction99Capabilities(client,storeId,ids){
+ const allowed=new Set();
+ const requested=[...new Set(ids)];
+ for(let i=0;i<requested.length;i+=100){
+  const batch=requested.slice(i,i+100),scope=new Set(batch);
+  try{
+   const {data,error}=await client.rpc('pitacco_99food_production_capabilities',{p_store:storeId,p_orders:batch});
+   if(!error&&Array.isArray(data))for(const id of data)if(scope.has(id))allowed.add(id);
+  }catch{/* Failed batches grant no permissions; the next refresh rechecks. */}
+ }
+ return [...allowed];
+}
