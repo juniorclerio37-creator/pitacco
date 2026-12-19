@@ -6,7 +6,7 @@ A failed or ambiguous POST must remain reserved for GET-only reconciliation.
 """
 import time
 from own_delivery_plan import plan_own_delivery, valid_uuid, confirmation
-from project_order import project
+from lifecycle_projection import project_admitted_lifecycle as project
 from verify_event import exact_id
 
 

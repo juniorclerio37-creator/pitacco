@@ -2,7 +2,7 @@
 Read-only display projection; no delivery purchase, reassignment or cancellation.
 """
 from verify_event import exact_id, APP_ID, APP_SHOP_ID
-from project_order import project
+from lifecycle_projection import project_admitted_lifecycle as project
 
 STATES={120:"courier_on_way",130:"courier_arrived",140:"in_delivery",
         150:"customer_arrived",160:"delivery_reported",
