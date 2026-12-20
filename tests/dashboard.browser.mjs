@@ -23,6 +23,7 @@ try {
     page.setDefaultNavigationTimeout(30000);
     console.log('RUN dashboard',width);
     const errors = [];
+    const submittedSuggestions=[];
     const windowsPings=[];
     let ifoodOrder=null;
     let windowsSwitchFixture=false, startupReads=0;
@@ -241,13 +242,21 @@ try {
       if(pathname==='/rest/v1/rpc/pitacco_support_list'){
         const input=route.request().postDataJSON();
         assert.equal(input.p_store,store.id);
-        return route.fulfill({headers,json:{rows:[],has_more:false}});
+        return route.fulfill({headers,json:{rows:submittedSuggestions,has_more:false}});
       }
       if(pathname==='/rest/v1/rpc/pitacco_support_create'){
         const input=route.request().postDataJSON();
         assert.equal(input.p_store,store.id);
-        assert.equal(input.p_category,'entregas');
-        assert.equal(input.p_subject,'Configuração das entregas');
+        if(input.p_subject.startsWith('Sugestão · ')){
+          assert.equal(input.p_category,'integracoes');
+          assert.equal(input.p_subject,'Sugestão · Nova integração: Integração de testes');
+          assert.equal(input.p_description,'Gostaria de uma nova integração para facilitar a operação.');
+          submittedSuggestions.push({id:'98000000-0000-0000-0000-000000000002',subject:input.p_subject,category:input.p_category,status:'open',updated_at:new Date().toISOString()});
+          return route.fulfill({headers,json:submittedSuggestions.at(-1).id});
+        }else{
+          assert.equal(input.p_category,'entregas');
+          assert.equal(input.p_subject,'Configuração das entregas');
+        }
         return route.fulfill({headers,json:'98000000-0000-0000-0000-000000000001'});
       }
       if(pathname==='/rest/v1/rpc/set_dispatch_policy'){
@@ -1463,6 +1472,19 @@ try {
     await teamEditor.waitFor({state:'detached'});
     assert.equal(await page.getByRole('heading',{name:'Autorizar acesso à loja',exact:true}).count(),0);
     assert.equal(await page.getByRole('heading',{name:'Acessos vinculados',exact:true}).count(),0);
+    await merchantNavigate('Integrações','Central de integrações');
+    if(width<=800&&!await navigation.isVisible())await page.getByRole('navigation',{name:'Atalhos do celular'}).getByRole('button',{name:'Mais',exact:true}).click();
+    const integrationToggle=navigation.getByRole('button',{name:'Integrações',exact:true});
+    if(await integrationToggle.getAttribute('aria-expanded')==='false')await integrationToggle.click();
+    assert.equal(await navigation.getByRole('button',{name:'WhatsApp',exact:true}).count(),0);
+    await merchantNavigate(null,'Enviar sugestão');
+    const suggestions=page.getByRole('region',{name:'Enviar sugestão',exact:true});
+    await suggestions.getByLabel('Tipo de sugestão').selectOption('integracao');
+    await suggestions.getByLabel('Assunto').fill('Integração de testes');
+    await suggestions.getByLabel('Descrição').fill('Gostaria de uma nova integração para facilitar a operação.');
+    await suggestions.getByRole('button',{name:'Enviar sugestão',exact:true}).click();
+    await suggestions.getByText('Sugestão enviada ao Super Admin.',{exact:false}).waitFor();
+    await suggestions.getByText('Nova integração: Integração de testes',{exact:true}).waitFor();
     await merchantNavigate('Integrações','Central de integrações');
     const merchantHub=page.getByRole('region',{name:'Integrações da loja',exact:true});
     await merchantHub.waitFor();
