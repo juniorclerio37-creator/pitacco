@@ -23,6 +23,7 @@ try {
     page.setDefaultNavigationTimeout(30000);
     console.log('RUN dashboard',width);
     const errors = [];
+    const submittedSuggestions=[];
     const windowsPings=[];
     let ifoodOrder=null;
     let windowsSwitchFixture=false, startupReads=0;
@@ -179,6 +180,16 @@ try {
         return route.fulfill({headers,json:{access_token:adminToken,refresh_token:'fixture-owner-refresh'}});
       }
       if(pathname==='/auth/v1/user'&&origin===realApi)return route.fulfill({headers,json:user});
+      if(pathname==='/rest/v1/rpc/pitacco_marketplace_accounts_v2'){
+        const {p_store,p_provider}=route.request().postDataJSON();
+        return route.fulfill({headers,json:p_store===store.id&&p_provider==='99food'?[{id:'99000000-0000-4000-8000-000000000001',store_id:store.id,provider:'99food',slot:1,state:'authorized',name:'Loja principal'},{id:'99000000-0000-4000-8000-000000000002',store_id:store.id,provider:'99food',slot:2,state:'pending',name:'Loja secundária'}]:[]});
+      }
+      if(pathname==='/rest/v1/rpc/pitacco_merchant_99food_review_v2'){
+        const {p_store}=route.request().postDataJSON();
+        return route.fulfill({headers,json:p_store===store.id?[{id:'99000000-0000-4000-8000-000000000001',verified:true,scope_enabled:true},{id:'99000000-0000-4000-8000-000000000002',review_state:'pending',verified:false,scope_enabled:false}]:[]});
+      }
+      if(pathname==='/rest/v1/rpc/pitacco_merchant_integration_catalog')return route.fulfill({headers,json:[{provider:'keeta',connector_ready:true,production_approved:true,platform_enabled:true,store_eligible:true,connected:true,credentials_verified:true,store_enabled:true,revision:1}]});
+      if(pathname==='/rest/v1/rpc/pitacco_merchant_integration_visibility')return route.fulfill({headers,json:['99food','keeta']});
       if(pathname==='/rest/v1/rpc/pitacco_list_products_with_beverage'){
         assert.equal(route.request().postDataJSON().p_store_id,store.id);
         return route.fulfill({headers,json:catalog});
@@ -231,13 +242,21 @@ try {
       if(pathname==='/rest/v1/rpc/pitacco_support_list'){
         const input=route.request().postDataJSON();
         assert.equal(input.p_store,store.id);
-        return route.fulfill({headers,json:{rows:[],has_more:false}});
+        return route.fulfill({headers,json:{rows:submittedSuggestions,has_more:false}});
       }
       if(pathname==='/rest/v1/rpc/pitacco_support_create'){
         const input=route.request().postDataJSON();
         assert.equal(input.p_store,store.id);
-        assert.equal(input.p_category,'entregas');
-        assert.equal(input.p_subject,'Configuração das entregas');
+        if(input.p_subject.startsWith('Sugestão · ')){
+          assert.equal(input.p_category,'integracoes');
+          assert.equal(input.p_subject,'Sugestão · Nova integração: Integração de testes');
+          assert.equal(input.p_description,'Gostaria de uma nova integração para facilitar a operação.');
+          submittedSuggestions.push({id:'98000000-0000-0000-0000-000000000002',subject:input.p_subject,category:input.p_category,status:'open',updated_at:new Date().toISOString()});
+          return route.fulfill({headers,json:submittedSuggestions.at(-1).id});
+        }else{
+          assert.equal(input.p_category,'entregas');
+          assert.equal(input.p_subject,'Configuração das entregas');
+        }
         return route.fulfill({headers,json:'98000000-0000-0000-0000-000000000001'});
       }
       if(pathname==='/rest/v1/rpc/set_dispatch_policy'){
@@ -1454,10 +1473,30 @@ try {
     assert.equal(await page.getByRole('heading',{name:'Autorizar acesso à loja',exact:true}).count(),0);
     assert.equal(await page.getByRole('heading',{name:'Acessos vinculados',exact:true}).count(),0);
     await merchantNavigate('Integrações','Central de integrações');
+    if(width<=800&&!await navigation.isVisible())await page.getByRole('navigation',{name:'Atalhos do celular'}).getByRole('button',{name:'Mais',exact:true}).click();
+    const integrationToggle=navigation.getByRole('button',{name:'Integrações',exact:true});
+    if(await integrationToggle.getAttribute('aria-expanded')==='false')await integrationToggle.click();
+    assert.equal(await navigation.getByRole('button',{name:'WhatsApp',exact:true}).count(),0);
+    await merchantNavigate(null,'Enviar sugestão');
+    const suggestions=page.getByRole('region',{name:'Enviar sugestão',exact:true});
+    await suggestions.getByLabel('Tipo de sugestão').selectOption('integracao');
+    await suggestions.getByLabel('Assunto').fill('Integração de testes');
+    await suggestions.getByLabel('Descrição').fill('Gostaria de uma nova integração para facilitar a operação.');
+    await suggestions.getByRole('button',{name:'Enviar sugestão',exact:true}).click();
+    await suggestions.getByText('Sugestão enviada ao Super Admin.',{exact:false}).waitFor();
+    await suggestions.getByText('Nova integração: Integração de testes',{exact:true}).waitFor();
+    await merchantNavigate('Integrações','Central de integrações');
     const merchantHub=page.getByRole('region',{name:'Integrações da loja',exact:true});
     await merchantHub.waitFor();
     await merchantHub.getByRole('button',{name:/Cardápio digital/}).waitFor();
-    await merchantHub.getByRole('button',{name:/99Food/}).waitFor();
+    const food99Card=merchantHub.locator('.mih-provider').filter({has:page.getByText('99Food',{exact:true})});
+    await food99Card.getByText('Ativa',{exact:true}).waitFor();
+    await food99Card.getByText('1 conta ativa · 2/3 cadastradas',{exact:true}).waitFor();
+    assert.equal(await merchantHub.locator('.mih-provider').filter({has:page.getByText('Keeta',{exact:true})}).count(),0,'Keeta hidden even if registry and visibility contain it');
+    await merchantHub.getByRole('searchbox',{name:'Buscar integração da loja'}).fill('Keeta');
+    assert.equal(await merchantHub.locator('.mih-provider').count(),0);
+    await merchantHub.getByRole('searchbox',{name:'Buscar integração da loja'}).fill('');
+
     assert.equal(await page.getByRole('navigation',{name:'Menu principal'}).getByRole('button',{name:'Entregas parceiras',exact:true}).count(),0);
     assert.equal(await merchantHub.getByRole('region',{name:'Recuperação de entregas'}).count(),0);
     await merchantHub.locator('.mih-provider').filter({has:page.getByText('iFood',{exact:true})}).click();

@@ -43,7 +43,8 @@ export function StoreReadiness({client,storeId}){
  </section>;
 }
 
-export function StoreHelp({client,storeId,canContact=true}){
+export function StoreHelp({client,storeId,canContact=true,suggestionsOnly=false}){
+ if(suggestionsOnly&&canContact)return <SupportCenter client={client} storeId={storeId} suggestionMode/>;
  return <><section className="panel" aria-label="Central de ajuda">
   <h3>Ajuda e orientações</h3>
   <p>Respostas rápidas para configurar e operar o Pitacco.</p>

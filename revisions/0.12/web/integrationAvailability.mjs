@@ -47,3 +47,25 @@ export function ifoodConnectionCapacity(rows,requests){
    (occupied.has(id)||occupied.size<3);}
  };
 }
+
+// Presentation of the production marketplace accounts; independent from
+// the generic release registry. Only the server-confirmed verified scope
+// establishes active status, never a pending request or a sandbox account.
+export const merchantHubProviderVisible=id=>id!=='keeta';
+export function merchant99FoodSummary(accounts,reviews,storeId){
+ if(!Array.isArray(accounts)||!Array.isArray(reviews)||typeof storeId!=='string')return null;
+ const ids=new Set(),slots=new Set(),reviewById=new Map();
+ for(const a of accounts){
+  if(!a||a.store_id!==storeId||a.provider!=='99food'||typeof a.id!=='string'||!a.id||ids.has(a.id)||!Number.isInteger(a.slot)||a.slot<1||a.slot>3||slots.has(a.slot)||!['authorized','paused','pending'].includes(a.state))return null;
+  ids.add(a.id);slots.add(a.slot);
+ }
+ for(const r of reviews){
+  if(!r||!ids.has(r.id)||reviewById.has(r.id))return null;
+  reviewById.set(r.id,r);
+ }
+ const active=accounts.filter(a=>a.state==='authorized'&&reviewById.get(a.id)?.verified===true&&reviewById.get(a.id)?.scope_enabled===true).length;
+ const paused=accounts.filter(a=>a.state==='paused'||a.state==='authorized'&&reviewById.get(a.id)?.verified===true&&reviewById.get(a.id)?.scope_enabled===false).length;
+ const pending=accounts.filter(a=>a.state==='pending'&&!['rejected','expired','invite_failed'].includes(reviewById.get(a.id)?.review_state)).length;
+ const state=active?'active':pending?'pending':paused===accounts.length&&paused?'paused':accounts.length?'attention':'empty';
+ return {state,active,total:accounts.length};
+}
