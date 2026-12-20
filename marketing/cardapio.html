@@ -1651,7 +1651,7 @@ function pizzaOptionGroups(product,sizeId){
  const c=product.pizza_config,s=c.sizes.find(s=>s.id===sizeId);if(!s)return [];
  const map=o=>({id:o.id,name:o.name,image_url:o.image_url,price:o.prices[sizeId]/100});
  const valid=o=>o.available!==false&&Number.isSafeInteger(o.prices?.[sizeId]);
- return [{name:'Sabores',min:1,max:s.maxFlavors,options:c.flavors.filter(valid).map(map)},...['Borda','Massa','Adicional'].map(kind=>({name:kind,min:0,max:kind==='Adicional'?Math.min(99,c.extras.length):1,options:c.extras.filter(o=>o.kind===kind&&valid(o)).map(map)}))];
+ return [{name:'Sabores',min:1,max:s.maxFlavors,options:c.flavors.filter(valid).map(o=>({...map(o),image_url:null}))},...['Borda','Massa','Adicional'].map(kind=>({name:kind,min:0,max:kind==='Adicional'?Math.min(99,c.extras.length):1,options:c.extras.filter(o=>o.kind===kind&&valid(o)).map(map)}))];
 }
 function reconcileCartDraft(items,products){
  const restored=[];let changed=false;
