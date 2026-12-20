@@ -1527,6 +1527,9 @@ try {
     await ticketForm.getByLabel('Número do pedido (opcional)').waitFor();
     await ticketForm.getByLabel('Adicionar imagem',{exact:true}).waitFor();
     assert.equal(await ticketForm.getByRole('textbox',{name:'Assunto'}).evaluate(el=>el.scrollWidth<=el.clientWidth+2),true);
+    const formBounds=await ticketForm.locator('form').evaluate(form=>[...form.querySelectorAll('label,button[type=submit]')].map(el=>({height:el.getBoundingClientRect().height,top:el.getBoundingClientRect().top,bottom:el.getBoundingClientRect().bottom})));
+    assert.ok(formBounds.every((r,i)=>r.height<190&&(!i||r.top-formBounds[i-1].bottom<=40)),JSON.stringify(formBounds));
+    assert.ok(formBounds.at(-1).height<=72,'support submit button stays compact');
     await page.screenshot({path:'artifacts/menu-help-form-'+width+'.png',fullPage:true});
     await ticketForm.getByLabel('Assunto',{exact:true}).fill('Pedido não localizado');
     await ticketForm.getByLabel('Descrição',{exact:true}).fill('Pedido não apareceu no painel.');
