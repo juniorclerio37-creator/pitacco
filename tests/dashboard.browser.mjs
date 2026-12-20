@@ -951,6 +951,7 @@ try {
       await page.getByText('Versão 0.12.51',{exact:false}).waitFor();
       assert.match(await page.getByText('Versão 0.12.51',{exact:false}).textContent(),/17\/11\/2026.*13:00.*Brasília/);
       await page.getByRole('button',{name:'Baixar Pitacco Windows'}).waitFor();
+      if(width===1440) await page.screenshot({path:'artifacts/menu-help-guide-printing.png'});
       assert.equal(await page.getByRole('link',{name:'Abrir Pitacco Entregador'}).getAttribute('href'),'https://entregador.pitacco.com.br/');
       assert.equal(await page.getByRole('button',{name:'Baixar Pitacco Windows'}).count(),1);
     }
@@ -1139,6 +1140,7 @@ try {
     const financial = page.getByRole('region', {name:'Relatório financeiro'});
     await financial.getByRole('button', {name:'Gerar relatório'}).click();
     await financial.getByText('Vendas registradas', {exact:true}).waitFor();
+      if(width===1440) await page.screenshot({path:'artifacts/menu-help-guide-profit.png'});
     await financial.getByText('Taxa de serviço recebida (10% opcional)',{exact:true}).waitFor();
     await financial.getByText('Estornos de comandas registrados no período',{exact:true}).waitFor();
     await financial.getByText('Recebimento líquido de comandas após estornos',{exact:true}).waitFor();
@@ -1206,6 +1208,7 @@ try {
     const registration=page.getByRole('region',{name:'Dados e identidade da loja'});
     await registration.getByLabel('WhatsApp para clientes').waitFor();
     await registration.getByLabel('Enviar ou alterar logotipo da loja').waitFor();
+      if(width===1440) await page.screenshot({path:'artifacts/menu-help-guide-setup.png'});
     assert.equal(await registration.getByLabel('Enviar ou alterar logotipo da loja').isEnabled(),true,'O gestor altera a marca nos Dados da loja');
     assert.equal(await registration.getByLabel('WhatsApp para clientes').inputValue(),'21900000002');
     assert.equal(await registration.getByLabel('Telefone administrativo').inputValue(),'21900000001');
@@ -1253,6 +1256,7 @@ try {
       await merchantNavigate('Entregas','Área de entrega');
       const area=page.getByRole('region',{name:'Área de entrega',exact:true});
       await area.locator('form.delivery-zone-config').waitFor();
+      if(width===768) await page.screenshot({path:'artifacts/menu-help-guide-delivery-area.png'});
       async function assertAreaWidth(){
         const geometry=await area.locator('form.delivery-zone-config').evaluate(form=>{
           const rect=form.getBoundingClientRect();
@@ -1308,6 +1312,7 @@ try {
       await publication.getByRole('checkbox',{name:'Aceitar retirada'}).check();
       await publication.getByRole('button',{name:'Salvar publicação',exact:true}).click();
       await publication.getByText('Publicação salva.',{exact:true}).waitFor();
+      if(width===768) await page.screenshot({path:'artifacts/menu-help-guide-publish.png'});
       await paymentPanel.getByRole('checkbox',{name:'Ticket — Balcão'}).check();
       await paymentPanel.getByRole('button',{name:'Salvar formas de pagamento',exact:true}).click();
       await paymentPanel.getByText('Formas de pagamento salvas.',{exact:true}).waitFor();
@@ -1409,6 +1414,7 @@ try {
       await merchantNavigate('Configurações','Horários de funcionamento');
       const hours=page.getByRole('region',{name:'Horário de funcionamento da loja'});
       await hours.getByRole('heading',{name:'Horário de funcionamento'}).waitFor();
+      if(width===768) await page.screenshot({path:'artifacts/menu-help-guide-hours.png'});
       await hours.getByText('Horário inicial configurado para preservar suas vendas.').waitFor();
       await hours.getByRole('checkbox',{name:'Segunda-feira'}).uncheck();
       await hours.getByRole('button',{name:'Salvar horário de funcionamento'}).click();
@@ -1438,6 +1444,7 @@ try {
       await merchantNavigate('Configurações','Configurar impressão e visualizar nota');
       const manual=page.getByRole('region',{name:'Impressão manual no navegador'});
       await manual.getByRole('heading',{name:'Impressão manual no navegador'}).waitFor();
+      if(width===1440) await page.screenshot({path:'artifacts/menu-help-guide-manual-print.png'});
       await manual.getByText(/O teste físico da impressora/).waitFor();
       const deliveryAlert=manual.getByRole('checkbox',{name:'Destacar entrega pela loja'});
       const setAlert=async enabled=>{
@@ -1457,6 +1464,7 @@ try {
       assert.equal(await page.getByTitle('Pré-visualização HTML da comanda').count(),0);
       await merchantNavigate('Entregas','Cadastro de motoboys');
       await page.locator('.courier-overview-grid').getByRole('button',{name:'Abrir acerto'}).waitFor();
+      if(width===1440) await page.screenshot({path:'artifacts/menu-help-guide-couriers.png'});
       await page.getByRole('navigation',{name:'Seções de motoboys'})
         .getByRole('button',{name:'Entregas',exact:true}).click();
       const allocation=page.getByRole('region',{name:'Configuração de alocação automática'});
@@ -1550,6 +1558,7 @@ try {
     const food99Card=merchantHub.locator('.mih-provider').filter({has:page.getByText('99Food',{exact:true})});
     await food99Card.getByText('Ativa',{exact:true}).waitFor();
     await food99Card.getByText('1 conta ativa · 2/3 cadastradas',{exact:true}).waitFor();
+      if(width===1440) await page.screenshot({path:'artifacts/menu-help-guide-marketplaces.png'});
     assert.equal(await merchantHub.locator('.mih-provider').filter({has:page.getByText('Keeta',{exact:true})}).count(),0,'Keeta hidden even if registry and visibility contain it');
     await merchantHub.getByRole('searchbox',{name:'Buscar integração da loja'}).fill('Keeta');
     assert.equal(await merchantHub.locator('.mih-provider').count(),0);
@@ -1877,6 +1886,7 @@ try {
       await page.waitForURL(url=>url.searchParams.get('aba')==='Produtos');
       await page.reload();
       await page.getByRole('heading',{name:'Editor de cardápio',exact:true}).waitFor();
+      if(width===1440) await page.screenshot({path:'artifacts/menu-help-guide-products.png'});
       await page.getByRole('button',{name:'Editar',exact:true}).click();
       const complements=page.getByRole('region',{name:'Grupos e complementos'});
       await complements.getByLabel('Nome do item',{exact:true}).fill('Banana');
