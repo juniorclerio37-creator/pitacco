@@ -2051,3 +2051,6 @@ try {
 } finally {
   await browser.close();
 }
+
+// Exercise the pizza editor in an isolated browser fixture as part of the site gate.
+await import("./pizza-workspace.browser.mjs");
