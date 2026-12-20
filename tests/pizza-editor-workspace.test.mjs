@@ -10,3 +10,13 @@ test('size removal only removes that size and associated prices',()=>{const d=dr
 test('search is accent-insensitive with category and availability filters and keeps original data',()=>{const d=draft();assert.deepEqual(filterPizzaRows(d.flavors,'mucarela','Tradicional','active').map(x=>x.id),['a']);assert.deepEqual(filterPizzaRows(d.flavors,'calabresa','','inactive').map(x=>x.id),['b']);assert.deepEqual(filterPizzaRows(d.flavors,'calabresa','','active'),[]);assert.equal(d.flavors.length,2);assert.equal(updatePizzaRow(d,'flavors','a',{name:'Queijo'}).flavors[0].image_url,'photo');});
 test('identifiers are UUID v4 even when browser randomUUID is missing',()=>{const id=pizzaDraftId({getRandomValues(bytes){bytes.fill(255);return bytes;}});assert.match(id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);assert.equal(pizzaDraftId({randomUUID:()=> 'native-uuid'}),'native-uuid');});
 test('merchant workspace preserves explicit draft/publish and authoritative server quotation',()=>{const read=name=>readFileSync(new URL('../revisions/0.12/web/'+name,import.meta.url),'utf8');const editor=read('PizzaEditor.jsx'),studio=read('MenuStudio.jsx');for(const id of ['sizes','flavors','extras','prices'])assert.ok(editor.includes("id:'"+id+"'"));assert.match(editor,/normalizePizzaConfig\(value\)/);assert.match(editor,/price-rule/);assert.match(studio,/savePizzaDraft\(false\)/);assert.match(studio,/savePizzaDraft\(true\)/);assert.match(studio,/pitacco_quote_pizza_draft/);assert.ok(studio.includes('+ Nova pizza'));assert.match(read('PizzaComboEditor.jsx'),/pitacco_combo_draft_quote/);assert.match(read('PizzaRecipeEditor.jsx'),/pitacco_pizza_recipe_lines/);});
+
+test('pizza presentation uses the product photo only without changing historical flavor data',()=>{
+ const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
+ const editor=read('revisions/0.12/web/PizzaEditor.jsx'),studio=read('revisions/0.12/web/MenuStudio.jsx'),builder=read('revisions/0.12/web/PizzaBuilder.jsx'),menu=read('marketing/cardapio.html');
+ assert.ok(!editor.includes('Foto do sabor'));
+ assert.ok(!builder.includes('f.image_url'));
+ assert.ok(studio.includes('src={previewUrl||draft.image_url} alt="Foto da pizza"'));
+ assert.ok(menu.includes('options:c.flavors.filter(valid).map(o=>({...map(o),image_url:null}))'));
+ assert.ok(menu.includes('addPhoto(intro,product.image_url)'));
+});
