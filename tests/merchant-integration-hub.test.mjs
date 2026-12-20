@@ -61,3 +61,26 @@ test('iFood management shows capacity only from verified data and guards submiss
  assert.ok(ui.includes('setReady(false);setError('));
  assert.ok(ui.includes('capacity.linked} de 3 contas vinculadas'));
 });
+
+import {merchant99FoodSummary,merchantHubProviderVisible} from '../revisions/0.12/web/integrationAvailability.mjs';
+test('99Food status reflects verified production scope; pending secondary cannot mask active primary',()=>{
+ const store='store-1',a={id:'a',provider:'99food',store_id:store,slot:1,state:'authorized'},b={id:'b',provider:'99food',store_id:store,slot:2,state:'pending'};
+ assert.deepEqual(merchant99FoodSummary([a,b],[{id:'a',verified:true,scope_enabled:true},{id:'b',review_state:'awaiting'}],store),{state:'active',active:1,total:2});
+ assert.equal(merchant99FoodSummary([a],[{id:'a',verified:true,scope_enabled:false}],store).state,'paused');
+ assert.equal(merchant99FoodSummary([a],[],store).state,'attention');
+ assert.equal(merchant99FoodSummary([b],[{id:'b',review_state:'awaiting'}],store).state,'pending');
+ assert.equal(merchant99FoodSummary([b],[{id:'b',review_state:'rejected'}],store).state,'attention');
+ assert.equal(merchant99FoodSummary([],[],store).state,'empty');
+ assert.equal(merchant99FoodSummary([{...a,store_id:'foreign'}],[],store),null);
+ assert.equal(merchant99FoodSummary([a],[{id:'foreign',verified:true,scope_enabled:true}],store),null);
+ assert.equal(merchant99FoodSummary([a,a],[],store),null);
+ assert.equal(merchant99FoodSummary(null,[],store),null);
+ assert.equal(merchantHubProviderVisible('keeta'),false);
+ assert.equal(merchantHubProviderVisible('99food'),true);
+ const ui=read('web/MerchantIntegrationHub.jsx');
+ assert.ok(ui.includes("pitacco_marketplace_accounts_v2"));
+ assert.ok(ui.includes("pitacco_merchant_99food_review_v2"));
+ assert.ok(!ui.includes("['99food','keeta']"));
+ assert.ok(ui.includes("published.filter(merchantHubProviderVisible)"));
+ assert.ok(read('web/integrationCatalog.mjs').includes("id:'keeta'"),'Control Center retains Keeta');
+});
