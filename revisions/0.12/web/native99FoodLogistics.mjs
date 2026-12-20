@@ -72,7 +72,7 @@ export function canMarkOrderReady(order,stage,productionAllowed=false){
  if(order.source!=='99food'||order.receipt?.environment!=='production')return stage==='preparing';
  return Boolean(productionAllowed&&native99FoodLogistics(order)&&
   order.preparation_status==='preparing'&&order.receipt.provider_status===200&&
-  ['preparing','delivery'].includes(stage));
+  stage==='preparing');
 }
 
 export async function fetchProduction99Capabilities(client,storeId,ids){
