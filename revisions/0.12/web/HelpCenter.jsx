@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {Rocket,Store,Printer,Bike,Plug,Wallet,Search,ChevronRight,ArrowLeft,Headphones,MessageSquare,Ticket,BookOpen,ThumbsUp,ThumbsDown,ExternalLink} from 'lucide-react';
 import SupportCenter from './SupportCenter.jsx';
 import {helpCategories,helpArticles,recommendedIds,searchHelp} from './helpArticles.mjs';
+import {helpScreenshots} from './helpScreenshots.mjs';
 import './help-center.css';
 const icons={Rocket,Store,Printer,Bike,Plug,Wallet};
 const states={open:'Aberto',in_progress:'Em atendimento',waiting_store:'Aguardando lojista',resolved:'Resolvido',closed:'Encerrado'};
@@ -30,7 +31,7 @@ export default function HelpCenter({client,storeId,canContact=true,onNavigate=()
  const selectedCategory=helpCategories.find(c=>c.id===category);
  const list=(items)=> <div className="hc-list">{items.map(item=><button key={item.id} type="button" className="hc-list-item" onClick={()=>openGuide(item.id)}><BookOpen size={22}/><span>{item.title}</span><ChevronRight size={20}/></button>)}</div>;
  return <section ref={rootRef} className="hc-shell" aria-label="Central de ajuda">
-  <header className="hc-header"><h1>Central de ajuda</h1><p>Como podemos ajudar?</p></header>
+  <div className="hc-header"><h1>Central de ajuda</h1><p>Como podemos ajudar?</p></div>
   <div className="hc-layout"><div className="hc-main">
    {!article&&view==='tutorials'&&<label className="hc-search"><Search size={23}/><input aria-label="Buscar tutorial" placeholder="Busque por uma dúvida ou tarefa" value={query} onChange={e=>setQuery(e.target.value)}/></label>}
    <nav className="hc-tabs" aria-label="Seções da central de ajuda">
@@ -45,7 +46,7 @@ export default function HelpCenter({client,storeId,canContact=true,onNavigate=()
    {view==='tutorials'&&article&&<article className="hc-article" aria-label={article.title}>
     <button type="button" className="hc-back" onClick={()=>{setArticle(null);goTop()}}><ArrowLeft size={19}/> Voltar aos tutoriais</button>
     <h2>{article.title}</h2><p className="hc-breadcrumb">{helpCategories.find(c=>c.id===article.category)?.title}</p><p>{article.summary}</p>
-    <ol className="hc-steps">{article.steps.map((s,i)=><li key={i}><span className="hc-number">{i+1}</span><div><h3>{s.title}</h3><p>{s.body}</p>{s.route&&canNavigate(s.route)&&<button type="button" className="hc-route" onClick={()=>onNavigate(s.route)}><ExternalLink size={16}/>{s.label}</button>}</div></li>)}</ol>
+    <ol className="hc-steps">{article.steps.map((s,i)=><li key={i}><span className="hc-number">{i+1}</span><div><h3>{s.title}</h3><p>{s.body}</p>{s.route&&canNavigate(s.route)&&<button type="button" className="hc-route" onClick={()=>onNavigate(s.route)}><ExternalLink size={16}/>{s.label}</button>}{helpScreenshots[article.id]?.step===i&&<figure className="hc-guide-image"><a href={helpScreenshots[article.id].src} download={`pitacco-${article.id}.webp`} title="Baixar captura em tamanho real"><img src={helpScreenshots[article.id].src} alt={helpScreenshots[article.id].caption} loading="lazy"/></a><figcaption>{helpScreenshots[article.id].caption}</figcaption></figure>}</div></li>)}</ol>
     <div className="hc-check"><h3>Como conferir se funcionou</h3><p>{article.check}</p></div>
     <div className="hc-check"><h3>Se algo não funcionar</h3><p>{article.fix}</p></div>
     {capabilities?.feedback&&<div className="hc-feedback"><strong>Este tutorial ajudou?</strong>{vote===null?<div><button disabled={voting} type="button" onClick={()=>answer(true)}><ThumbsUp size={17}/> Sim</button><button disabled={voting} type="button" onClick={()=>answer(false)}><ThumbsDown size={17}/> Não</button></div>:<span role="status">Obrigado pela avaliação!</span>}{voteError&&<p role="alert">{voteError}</p>}</div>}
@@ -55,12 +56,12 @@ export default function HelpCenter({client,storeId,canContact=true,onNavigate=()
    {canContact&&view==='new'&&<SupportCenter key="new" client={client} storeId={storeId} displayMode="create" helpCapabilities={capabilities} onOpenHistory={()=>tab('tickets')}/>}
    {canContact&&view==='suggestion'&&<SupportCenter key="suggestion" client={client} storeId={storeId} suggestionMode helpCapabilities={capabilities}/>}
   </div>
-  {canContact&&<aside className="hc-aside" aria-label="Atalhos de atendimento">
+  {canContact&&<div className="hc-aside" role="complementary" aria-label="Atalhos de atendimento">
    <div className="hc-side-card hc-contact"><Headphones size={32}/><h2>Precisa de ajuda?</h2><p>Abra um chamado e acompanhe a resposta.</p><button type="button" className="hc-primary" onClick={()=>tab('new')}><Headphones size={19}/> Abrir chamado</button></div>
    <div className="hc-side-card hc-tickets"><h2><Ticket size={23}/> Meus chamados</h2>{recent&&<div className="hc-latest"><span>{states[recent.status]||recent.status}</span><small>{recent.subject}</small></div>}<button type="button" className="hc-link" onClick={()=>tab('tickets')}>Ver chamados <ChevronRight size={18}/></button></div>
    <button type="button" className="hc-side-card hc-suggestion" onClick={()=>tab('suggestion')}><MessageSquare size={24}/> Enviar sugestão <ChevronRight size={18}/></button>
    <div className="hc-mobile-actions"><button type="button" className="hc-primary" onClick={()=>tab('new')}><Headphones size={18}/> Abrir chamado</button><button type="button" className="hc-route" onClick={()=>tab('tickets')}><Ticket size={18}/> Meus chamados</button></div>
-  </aside>}
+  </div>}
   </div>
   {!canContact&&<p className="hc-empty">Para solicitar atendimento, peça acesso de gestor da loja.</p>}
  </section>

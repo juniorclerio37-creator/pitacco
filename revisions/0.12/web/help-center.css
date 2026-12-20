@@ -14,3 +14,26 @@
 @media(max-width:1200px){.hc-categories{grid-template-columns:repeat(2,minmax(0,1fr))}.hc-layout{grid-template-columns:minmax(0,1fr) minmax(220px,265px);gap:18px}}
 @media(max-width:850px){.hc-shell{padding:14px 10px 24px}.hc-layout{display:flex;flex-direction:column;gap:18px}.hc-main,.hc-aside{width:100%}.hc-categories{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.hc-category{min-height:86px;gap:8px;padding:11px!important;font-size:14px!important}.hc-category svg:first-child{width:25px;height:25px}.hc-mobile-arrow{display:block;flex-shrink:0;margin-left:auto;width:14px}.hc-aside .hc-contact,.hc-aside .hc-tickets{display:none}.hc-aside{display:flex;flex-direction:column-reverse;gap:10px}.hc-mobile-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}.hc-mobile-actions button{font-size:14px;justify-content:center;text-align:center}.hc-tabs{gap:12px;margin-bottom:18px}.hc-tabs button{font-size:13px!important;padding:10px 2px!important}.hc-suggestion{padding:14px!important}.hc-main .hc-support .dispatch-actions{align-items:stretch!important}.hc-main .hc-support .dispatch-actions>button{flex:1}}
 @media(max-width:360px){.hc-mobile-arrow{display:none}.hc-category{padding:9px!important;font-size:13px!important}.hc-categories{gap:7px}.hc-tabs{gap:8px}}
+
+/* Isolate help components from the dashboard's header/aside/form layout. */
+.hc-shell .hc-header{display:block!important;padding:0!important;border:0!important;margin:0 0 20px!important;min-height:0!important;height:auto!important;background:transparent!important}
+.hc-shell .hc-header p{margin:6px 0 0!important}
+.hc-shell .hc-aside{background:transparent!important;color:var(--hc-ink)!important;padding:0!important;margin:0!important;height:auto!important;min-height:0!important;max-height:none!important;position:static!important;align-content:start!important;grid-auto-rows:max-content!important}
+.hc-shell .hc-side-card{height:auto!important;min-height:0!important;align-self:start!important;align-content:start!important}
+.hc-shell .hc-category span{overflow-wrap:normal!important;word-break:normal!important;hyphens:none!important}
+.hc-shell .hc-main .hc-support form{height:auto!important;min-height:0!important;max-height:none!important;flex:0 0 auto!important;justify-content:flex-start!important;align-content:start!important;grid-auto-rows:auto!important;padding:0!important}
+.hc-shell .hc-main .hc-support form>*{flex:0 0 auto!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;align-content:start!important;justify-content:flex-start!important}
+.hc-shell .hc-main .hc-support form label{height:auto!important;min-height:0!important;justify-content:flex-start!important;align-content:start!important;flex:0 0 auto!important}
+.hc-shell .hc-main .hc-support form label>*{flex:0 0 auto!important}
+.hc-shell .hc-main .hc-support form button[type=submit]{height:auto!important;min-height:46px!important;justify-content:center!important;text-align:center!important}
+@media(max-width:850px){
+ .hc-shell{padding:10px 6px 18px!important}
+ .hc-shell .hc-header{margin-bottom:16px!important}
+ .hc-shell .hc-aside{flex:none!important}
+ .hc-shell .hc-mobile-actions button{min-height:46px!important;height:auto!important}
+ .hc-shell .hc-category{gap:7px!important;padding:12px 9px!important;font-size:14px!important}
+ .hc-shell .hc-category .hc-mobile-arrow{display:none!important}
+ .hc-shell .hc-category svg:first-child{width:23px;height:23px}
+}
+
+.hc-shell .hc-guide-image{margin:14px 0 4px;max-width:100%;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden}.hc-shell .hc-guide-image img{display:block;max-width:100%;max-height:480px;width:auto;height:auto;margin:0 auto;object-fit:contain}.hc-shell .hc-guide-image figcaption{font-size:12px;margin-top:8px;line-height:1.5;color:#566172;text-align:center}.hc-shell .hc-guide-image a{display:block}
