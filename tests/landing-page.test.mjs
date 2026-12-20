@@ -31,7 +31,9 @@ test('landing demo, mobile menu and pricing calculator respond correctly',async(
 });
 test('approved modules and plan preselection are present',()=>{
  assert.equal([...html.matchAll(/class="demo-choice(?: is-active)?"/g)].length,6);
- assert.equal([...html.matchAll(/<article class="feature">/g)].length,12);
- for(const label of ['Fideliza+','Caderneta digital','Atendimento presencial','Logística inteligente','iFood','Asaas'])assert.ok(html.includes(label),label);
+ assert.equal([...html.matchAll(/<article class="feature">/g)].length,6);
+ for(const label of ['Fideliza+','Caderneta digital','Pedidos de mesa e balcão','Pitacco Pedidos','Pitacco Entregador','iFood','99Food','Mercado Pago','Asaas'])assert.ok(html.includes(label),label);
  assert.match(html,/href="\/cadastro\/\?plano=free"/);assert.match(html,/href="\/cadastro\/\?plano=complete"/);
 });
+
+test('acquisition page prioritizes apps and keeps optional content collapsed',()=>{assert.equal((html.match(/<section\b/g)||[]).length,6);assert.match(html,/<h3>Pitacco Pedidos<\/h3>/);assert.match(html,/<h3>Pitacco Entregador<\/h3>/);assert.match(html,/<details class="demo-disclosure" id="demonstracao">/);assert.match(html,/<details class="calc-disclosure">/);assert.match(html,/<b>Mercado Pago<\/b>/);assert.match(html,/--brand:#b95414/);assert.ok(html.includes('href="/baixar-pedidos/"'));});

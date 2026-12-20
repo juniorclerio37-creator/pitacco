@@ -29,8 +29,8 @@ try{
   await page.goto('https://landing.fixture.invalid/',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>document.querySelector('[data-flex-rate]')?.textContent==='2%');
   assert.equal(await page.locator('.demo-choice').count(),6);
-  assert.equal(await page.locator('.partner-logo').count(),4);
-  assert.match(await page.locator('.market-hero').innerText(),/Até 3 contas de cada marketplace/);
+  assert.equal(await page.locator('.partner-logo').count(),5);
+  assert.match(await page.locator('.market-hero-copy').innerText(),/Até 3 contas de cada marketplace/);
   await page.locator('.market-photo').scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>{const img=document.querySelector('.market-photo img');return img.complete&&img.naturalWidth>0});
   assert.equal(await page.locator('.partner-logo img[src^="https:"]').count(),0,'production logos must not fetch external URLs');
@@ -39,6 +39,11 @@ try{
   assert.equal(overflow,false,'page horizontal overflow at '+width);
   const headerOverflow=await page.locator('.nav').evaluate(el=>el.scrollWidth>el.clientWidth+1);
   assert.equal(headerOverflow,false,'header overflow at '+width);
+  assert.equal(await page.locator('#demonstracao').evaluate(el=>el.open),false);
+  assert.equal(await page.locator('.calc-disclosure').evaluate(el=>el.open),false);
+  assert.equal(await page.locator('.app-card').count(),2);
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.body).getPropertyValue('--brand').trim()),'#b95414');
+  await page.locator('#demonstracao summary').click();
   for(const view of ['vendas','pedidos','entregas','cardapio','fideliza','financeiro']){
    await page.locator('.demo-choice[data-view="'+view+'"]').click();
    assert.equal(await page.locator('[data-panel]:visible').count(),1);
@@ -50,6 +55,7 @@ try{
   await page.locator('[data-demo-link="fideliza"]').click();
   assert.equal(await page.locator('[data-panel="fideliza"]').isVisible(),true);
   if(width<=1040){await page.locator('.menu-toggle').click();assert.equal(await page.locator('#siteMenu').isVisible(),true);await page.keyboard.press('Escape');assert.equal(await page.locator('#siteMenu').isVisible(),false)}
+  await page.locator('.calc-disclosure summary').click();
   await page.locator('#sales').evaluate(e=>{e.value='2000';e.dispatchEvent(new Event('input',{bubbles:true}))});
   assert.match(await page.locator('#flexCost').textContent(),/40,00/);
   assert.match(await page.locator('#calcHint').textContent(),/Flex.*19,90/);
@@ -71,7 +77,7 @@ try{
   assert.equal(errors.length,0,errors.join('\n'));
   for(const route of [...solutionPaths,'/privacidade/','/termos/']){
    await page.goto('https://landing.fixture.invalid'+route,{waitUntil:'load'});
-   assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--brand').trim()),'#c91d3d',route);
+   assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--brand').trim()),'#b95414',route);
    assert.ok(await page.locator('header .pitacco-mark').evaluate(e=>e.complete&&e.naturalWidth>0),'brand mark '+route);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'marketing page overflow '+route+' at '+width);
   }
