@@ -1722,6 +1722,59 @@ try {
     assert.equal(await navigation.getByRole('button',{name:'Estoque e insumos',exact:true}).count(),0);
     assert.equal(await navigation.getByRole('button',{name:'Insumos e fichas técnicas',exact:true}).count(),0);
     assert.equal(await page.getByRole('button',{name:'Homologação',exact:true}).count(),0);
+
+    // The complete merchant route must be tested, not only PizzaEditor in isolation.
+    await page.goto(dashboard+'/app/?aba=Produtos');
+    await page.getByRole('button',{name:'+ Nova pizza',exact:true}).click();
+    const pizzaPage=page.getByRole('region',{name:'Cadastro de pizza'});
+    await pizzaPage.waitFor();
+    const productFields=pizzaPage.getByRole('region',{name:'Dados da pizza'});
+    await productFields.getByLabel('Nome da pizza').fill('Pizza Teste');
+    await productFields.getByLabel('Categoria',{exact:true}).fill('Pizzas');
+    await productFields.getByText('Foto e descrição da pizza',{exact:true}).click();
+    await productFields.getByLabel('Foto da pizza (JPG, PNG, WebP)').setInputFiles({name:'pizza.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Xn2kAAAAASUVORK5CYII=','base64')});
+    await pizzaPage.getByRole('button',{name:'Novo tamanho',exact:true}).click();
+    await pizzaPage.getByLabel('Nome do tamanho',{exact:true}).fill('Grande');
+    await pizzaPage.getByRole('button',{name:/Continuar/}).click();
+    await pizzaPage.getByRole('button',{name:'Novo sabor',exact:true}).click();
+    await pizzaPage.getByLabel('Nome',{exact:true}).fill('Muçarela');
+    assert.equal(await pizzaPage.locator('input[type=file]').count(),0,'Flavor must not have a photo upload');
+    await pizzaPage.getByRole('button',{name:'Novo sabor',exact:true}).click();
+    await pizzaPage.getByLabel('Nome',{exact:true}).fill('Calabresa');
+    await pizzaPage.getByRole('switch',{name:'Disponibilidade de Calabresa'}).uncheck();
+    await pizzaPage.getByRole('switch',{name:'Disponibilidade de Calabresa'}).check();
+    const pizzaGeometry=await pizzaPage.evaluate(el=>{
+      const rect=node=>node.getBoundingClientRect();
+      const main=el.querySelector('.pz-page-main'),scroll=el.querySelector('.pz-page-scroll'),footer=el.querySelector('.pz-page-footer'),preview=el.querySelector('.pz-page-preview');
+      return {page:rect(el).width,main:rect(main).width,scroll:rect(scroll).width,footerBottom:rect(footer).bottom,viewport:innerHeight,previewVisible:getComputedStyle(preview).display!=='none',overflow:el.scrollWidth>el.clientWidth+2};
+    });
+    assert.equal(pizzaGeometry.overflow,false,'Full pizza editor fits viewport');
+    if(width<=800){
+      assert.ok(pizzaGeometry.main>=pizzaGeometry.scroll-22,'Pizza fields fill mobile width: '+JSON.stringify(pizzaGeometry));
+      assert.ok(pizzaGeometry.footerBottom<=pizzaGeometry.viewport+1,'Mobile actions visible at bottom');
+      assert.equal(pizzaGeometry.previewVisible,false);
+      await pizzaPage.getByRole('button',{name:'Ver prévia',exact:true}).click();
+      await pizzaPage.getByRole('img',{name:'Foto da pizza'}).waitFor();
+      await pizzaPage.getByRole('button',{name:'Editar pizza',exact:true}).click();
+    }else{
+      assert.equal(pizzaGeometry.previewVisible,true);
+      await pizzaPage.getByRole('img',{name:'Foto da pizza'}).waitFor();
+    }
+    await pizzaPage.getByRole('button',{name:/Continuar/}).click();
+    await pizzaPage.getByRole('button',{name:'Nova opção',exact:true}).click();
+    await pizzaPage.getByLabel('Nome',{exact:true}).fill('Catupiry');
+    await pizzaPage.getByRole('button',{name:/Continuar/}).click();
+    await pizzaPage.getByLabel('Preço Muçarela — Grande',{exact:true}).fill('40');
+    await pizzaPage.getByLabel('Preço Calabresa — Grande',{exact:true}).fill('45');
+    await pizzaPage.getByLabel('Preço Catupiry — Grande',{exact:true}).fill('8');
+    await pizzaPage.getByRole('heading',{name:'Resumo da configuração'}).waitFor();
+    await pizzaPage.getByRole('button',{name:'Salvar e publicar',exact:true}).waitFor();
+    await pizzaPage.getByRole('button',{name:'✕ Fechar',exact:true}).click();
+    await pizzaPage.waitFor({state:'detached'});
+    console.log('PASS full merchant pizza wizard, photo per item, price fields and responsive geometry '+width+'px');
+    await page.goto(dashboard+'/app/');
+    await page.getByRole('region',{name:'Indicadores da loja'}).waitFor();
+    if(width<=800)await page.getByRole('navigation',{name:'Atalhos do celular'}).getByRole('button',{name:'Mais',exact:true}).click();
     if(width===1440){
       await merchantNavigate('Cardápio','Produtos');
       await page.waitForURL(url=>url.searchParams.get('aba')==='Produtos');
