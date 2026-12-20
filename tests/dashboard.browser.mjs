@@ -1489,10 +1489,10 @@ try {
     const merchantHub=page.getByRole('region',{name:'Integrações da loja',exact:true});
     await merchantHub.waitFor();
     await merchantHub.getByRole('button',{name:/Cardápio digital/}).waitFor();
-    const food99Card=merchantHub.locator('.mih-provider').filter({has:merchantHub.getByText('99Food',{exact:true})});
+    const food99Card=merchantHub.locator('.mih-provider').filter({has:page.getByText('99Food',{exact:true})});
     await food99Card.getByText('Ativa',{exact:true}).waitFor();
     await food99Card.getByText('1 conta ativa · 2/3 cadastradas',{exact:true}).waitFor();
-    assert.equal(await merchantHub.locator('.mih-provider').filter({has:merchantHub.getByText('Keeta',{exact:true})}).count(),0,'Keeta hidden even if registry and visibility contain it');
+    assert.equal(await merchantHub.locator('.mih-provider').filter({has:page.getByText('Keeta',{exact:true})}).count(),0,'Keeta hidden even if registry and visibility contain it');
     await merchantHub.getByRole('searchbox',{name:'Buscar integração da loja'}).fill('Keeta');
     assert.equal(await merchantHub.locator('.mih-provider').count(),0);
     await merchantHub.getByRole('searchbox',{name:'Buscar integração da loja'}).fill('');
