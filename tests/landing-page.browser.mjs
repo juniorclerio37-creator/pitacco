@@ -7,6 +7,7 @@ const asset=path=>readFile(new URL('../web/dist'+path,import.meta.url),'utf8');
 const solutionPaths=['cardapio-digital','gestao-de-pedidos','gestao-de-entregas','sistema-para-acaiteria','sistema-para-hamburgueria','sistema-para-pizzaria','delivery-sem-mensalidade'].map(x=>'/solucoes/'+x+'/');
 const staticPages=new Map(await Promise.all([...solutionPaths,'/privacidade/','/termos/'].map(async path=>[path,await asset(path+'index.html')])));
 const css=await asset('/assets/marketing-brand.css'),mark=await asset('/assets/pitacco-mark.svg');
+const operationPhoto=await readFile(new URL('../web/dist/assets/pitacco-operacao.webp',import.meta.url));
 const browser=await chromium.launch({headless:true});
 try{
  for(const width of [320,390,510,640,768,900,1024,1440]){
@@ -18,6 +19,7 @@ try{
    const path=new URL(route.request().url()).pathname;
    if(path==='/assets/marketing-brand.css')return route.fulfill({contentType:'text/css',body:css});
    if(path==='/assets/pitacco-mark.svg')return route.fulfill({contentType:'image/svg+xml',body:mark});
+   if(path==='/assets/pitacco-operacao.webp')return route.fulfill({contentType:'image/webp',body:operationPhoto});
    if(staticPages.has(path))return route.fulfill({contentType:'text/html',body:staticPages.get(path)});
    if(path==='/sistema/')return route.fulfill({contentType:'text/html',body:systemHtml});
    if(path==='/')return route.fulfill({contentType:'text/html',body:html});
@@ -27,7 +29,10 @@ try{
   await page.goto('https://landing.fixture.invalid/',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>document.querySelector('[data-flex-rate]')?.textContent==='2%');
   assert.equal(await page.locator('.demo-choice').count(),6);
-  assert.equal(await page.locator('.partner-logo').count(),3);
+  assert.equal(await page.locator('.partner-logo').count(),4);
+  assert.match(await page.locator('.market-hero').innerText(),/Até 3 contas de cada marketplace/);
+  await page.locator('.market-photo').scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>{const img=document.querySelector('.market-photo img');return img.complete&&img.naturalWidth>0});
   assert.equal(await page.locator('.partner-logo img[src^="https:"]').count(),0,'production logos must not fetch external URLs');
   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
   if(overflow){const offenders=await page.evaluate(()=>[...document.querySelectorAll('body *')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.right>innerWidth+1}).slice(0,12).map(e=>({tag:e.tagName,class:String(e.className),right:e.getBoundingClientRect().right,text:e.textContent.slice(0,65)})));console.error('Overflow elements',width,offenders)}

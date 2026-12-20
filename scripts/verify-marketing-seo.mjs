@@ -14,3 +14,5 @@ for(const m of sitemap.body.matchAll(/<loc>https:\/\/pitacco\.com\.br([^<]+)<\/l
  console.log('PASS SEO public route '+route);
 }
 for(const route of ['/assets/marketing-brand.css','/assets/pitacco-mark.svg']){const response=await get(route);assert.equal(response.body,await local(route),route);}
+
+const liveHome=await get('/');assert.ok(liveHome.body.includes('Até 3 contas de cada marketplace por estabelecimento'));assert.ok(liveHome.body.includes('pitacco-operacao.webp'));const photo=await fetch(base+'/assets/pitacco-operacao.webp',{signal:AbortSignal.timeout(15000)});assert.equal(photo.status,200);assert.match(photo.headers.get('content-type')||'',/image\/webp/);assert.deepEqual(Buffer.from(await photo.arrayBuffer()),await readFile(new URL('../web/dist/assets/pitacco-operacao.webp',import.meta.url)));
