@@ -2,7 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {Rocket,Store,Printer,Bike,Plug,Wallet,Search,ChevronRight,ArrowLeft,Headphones,MessageSquare,Ticket,BookOpen,ThumbsUp,ThumbsDown,ExternalLink} from 'lucide-react';
 import SupportCenter from './SupportCenter.jsx';
 import {helpCategories,helpArticles,recommendedIds,searchHelp} from './helpArticles.mjs';
-import {helpScreenshots} from './helpScreenshots.mjs';
+
 import './help-center.css';
 const icons={Rocket,Store,Printer,Bike,Plug,Wallet};
 const states={open:'Aberto',in_progress:'Em atendimento',waiting_store:'Aguardando lojista',resolved:'Resolvido',closed:'Encerrado'};
@@ -13,6 +13,8 @@ export default function HelpCenter({client,storeId,canContact=true,onNavigate=()
  const [recent,setRecent]=useState(null),[capabilities,setCapabilities]=useState(null),[vote,setVote]=useState(null),[voting,setVoting]=useState(false),[voteError,setVoteError]=useState('');
  const usageKey='pitacco:help:usage:'+storeId, [usage,setUsage]=useState(()=>read(usageKey,{}));
  const rootRef=React.useRef(null),voteLock=React.useRef(false);
+ const [guideImages,setGuideImages]=useState({});
+ useEffect(()=>{if(!article)return;let active=true;import('./helpScreenshots.mjs').then(({helpScreenshots})=>{if(active)setGuideImages(helpScreenshots)}).catch(()=>{});return()=>{active=false}},[article]);
  const goTop=()=>requestAnimationFrame(()=>{rootRef.current?.scrollIntoView({block:'start'});});
  function tab(next){setView(next);setArticle(null);setCategory('');setQuery('');goTop()}
  function openGuide(id){const item=helpArticles.find(a=>a.id===id);if(!item)return;setArticle(item);setView('tutorials');setVote(null);setVoteError('');setUsage(old=>{const updated={...old,[id]:(Number(old[id])||0)+1};save(usageKey,updated);return updated});goTop()}
@@ -46,7 +48,7 @@ export default function HelpCenter({client,storeId,canContact=true,onNavigate=()
    {view==='tutorials'&&article&&<article className="hc-article" aria-label={article.title}>
     <button type="button" className="hc-back" onClick={()=>{setArticle(null);goTop()}}><ArrowLeft size={19}/> Voltar aos tutoriais</button>
     <h2>{article.title}</h2><p className="hc-breadcrumb">{helpCategories.find(c=>c.id===article.category)?.title}</p><p>{article.summary}</p>
-    <ol className="hc-steps">{article.steps.map((s,i)=><li key={i}><span className="hc-number">{i+1}</span><div><h3>{s.title}</h3><p>{s.body}</p>{s.route&&canNavigate(s.route)&&<button type="button" className="hc-route" onClick={()=>onNavigate(s.route)}><ExternalLink size={16}/>{s.label}</button>}{helpScreenshots[article.id]?.step===i&&<figure className="hc-guide-image"><a href={helpScreenshots[article.id].src} download={`pitacco-${article.id}.webp`} title="Baixar captura em tamanho real"><img src={helpScreenshots[article.id].src} alt={helpScreenshots[article.id].caption} loading="lazy"/></a><figcaption>{helpScreenshots[article.id].caption}</figcaption></figure>}</div></li>)}</ol>
+    <ol className="hc-steps">{article.steps.map((s,i)=><li key={i}><span className="hc-number">{i+1}</span><div><h3>{s.title}</h3><p>{s.body}</p>{s.route&&canNavigate(s.route)&&<button type="button" className="hc-route" onClick={()=>onNavigate(s.route)}><ExternalLink size={16}/>{s.label}</button>}{(guideImages[article.id]||[]).filter(pic=>pic.step===i).map(pic=><figure className="hc-guide-image" key={pic.caption}><a href={pic.src} download={`pitacco-${article.id}-${i+1}.webp`} title="Baixar captura"><img src={pic.src} alt={pic.caption} loading="lazy"/></a><figcaption>{pic.caption}</figcaption></figure>)}</div></li>)}</ol>
     <div className="hc-check"><h3>Como conferir se funcionou</h3><p>{article.check}</p></div>
     <div className="hc-check"><h3>Se algo não funcionar</h3><p>{article.fix}</p></div>
     {capabilities?.feedback&&<div className="hc-feedback"><strong>Este tutorial ajudou?</strong>{vote===null?<div><button disabled={voting} type="button" onClick={()=>answer(true)}><ThumbsUp size={17}/> Sim</button><button disabled={voting} type="button" onClick={()=>answer(false)}><ThumbsDown size={17}/> Não</button></div>:<span role="status">Obrigado pela avaliação!</span>}{voteError&&<p role="alert">{voteError}</p>}</div>}
