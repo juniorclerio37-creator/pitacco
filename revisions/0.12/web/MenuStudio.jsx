@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState} from 'react';
-import PizzaEditor,{emptyPizza} from './PizzaEditor.jsx';
+import PizzaEditor,{emptyPizza,pizzaSteps} from './PizzaEditor.jsx';
 import PizzaBuilder from './PizzaBuilder.jsx';
 import PizzaRecipeEditor from './PizzaRecipeEditor.jsx';
 import PizzaComboEditor from './PizzaComboEditor.jsx';
@@ -22,14 +22,14 @@ export default function MenuStudio({client,storeId,products=[],store=null,manage
  const [categoryIcons,setCategoryIcons]=useState({}),[configuringCategory,setConfiguringCategory]=useState(null),[iconBusy,setIconBusy]=useState(false);
  const [categoryRanks,setCategoryRanks]=useState({});
  const [newGroups,setNewGroups]=useState([]);
- const [pizzaPreview,setPizzaPreview]=useState(false),[pizzaDraft,setPizzaDraft]=useState(emptyPizza),[pizzaEditorSession,setPizzaEditorSession]=useState(0);
+ const [pizzaPreview,setPizzaPreview]=useState(false),[pizzaDraft,setPizzaDraft]=useState(emptyPizza),[pizzaEditorSession,setPizzaEditorSession]=useState(0),[pizzaStep,setPizzaStep]=useState('sizes'),[pizzaPreviewOpen,setPizzaPreviewOpen]=useState(false);
  const [pizzaDraftId,setPizzaDraftId]=useState(null),[pizzaDrafts,setPizzaDrafts]=useState([]),[pizzaPublications,setPizzaPublications]=useState([]);
  const [flavorLibrary,setFlavorLibrary]=useState([]);
  const [comboPublications,setComboPublications]=useState([]),[comboTarget,setComboTarget]=useState(null);
  async function refreshCombos(){if(!manager||!storeId)return;const r=await client.rpc('pitacco_combo_publication_status',{p_store:storeId});if(!r.error)setComboPublications(Array.isArray(r.data)?r.data:[]);}
  useEffect(()=>{setComboPublications([]);setComboTarget(null);refreshCombos();},[storeId,manager]);
  useEffect(()=>{let live=true;setFlavorLibrary([]);if(manager&&storeId)client.from('pitacco_pizza_flavor_library').select('*').eq('store_id',storeId).order('name').then(r=>{if(live&&!r.error)setFlavorLibrary(r.data||[])});return()=>{live=false}},[client,storeId,manager]);
- async function saveLibraryFlavor(f){const row={store_id:storeId,name:f.name.trim(),description:f.description||'',ingredients:f.ingredients||'',image_url:f.image_url||'',category:f.category,available:f.available!==false,updated_at:new Date().toISOString()};const q=f.library_id?client.from('pitacco_pizza_flavor_library').update(row).eq('store_id',storeId).eq('id',f.library_id):client.from('pitacco_pizza_flavor_library').insert(row);const {data,error}=await q.select('*').single();if(error)throw Error(error.code==='23505'?'Este sabor já existe na biblioteca. Selecione-o na lista.':error.message);setFlavorLibrary(old=>[...old.filter(x=>x.id!==data.id),data].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')));return data;}
+ async function saveLibraryFlavor(f){const row={store_id:storeId,name:f.name.trim(),description:f.description||'',ingredients:f.ingredients||'',category:f.category,available:f.available!==false,updated_at:new Date().toISOString()};if(!f.library_id)row.image_url='';const q=f.library_id?client.from('pitacco_pizza_flavor_library').update(row).eq('store_id',storeId).eq('id',f.library_id):client.from('pitacco_pizza_flavor_library').insert(row);const {data,error}=await q.select('*').single();if(error)throw Error(error.code==='23505'?'Este sabor já existe na biblioteca. Selecione-o na lista.':error.message);setFlavorLibrary(old=>[...old.filter(x=>x.id!==data.id),data].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')));return data;}
  async function loadPizzaDrafts(){if(!manager||!storeId)return;const [drafts,publications]=await Promise.all([client.from('pitacco_pizza_drafts').select('id,name,config').eq('store_id',storeId).order('updated_at',{ascending:false}),client.rpc('pitacco_pizza_publication_status',{p_store:storeId})]);if(drafts.error||publications.error){if(pizzaPreview)setNotice((drafts.error||publications.error).message);return;}setPizzaDrafts(drafts.data||[]);setPizzaPublications(Array.isArray(publications.data)?publications.data:[]);}
  useEffect(()=>{setPizzaDrafts([]);setPizzaPublications([]);loadPizzaDrafts();},[storeId,manager]);
  useEffect(()=>{if(pizzaPreview)loadPizzaDrafts();},[pizzaPreview]);
@@ -117,7 +117,7 @@ export default function MenuStudio({client,storeId,products=[],store=null,manage
  useEffect(()=>{if(!photo){setPreviewUrl('');return}const url=URL.createObjectURL(photo);setPreviewUrl(url);return()=>URL.revokeObjectURL(url)},[photo]);
  const change=(k,v)=>setDraft(p=>({...p,[k]:v}));
  const begin=product=>{
-  setPizzaEditorSession(old=>old+1);
+  setPizzaEditorSession(old=>old+1);setPizzaStep('sizes');setPizzaPreviewOpen(false);
   const combo=comboPublications.find(x=>x.product_id===product?.id);if(combo){setComboTarget(combo.draft_id);setSection('Combos');setShowEditor(false);return;}
   setEditing(product?.id||null);setDraft(product?{...empty(),...product}:empty());
   setGroups([]);setNewGroups([]);const pub=pizzaPublications.find(x=>x.product_id===product?.id),saved=pizzaDrafts.find(x=>x.id===pub?.draft_id);setPizzaPreview(Boolean(pub));setPizzaDraft(saved?.config||emptyPizza());setPizzaDraftId(saved?.id||null);if(saved)setDraft({...empty(),...product,...saved.config?.metadata,name:saved.name});setPhoto(null);setShowEditor(true);setNotice('');
@@ -150,6 +150,35 @@ export default function MenuStudio({client,storeId,products=[],store=null,manage
   }catch(err){setNotice(err.message||String(err))}finally{setBusy(false)}
  }
  async function toggle(p){setBusy(true);const {error}=await client.from('products').update({menu_active:!p.menu_active}).eq('id',p.id).eq('store_id',storeId);setBusy(false);setNotice(error?.message||'Disponibilidade atualizada.');if(!error){setPizzaPublications(old=>old.map(x=>x.product_id===p.id?{...x,active:!p.menu_active}:x));onRefresh?.()}}
+
+
+ if(showEditor&&pizzaPreview){
+  const stepIndex=pizzaSteps.findIndex(step=>step.id===pizzaStep);
+  const moveStep=id=>{setPizzaStep(id);setPizzaPreviewOpen(false);document.querySelector('.pz-page-scroll')?.scrollTo({top:0,behavior:'instant'});};
+  const closePizza=()=>{setShowEditor(false);setPizzaPreviewOpen(false);};
+  let readiness='';try{normalizePizzaConfig(pizzaDraft);if(!draft.name.trim())readiness='Informe o nome da pizza.';}catch(err){readiness=err.message;}
+  const setSavedPizza=event=>{const p=pizzaDrafts.find(x=>x.id===event.target.value);setPizzaEditorSession(old=>old+1);setPizzaDraftId(p?.id||null);setPizzaDraft(p?.config||emptyPizza());setDraft({...empty(),...p?.config?.metadata,name:p?.name||''});setPhoto(null);moveStep('sizes');};
+  return <section className="pz-product-drawer pz-page" aria-label="Cadastro de pizza">
+   <header className="pz-page-header"><div className="pz-page-heading"><button type="button" className="secondary pz-back" aria-label="Voltar ao catálogo" disabled={busy} onClick={closePizza}>←</button><h2>{editing?'Editar pizza':'Nova pizza'}</h2></div><button type="button" className="secondary" disabled={busy} onClick={closePizza}>✕ Fechar</button></header>
+   <nav className="pz-page-steps" aria-label="Etapas do cadastro de pizza">{pizzaSteps.map(({id,label},i)=><button type="button" key={id} aria-current={pizzaStep===id?'step':undefined} className={pizzaStep===id?'pz-page-step active':'pz-page-step secondary'} disabled={busy} onClick={()=>moveStep(id)}><span className="pz-step-number">{i+1}</span><span>{id==='extras'?'Adicionais':label}</span></button>)}</nav>
+   {notice&&<p className="pz-page-notice notice" role="status">{notice}</p>}
+   <div className={'pz-page-scroll'+(pizzaPreviewOpen?' pz-show-preview':'')}>
+    <div className="pz-page-main">
+     {pizzaStep==='sizes'&&<section className="pz-page-meta" aria-label="Dados da pizza">
+      {!editing&&pizzaDrafts.length>0&&<label>Cadastros de pizzas<select disabled={busy} value={pizzaDraftId||''} onChange={setSavedPizza}><option value="">Novo rascunho</option>{pizzaDrafts.map(p=><option key={p.id} value={p.id}>{p.name}{pizzaPublications.find(x=>x.draft_id===p.id)?.active?' · Publicada':''}</option>)}</select></label>}
+      <label>Nome da pizza<input required maxLength={180} disabled={busy} value={draft.name} onChange={event=>change('name',event.target.value)} placeholder="Ex.: Pizza tradicional"/></label>
+      <label>Categoria<input value={draft.category} disabled={busy} onChange={event=>change('category',event.target.value)} list="catalog-categories"/><datalist id="catalog-categories">{categories.filter(x=>x!=='Todas').map(x=><option key={x} value={x}/>)}</datalist></label>
+      <details className="pz-product-details"><summary>Foto e descrição da pizza</summary><div><label>Foto da pizza (JPG, PNG, WebP)<input type="file" disabled={busy} accept="image/png,image/jpeg,image/webp" onChange={event=>{const f=event.target.files?.[0];if(f&&(!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>5*1024*1024)){setNotice('Selecione JPG, PNG ou WebP de até 5 MB.');return;}setPhoto(f||null)}}/></label><ProductPhotoCrop source={previewUrl||draft.image_url} disabled={busy} onApply={setPhoto}/><label>Descrição<textarea maxLength={1200} rows={3} disabled={busy} value={draft.description} onChange={event=>change('description',event.target.value)}/></label><p className="pz-hint">A foto é única para este produto, independentemente dos sabores selecionados.</p></div></details>
+     </section>}
+     <PizzaEditor key={storeId+':'+pizzaEditorSession} embedded activeStep={pizzaStep} onStepChange={moveStep} value={pizzaDraft} onChange={setPizzaDraft} disabled={busy} flavorLibrary={flavorLibrary} onSaveFlavor={saveLibraryFlavor}/>
+     {pizzaStep==='prices'&&<section className="pz-config-summary"><h3>Resumo da configuração</h3><dl><dt>Tamanhos</dt><dd>{pizzaDraft.sizes.length} · {pizzaDraft.sizes.map(x=>x.name).filter(Boolean).join(', ')||'Nenhum cadastrado'}</dd><dt>Sabores</dt><dd>{pizzaDraft.flavors.length} · {pizzaDraft.flavors.filter(x=>x.available!==false).length} disponíveis</dd><dt>Bordas e adicionais</dt><dd>{pizzaDraft.extras.length}</dd></dl>{readiness&&<p role="status">{readiness}</p>}</section>}
+     {pizzaStep==='prices'&&manager&&editing&&pizzaPublications.some(p=>p.product_id===editing)&&<PizzaRecipeEditor key={storeId+':'+editing} client={client} storeId={storeId} productId={editing} config={pizzaDraft} disabled={busy}/>}
+    </div>
+    <aside className="pz-preview pz-page-preview" aria-label="Prévia da montagem"><div className="pz-preview-heading"><h3>Prévia da montagem</h3><button type="button" className="secondary pz-preview-close" onClick={()=>setPizzaPreviewOpen(false)}>Voltar</button></div>{(previewUrl||draft.image_url)?<img className="pz-product-image" src={previewUrl||draft.image_url} alt="Foto da pizza"/>:<div className="pz-product-image pz-image-empty">Foto do produto</div>}<h3>{draft.name||'Nome da pizza'}</h3>{draft.description&&<p>{draft.description}</p>}<div className="pz-preview-summary">{pizzaDraft.sizes.length} tamanhos · {pizzaDraft.flavors.length} sabores · {pizzaDraft.extras.length} adicionais</div><PizzaDraftPreview key={storeId+':'+(pizzaDraftId||'new')+':'+JSON.stringify(pizzaDraft)} config={pizzaDraft} client={client} storeId={storeId} saved={pizzaDrafts.find(p=>p.id===pizzaDraftId)}/></aside>
+   </div>
+   <footer className="pz-page-footer"><div className="pz-page-footer-left">{stepIndex>0&&<button type="button" className="secondary" disabled={busy} onClick={()=>moveStep(pizzaSteps[stepIndex-1].id)}>← Voltar</button>}<button type="button" className="secondary pz-preview-toggle" onClick={()=>setPizzaPreviewOpen(!pizzaPreviewOpen)}>{pizzaPreviewOpen?'Editar pizza':'Ver prévia'}</button></div><div className="pz-page-actions"><button type="button" className="secondary" disabled={busy} onClick={()=>savePizzaDraft(false)}>Salvar rascunho</button>{stepIndex<3?<button type="button" disabled={busy} onClick={()=>moveStep(pizzaSteps[stepIndex+1].id)}>Continuar →</button>:<button type="button" disabled={busy} onClick={()=>savePizzaDraft(true)}>{busy?'Salvando…':'Salvar e publicar'}</button>}</div></footer>
+  </section>;
+ }
 
  return <section className="menu-studio">
  <div className="page-intro"><div><span className="eyebrow">MEU CARDÁPIO</span><h3>{sidebarOnly?section:'Editor de cardápio'}</h3><p>{sidebarOnly?'Gerencie esta seção do cardápio.':'Gerencie produtos e veja as alterações no cardápio do cliente enquanto edita.'}</p></div>{!sidebarOnly&&<button type="button" className="secondary" onClick={onImport}>Importar cardápio</button>}</div>
@@ -234,7 +263,7 @@ export default function MenuStudio({client,storeId,products=[],store=null,manage
 <details className="pz-product-details"><summary>Foto e descrição do produto</summary><div> <label style={field}>Foto do produto (JPG, PNG, WebP)<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const f=e.target.files?.[0];if(f&&f.size>5*1024*1024){setNotice('Imagem maior que 5 MB.');return}setPhoto(f||null)}}/></label>
  <ProductPhotoCrop source={previewUrl||draft.image_url} disabled={busy} onApply={setPhoto}/>
  <label style={field}>Descrição<textarea maxLength={1200} rows={3} value={draft.description} onChange={e=>change('description',e.target.value)}/></label>
-</div></details></div><PizzaEditor key={storeId+':'+pizzaEditorSession} value={pizzaDraft} onChange={setPizzaDraft} disabled={busy} flavorLibrary={flavorLibrary} onSaveFlavor={saveLibraryFlavor} onUpload={async file=>mediaUrl(client,await uploadStoreImage(client,storeId,file,'products'))}/></>:<> <label style={field}>Foto do produto (JPG, PNG, WebP)<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const f=e.target.files?.[0];if(f&&f.size>5*1024*1024){setNotice('Imagem maior que 5 MB.');return}setPhoto(f||null)}}/></label>
+</div></details></div><PizzaEditor key={storeId+':'+pizzaEditorSession} value={pizzaDraft} onChange={setPizzaDraft} disabled={busy} flavorLibrary={flavorLibrary} onSaveFlavor={saveLibraryFlavor}/></>:<> <label style={field}>Foto do produto (JPG, PNG, WebP)<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const f=e.target.files?.[0];if(f&&f.size>5*1024*1024){setNotice('Imagem maior que 5 MB.');return}setPhoto(f||null)}}/></label>
  <ProductPhotoCrop source={previewUrl||draft.image_url} disabled={busy} onApply={setPhoto}/>
  <label style={field}>Nome<input required maxLength={180} value={draft.name} onChange={e=>change('name',e.target.value)}/></label>
  <label style={field}>Descrição<textarea maxLength={1200} rows={3} value={draft.description} onChange={e=>change('description',e.target.value)}/></label>
