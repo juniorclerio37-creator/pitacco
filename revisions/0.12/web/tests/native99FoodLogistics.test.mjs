@@ -72,18 +72,22 @@ test('active 99Food rider is visible only for the same native active order',()=>
 });
 
 
-test('preparation stays actionable in delivery without rolling back partner stage',()=>{
+test('preparation actions are restricted to preparing stage',()=>{
  const o={...order('marketplace'),id:'today-542033',status:'accepted',preparation_status:'preparing'};
  o.receipt.provider_status=200;
  const snapshot={order_id:o.id,state:'in_delivery',provider_delivery_status:140,provider_order_status:200};
  const stage=native99FoodBoardStage(o,'preparing',snapshot);
  assert.equal(stage,'delivery');
- assert.equal(canMarkOrderReady(o,stage,true),true);
+ assert.equal(canMarkOrderReady(o,stage,true),false);
+ assert.equal(canMarkOrderReady(o,'preparing',true),true);
+ assert.equal(canMarkOrderReady(o,'preparing',false),false);
+ for(const terminalStage of ['ready','dispatched','delivery','completed','cancelled']) assert.equal(canMarkOrderReady(o,terminalStage,true),false);
  assert.equal(canMarkOrderReady(o,stage,false),false);
  assert.equal(canMarkOrderReady({...o,preparation_status:'ready'},stage,true),false);
  assert.equal(canMarkOrderReady({...o,receipt:{...o.receipt,provider_status:600}},stage,true),false);
  assert.equal(canMarkOrderReady(o,'completed',true),false);
- assert.equal(canMarkOrderReady({...o,receipt:{...o.receipt,logistics:'loja'}},stage,true),true);
+ assert.equal(canMarkOrderReady({...o,receipt:{...o.receipt,logistics:'loja'}},stage,true),false);
+ assert.equal(canMarkOrderReady({...o,receipt:{...o.receipt,logistics:'loja'}},'preparing',true),true);
  assert.equal(canMarkOrderReady({...o,source:'ifood'},stage,true),false);
  assert.equal(canMarkOrderReady({...o,source:'ifood'},'preparing',false),true);
 });
