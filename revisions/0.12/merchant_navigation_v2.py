@@ -48,7 +48,7 @@ change('<h3>Clientes e histórico de pedidos</h3>','<h3>{blockedOnly?\'Clientes 
 change("{active&&!isDriver&&manager&&tab==='Fiado / Caderneta'", "{active&&!isDriver&&manager&&tab==='Mapa de entregadores'&&<NavigationFleetTracking key={selected} client={supabase} storeId={selected} onBack={()=>setTab('Entregas')}/>}\n{active&&!isDriver&&manager&&tab==='Fiado / Caderneta'")
 # Desktop import uses the same web-based editor, without a separate implementation.
 change("tab==='Importar cardápio'&&active&&!nativeAvailable()&&!isDriver","tab==='Importar cardápio'&&active&&!isDriver")
-change('<StoreHelp key={selected} client={supabase} storeId={selected} canContact={manager}/>','<StoreHelp key={selected+navigationRoute} client={supabase} storeId={selected} canContact={manager} suggestionsOnly={route.section===\'suggestions\'}/>')
+change('<StoreHelp key={selected} client={supabase} storeId={selected} canContact={manager}/>','<StoreHelp key={selected+navigationRoute} client={supabase} storeId={selected} canContact={manager} suggestionsOnly={route.section===\'suggestions\'} onNavigate={setTab} canNavigate={target=>menuAllowed(resolveMenuRoute(target),{allowed,manager,active,admin,driver:isDriver,featureSettings})}/>')
 # Driver navigation and manager guards remain intact. The active alias is used by the module gate.
 p.write_text(s,encoding='utf-8')
 p=Path('web/Operations.jsx')

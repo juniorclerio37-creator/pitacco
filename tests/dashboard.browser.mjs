@@ -239,6 +239,28 @@ try {
         assert.ok(input.p_times.slice(0,4).every(v=>v.min_minutes===30&&v.max_minutes===50));
         return route.fulfill({headers,json:{saved:true,enabled:true,mode:'circle'}});
       }
+      if(pathname==='/rest/v1/rpc/pitacco_support_help_capabilities')return route.fulfill({headers,json:{attachments:true,feedback:true}});
+      if(pathname==='/rest/v1/rpc/pitacco_help_feedback'){
+        const body=route.request().postDataJSON();assert.deepEqual(body,{p_store:store.id,p_article:'publish',p_helpful:true});return route.fulfill({headers,json:true});
+      }
+      if(pathname==='/rest/v1/rpc/pitacco_support_create_with_image'){
+        const input=route.request().postDataJSON();
+        assert.equal(input.p_store,store.id);assert.equal(input.p_mime,'image/png');
+        assert.equal(input.p_image,'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aC9kAAAAASUVORK5CYII=');
+        assert.equal(input.p_subject,'Pedido não localizado');
+        assert.ok(input.p_description.includes('Número do pedido: 12345'));
+        const id='98000000-0000-0000-0000-000000000004';
+        submittedSuggestions.unshift({id,subject:input.p_subject,category:input.p_category,status:'open',updated_at:new Date().toISOString()});
+        return route.fulfill({headers,json:id});
+      }
+      if(pathname==='/rest/v1/rpc/pitacco_support_details'){
+        const input=route.request().postDataJSON();assert.equal(input.p_ticket,'98000000-0000-0000-0000-000000000004');
+        return route.fulfill({headers,json:{ticket:{id:input.p_ticket,subject:'Pedido não localizado',status:'open'},messages:[{id:'fixture-message',body:'Pedido não apareceu no painel.',created_at:new Date().toISOString(),event_type:'message',from_admin:false}]}});
+      }
+      if(pathname==='/rest/v1/rpc/pitacco_support_image'){
+        const input=route.request().postDataJSON();assert.equal(input.p_ticket,'98000000-0000-0000-0000-000000000004');
+        return route.fulfill({headers,json:{mime:'image/png',base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aC9kAAAAASUVORK5CYII='}});
+      }
       if(pathname==='/rest/v1/rpc/pitacco_support_list'){
         const input=route.request().postDataJSON();
         assert.equal(input.p_store,store.id);
@@ -1448,13 +1470,14 @@ try {
       await page.getByText('Alteração salva.',{exact:true}).first().waitFor();
       await navigation.getByRole('button',{name:'Ajuda e suporte',exact:true}).click();
       const help=page.getByRole('region',{name:'Central de ajuda'});
-      await help.getByText('Como publico o cardápio?').waitFor();
+      await help.getByRole('button',{name:'Como publicar o cardápio',exact:true}).waitFor();
+      await help.locator('.hc-contact').getByRole('button',{name:'Abrir chamado',exact:true}).click();
       const support=page.getByRole('region',{name:'Chamados de suporte'});
-      await support.getByRole('button',{name:'Abrir chamado'}).waitFor();
+      await support.getByRole('button',{name:'Enviar chamado'}).waitFor();
       await support.getByLabel('Assunto').fill('Configuração das entregas');
-      await support.getByLabel('Tipo de solicitação').selectOption('entregas');
+      await support.getByLabel('Tipo de problema').selectOption('entregas');
       await support.getByLabel('Descrição').fill('Preciso revisar as configurações da distribuição automática.');
-      await support.getByRole('button',{name:'Abrir chamado'}).click();
+      await support.getByRole('button',{name:'Enviar chamado'}).click();
       await support.getByText('Chamado criado.',{exact:false}).waitFor();
     }
     if (width <= 800) await page.getByRole('navigation',{name:'Atalhos do celular'}).getByRole('button',{name:'Mais',exact:true}).click();
@@ -1485,6 +1508,38 @@ try {
     await suggestions.getByRole('button',{name:'Enviar sugestão',exact:true}).click();
     await suggestions.getByText('Sugestão enviada ao Super Admin.',{exact:false}).waitFor();
     await suggestions.getByText('Nova integração: Integração de testes',{exact:true}).waitFor();
+    await merchantNavigate(null,'Ajuda e suporte');
+    const helpCenter=page.getByRole('region',{name:'Central de ajuda',exact:true});
+    await helpCenter.getByRole('button',{name:'Cardápio digital',exact:true}).waitFor();
+    await page.screenshot({path:'artifacts/menu-help-home-'+width+'.png',fullPage:true});
+    await helpCenter.getByRole('textbox',{name:'Buscar tutorial'}).fill('publicar cardapio');
+    await helpCenter.getByRole('button',{name:'Como publicar o cardápio',exact:true}).click();
+    const guide=helpCenter.getByRole('article',{name:'Como publicar o cardápio',exact:true});
+    await guide.getByRole('heading',{name:'Cadastre os produtos'}).waitFor();
+    assert.equal(await guide.locator('.hc-steps li').count(),4);
+    assert.equal(await guide.getByRole('button',{name:'Ir para produtos',exact:true}).count(),1);
+    await page.screenshot({path:'artifacts/menu-help-tutorial-'+width+'.png',fullPage:true});
+    await guide.getByRole('button',{name:'Sim',exact:true}).click();
+    await guide.getByText('Obrigado pela avaliação!').waitFor();
+    await guide.getByRole('button',{name:'Ainda preciso de ajuda'}).click();
+    const ticketForm=helpCenter.getByRole('region',{name:'Chamados de suporte'});
+    await ticketForm.getByRole('button',{name:'Enviar chamado',exact:true}).waitFor();
+    await ticketForm.getByLabel('Número do pedido (opcional)').waitFor();
+    await ticketForm.getByLabel('Adicionar imagem',{exact:true}).waitFor();
+    assert.equal(await ticketForm.getByRole('textbox',{name:'Assunto'}).evaluate(el=>el.scrollWidth<=el.clientWidth+2),true);
+    await page.screenshot({path:'artifacts/menu-help-form-'+width+'.png',fullPage:true});
+    await ticketForm.getByLabel('Assunto',{exact:true}).fill('Pedido não localizado');
+    await ticketForm.getByLabel('Descrição',{exact:true}).fill('Pedido não apareceu no painel.');
+    await ticketForm.getByLabel('Número do pedido (opcional)').fill('12345');
+    await ticketForm.getByLabel('Adicionar imagem',{exact:true}).setInputFiles({name:'evidencia.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aC9kAAAAASUVORK5CYII=','base64')});
+    await ticketForm.getByRole('button',{name:'Enviar chamado',exact:true}).click();
+    await ticketForm.getByText('Chamado criado.',{exact:false}).waitFor();
+    await ticketForm.getByRole('button',{name:'Acompanhar meus chamados'}).click();
+    await helpCenter.getByText('Nova integração: Integração de testes',{exact:true}).waitFor();
+    const createdTicket=helpCenter.locator('.hc-history-row').filter({has:page.getByText('Pedido não localizado',{exact:true})});
+    await createdTicket.getByRole('button',{name:'Ver histórico e responder'}).click();
+    await helpCenter.getByAltText('Imagem enviada no chamado',{exact:true}).waitFor();
+    await page.screenshot({path:'artifacts/menu-help-history-'+width+'.png',fullPage:true});
     await merchantNavigate('Integrações','Central de integrações');
     const merchantHub=page.getByRole('region',{name:'Integrações da loja',exact:true});
     await merchantHub.waitFor();

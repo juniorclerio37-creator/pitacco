@@ -448,4 +448,7 @@ console.log('PASS #405 full-schema own-ready count, grouped orders and store aut
 await db.exec(await fs.readFile(new URL('../../../docs/sql/courier-profile-photo-candidate.sql',import.meta.url),'utf8'));
 await db.exec(await fs.readFile(new URL('courier-photo-privacy.test.sql',fixtureDirectory),'utf8'));
 console.log('PASS #401 private photo policy, rate gate and order-scoped tracking in full schema with Storage fixture');
+await db.exec(await fs.readFile(new URL('../../../docs/sql/help-center-candidate.sql',import.meta.url),'utf8'));
+await db.exec(await fs.readFile(new URL('help-center.test.sql',fixtureDirectory),'utf8'));
+console.log('PASS help center: secure attachment, ticket isolation, feedback upsert');
 await db.close();
