@@ -35,7 +35,7 @@ test('login and dispatch panel require both server checks, in parallel, without 
 
 test('the first dispatch refresh reads authorized records concurrently and preserves financial data',()=>{
  const panel=read('entregador/painel.html');
- assert.match(panel,/\[authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult,queueEligibleResult\]=await Promise\.all/);
+ assert.match(panel,/\[authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult,queueEligibleResult,instructionsResult\]=await Promise\.all/);
  assert.match(panel,/Promise\.resolve\(sb\.rpc\('pitacco_own_return_list',\{p_store:null\}\)\)\.catch/);
  assert.match(panel,/ownReturnsReady=!result\?\.error&&Array\.isArray\(result\?\.data\)/);
  assert.match(panel,/refreshOwnReturns\(\)\s*\]\);/);
@@ -43,6 +43,8 @@ test('the first dispatch refresh reads authorized records concurrently and prese
  assert.match(panel,/sb\.rpc\("pitacco_driver_payment_cards"\)/);
  assert.match(panel,/Promise\.resolve\(sb\.rpc\("pitacco_driver_store_arrival_snapshot"\)\)\.catch/);
  assert.match(panel,/Promise\.resolve\(sb\.rpc\("pitacco_driver_queue_return_eligible"\)\)\.catch/);
+ assert.match(panel,/Promise\.resolve\(sb\.rpc\("pitacco_driver_delivery_instructions"\)\)\.catch/);
+ assert.match(panel,/notes:instructions\.get\(d\.id\)\|\|d\.notes/);
  assert.match(panel,/pickupBackendReady=!queueEligibleResult\?\.error&&Array\.isArray\(queueEligibleResult\?\.data\)/);
  assert.match(panel,/queueReturnEligible=new Set\(pickupBackendReady\?queueEligibleResult\.data\.map\(row=>row\.delivery_id\):\[\]\)/);
  assert.match(panel,/pickupBackendReady=false;queueReturnEligible\.clear\(\)/);
