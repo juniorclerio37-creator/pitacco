@@ -1,0 +1,32 @@
+name: 99Food operational admission fixture
+on:
+  pull_request:
+    paths:
+      - 'docs/sql/99food-operational-admission-*.sql'
+      - '.github/workflows/99food-operational-fixture.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-postgresql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: pitacco_operational_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify operational admission on synthetic schema
+        env:
+          PGPASSWORD: fixture-only
+        run: |
+          psql -X -h 127.0.0.1 -U postgres -d pitacco_operational_fixture -v ON_ERROR_STOP=1 -f docs/sql/99food-operational-admission-fixture.sql
