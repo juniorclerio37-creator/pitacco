@@ -18,6 +18,28 @@ def text(value,limit=500):
         raise ValueError("invalid_text")
     return value.strip()
 
+def delivery_address_notes(address):
+    """Only copy explicit address instructions; optional values never block intake.
+
+    Different provider payload versions may send a complement or reference
+    under a dedicated field. Never include contact, PIN or raw payload data.
+    """
+    result=[]
+    seen=set()
+    for label, keys in (
+        ("Complemento", ("complement", "address_complement", "address_detail", "detail_address", "house_number")),
+        ("Ponto de referência", ("reference", "reference_point", "address_reference", "landmark")),
+        ("Orientações de entrega", ("delivery_instructions", "delivery_note", "address_remark", "remark")),
+    ):
+        for key in keys:
+            value=address.get(key)
+            if not isinstance(value,str): continue
+            value=value.strip()
+            if not value or value.casefold()=="privacy protection" or value in seen: continue
+            seen.add(value)
+            result.append(label+": "+value[:4000])
+    return "\n".join(result)
+
 def receipt_item(x):
     if x["refunded_quantity"]:
         raise ValueError("refunded_item_review")
@@ -97,7 +119,7 @@ def prepare_receipt(response,order_id):
              "external_order_number":str(p["order_index"]),
              "display_number":str(p["order_index"]),
              "provider_status":p["provider_status"],"logistics":"loja",
-             "customer":customer,"address":full_address,
+             "customer":customer,"address":full_address,"notes":delivery_address_notes(address),
              "provider_dispatch":{"latitude":lat,"longitude":lng},
              "customer_virtual_phone":phone,"customer_locator":locator,
              "items":[receipt_item(x) for x in p["items"]],
