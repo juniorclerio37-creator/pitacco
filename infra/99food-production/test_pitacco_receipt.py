@@ -1,6 +1,6 @@
 import unittest
 from test_project_order import fixture, ORDER
-from pitacco_receipt import prepare_receipt
+from pitacco_receipt import prepare_receipt, delivery_address_notes
 
 def simple(online=False):
     f=fixture(method=1 if online else 2,channel=212 if online else 153)
@@ -31,6 +31,15 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(r["items"][0]["modifiers"][0]["name"],"Complemento")
         self.assertFalse(r["provider_sandbox"])
         self.assertFalse(p["operational_write_allowed"])
+    def test_delivery_address_notes_preserve_long_reference(self):
+        f=simple()
+        reference="Ao lado da praça, portão azul. "*60
+        a=f["data"]["order_info"]["receive_address"]
+        a.update(complement="Casa 2",reference=reference,reference_point=reference)
+        r=prepare_receipt(f,ORDER)["receipt"]
+        self.assertEqual(r["notes"],"Complemento: Casa 2\nPonto de referência: "+reference.strip())
+        self.assertEqual(r["address"],"Endereço sintético")
+        self.assertEqual(delivery_address_notes({"reference":{},"remark":"Privacy Protection"}),"")
     def test_online_no_collection(self):
         r=prepare_receipt(simple(True),ORDER)["receipt"]
         self.assertEqual(r["payment_status"],"paid")
