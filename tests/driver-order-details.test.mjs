@@ -54,3 +54,15 @@ test('private contact table is never exposed on common deliveries table',()=>{
 test('order details controller loads and parses as a valid ES module',()=>{
  assert.equal(typeof createOrderDetailsController,'function');
 });
+
+test('batch instructions use active assigned own deliveries and do not expose full receipts',()=>{
+ const sql=read('supabase/migrations/20261221210000_driver_delivery_instructions.sql');
+ assert.match(sql,/c\.user_id=\(select auth\.uid\(\)\) and c\.active=true/);
+ assert.match(sql,/c\.store_id=d\.store_id/);
+ assert.match(sql,/o\.store_id=d\.store_id/);
+ assert.match(sql,/pitacco_courier_session_ready\(\)/);
+ assert.match(sql,/d\.logistics_provider='loja'/);
+ assert.match(sql,/d\.status not in \('entregue','cancelada'\)/);
+ assert.match(sql,/returns table\(delivery_id uuid, notes text\)/);
+ assert.match(sql,/revoke all on function public\.pitacco_driver_delivery_instructions\(\) from public, anon/);
+});

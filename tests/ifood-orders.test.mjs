@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {createIfoodOrders,ifoodVoucherPayment} from '../supabase/functions/ifood-orders/handler.mjs';
+import {createIfoodOrders,ifoodVoucherPayment,ifoodDeliveryInstructions} from '../supabase/functions/ifood-orders/handler.mjs';
 
 const id={event:'00000000-0000-0000-0000-000000000001',merchant:'00000000-0000-0000-0000-000000000002',
  order:'00000000-0000-0000-0000-000000000003',store:'00000000-0000-0000-0000-000000000004',
@@ -226,3 +226,9 @@ test("iFood voucher uses provider brand and exact offline amount, not order tota
 test("iFood mixed offline methods are not misrepresented as voucher-only",()=>{
  assert.deepEqual(ifoodVoucherPayment({methods:[{method:"MEAL_VOUCHER",type:"OFFLINE",value:10,currency:"BRL"},{method:"CASH",type:"OFFLINE",value:5,currency:"BRL"}]}),{});
 });
+
+ test('preserves long delivery reference, full complement and observations',()=>{
+  const reference='Ao lado da praça, siga até o portão azul. '.repeat(30).trim();
+  assert.equal(ifoodDeliveryInstructions({deliveryAddress:{complement:'Casa 2',reference},observations:'Ligar ao chegar'}),'Complemento: Casa 2\nPonto de referência: '+reference+'\nObservações: Ligar ao chegar');
+  assert.equal(ifoodDeliveryInstructions({deliveryAddress:{reference:{unexpected:true}}}),'');
+ });

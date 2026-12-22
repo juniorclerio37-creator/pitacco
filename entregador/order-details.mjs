@@ -128,13 +128,13 @@ function buildDetails(details, delivery, routeFor, paymentInfo) {
     route.href = routeUrl;
     customer.append(route);
   }
-  root.append(customer,buildContactBlock(details),buildItems(details));
-
-  if (details.notes) {
-    const notes = section('Observações');
-    notes.append(node('p', 'order-detail-notes', String(details.notes).slice(0, 1500)));
-    root.append(notes);
+  const instructions = [delivery.notes, details.notes].filter(value=>typeof value==='string'&&value.trim()).map(value=>value.trim()).filter((value,index,all)=>!all.some((other,i)=>i!==index&&other!==value&&other.includes(value)));
+  if(instructions.length){
+    const notes=section('Complementos e orientações');
+    notes.append(node('p','order-detail-notes',[...new Set(instructions)].join('\n')));
+    customer.append(notes);
   }
+  root.append(customer,buildContactBlock(details),buildItems(details));
   const payment = section('Pagamento');
   if (details.total != null && Number.isFinite(Number(details.total))) {
     const total = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(details.total));

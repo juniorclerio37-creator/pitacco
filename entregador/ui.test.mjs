@@ -706,3 +706,15 @@ test("native courier GPS uses the production VPS, with foreground fallback when 
  assert.ok(page.includes('pitacco_courier_report_position'));
  assert.ok(page.includes('Sincronização com a 99Food depende de localização atual e confirmação da plataforma.'));
 });
+
+ test('pickup transitions execute directly while keeping payment and custody checks',()=>{
+  const page=read('painel.html');
+  const block=(name,next)=>page.slice(page.indexOf('async function '+name+'('),page.indexOf(next,page.indexOf('async function '+name+'(')+1));
+  for(const body of [block('runPickupGroup','function renderPickupGroup'),block('markStoreArrival','let checkingPickupPayment'),block('requestRouteDeparture','async function departCourierRoute')])assert.doesNotMatch(body,/window\.confirm\(/);
+  assert.match(page,/pickupPlanStillCurrent\(plan,currentPickupRows\(\)\)/);
+  assert.match(page,/showPickupReminder\(payment,\(\)=>collectCourierOrder\(d\)\)/);
+  assert.match(page,/payment\.state==="unknown"&&!window\.confirm/);
+  assert.match(page,/compact-delivery-instructions/);
+  assert.match(page,/d\.notes\.trim\(\)/);
+  assert.doesNotMatch(read('order-details.mjs'),/String\(details\.notes\)\.slice/);
+ });

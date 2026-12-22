@@ -1142,8 +1142,7 @@ async function returnIndividualToQueue(d){
 }
 async function runPickupGroup(plan){
  if(busy||groupPickupBusy||checkingPickupPayment||preparingRouteDeparture||!pickupBackendReady||!storeArrivalReady||!ownReturnsReady)return;
- const action={store_arrive:"Confirma que chegou à loja para",collect:"Confirma que recebeu fisicamente",depart:"Confirma a saída da loja com"}[plan.stage];
- if(!action||!window.confirm(action+" "+plan.deliveryIds.length+" pedido(s)?"))return;
+ if(!["store_arrive","collect","depart"].includes(plan.stage))return;
  groupPickupBusy=true;renderOrderBucket();
  try{
   await refresh(true);
@@ -1207,7 +1206,6 @@ async function markStoreArrival(d){
  if(busy||preparingRouteDeparture||!storeArrivalReady)return false;
  const current=assignedDeliveries.find(x=>x.id===d.id);
  if(!current||courierActionStage(current)!=="store_arrive")return false;
- if(!window.confirm("Confirma que chegou à loja? Esta ação não registra a saída."))return false;
  busy=true;message("");
  try{
   const {error}=await sb.rpc("pitacco_driver_store_arrive",{p_delivery:d.id});
@@ -1279,7 +1277,6 @@ async function requestRouteDeparture(d){
   const before=route(), pending=before.filter(x=>!x.collected_at);
   if(pending.some(x=>x.logistics_provider!=="loja"||!x.store_arrived_at))throw Error("Confirme a chegada à loja nos pedidos da rota antes de sair.");
   if(pending.length){
-   if(!window.confirm(pending.length===1?"Confirma que recebeu este pedido da loja e está pronto para sair para entrega?":"Confirma que recebeu fisicamente todos os "+pending.length+" pedidos restantes da rota e está pronto para sair?"))return false;
    // Each collection is still an authenticated server write, with its own
    // equipment reminder. A partial failure leaves custody recorded, never
    // sends a premature departure, and retries only uncollected stops.
@@ -1705,7 +1702,6 @@ function card(d){
  identity.append(top);const priority=deliveryPriorityLabel(d);if(priority)identity.append(element("small","compact-priority",priority));
  identity.append(element("span","compact-customer",d.customer_name||"Cliente"));
  if(permittedStores.size>1)identity.append(element("small","compact-store","LOJA • "+(d.store_name||"Loja de origem")));
- if(d.notes)identity.append(element("small","compact-note-flag","• Observações no detalhe"));
  const detailArrow=element("span","compact-detail-arrow","›");detailArrow.setAttribute("aria-hidden","true");
  opener.append(source,identity,detailArrow);
  details.append(opener);
@@ -1721,6 +1717,11 @@ function card(d){
   addressRow.append(route);
  }
  details.append(addressRow);
+ if(typeof d.notes==="string"&&d.notes.trim()){
+  const instructions=element("div","compact-delivery-instructions");
+  instructions.append(element("strong","","Complementos e orientações"),element("p","",d.notes.trim()));
+  details.append(instructions);
+ }
  const metrics=compactOrderMetrics(d,routeOrigins.get(d.store_id));
  const metricRow=element("div","compact-order-metrics");
  for(const [label,value,late] of [[metrics.late?"Atrasado":"Prazo",metrics.deadline,metrics.late],["Dist. em linha reta",metrics.distance,false],["Sua taxa",metrics.fee,false]]){
@@ -1966,7 +1967,7 @@ async function refreshSnapshot(){
  void refreshControlNotices();
  void reportControlNativeVersion();
  // Independent, RLS-protected reads run concurrently to shorten launch time.
- const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult,queueEligibleResult]=await Promise.all([
+ const [authorized,list,badges,originsResult,gpsResult,paymentsResult,incidentResult,incidentContactResult,storeArrivalResult,queueEligibleResult,instructionsResult]=await Promise.all([
   driver.myAllowedStores(),
   driver.myDeliveries([courier.id]),
   sb.rpc("pitacco_driver_card_badges"),
@@ -1978,6 +1979,7 @@ async function refreshSnapshot(){
   Promise.resolve(sb.rpc("pitacco_incident_whatsapp_contacts")).catch(()=>({error:true})),
   Promise.resolve(sb.rpc("pitacco_driver_store_arrival_snapshot")).catch(()=>({error:true})),
   Promise.resolve(sb.rpc("pitacco_driver_queue_return_eligible")).catch(()=>({error:true})),
+  Promise.resolve(sb.rpc("pitacco_driver_delivery_instructions")).catch(()=>({error:true})),
   refreshOwnReturns()
  ]);
  incidentContacts.clear();if(!incidentContactResult?.error)for(const c of incidentContactResult?.data||[])incidentContacts.set(c.incident_id,c);
@@ -2024,8 +2026,9 @@ async function refreshSnapshot(){
  else if(pickupBackendMode!=="group")pickupBackendMode="unknown";
  queueReturnEligible=new Set(pickupBackendReady?queueEligibleResult.data.map(row=>row.delivery_id):[]);
  const storeArrivals=new Map(storeArrivalReady?storeArrivalResult.data.map(a=>[a.delivery_id,a.arrived_at]):[]);
+ const instructions=new Map(!instructionsResult?.error&&Array.isArray(instructionsResult?.data)?instructionsResult.data.map(row=>[row.delivery_id,row.notes]):[]);
  const current=list.filter(d=>!["entregue","cancelada"].includes(d.status)&&!isNotificationDiagnostic(d))
-  .map(d=>({...d,store_arrived_at:storeArrivals.get(d.id)||null,store_name:permittedStores.get(d.store_id)||"Loja de origem"}));
+  .map(d=>({...d,notes:instructions.get(d.id)||d.notes,store_arrived_at:storeArrivals.get(d.id)||null,store_name:permittedStores.get(d.store_id)||"Loja de origem"}));
  $("active").textContent=String(splitCourierReturns(current,ownReturnRows).ordinary.length+splitCourierReturns(current,ownReturnRows).active.length);
  // Finished deliveries are never included in the raw private order list.
  announceAssignments(current,courier);

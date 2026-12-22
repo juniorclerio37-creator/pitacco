@@ -45,6 +45,12 @@ export function ifoodVoucherPayment(payments){
  const labels=[...new Set(due.map(m=>"Voucher"+(text(m.card?.brand,45)?" — "+text(m.card?.brand,45):"")))];
  return {payment_method:labels.join(" / "),payment_on_delivery:true,collect_on_delivery:true,amount_to_collect:amount};
 }
+// Preserve the official deliveryAddress.reference separately from the routing address.
+export function ifoodDeliveryInstructions(delivery){
+ const address=delivery?.deliveryAddress||{};
+ const complement=text(address.complement,4000), reference=text(address.reference,4000), observations=text(delivery?.observations,4000);
+ return [complement&&'Complemento: '+complement,reference&&'Ponto de referência: '+reference,observations&&'Observações: '+observations].filter(Boolean).join('\n');
+}
 function normalizeOrder(order,event) {
  if(order?.id!==event.external_order_id||order?.merchant?.id!==event.merchant_id||
    typeof order.isTest!=='boolean'||!iso(order.createdAt)||!Array.isArray(order.items)||
@@ -77,7 +83,7 @@ function normalizeOrder(order,event) {
   logistics:order.orderType!=='DELIVERY'?'retirada':({MERCHANT:'loja',IFOOD:'marketplace'}[delivery.deliveredBy]??null),
   address:[address.streetName,address.streetNumber,address.complement,address.neighborhood,address.city,address.state,address.postalCode]
    .map(x=>text(x,100)).filter(Boolean).join(', ').slice(0,500),
-  notes:text(delivery.observations,1000),
+  notes:ifoodDeliveryInstructions(delivery),
   items:order.items.map(item=>({
    name:text(item.name,140),quantity:money(item.quantity),unit_price:money(item.unitPrice),
    notes:text(item.observations,500),modifiers:options(item),
